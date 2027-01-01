@@ -209,6 +209,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if core::mem::take(&mut self.log.no_page) {
             return Some(NO_DOCUMENT_SCROLLER.into());
         }
+        #[cfg(exact_drawing_limits)]
+        if let Some(line) = self.view.sites.next_drawing_limit() {
+            return Some(line);
+        }
         let limits = self.log.refused.iter().filter_map(|(_, reason)| {
             let refusal::Reason::Action(action) = reason else {
                 return None;
@@ -218,8 +222,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let keys = self.session.iter();
         let keys = keys.flat_map(|s| s.visible_keys_mismatches());
         let lines = limits.chain(keys).chain(self.log.unkept.iter().cloned());
-        let undrawn = self.view.sites.undrawn.borrow();
-        let lines = lines.chain(undrawn.iter().cloned());
         exact_core::layout_diagnostics! {
             let session = self.session.as_ref();
             let lines = lines.chain(session.and_then(refusal::unsettled_insets));

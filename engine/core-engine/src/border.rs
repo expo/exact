@@ -359,6 +359,7 @@ fn shape_outline(
     row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     core: &exact_core_plan::paint::Reader<'_>,
+    report: impl FnOnce(&'static str, exact_vector::lower::OutlineLimit),
 ) -> Option<Vec<u8>> {
     use exact_core::style_ir::StyleValue;
     use exact_core_plan::paint::{field, PaintField};
@@ -388,7 +389,7 @@ fn shape_outline(
                 }
             })
         }
-        _ => vector_path(ty, &row.properties),
+        _ => vector_path(ty, &row.properties, report),
     }
 }
 
@@ -406,7 +407,7 @@ pub(super) fn shape_values(
         metrics: paint.map_or([0; 4], |p| {
             [0, 1, 2, 9].map(|i| p.vector_metrics[i].to_bits())
         }),
-        outline: shape_outline(plan, kind, site, row, paint, core).unwrap_or_default(),
+        outline: shape_outline(plan, kind, site, row, paint, core, |_, _| {}).unwrap_or_default(),
         dashes: paint.and_then(|p| p.dashes.clone()),
     }
 }
@@ -414,6 +415,7 @@ pub(super) fn shape_values(
 #[cfg(exact_vectors)]
 pub(super) fn project_vector_paint(
     _plan: &exact_plan::Plan,
+    #[cfg(exact_drawing_limits)] report: impl FnOnce(&'static str, exact_vector::lower::OutlineLimit),
     uikit: bool,
     sides: &mut exact_scene::Sides,
     node: u32,
@@ -428,7 +430,9 @@ pub(super) fn project_vector_paint(
     #[cfg(any(not(exact_core_product), exact_bound_path))]
     let path = {
         use base64::Engine as _;
-        shape_outline(_plan, kind, site, row, paint, core)
+        #[cfg(not(exact_drawing_limits))]
+        let report = |_, _| {};
+        shape_outline(_plan, kind, site, row, paint, core, report)
             .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
             .unwrap_or_default()
     };
@@ -556,52 +560,22 @@ pub(super) fn unsupported_colours(plan: &exact_plan::Plan) -> Vec<(u32, &'static
 #[path = "border_tests.rs"]
 mod tests;
 
-/// What a development log says of a shape left blank because its data is over a limit.
-#[cfg(all(
-    exact_vectors,
-    any(not(exact_core_product), exact_bound_path),
-    any(test, exact_names_issuers, exact_android_diagnostics)
-))]
-pub(super) fn undrawn(
-    plan: &exact_plan::Plan,
-    site: exact_core_plan::Site,
-    row: &exact_core::scene_delta::TextNode,
-) -> Option<String> {
-    use exact_core::scene_delta::{columns::Value, StringProperty};
-    use exact_schema::{NodeType, PropId};
-    const MOST: usize = exact_vector::record::RUNTIME_MAX_SEGMENTS;
-    let ty = plan.node(exact_plan::NodesId(site.declaration)).node_type;
-    let (element, text) = match NodeType::from_wire(ty)? {
-        NodeType::SvgPath => ("path", PropId::D),
-        NodeType::SvgPolygon => ("polygon", PropId::Points),
-        NodeType::SvgPolyline => ("polyline", PropId::Points),
-        _ => return None,
-    };
-    let carried = row.properties.carried()?;
-    let Some(Value::Str(text)) = carried.get(text as u16) else {
-        return None;
-    };
-    // A segment takes two bytes or more, so a shorter text is under every limit.
-    if text.with_str(str::len) <= 2 * MOST || vector_path(ty, &row.properties).is_some() {
-        return None;
-    }
-    let name = row.properties.string(StringProperty::TestId);
-    let name = name.map_or_else(String::new, |name| {
-        name.with_str(|name| format!(" `{name}`"))
-    });
-    Some(format!("The {element}{name} draws nothing, because its data has more than {MOST} segments or 64 KiB. Split it into several elements."))
-}
-
 /// The path row transports a bounded, parsed record. Empty means no outline.
 #[cfg(any(
     all(exact_vectors, any(not(exact_core_product), exact_bound_path)),
     feature = "shape-values"
 ))]
-fn vector_path(ty: u8, properties: &exact_core::scene_delta::Properties) -> Option<Vec<u8>> {
+fn vector_path(
+    ty: u8,
+    properties: &exact_core::scene_delta::Properties,
+    report: impl FnOnce(&'static str, exact_vector::lower::OutlineLimit),
+) -> Option<Vec<u8>> {
     use exact_core::scene_delta::columns::Value;
     let set = properties.carried()?;
     use exact_schema::{NodeType, PropId};
-    use exact_vector::lower::{line_coordinate, line_wire, path_wire, points_wire};
+    use exact_vector::lower::{
+        line_coordinate, line_wire, path_wire_reporting, points_wire_reporting,
+    };
     let get = |key: PropId| set.get(key as u16);
     match NodeType::from_wire(ty) {
         Some(NodeType::SvgLine) => line_wire([PropId::X1, PropId::Y1, PropId::X2, PropId::Y2].map(
@@ -613,11 +587,17 @@ fn vector_path(ty: u8, properties: &exact_core::scene_delta::Properties) -> Opti
             },
         )),
         Some(shape @ (NodeType::SvgPolygon | NodeType::SvgPolyline)) => match get(PropId::Points) {
-            Some(Value::Str(t)) => t.with_str(|s| points_wire(s, shape == NodeType::SvgPolygon)),
+            Some(Value::Str(t)) => {
+                let closed = shape == NodeType::SvgPolygon;
+                let element = if closed { "polygon" } else { "polyline" };
+                t.with_str(|s| points_wire_reporting(s, closed, |limit| report(element, limit)))
+            }
             _ => None,
         },
         _ => match get(PropId::D) {
-            Some(Value::Str(d)) => d.with_str(path_wire),
+            Some(Value::Str(d)) => {
+                d.with_str(|s| path_wire_reporting(s, |limit| report("path", limit)))
+            }
             _ => None,
         },
     }
