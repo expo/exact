@@ -435,7 +435,7 @@ component App:
       done = commands.at(at) ?? ""
   view:
     column gap=8 padding=16:
-      input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant=`command-${at}` keydown=move testId="command"
+      input role="combobox" aria-label="Command" placeholder="Find command" aria-expanded=true aria-controls="commands" aria-activedescendant=`command-${at}` keydown=move testId="command"
       column id="commands" role="listbox" aria-label="Commands":
         for name, i in commands key=name:
           button id=`command-${i}` role="option" aria-selected=(i == at) tabindex=-1 retainFocus=true press=run(name):
@@ -443,14 +443,16 @@ component App:
       text done testId="done"
 ```
 
-This app passes `exact check` on the web, Android, Linux and Windows. On the web, set `"web_mounted_references": true` in `app.json`, because the options have computed ids. The [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md) also filters the list, opens and closes it, and scrolls the active option into view. For a command palette, put it in a `dialog` and write `elif k == "Escape" && open:` for its Escape key. The first Escape then closes the list, and the next one closes the dialog.
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. On the web, set `"web_mounted_references": true` in `app.json`, because the options have computed ids. The [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md) also filters the list, opens and closes it, and scrolls the active option into view. For a command palette, put it in a `dialog` and write `elif k == "Escape" && open:` for its Escape key. The first Escape then closes the list, and the next one closes the dialog.
 
 - The attribute holds the `id` of one element that is shown, or is empty when none is active. An option in a list row can have it. Change `aria-selected` with it.
 - On the same field, `aria-controls` names the list, and `aria-expanded` says whether it is open.
 - On Linux and Windows, assistive technology finds the focus on the active option while the field has the keyboard, and typing still goes to the field. It is told when another option becomes active, also when a reply replaces the list. When none is active, it finds the focus on the field again.
 - On Windows, the field is a combo box in UI Automation. A client can open and close its list: the field gets the focus, or `ArrowDown` when it already has it, and `Escape` to close.
 - On Linux, GTK 4.18 and later send a focus event for the option. With an earlier GTK, the screen reader gets the option's name as an announcement, again when the name changes. Make each option a box or a `button`: any other element, such as a `text` or a checkbox, gets only the announcement on every version.
-- Android accepts the attribute, but TalkBack does not get it. iOS and macOS refuse `role="combobox"`.
+- On iOS and iPadOS, focus the field to hear the active option. The field’s label includes “suggestions” and the number of results while open. Its value is still the text you type. On iOS 18 and later, UIKit reports the expanded or collapsed state. Earlier versions include it in the label. Exact asks UIKit to announce each change of active option once. Leave the option out of live regions to avoid repeating it.
+- On macOS, AppKit shares accessibility focus with the active option and leaves the insertion point in the field.
+- Android accepts the attribute, but TalkBack does not get it.
 
 ### Suggest where VoiceOver starts in a new window
 
