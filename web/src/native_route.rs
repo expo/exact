@@ -773,6 +773,32 @@ impl Openers {
     }
 }
 
+/// When only links move the router, a modal session cannot open a page in
+/// place if no link leads there. Keep the Back listener for unknown targets.
+fn link_targets(plan: &Plan) -> Option<BTreeSet<usize>> {
+    if !crate::routes::split::modal_session(plan)
+        || !plan.route_guards.is_empty()
+        || !plan.redirects.is_empty()
+        || crate::region_tx::moves_without_a_link(plan, plan.router?)
+        || crate::regions::redirects(plan)
+    {
+        return None;
+    }
+    let mut targets = BTreeSet::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if crate::markup::may_have_links(plan, site) {
+            return None;
+        }
+        if crate::plan::first_prop(plan, &node, PropId::Href).is_some() {
+            let href = crate::projection::props::constant(plan, site, PropId::Href, true)?;
+            if let Some(url) = crate::routes::local_target(plan, Some(&href)) {
+                targets.insert(plan.route_pattern(url)?);
+            }
+        }
+    }
+    Some(targets)
+}
+
 /// The documents that need [`RELOAD`]: those without a script that another page can open in place.
 pub(crate) fn reloads(
     plan: &Plan,
@@ -781,9 +807,17 @@ pub(crate) fn reloads(
     openers: &Openers,
 ) -> BTreeSet<String> {
     let bare = records.iter().filter(|page| !page.scripted(split));
-    bare.filter(|page| openers.open(plan, page.route(plan), &BTreeSet::new()))
-        .map(|page| page.file.clone())
-        .collect()
+    let targets = std::cell::LazyCell::new(|| link_targets(plan));
+    bare.filter(|page| {
+        let route = page.route(plan);
+        openers.open(plan, route, &BTreeSet::new())
+            && targets
+                .as_ref()
+                .zip(route)
+                .is_none_or(|(set, id)| set.contains(&id))
+    })
+    .map(|page| page.file.clone())
+    .collect()
 }
 
 pub(crate) fn settle_reasons(

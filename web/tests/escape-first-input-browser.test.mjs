@@ -110,7 +110,39 @@ const links = linksOnly(regions).replace('(asked >= 0 ? "modal" : "")', '"modal"
 const sheet = regions.replace('    last "/last"', '      last "/last" modal')
   .replace(' navigationPresentation=(asked >= 0 ? "modal" : "")', '');
 const push = regions.replace('go(nav, url)', 'push(nav, url)');
+const layout = `routes nav:
+  home "/" render=build:
+    note "/note" render=build
+  about "/about" render=build
+component App:
+  view:
+    main:
+`;
+const mixed = layout + `      if top(nav).name == "about":
+        link "Home" href="/"
+      if top(nav).name == "home":
+        link "Open" href="/note" testId="home"
+      if top(nav).name == "note":
+        column navigationKey=\`\${top(nav).id}\` navigationPresentation="modal":
+          text "Note" testId="asked"
+`;
+const byName = `      column navigationKey=\`\${top(nav).id}\` navigationPresentation=(top(nav).name == "note" ? "modal" : ""):
+        if top(nav).name == "about":
+          link "Home" href="/"
+        if top(nav).name == "home":
+          link "Open" href="/note" testId="home"
+        if top(nav).name == "note":
+          text "Note" testId="asked"
+`;
 const apps = {
+  mixed,
+  'mixed-top': layout + byName,
+  'mixed-incoming': mixed.replace('          text "Note"', '          link "About" href="/about"'),
+  'mixed-unknown': layout.replace('  view:', '  state show = false\n  view:')
+    + byName.replace('? "modal" : ""', '? "modal" : show ? "modal" : ""'),
+  'mixed-stack': layout + '      for entry in stack(nav) key=entry.id:\n        if entry.id == top(nav).id:\n'
+    + byName.replaceAll('top(nav)', 'entry').replace(/^ +/gm, '    $&'),
+  'mixed-sheet': mixed.replace('"/note" render', '"/note" modal render').replace(' navigationPresentation="modal"', ''),
   asleep: sleeping(),
   'asleep-named': sleeping({back: shut}),
   'asleep-plain': sleeping({presentation: ''}),
@@ -138,7 +170,7 @@ const asleep = /function _boot|mp,api/;
 
 let dir;
 const browsers = {};
-const html = name => readFileSync(join(dir, name, 'site/note/index.html'), 'utf8');
+const html = (name, path = 'note') => readFileSync(join(dir, name, 'site', path, 'index.html'), 'utf8');
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'exact-escape-first-'));
   for (const [name, source] of Object.entries(apps)) {
@@ -211,6 +243,19 @@ test('the literal fixture loads its views from literal regions', () => {
   expect(readdirSync(region).some(file => readFileSync(join(region, file), 'utf8').includes('function regionPrepareView('))).toBe(true);
 });
 
+for (const name of ['mixed', 'mixed-top', 'mixed-stack', 'mixed-sheet']) {
+  test(`only links that can open a modal need its script, ${name}`, () => {
+    expect(html(name, '')).toContain('<script');
+    if (name !== 'mixed-sheet') expect(html(name)).toContain('<script');
+    expect(html(name, 'about')).not.toContain('<script');
+  });
+}
+
+test('a possible modal or an incoming link from one keeps the required listener', () => {
+  expect(html('mixed-unknown', 'about')).toContain('<script');
+  expect(html('mixed-incoming', 'about')).toContain('popstate');
+});
+
 test('only a page that shows a modal wakes for Escape', () => {
   for (const name of ['asleep', 'asleep-named', 'split-asleep', 'split-asleep-named']) {
     expect(html(name)).toMatch(asleep);
@@ -232,6 +277,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       await node('next').click();
       const dialog = page.locator('dialog:modal');
       await dialog.waitFor();
+      expect(await dialog.evaluate(node => '_held' in node)).toBe(false);
       expect(await dialog.locator('[data-testid=page]').textContent()).toBe('last');
       await page.waitForFunction(() => !navigation.transition);
       await escape();
@@ -248,7 +294,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     });
   }
 
-  for (const name of ['links', 'build-links', 'push', 'build-push', 'literal', 'split']) {
+  for (const name of ['links', 'build-links', 'mixed', 'mixed-top', 'mixed-stack', 'push', 'build-push', 'literal', 'split']) {
     test.concurrent(`${engine}: Escape returns to the link's history entry, ${name}`, async () => {
       const at = await open(engine, name, {path: '/'});
       const {page, node, key} = at;

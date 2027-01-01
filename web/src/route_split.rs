@@ -420,7 +420,8 @@ fn can_open_fullscreen(plan: &Plan) -> bool {
     plan.routes
         .iter()
         .any(|r| r.presentation == RoutePresentation::FullScreen)
-        || presentations(plan).any(|(_, value)| value.is_none_or(|v| v == "fullscreen"))
+        || presentations(plan)
+            .any(|(_, code)| literal_value(plan, code).is_none_or(|v| v == "fullscreen"))
 }
 
 /// Whether a declared route opens as anything other than a pushed page.
@@ -456,7 +457,7 @@ pub(crate) fn compact_sheets(plan: &Plan) -> bool {
 }
 
 /// A bound presentation can change when a link opens the page.
-fn presentations<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, Option<&'a str>)> + 'a {
+fn presentations<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, exact_plan::Code)> + 'a {
     let panes = plan.facts.view.pane_presentations.get_or_init(|| {
         (0..plan.nodes.len())
             .filter_map(|site| {
@@ -465,13 +466,12 @@ fn presentations<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, Option<&'a 
             })
             .collect()
     });
-    panes
-        .iter()
-        .map(|&(site, code)| (site, literal_value(plan, code)))
+    panes.iter().copied()
 }
 
 pub(crate) fn asks_modal(plan: &Plan) -> bool {
-    plan.router.is_some() && presentations(plan).any(|(_, value)| value.is_none_or(modal_value))
+    plan.router.is_some()
+        && presentations(plan).any(|(_, code)| literal_value(plan, code).is_none_or(modal_value))
 }
 
 fn modal_value(value: &str) -> bool {
@@ -480,7 +480,8 @@ fn modal_value(value: &str) -> bool {
 
 /// The pages that can ask to open over the page below, which then still shows.
 fn overlay_sites<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
-    presentations(plan).filter_map(|(site, value)| {
+    presentations(plan).filter_map(|(site, code)| {
+        let value = literal_value(plan, code);
         (plan.router.is_some() && value.is_none_or(|v| matches!(v, "modal" | "sheet")))
             .then_some(site)
     })

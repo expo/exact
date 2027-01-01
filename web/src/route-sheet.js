@@ -95,8 +95,8 @@ function routeSheetMove(was,node,cursor){
   if(cursor===was)cursor=page;
   for(const child of contents)move(node,child,null);
   if(!contents.includes(was))was.remove();
-  page._held=true;
-  return [page,cursor];
+  /*compact{*/page._held=true;
+  /*}else{*//*}compact*/return [page,cursor];
 }
 function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   /*stacked{*//*compact{*/if(visit)sheetAsked.set(visit,row.attrs.navigationpresentation==='modal');

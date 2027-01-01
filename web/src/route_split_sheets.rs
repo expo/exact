@@ -40,12 +40,13 @@ pub(crate) fn modal_input(plan: &Plan, page: &DevStyleSnapshot, visible: &[SsrVi
         let Some(url) = crate::native_route::local_link(plan, &node) else {
             return false;
         };
-        panes
-            || plan.route_pattern(url).is_some_and(|i| {
-                plan.facts
-                    .route_options
-                    .sheets
-                    .contains(plan.str(plan.routes[i].name))
+        let Some(route) = plan.route_pattern(url) else {
+            return true;
+        };
+        let name = plan.str(plan.routes[route].name);
+        plan.facts.route_options.sheets.contains(name)
+            || super::presentations(plan).any(|(site, code)| {
+                crate::regions::may_present(plan, site, code, name, super::modal_value)
             })
     })
 }
