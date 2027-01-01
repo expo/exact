@@ -101,7 +101,7 @@ pub(super) fn requirements(
 ) -> (Value, std::collections::BTreeSet<String>) {
     let platform = platform(simulator);
     let properties = product.properties(phone, &platform, manifest, Some(entry));
-    apply_health(&properties, entitlements);
+    apply_modules(&properties, entitlements);
     let mut grants = exact_apple_stamp::plist::derive_plan_grants(&product.plan);
     for grant in product.modules.grants() {
         if let exact_module_schema::GrantSpec::Capability { name } = grant {
@@ -111,17 +111,23 @@ pub(super) fn requirements(
     (properties, grants)
 }
 
-pub(super) fn sign_health(
+pub(super) fn sign_modules(
     bundle: &Path,
     entitlements: &mut exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     if bundle.join("watch.plan").is_file() {
-        apply_health(&bundle_info(bundle)?, entitlements);
+        apply_modules(&bundle_info(bundle)?, entitlements);
     }
     Ok(())
 }
 
-fn apply_health(info: &Value, entitlements: &mut exact_apple_stamp::plist::Entitlements) {
+fn apply_modules(info: &Value, entitlements: &mut exact_apple_stamp::plist::Entitlements) {
+    if let Some(environment) = info["ExactWatchAPNs"].as_str() {
+        entitlements.enable_push(environment == "sandbox");
+    }
+    if info["ExactWatchAppleSignIn"] == true {
+        entitlements.enable_apple_sign_in();
+    }
     if info.get("NSHealthShareUsageDescription").is_some()
         || info.get("NSHealthUpdateUsageDescription").is_some()
     {
@@ -350,6 +356,7 @@ pub fn compile(
     development: bool,
 ) -> std::result::Result<Product, Vec<contract::CompileError>> {
     let mut modules = modules::Modules::default();
+    modules.development = development;
     let mut script_module = None;
     let mut app_code = false;
     let mut app_http = false;
@@ -759,9 +766,10 @@ func runWatchBackground(
                     watch.keychain_access_groups.push(own);
                 }
             }
-            sign_health(bundle, &mut watch)?;
+            sign_modules(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
             if !modules.purposes.is_empty()
+                || exact_module_schema::local::uses_sign_in(&product.plan, "apple")
                 || !watch.devices.is_empty()
                 || !watch.application_groups.is_empty()
                 || !watch.associated_domains.is_empty()

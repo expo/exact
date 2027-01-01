@@ -349,7 +349,7 @@ fn watch_swift_product() {
     )
     .watch_app(&manifest);
     assert!(!device.devices.contains_key(health));
-    sign_health(&bundle, &mut device).unwrap();
+    sign_modules(&bundle, &mut device).unwrap();
     assert_eq!(device.devices[health], json!(true));
 }
 
