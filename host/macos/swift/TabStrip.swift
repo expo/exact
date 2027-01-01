@@ -30,6 +30,11 @@ final class MacTabStrip: MacSegments {
       let existing = inGroup(group)
       let hidden = snapshot.isAccessibilityHidden(id)
       guard let row = tabs(in: group, host, snapshot, hidden) else {
+        #if DEVELOPMENT
+          if let message = snapshot.segmentFallback(id) {
+            FileHandle.standardError.write(Data(message.utf8))
+          }
+        #endif
         guard let existing else { continue }
         group.axHidden = hidden
         existing.restoreButtons(in: group)

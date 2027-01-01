@@ -838,7 +838,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         let mut scale = None;
         for b in node_bindings(plan, &node) {
             if (uikit || host == AdmissionHost::AppKit) && b.is_prop(PropId::SemanticTag) {
-                scale = b.direct_text(plan).and_then(crate::sites::report_scale);
+                let tag = b.direct_text(plan);
+                scale = tag.and_then(crate::sites::report_scale);
+                // Only development hosts report when a mounted group falls back.
+                #[cfg(any(exact_preview_clock, test))]
+                if tag == Some("segmented-control") {
+                    row.grouped_edges |= 1 << 16;
+                }
             }
             if (uikit || host == AdmissionHost::AppKit)
                 && b.is_prop(PropId::ListStyle)

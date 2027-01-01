@@ -162,6 +162,18 @@ final class Snapshot {
   func role(_ id: UInt32) -> SceneRole {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }
+  #if DEVELOPMENT
+    func segmentFallback(_ id: UInt32) -> String? {
+      guard let site: ExactSceneSite = row(id, .site),
+        site.grouped_edges & (256 | 1 << 16) == 1 << 16
+      else { return nil }
+      let label = name(id)
+      let group = label.isEmpty ? "node \(id)" : label
+      return "Exact warning: \(group) requires segmented-control but shows separate buttons. "
+        + "Check the selection, labels, control sizes and adjacent frames, or remove requires.\n"
+    }
+  #endif
+
   func inert(_ id: UInt32) -> Bool { exact_snapshot_inert(raw, id) }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     exact_snapshot_accepts_target(raw, id, generation)

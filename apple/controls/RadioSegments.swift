@@ -29,6 +29,11 @@ import UIKit
     }
     for id in dirty {
       let items = buttons(host, scene, id)
+      #if DEVELOPMENT
+        if items.isEmpty, let message = scene.segmentFallback(id) {
+          FileHandle.standardError.write(Data(message.utf8))
+        }
+      #endif
       if let old = groups[id], !old.matches(items) {
         groups[id] = nil
         if !host.keepsDepartingAttachment(old.layer) { old.detach() }

@@ -460,7 +460,14 @@ impl Lowerer<'_> {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
         }
         let expanded = composed.as_deref().unwrap_or(expanded);
-        self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
+        if let Some(required) = attrs.iter().find(|a| a.name == grouped::REQUIRES) {
+            if matches!(&required.value, Expr::Str(value, _) if value == "segmented-control") {
+                self.require_segments(n, expanded, control_size.as_deref(), required.span)?;
+                t.fixed_props = &[(exact_kernel_style::PropId::SemanticTag, "segmented-control")];
+            } else {
+                self.check_required_row(n, required, expanded, placed_row, native_button)?;
+            }
+        }
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
         decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;

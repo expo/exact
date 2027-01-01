@@ -2,6 +2,8 @@ use super::{err, result_arms, Attr, Expr, LowerError};
 use contract_syntax::{BinOp, Node};
 use exact_kernel_style::{ControlSize, NodeType};
 
+mod segments;
+
 pub(crate) const SIZE: &str = "-exact-control-size";
 
 fn container(tag: &str) -> bool {
@@ -180,22 +182,12 @@ impl crate::Lowerer<'_> {
         let parent = size.or_else(|| inherited(&self.inherited_styles));
         let mut common = None;
         let mut plain = |rows: &[&Attr], children: &[Node]| {
-            let own = |a: &&Attr| match a.name.as_str() {
-                "buttonStyle" | "-exact-corner-style" | "accent-color" | "transform" => true,
-                "opacity" => !matches!(a.value, Expr::Number(1., _)),
-                "display" => matches!(&a.value, Expr::Str(v, _) if v == "none"),
-                _ => false,
-            };
             let faces = crate::controls::face_counts(self, children, false).ok()?;
-            if rows.iter().any(own) || faces != [(1, 0)] {
+            if rows.iter().any(|a| own_face(a)) || faces != [(1, 0)] {
                 return None;
             }
             let size = rows.iter().copied().rfind(|a| sized(a)).or(parent);
-            let known = match size.map(|a| &a.value) {
-                None => Some(ControlSize::default()),
-                Some(Expr::Str(name, _)) => word(name),
-                _ => None,
-            };
+            let known = known_size(size);
             let same = known.is_none_or(|size| *common.get_or_insert(size) == size);
             same.then_some(())
         };
@@ -212,50 +204,86 @@ impl crate::Lowerer<'_> {
         role: &str,
         plain: &mut dyn FnMut(&[&Attr], &[Node]) -> Option<()>,
     ) -> Option<usize> {
-        let mut count = 0;
-        for node in nodes {
-            count += match node {
-                Node::Element {
-                    tag,
-                    attrs,
-                    children,
-                    ..
-                } if tag == "button" => {
-                    let class = self.class_rows(attrs).ok()?;
-                    let rows = class.iter().flat_map(|(_, rows)| rows).chain(attrs);
-                    let rows: Vec<_> = rows.collect();
-                    let said = rows.iter().rfind(|a| a.name == "role")?;
-                    if matches!(&said.value, Expr::Str(v, _) if v != role)
-                        || !rows.iter().all(|a| plain_segment(a))
-                    {
-                        return None;
-                    }
-                    plain(&rows, children)?;
-                    1
+        count_segments(nodes, &mut |node| {
+            let Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } = node
+            else {
+                return Err(());
+            };
+            if tag != "button" {
+                return Err(());
+            }
+            let class = self.class_rows(attrs).map_err(|_| ())?;
+            let rows: Vec<_> = class
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .chain(attrs)
+                .collect();
+            let said = rows.iter().rfind(|a| a.name == "role").ok_or(())?;
+            if matches!(&said.value, Expr::Str(v, _) if v != role)
+                || !rows.iter().all(|a| plain_segment(a))
+            {
+                return Err(());
+            }
+            plain(&rows, children).ok_or(())
+        })
+        .ok()
+    }
+}
+
+fn known_size(size: Option<&Attr>) -> Option<ControlSize> {
+    match size.map(|a| &a.value) {
+        None => Some(ControlSize::default()),
+        Some(Expr::Str(name, _)) => word(name),
+        _ => None,
+    }
+}
+
+fn own_face(a: &Attr) -> bool {
+    match a.name.as_str() {
+        "buttonStyle" | "-exact-corner-style" | "accent-color" | "transform" => true,
+        "opacity" => !matches!(a.value, Expr::Number(1., _)),
+        "display" => matches!(&a.value, Expr::Str(v, _) if v == "none"),
+        _ => false,
+    }
+}
+
+fn count_segments<E>(
+    nodes: &[Node],
+    visit: &mut dyn FnMut(&Node) -> Result<(), E>,
+) -> Result<usize, E> {
+    let mut count = 0;
+    for node in nodes {
+        count += match node {
+            Node::Each { list, body, .. } => {
+                let n = match list {
+                    Expr::List(items, _) => items.len().min(2),
+                    _ => 2,
+                };
+                n * count_segments(body, visit)?.min(2)
+            }
+            Node::When { .. }
+            | Node::Match { .. }
+            | Node::MatchArms { .. }
+            | Node::Let { .. }
+            | Node::WithStyle { .. } => {
+                let mut most = 0;
+                for arm in node.child_lists() {
+                    most = most.max(count_segments(arm, visit)?);
                 }
-                Node::Each { list, body, .. } => {
-                    let n = match list {
-                        Expr::List(items, _) => items.len().min(2),
-                        _ => 2,
-                    };
-                    n * self.segment_count(body, role, plain)?.min(2)
-                }
-                Node::When { .. }
-                | Node::Match { .. }
-                | Node::MatchArms { .. }
-                | Node::Let { .. }
-                | Node::WithStyle { .. } => {
-                    let mut most = 0;
-                    for arm in node.child_lists() {
-                        most = most.max(self.segment_count(arm, role, plain)?);
-                    }
-                    most
-                }
-                _ => return None,
+                most
+            }
+            _ => {
+                visit(node)?;
+                1
             }
         }
-        Some(count)
     }
+    Ok(count)
 }
 
 fn sized(a: &Attr) -> bool {

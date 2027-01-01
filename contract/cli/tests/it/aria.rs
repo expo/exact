@@ -987,3 +987,102 @@ fn ios_names_the_hint_that_hide_popover_cannot_close() {
         && e.message.contains("hidePopover")
         && e.message.contains("tip")));
 }
+
+#[test]
+fn required_segments_follow_components_and_name_the_conflicting_declaration() {
+    let app = r#"style Compact:
+  -exact-control-size="small"
+style Other:
+  -exact-control-size="large"
+component App:
+  state grid = false
+  action choose(value: bool):
+    grid = value
+  view:
+    row role="radiogroup" aria-label="View" requires="segmented-control" class=Compact:
+      Choice(title="List", chosen=(!grid), pick=choose(false))
+      Choice(title="Grid", chosen=grid, pick=choose(true))
+
+component Choice(title: string, chosen: bool, pick: action):
+  view:
+    button title role="radio" aria-checked=chosen press=pick
+"#;
+    let inline = app.split_once("      Choice(").unwrap().0.to_string()
+        + "      button \"List\" role=\"radio\" aria-checked=(!grid) press=choose(false)\n"
+        + "      button \"Grid\" role=\"radio\" aria-checked=grid press=choose(true)\n";
+    let custom = |source: &str| source.replace(" requires=\"segmented-control\"", "");
+    for host in ["ios", "macos"] {
+        hint_plan(app, host).unwrap();
+        hint_plan(&inline, host).unwrap();
+        let heights = inline
+            .replace("press=choose(false)", "height=36 press=choose(false)")
+            .replace("press=choose(true)", "height=48 press=choose(true)");
+        let errors = hint_plan(&heights, host).err().expect("different heights");
+        assert_eq!(errors[0].span.line, 12);
+        assert!(errors[0].message.contains("same height"));
+        let labelled = inline.replace(
+            "press=choose(true)",
+            "aria-label=\"Table\" press=choose(true)",
+        );
+        if host == "macos" {
+            let errors = hint_plan(&labelled, host)
+                .err()
+                .expect("different accessible name");
+            assert!(errors[0].message.contains("aria-label"));
+        } else {
+            hint_plan(&labelled, host).unwrap();
+        }
+        for (from, to, at, why) in [
+            (
+                "press=choose(true)",
+                "press=choose(true) class=Other",
+                4,
+                "-exact-control-size",
+            ),
+            (
+                "press=choose(true)",
+                "press=choose(true) -exact-control-size=\"regular\"",
+                12,
+                "-exact-control-size",
+            ),
+            (
+                "press=choose(false)",
+                "press=choose(false) appearance=\"none\"",
+                11,
+                "appearance",
+            ),
+            (
+                "press=choose(true)",
+                "press=choose(true) background-color=\"red\"",
+                12,
+                "background",
+            ),
+            ("class=Compact", "gap=4", 10, "gap"),
+            ("role=\"radio\"", "role=\"tab\"", 11, "radio"),
+            ("aria-checked=grid", "aria-checked=true", 12, "selection"),
+        ] {
+            let mut changed = inline.replace(from, to);
+            if why == "selection" {
+                changed = changed.replace("(!grid)", "true");
+            }
+            let errors = hint_plan(&changed, host).err().expect(to);
+            let e = &errors[0];
+            assert_eq!(e.span.line, at, "{host}: {changed} {e}");
+            assert!(
+                e.message.contains("segmented-control") && e.message.contains(why),
+                "{host}: {e}"
+            );
+            if why == "-exact-control-size" {
+                hint_plan(&custom(&changed), host).unwrap();
+            }
+        }
+    }
+    for host in ["web", "linux", "windows", "android"] {
+        let errors = hint_plan(&inline, host).err().expect(host);
+        assert!(
+            errors[0].message.contains("segmented-control") && errors[0].message.contains(host),
+            "{}",
+            errors[0]
+        );
+    }
+}
