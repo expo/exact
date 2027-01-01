@@ -26,6 +26,7 @@ mod counts;
 pub(crate) mod described;
 pub(crate) mod first_page;
 mod fixed_beside;
+mod fixed_height;
 mod fixed_text;
 mod geometry;
 mod header_bar;
@@ -51,7 +52,6 @@ mod screens;
 mod scroll_bound;
 mod shared_then;
 mod shared_twice;
-mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
@@ -177,7 +177,10 @@ pub(crate) fn with_text_styles(
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
                     !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
                 }));
-                out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
+                out.extend(
+                    roles::keys(attrs, children, span, &controlled, cx.named_host)
+                        .filter(|_| fresh),
+                );
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
                 }
@@ -209,7 +212,7 @@ pub(crate) fn with_text_styles(
                 if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
-                    nested_header::nested_header(children, &mut out);
+                    nested_header::nested_header(children, "", &mut out);
                     fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
                 if let (true, Some(name)) = (ios && route, back) {
@@ -290,13 +293,13 @@ pub(crate) fn with_text_styles(
         // The web publisher refuses such a record.
         surfaces::unknown(checked, &mut out);
     }
-    signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     saved_size::check(checked, &mut out);
     row_motion::check(&root.view, &checked.file.styles, &mut out);
     unheard_failure::check(checked, &mut out);
     out.extend(unshown_app(checked.file));
     byte_bound::check(checked, &mut out);
+    fixed_height::check(checked, cx.named_host, &mut out);
     fixed_text::check(checked, cx.named_host, &mut out);
     shared_then::check(checked, &mut out);
     shared_twice::check(&root.view, &checked.file.styles, &mut out);
@@ -603,7 +606,7 @@ enum Paints {
 impl Paints {
     /// The rows whose colour is the page's own: text, surfaces, lines and
     /// the accent. `fill`, `stroke` and a symbol's palette are artwork's,
-    /// and a shadow darkens in either scheme, as UIKit's does.
+    /// and caption outlines and shadows can contrast with video in either scheme.
     fn of(name: &str) -> Option<Paints> {
         let rows = match crate::style_names::lookup(name)? {
             AttrTarget::Styles(rows) => rows,
@@ -611,9 +614,7 @@ impl Paints {
             _ => return None,
         };
         rows.iter().find_map(|row| match row {
-            StyleId::TextColor | StyleId::CaretColor | StyleId::TextStrokeColor => {
-                Some(Paints::Text)
-            }
+            StyleId::TextColor | StyleId::CaretColor => Some(Paints::Text),
             StyleId::BackgroundColor => Some(Paints::Surface),
             StyleId::BorderColorTop
             | StyleId::BorderColorRight

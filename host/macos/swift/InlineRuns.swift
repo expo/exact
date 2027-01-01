@@ -51,7 +51,7 @@ struct MacInlineRuns: Hashable {
       let pressed = node.flags & SceneFlag.pressable != 0 || snapshot.role(child) == .link
       let link = pressed ? child : parentLink
       // The paragraph paints its own background as a box.
-      let pill = standalone ? .none : macRunPill(snapshot, child, in: parentPill)
+      let pill = standalone ? .none : macRunPill(host, snapshot, child, in: parentPill)
       let nested = standalone ? [] : snapshot.children(child)
       if !nested.isEmpty {
         for key in nested.reversed() { stack.append((key, link, pill)) }
@@ -64,10 +64,12 @@ struct MacInlineRuns: Hashable {
       let row: ExactSceneTextStyle? = snapshot.row(styled, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
       let own: ExactSceneTextColour? = snapshot.row(child, .textcolour)
-      let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
+      let ink =
+        platformPair(host, snapshot, child, true) ?? own.map { ($0.light, $0.dark) }
+        ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
-      let lineInk = symbol ? TextLineInk() : TextLineInk(snapshot, child)
+      let lineInk = symbol ? TextLineInk() : readLineInk(host, snapshot, child)
       let room = standalone ? RunRoom() : readRoom(snapshot, child)
       let hover = standalone ? nil : hoveredElement(snapshot, child, in: id)
       var spans = markdown.makeIterator()
@@ -243,4 +245,9 @@ extension SceneTextView {
     guard macosHasInlinePills else { return end }
     return start + NSMaxRange(manager.characterRange(forGlyphRange: shown, actualGlyphRange: nil))
   }
+}
+
+@inline(__always) private func readLineInk<T>(_: T, _ scene: Snapshot, _ id: UInt32) -> TextLineInk
+{
+  TextLineInk(scene, id)
 }

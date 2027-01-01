@@ -585,7 +585,9 @@ fn tab_reaches_the_app_before_an_early_or_late_reader() {
   action hear(k: string):
     last = k
   view:
-    button "Before" keydown=hear width=120 height=32
+    column:
+      button "Before" keydown=hear width=120 height=32
+      button "After" width=120 height=32
 "#,
             );
             let frame = replies(host, [Action::End]).remove(0);
@@ -593,13 +595,8 @@ fn tab_reaches_the_app_before_an_early_or_late_reader() {
             state.present(frame).unwrap();
             state.window.present();
             let hand = Hand::opened("Before").await;
-            let reader = reader::Mount::new(tx, Rc::default())
-                .widget()
-                .downcast::<gtk4::Overlay>()
-                .unwrap();
-            reader.set_child(Some(&Label::new(Some("Document"))));
-            reader.set_focusable(true);
-            reader.set_size_request(100, 40);
+            // It listens to the keys of the window. The page does not know it, so Tab passes it.
+            let reader = reader::Mount::new(tx, Rc::default()).widget();
             let button = layers::tests::labelled(hand.0.upcast_ref(), "Before")
                 .unwrap()
                 .parent()
@@ -622,7 +619,7 @@ fn tab_reaches_the_app_before_an_early_or_late_reader() {
             let next = key_answer(&rx, 1, "Tab").await;
             hand.focused("Before").await;
             next.send(false).unwrap();
-            hand.focused("Document").await;
+            hand.focused("After").await;
             hand.0.destroy();
         }
     });

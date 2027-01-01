@@ -6,9 +6,11 @@ pub(super) fn compute(
     doc_path: &str,
     files: &Files,
     overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+    anchors: &mut crate::anchors::Queries,
 ) -> Result<Vec<Resolved>, String> {
     let mut styles: Vec<Resolved> = vec![];
     let mut root_overflow = [Overflow::Visible; 2];
+    let mut zoomed = false;
     for (index, cascade) in doc.cascades().enumerate() {
         let element = &doc.elements[index];
         let name = element.name.as_str();
@@ -206,6 +208,20 @@ pub(super) fn compute(
             .or_else(|| parent.map(|style| style.text_align))
             .filter(|align| name != "table" || !align.legacy())
             .unwrap_or(TextAlign::Start);
+        if get("text-wrap-mode").is_some()
+            && (display != Display::InlineBlock
+                || get("white-space").is_some()
+                || element.children.is_empty()
+                || !element.children.iter().all(|child| match child {
+                    Child::Element(i) => {
+                        let child = &doc.elements[*i];
+                        child.name == "img" && !child.attrs.contains_key("src")
+                    }
+                    Child::Text(_) => false,
+                }))
+        {
+            return Err("text-wrap-mode".into());
+        }
         let hidden = display == Display::None || parent.is_some_and(|p| p.hidden);
         let mut css = String::new();
         let mut emit = |name: &str, value: &str| {
@@ -312,10 +328,24 @@ pub(super) fn compute(
             Display::Block | Display::FlowRoot | Display::InlineBlock
         );
         let in_flow_flex_item = flex_parent && !positioned && display != Display::None;
-        let size_containment =
-            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?;
+        let column_part = columns::part(parent, &rules)?;
+        let size_containment = if column_part.is_some() {
+            (get("contain") == Some("size")).then(SizeContainment::default)
+        } else {
+            containment::resolve(&rules, display, in_flow_flex_item, intrinsic_box)?
+        };
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
+            if name == "anchor-name" || value.starts_with("anchor-size(") {
+                if !hidden {
+                    anchors.record(index, name, value, writing)?;
+                } else if name != "anchor-name" {
+                    // A boxless element can still expose a query's fallback in getComputedStyle.
+                    return Err("anchor size".into());
+                }
+                reading_extras.push_str(&format!("{name}:{value};"));
+                continue;
+            }
             match name.as_str() {
                 "display" | "border-spacing" | "direction" | "writing-mode" | "font-family"
                 | "font-size" | "font-weight" | "line-height" | "float" | "clear"
@@ -330,6 +360,7 @@ pub(super) fn compute(
                     continue;
                 }
                 "zoom" => {
+                    zoomed = true;
                     // The solvers keep unscaled pixels. A box with a width in px scales as a whole,
                     // and a checked zero is zero at every scale.
                     let zero = |(key, value): (&String, &String)| {
@@ -571,7 +602,9 @@ pub(super) fn compute(
                         _ => position.to_owned(),
                     }
                 }
-                "flex-grow" | "flex-shrink" | "order" | "aspect-ratio" => value.clone(),
+                "flex-grow" | "flex-shrink" | "order" | "aspect-ratio" | "text-wrap-mode" => {
+                    value.clone()
+                }
                 "top" | "right" | "bottom" | "left" => units.translate_length(value, true)?,
                 _ if name.starts_with("margin-") => units.translate_length(value, true)?,
                 // An absolutely positioned box has a definite percentage
@@ -680,6 +713,7 @@ pub(super) fn compute(
             hypothetical_inline: hypothetical_inline.is_some(),
             margin_trim,
             size_containment,
+            column_part,
             flex_item_keywords,
             basis_keyword,
             size_keywords,
@@ -697,6 +731,11 @@ pub(super) fn compute(
             unboxed: false,
             intrinsic_box,
         });
+    }
+    // A scaled anchor can leave a nonzero gap between opposing insets
+    // even when the unscaled lengths fill the containing block.
+    if zoomed && !anchors.is_empty() {
+        return Err("zoom geometry".into());
     }
     Ok(styles)
 }

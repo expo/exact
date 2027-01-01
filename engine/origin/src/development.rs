@@ -62,6 +62,11 @@ impl Collecting {
         /// The `fastSeek` calls of the collection's actions, for a window that plays its videos.
         #[cfg(feature = "gtk-video")]
         pub fn take_video_seeks(&mut self) -> Vec<(String, f64)>;
+        /// The sounds of the collection's actions, for a window that plays them.
+        pub fn take_sounds(
+            &mut self,
+            voices: &mut exact_core_engine::sounds::Voices,
+        ) -> Vec<exact_core_engine::sounds::Op>;
         /// The next window that the app asked for, on a host that opens one.
         pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
@@ -85,10 +90,28 @@ impl Collecting {
         self.engine.take_ordered_clipboard_writes()
     }
 
+    /// [`CoreEngine::stream_turn`] for a source of the collection's app.
+    #[cfg(all(feature = "development", not(exact_core_product)))]
+    pub fn stream_turn(
+        &mut self,
+        capability: &Capability,
+        event: &exact_core_engine::StreamTurn,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => self.dispatch(|engine| engine.stream_turn(cap, event)),
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
     #[cfg(all(feature = "app-modules", not(exact_core_product)))]
     pub fn open_actor_read(&mut self, capability: &Capability) -> Verdict {
+        self.open_stream_read(capability, false)
+    }
+
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn open_stream_read(&mut self, capability: &Capability, lossless: bool) -> Verdict {
         match capability {
-            Capability::Engine(cap) => self.engine.open_actor_read(cap),
+            Capability::Engine(cap) => self.engine.open_stream_read(cap, lossless),
             Capability::Source(_) => Verdict::AppRefused,
         }
     }
@@ -112,6 +135,54 @@ impl Collecting {
         match capability {
             Capability::Engine(cap) => {
                 self.dispatch(|engine| engine.publish_module_value(cap, sequence, value))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one plan-encoded sample of a compiled stream.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_value_bytes(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_value_bytes(cap, sequence, bytes))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one IBSL v1 table sample of a compiled stream without copying across the boundary.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_table(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        table: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_table(cap, sequence, table))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one raw `Bytes` sample of a compiled stream without copying across the boundary.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_bytes(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        bytes: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_bytes(cap, sequence, bytes))
             }
             Capability::Source(_) => Verdict::AppRefused,
         }
@@ -156,11 +227,11 @@ impl Collecting {
     pub fn video_event(
         &mut self,
         key: (u32, u32),
-        source: &str,
+        played: (&str, Option<&str>),
         event: exact_plan::EventKind,
         time: Option<f64>,
     ) -> Result<(), String> {
-        self.dispatch(|engine| engine.video_event(key, source, event, time))
+        self.dispatch(|engine| engine.video_event(key, played, event, time))
     }
 
     pub fn set_modal_bounds(&mut self, group: u32, width: f32, height: f32) -> Verdict {
@@ -234,6 +305,12 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn refresh_app_sources(&mut self) -> bool {
         self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    /// Refresh named app-owned sources via [`CoreEngine::refresh_terminal_sources`].
+    #[cfg(feature = "development")]
+    pub fn refresh_terminal_sources(&mut self, sources: &[&str]) -> bool {
+        self.dispatch(|engine| engine.refresh_terminal_sources(sources) == Ok(true))
     }
 
     /// [`CoreEngine::refresh_account`] for the collection's window.

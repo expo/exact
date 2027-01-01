@@ -575,6 +575,9 @@ impl IbexEngine {
             .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
             prelude_slots.extend(intl_slots);
         }
+        #[cfg(any(system_locale, system_display_names))]
+        crate::web_events::locale::install(&mut init_vm, verified.ibc)
+            .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
         let turn_slot = if self.turn_host.is_some() {
             let slot =
                 turn_host::install(&mut init_vm, crate::host::probe_cap(init_counters.clone()))
@@ -811,6 +814,9 @@ impl IbexEngine {
             crate::intl::install_intl_globals(&mut vm, crate::intl::IntlMode::Live(provider))
                 .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         }
+        #[cfg(any(system_locale, system_display_names))]
+        crate::web_events::locale::install(&mut vm, ibc_bytes)
+            .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         if let Some(binding) = &self.turn_host {
             turn_host::install(&mut vm, binding.cap())
                 .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
@@ -985,6 +991,12 @@ impl IbexEngine {
         let gate = self.open_gate(target, export, false);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
         drop(gate);
+        #[cfg(exact_skipped_lists)]
+        if let Some(shape) = signature.and_then(|signature| signature.result.as_ref()) {
+            for line in shape.take_skipped() {
+                host_state.borrow_mut().warn(&line);
+            }
+        }
         self.finish_turn();
         let outcome = reply.map(|reply| self.outcome(reply, &host_state));
         self.screened(outcome, |o| (&o.value_bytes, &o.console_lines))

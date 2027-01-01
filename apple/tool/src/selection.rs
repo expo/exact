@@ -15,6 +15,9 @@ use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{BindingKind, Code, EventKind, NodesId, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
+#[path = "../../src/required_links.rs"]
+mod required_links;
+pub(crate) use required_links::*;
 include!("../../link_table.rs");
 
 impl crate::admit::Playback {
@@ -44,44 +47,9 @@ pub fn timer_delays(plan: &Plan, any_expression: bool) -> bool {
     plan.has_timer_delays() || any_expression
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RequestFlag(pub(crate) bool);
-impl RequestFlag {
-    pub(crate) fn classifies_accounts(self) -> bool {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListFlag(pub(crate) bool);
-impl ListFlag {
-    pub(crate) fn has_seek(self) -> bool {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RequiredLinks {
-    pub(crate) requests: Option<RequestFlag>,
-    pub(crate) transport: Option<()>,
-    pub(crate) router: Option<()>,
-    pub(crate) settings: Option<()>,
-    pub(crate) lists: Option<ListFlag>,
-    pub(crate) canvas: Option<()>,
-    pub(crate) format: Option<()>,
-    pub(crate) geometry: Option<()>,
-    pub(crate) surface_answer: Option<()>,
-    pub(crate) keyframes: Option<()>,
-    pub(crate) components: Option<()>,
-}
-
 pub(crate) fn app_sources(bytes: &[u8]) -> Result<Vec<String>> {
     let plan = Plan::decode(bytes).map_err(|e| e.to_string())?;
     Ok(exact_core_plan::app_sources(&plan))
-}
-
-pub(crate) fn has_node(plan: &Plan, kind: NodeType) -> bool {
-    plan.nodes.iter().any(|n| n.node_type == kind as u8)
 }
 
 pub fn required_inputs(plan: &Plan) -> bool {
@@ -99,75 +67,6 @@ pub(crate) fn required_links(bytes: &[u8]) -> Result<RequiredLinks> {
     Ok(required_plan_links(&plan))
 }
 
-pub(crate) fn required_plan_links(plan: &Plan) -> RequiredLinks {
-    scan_required_links(plan, false)
-}
-
-fn scan_required_links(units: &impl exact_plan::units::Units, origin: bool) -> RequiredLinks {
-    use exact_plan::{Opcode, Stdlib, StrId};
-    use Stdlib::*;
-
-    let plan = units.plan();
-    let node = |kind| has_node(plan, kind);
-    // FormatTime alone uses the built-in formatter unless the plan selects a locale.
-    let mut format = plan.format.is_some();
-    let mut geometry = false;
-    let mut seek = false;
-    let resource = |name: &str| plan.resources.iter().any(|r| plan.str(r.source) == name);
-    let transport = !plan.sequences.is_empty() || resource("exactTransport");
-    let surface_answer = resource("exactSurface");
-    units.each_unit(&mut |code| {
-        for instruction in instructions_of(plan.read_code_at(code).0).flatten() {
-            let args = instruction.args;
-            match instruction.op {
-                Opcode::Command => {
-                    seek |= args[1] == 7 && plan.str(StrId(args[0] as u32)) == "scrollIntoView";
-                }
-                Opcode::Call => match Stdlib::from_wire(args[0] as u8) {
-                    Some(
-                        FormatDate | FormatDateRange | FormatDuration | RelativeTime | FormatNumber
-                        | ToFixed | FormatDecimal | FormatDay,
-                    ) => format = true,
-                    Some(
-                        Frame | Measure | RangeFrame | ElementFromPoint | ElementsFromPoint
-                        | QuerySelectorAll | ScrollMetrics | LangOf,
-                    ) => geometry = true,
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-    });
-    let lists = node(NodeType::List);
-    if lists && !seek {
-        seek = native_property(plan, &[PropId::ReorderGroup])
-            && native_property(plan, &[PropId::ReorderFor]);
-    }
-    let external = |name| !origin || plan.str(name) != "exactTime";
-    let requests = !plan.fetches.is_empty()
-        || !plan.mutations.is_empty()
-        || plan.sources.iter().any(|s| external(s.name))
-        || plan.resources.iter().any(|r| external(r.source));
-    let components = !plan.component_defs.is_empty()
-        || !plan.route_params.is_empty()
-        || !plan.redirects.is_empty()
-        || !plan.route_guards.is_empty()
-        || !plan.route_splits.is_empty()
-        || !plan.route_windows.is_empty();
-    RequiredLinks {
-        requests: requests.then(|| RequestFlag(units.needs_account_classification())),
-        transport: transport.then_some(()),
-        router: plan.router.is_some().then_some(()),
-        settings: (!origin && plan.root_settings_required()).then_some(()),
-        lists: lists.then_some(ListFlag(seek)),
-        canvas: node(NodeType::Canvas).then_some(()),
-        format: format.then_some(()),
-        geometry: geometry.then_some(()),
-        surface_answer: surface_answer.then_some(()),
-        keyframes: (!plan.keyframes.is_empty()).then_some(()),
-        components: components.then_some(()),
-    }
-}
 macro_rules! names {
     (@presenter core) => {
         true
@@ -242,14 +141,6 @@ fn border_width(b: &exact_plan::BindingsRow) -> bool {
     )
 }
 
-fn required_rows(required: &RequiredLinks) -> Vec<&'static str> {
-    macro_rules! select {
-        ($($name:ident => $field:ident [$($selection:tt)*]),*) => {
-            [$(apple_links!(@required required, $field [$($selection)*]).then_some(stringify!($name))),*]
-        };
-    }
-    apple_links!(select).into_iter().flatten().collect()
-}
 #[cfg(test)]
 fn emit(selected: &[&str], accessible: bool) -> Result<(String, String)> {
     emit_registry(selected, accessible, None, false)
@@ -355,6 +246,7 @@ mod tests;
 
 pub fn native_hints(plan: &Plan) -> bool {
     shared_native_hints(plan)
+        || combobox(plan)
         || exact_apple_stamp::classify::unlinked_template(plan).is_some()
         || fields::number_field(plan)
         || exact_apple_stamp::classify::url_results(plan)
@@ -362,6 +254,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
+        || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut")
         || icon_rows(plan)
         || selection_actions(plan)
         || keyboard_actions(plan)
@@ -377,7 +270,6 @@ pub fn native_hints(plan: &Plan) -> bool {
         || !plan.result_actions().is_empty()
 }
 
-// MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
 pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         // A computed placement is that of a selection action.
@@ -390,6 +282,7 @@ pub fn menu_commands(plan: &Plan) -> bool {
                             | "dock"
                             | "status"
                             | "selection"
+                            | "shortcut"
                             | "only"
                             | "search"
                             | "separator"
@@ -497,6 +390,8 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
     tabs.nth(1).is_some()
         || exact_core_plan::share_results_required(plan)
         || exact_core_plan::native_tables::editor_find(plan)
+        || exact_core_plan::native_tables::hint_size(plan)
+        || exact_core_plan::native_tables::hint_choices(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
@@ -761,6 +656,11 @@ pub const FOCUS_HEADER: &str = r#"typedef struct {
 size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#;
 
+pub const CHOICE_HEADER: &str = r#"bool exact_apple_choice_controlled(const void *, uint32_t);
+bool exact_apple_choice_references_changed(const void *);
+int64_t exact_apple_choice_key(const void *, uint32_t, const uint32_t *, size_t, uint32_t, const uint8_t *, size_t, bool);
+"#;
+
 mod fields;
 pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
@@ -768,10 +668,10 @@ pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_engine_origin::plan_reads_wall_clock as reads_wall_clock;
 pub use exact_origin_state::time::reads_region;
 pub use fields::{
-    alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
-    field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
-    markdown_format, password_field, prompt_fields, search_field, spaced_field, textarea,
-    textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, editor_lines,
+    field_graphemes, field_submit, field_without_value, growing_textarea, header_default,
+    markdown_editor, markdown_format, password_field, prompt_fields, search_field, spaced_field,
+    textarea, textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
@@ -804,13 +704,7 @@ pub fn paste(plan: &Plan) -> bool {
 }
 
 pub(crate) fn marked_input(plan: &Plan) -> bool {
-    fields::inputs(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && plan.action(handler.action).params.len > handler.args.len + 1
-        })
-    })
+    fields::inputs(plan).any(|node| exact_core_plan::native_tables::takes_input_record(plan, &node))
 }
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
@@ -844,6 +738,24 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
             && !prop(PropId::Autocomplete)
                 .and_then(|b| literal_string(plan, b.expr))
                 .is_some_and(|s| s.split_ascii_whitespace().any(otp))
+    })
+}
+
+/// A menu and a picture elsewhere on the page need no thumbnail reader.
+pub fn menu_pictures(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
+    let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource)
+                .is_some_and(|b| !all_closed_words(plan, &b, |s| !s.starts_with("assets/")))
+            && mounts.ancestors(&node).into_iter().any(|id| {
+                let parent = plan.node(id);
+                last_prop(plan, &parent, PropId::AccessibilityRole)
+                    .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+            })
     })
 }
 
@@ -963,7 +875,8 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
+    let native_lines = || line_room(plan) || exact_core_plan::font_leading(plan);
+    if tier2 && (requires_label_breaks(plan) || native_lines() || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -994,6 +907,7 @@ pub(crate) fn style_refusals_for_product(
     let projected = mounts.apple_visibility(true);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
+    let leading = &exact_core_plan::requests_leading(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -1020,7 +934,8 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || gaps_lines(b))
+                        || gaps_lines(b)
+                        || leading(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -1102,11 +1017,13 @@ pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
     listens(plan, EventKind::Scrolldragend)
 }
 
-/// Lists read offsets for windowing and edges. Plain scrollers need reports
-/// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
+/// Lists read offsets for windowing and edges. A plain scroller can move a pane
+/// across its clip even when the app has no scroll handler.
 pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
+        || has_node(plan, NodeType::ScrollView)
+            && exact_core_plan::host_facts::reads_visible_visits(plan)
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
@@ -1152,7 +1069,9 @@ pub(crate) fn moving_mounts(plan: &Plan) -> bool {
 /// Select a native wake handler when the engine can report a deadline, and for sounds, whose
 /// voices start and end on the engine's clock.
 pub fn clock(plan: &Plan) -> bool {
-    !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan)
+    plan.has_kept_mutations()
+        || !exact_core_plan::never_wakes(plan)
+        || exact_core_plan::sounds_required(plan)
 }
 
 /// Wake with the display's frames for `every(frame)`.
@@ -1167,10 +1086,9 @@ pub(crate) fn image_control_hit(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
             && mounts.ancestors(&node).into_iter().any(|parent| {
-                matches!(
-                    NodeType::from_wire(plan.node(parent).node_type),
-                    Some(NodeType::Control | NodeType::Pressable)
-                )
+                let parent = plan.node(parent);
+                parent.node_type == NodeType::Control as u8
+                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
             })
     })
 }
@@ -1188,14 +1106,16 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
 mod access;
 use access::names_role;
 pub(crate) use access::{
-    access_disabled, accessibility_focus, disclosures, element_access, may_have_role,
-    radio_segments, scroll_status, status_announcements,
+    access_disabled, accessibility_focus, combobox, disclosures, element_access, may_have_role,
+    page_toolbars, radio_segments, scroll_status, status_announcements,
 };
-pub use access::{accessibility, has_role, key_groups, landmarks, segments, spoken_ranges};
+pub use access::{
+    accessibility, choice_keys, has_role, key_groups, landmarks, segments, spoken_ranges,
+};
 mod keys;
 pub(crate) use keys::{
-    canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
-    separator_keys, window_keys,
+    canvas_keyboard, control_events, custom_controls, key_box, key_canvas, keyboard_controls,
+    separator_base, separator_keys, window_keys,
 };
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
@@ -1218,8 +1138,8 @@ pub fn symbol_value(plan: &Plan) -> bool {
 }
 
 pub fn animation_start(plan: &Plan) -> bool {
-    selects_style(plan, |style| style == StyleId::AnimationStartTime)
-        && exact_core_link::plan_uses_entry_keyframes(plan)
+    exact_core_plan::visibility::timed_opacity(plan)
+        || exact_core_link::plan_uses_animation_start(plan)
 }
 
 pub fn symbol_modes(plan: &Plan) -> bool {
@@ -1387,8 +1307,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles, prominent_bar_button,
+    split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

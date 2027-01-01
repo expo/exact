@@ -29,6 +29,7 @@ use test_files::Case;
 
 mod checks;
 mod gestures;
+mod sockets;
 
 /// Enough for a page that asks again after each reply, which would never come to rest.
 const REQUESTS_PER_STEP: usize = 1000;
@@ -51,7 +52,7 @@ enum Action<'a> {
     Burst(bool),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
-    Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
+    Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
 }
 
 pub trait Browser: Host {
@@ -89,8 +90,10 @@ pub struct PageRequest {
     /// The app still waits for the reply.
     pub live: bool,
     /// Asks for a stream, which `answer fetch` cannot give. Holds the index of the resource that
-    /// reads it, or nothing for a socket that `app.ts` opens itself.
+    /// reads it, or nothing for a socket that `app.ts` or compiled app code opens itself.
     pub stream: Option<Option<usize>>,
+    /// True when the request opened a direct `WebSocket` (not an `event_streams` resource).
+    pub socket: bool,
     /// A package call that `app.ts` makes, which no deferral holds.
     pub imported: bool,
     /// A `fetch` in the page that the app has no record of, and whether a function of `app.ts` was
@@ -179,8 +182,6 @@ fn unsupported(source: &str, step: &Step) -> Error {
         Step::Emit { .. }
             | Step::ReleaseEmit { .. }
             | Step::Prefer { .. }
-            | Step::AnswerSocket { .. }
-            | Step::ExpectSocket { .. }
             | Step::ExpectSound { .. }
     ) {
         why.push_str(". Run this test with `exact test` without a host, from a file of its own that `exact test web` does not name.");
@@ -219,6 +220,7 @@ fn preflight<'a>(
                 continue;
             }
             Step::AnswerEvents { .. }
+            | Step::AnswerSocket { .. }
             | Step::AnswerFetch { .. }
             | Step::FailFetch { .. }
             | Step::PassFetch { .. }
@@ -243,6 +245,7 @@ fn preflight<'a>(
             | Step::ExpectRefusal { .. }
             | Step::ExpectNoFailures { .. } => Action::Check(step),
             Step::ExpectFetch { .. }
+            | Step::ExpectSocket { .. }
             | Step::ExpectRequest { .. }
             | Step::ExpectNoRequests { .. } => Action::Requests(step),
             Step::Size { .. }
@@ -269,8 +272,9 @@ fn preflight<'a>(
                 rect,
                 name,
                 within,
+                except,
                 ..
-            } => Action::Screenshot(target, *rect, name, *within),
+            } => Action::Screenshot(target, *rect, name, within.map(|n| (n, *except))),
             _ => {
                 let span = step.span();
                 if let Some(action) = input(step, root) {
@@ -324,7 +328,11 @@ fn clock(arg: &str) -> Option<Move> {
 }
 
 /// A request of the page and its reply. A call without one has the result of its own function.
-type Answered = (Work<CapabilityInfo>, Option<Reply>);
+type Answered = (
+    Work<CapabilityInfo>,
+    Option<Reply>,
+    Option<Vec<(u32, StreamEvent)>>,
+);
 
 /// The replies that one case sets, and the requests its page made since the last input.
 struct Requests {
@@ -379,7 +387,14 @@ impl Requests {
             rest = true;
             let work = request.work;
             let call = work.method == CALL;
+            if request.socket && request.stream.flatten().is_none() {
+                if request.live {
+                    self.socket(browser, work)?;
+                }
+                continue;
+            }
             let mut table = self.faults.lock();
+            let parts = (!call).then(|| table.fetch_parts(&work)).flatten();
             let reply = match request.awaited.filter(|_| request.live) {
                 None => None,
                 // The page itself loads a file, such as a sound, or `app.ts` asks while it loads.
@@ -404,7 +419,7 @@ impl Requests {
             }
             if reply.is_some() {
                 drop(table);
-                self.pass(browser, journal, (work, reply))?;
+                self.pass(browser, journal, (work, reply, parts))?;
                 continue;
             }
             if request.stream.is_some() || !request.live {
@@ -433,8 +448,8 @@ impl Requests {
                 continue;
             }
             match request.imported {
-                true => self.land(browser, journal, (work, given))?,
-                false => self.pass(browser, journal, (work, given))?,
+                true => self.land(browser, journal, (work, given, parts))?,
+                false => self.pass(browser, journal, (work, given, parts))?,
             }
         }
         Err(Problem::Incomplete(format!(
@@ -447,34 +462,34 @@ impl Requests {
         &mut self,
         browser: &mut dyn Browser,
         journal: &mut TestJournal,
-        (work, reply): Answered,
+        (work, reply, parts): Answered,
     ) -> Result<(), Problem> {
         // The page asks for its session even if the app reads no account.
         let data = reply.is_some() || work.url != "exactAccount";
         if data && self.faults.lock().before_data {
-            self.held.push((work, reply));
+            self.held.push((work, reply, parts));
             return Ok(());
         }
         if let Some(held) = self.replies.matching(&work) {
-            held.push((work, reply));
+            held.push((work, reply, parts));
             let met = self.replies.take_met();
             self.faults.lock().held_replies(met);
             return Ok(());
         }
-        self.land(browser, journal, (work, reply))
+        self.land(browser, journal, (work, reply, parts))
     }
 
     fn land(
         &mut self,
         browser: &mut dyn Browser,
         journal: &mut TestJournal,
-        (work, reply): Answered,
+        (work, reply, parts): Answered,
     ) -> Result<(), Problem> {
         if let Some(held) = self.sends.replies(&work.target) {
-            held.push((work, reply));
+            held.push((work, reply, parts));
             return Ok(());
         }
-        if let Some(reply) = give(browser, &work, reply)? {
+        if let Some(reply) = give(browser, &work, reply, parts)? {
             journal.answered(work.capability.ticket, reply.clone());
             let plan = browser.plan().ok();
             let change = plan.and_then(|plan| account_change(plan, &work.url, &reply));
@@ -598,6 +613,7 @@ impl Requests {
         table.failed_call = None;
         table.before_data = false;
         table.answers.clear();
+        table.servers.reset();
         table.settled.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
@@ -606,8 +622,10 @@ impl Requests {
         self.sends = Default::default();
     }
 
-    fn check(&mut self, step: &Step) -> Result<(), Problem> {
-        let why = if let Step::ExpectFetch { assertion, .. } = step {
+    fn check(&mut self, browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
+        let why = if let Step::ExpectSocket { prefix, check, .. } = step {
+            self.check_socket(browser, prefix, check)?
+        } else if let Step::ExpectFetch { assertion, .. } = step {
             self.faults.lock().check_fetch(assertion)
         } else {
             let issued = std::mem::take(&mut self.batch);
@@ -723,7 +741,7 @@ fn ask_clock(browser: &mut dyn Browser, request: Value) -> Result<Clock, Problem
 /// Whether the app still waits for a reply.
 fn live(browser: &mut dyn Browser) -> Result<impl Fn(&Answered) -> bool, Problem> {
     let live = (browser.live()).map_err(|e| Problem::browser("requests", e))?;
-    Ok(move |(work, _): &Answered| live.contains(&work.capability.ticket))
+    Ok(move |(work, _, _): &Answered| live.contains(&work.capability.ticket))
 }
 
 /// The reply that the app took, if it still waited for one.
@@ -731,6 +749,7 @@ fn give(
     browser: &mut dyn Browser,
     work: &Work<CapabilityInfo>,
     reply: Option<Reply>,
+    parts: Option<Vec<(u32, StreamEvent)>>,
 ) -> Result<Option<Reply>, Problem> {
     let ticket = work.capability.ticket;
     let (method, url) = (&work.method, &work.url);
@@ -748,6 +767,33 @@ fn give(
         return Ok(reply);
     }
     let reply = reply.expect("a request takes a reply");
+    if let (
+        Some(parts),
+        Reply::Response {
+            status, headers, ..
+        },
+    ) = (parts, &reply)
+    {
+        let encoded: Vec<_> = parts
+            .iter()
+            .map(|(at, ev)| match ev {
+                StreamEvent::Value(t) => (*at, "value", t.clone()),
+                StreamEvent::Close => (*at, "close", String::new()),
+                StreamEvent::Error => (*at, "error", String::new()),
+            })
+            .collect();
+        let taken = browser
+            .ask(&json!({
+                "stream_fetch": {
+                    "ticket": ticket,
+                    "status": status,
+                    "headers": headers,
+                    "parts": encoded
+                }
+            }))
+            .map_err(|e| Problem::browser(&format!("stream reply to {method} {url}"), e))?;
+        return Ok((taken["answered"] == true).then_some(reply));
+    }
     let taken = browser.answer(ticket, &reply);
     let taken = taken.map_err(|e| Problem::browser(&format!("reply to {method} {url}"), e))?;
     Ok(taken.then_some(reply))
@@ -1086,7 +1132,7 @@ impl<'a> Action<'a> {
     fn is_independent(&self) -> bool {
         match self {
             Self::Check(step) => !matches!(step, Step::RememberLayout { .. }),
-            Self::Screenshot(.., within) => within.is_some(),
+            Self::Screenshot(.., limits) => limits.is_some(),
             _ => matches!(self, Self::Requests(_) | Self::Text(..) | Self::Tree(..)),
         }
     }
@@ -1123,9 +1169,13 @@ impl<'a> Action<'a> {
             }) => requests.streams.arm(browser, resource, events)?,
             Self::Reply(step) => {
                 requests.faults.lock().arm(step);
+                if matches!(step, Step::AnswerSocket { .. }) {
+                    requests.socket_replies(browser)?;
+                    requests.serve(browser, journal, true)?;
+                }
             }
             Self::Defer(step) => requests.defer(browser, journal, step)?,
-            Self::Requests(step) => requests.check(step)?,
+            Self::Requests(step) => requests.check(browser, step)?,
             Self::Open(url) => match send(Record::Open(url.into()), "open")? {
                 Hosted::Opened(Ok(_)) => inputs.push(format!("open {url}")),
                 Hosted::Opened(Err(e)) => {
@@ -1187,7 +1237,7 @@ impl<'a> Action<'a> {
                     return Err(Failed(why));
                 }
             }
-            Self::Screenshot(id, rect, name, within) => {
+            Self::Screenshot(id, rect, name, limits) => {
                 let capture = Record::Screenshot {
                     test_id: id.into(),
                     rect,
@@ -1198,13 +1248,13 @@ impl<'a> Action<'a> {
                 let [_, _, width, height] = rect;
                 let pixels = rgba(&png, width, height)
                     .map_err(|why| Incomplete(format!("screenshot {id:?}: {why}")))?;
-                if let Some(tolerance) = within {
+                if let Some(limits) = limits {
                     let saved = remembered
                         .screenshots
                         .get(name)
                         .ok_or_else(|| Incomplete(format!("no screenshot named {name:?}")))?;
                     if let Some(why) = expect::screenshot(
-                        (id, name, tolerance),
+                        (id, name, limits),
                         (saved, &pixels),
                         (width as usize, 4),
                         (width, height),

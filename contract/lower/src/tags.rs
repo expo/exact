@@ -551,6 +551,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "message" => Handler("message"),
         "contextmenu" => Handler("contextmenu"),
         "dblclick" => Handler("dblclick"),
+        "pointerdowncapture" => Handler("pointerdowncapture"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
         "pointercancel" => Handler("pointercancel"),
@@ -628,6 +629,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "loop" => Prop(Loop),
         "muted" => Prop(Muted),
         "preload" => Prop(Preload),
+        "-exact-video-cuts" => Prop(VideoCuts),
         "-exact-video-start" => Prop(VideoStart),
         "playsinline" => Prop(Playsinline),
         "crossorigin" => Prop(Crossorigin),
@@ -717,6 +719,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "progressiveBlurRadius" => Prop(ProgressiveBlurRadius),
         // The order a trigger's menu shows its rows in (LLP 1115 §2).
         "menuOrder" => Prop(MenuOrder),
+        "-exact-glass-union" => Prop(GlassUnion),
         "buttonStyle" => Prop(ButtonStyle),
         "-exact-sizing-titles" => Prop(TextReservation),
         "listStyle" => Prop(ListStyle),
@@ -735,6 +738,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-accessibility-action" => Prop(AccessibilityAction),
         "-exact-rotor" => Prop(ListRotor),
         "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-drag-points" => Prop(AccessibilityDragPoints),
+        "-exact-accessibility-drop-points" => Prop(AccessibilityDropPoints),
         "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
         "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),
@@ -751,6 +756,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-visibility-priority" => Prop(VisibilityPriority),
         "-exact-bar-axis" => Prop(BarAxis),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-prevents-app-termination" => Prop(PreventsAppTermination),
         "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
@@ -788,6 +794,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // The status bar's text over this node's screen, from state (LLP 1105).
         "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),
+        "-exact-navigation-bar-style" => Prop(NavigationBarStyle),
         "status-bar-animation" => Prop(StatusBarAnimation),
         // The status bar and the home indicator give way to this node's screen.
         "system-bars-hidden" => Prop(SystemBarsHidden),
@@ -847,6 +854,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "-exact-navigation" => Prop(FrameNavigation),
         "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" =>
             Prop(AppleAllowsBackForwardNavigationGestures),
@@ -1079,6 +1087,12 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityDragPoints" | "accessibilityDragSourceDescriptors" => {
+            "-exact-accessibility-drag-points"
+        }
+        "accessibilityDropPoints" | "accessibilityDropPointDescriptors" => {
+            "-exact-accessibility-drop-points"
+        }
         "accessibilityValue" => "-exact-accessibility-value",
         "listOnly" => "-exact-list-only",
         "neutralValue" => "-exact-neutral-value",

@@ -502,6 +502,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for package in [
             "android/hybrid",
+            "apple",
             "auth/door",
             "cli",
             "contract/cli",
@@ -534,6 +535,7 @@ mod tests {
             "game/web",
             "gpu/device",
             "host/linux",
+            "host/macos",
             "js/admit",
             "js/ibex",
             "layout/api",
@@ -546,6 +548,7 @@ mod tests {
             "services/http",
             "session",
             "session/verify",
+            "text/coretext",
             "text/engine",
             "vector",
             "web",

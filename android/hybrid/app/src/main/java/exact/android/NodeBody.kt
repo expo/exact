@@ -9,6 +9,11 @@ internal fun ExactCanvasView.drawsFields(target: Canvas) =
     scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage &&
         !(EXIT_MOTION && scene.exits.recording) && !target.isSharePicture
 
+/** Whether a view of its own shows the element, so that a picture of the canvas would lack it. */
+internal val SceneNode.isView
+    get() = kind == KIND_FIELD || kind == KIND_VIDEO || kind == KIND_FRAME || kind == KIND_NATIVE_VIEW ||
+        NATIVE_CONTROLS && nativeControl || APP_SURFACES && kind == KIND_SURFACE
+
 internal fun ExactCanvasView.drawNodeBody(
     canvas: Canvas,
     node: SceneNode,
@@ -23,10 +28,8 @@ internal fun ExactCanvasView.drawNodeBody(
     hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
     suppressVideoPunch: Boolean = false,
 ) {
-    if (UNIFORM && scene.uniform.body(this, canvas, node)) return
-    if (canvas.isSharePicture && (node.kind == KIND_FIELD || node.kind == KIND_VIDEO || node.kind == KIND_FRAME ||
-            node.kind == KIND_NATIVE_VIEW || NATIVE_CONTROLS && node.nativeControl ||
-            APP_SURFACES && node.kind == KIND_SURFACE)) {
+    if (UNIFORM && scene.uniform.body(this, canvas, node, wPx, hPx)) return
+    if (canvas.isSharePicture && node.isView) {
         canvas.missingShareContent(wPx, hPx)
         return
     }
@@ -116,7 +119,9 @@ internal fun ExactCanvasView.drawNodeBody(
     }
 
     if (EXIT_MOTION && node.isEditable && scene.exits.recording) scene.exits.drawField(fieldHost, canvas, node)
-    if (node.isScrollable) {
+    if (UNIFORM && APP_SURFACES && scene.uniform.inside(this, canvas, node)) {
+        // The renderer has drawn it.
+    } else if (node.isScrollable) {
         // Clip the stretched viewport on the parent canvas so its corners stay fixed.
         val clipSave = if (hasRadius && (node.clipEnabled || EXIT_MOTION && scene.exits.cuts(node))) {
             canvas.save().also { primitives.clipChildren(canvas, node, wPx, hPx, hasRadius) }

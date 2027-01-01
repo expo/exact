@@ -31,7 +31,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The scroll padding of a list, or the scroll margin of a target in it, at the edge where
     /// the list starts and at its end.
     pub(super) fn clearance(&self, list: SlotId, target: Option<SlotId>) -> [f64; 2] {
-        let id = target.unwrap_or(list);
+        let id = target.map_or(list, |target| self.margin_owner(target));
         let [above, right, below, left] = scroll_edges(&self.core, id, target.is_some());
         let edges = if !self.lists_across(list) {
             [above, below]
@@ -41,6 +41,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             [left, right]
         };
         edges.map(|edge| f64::from(edge) / 64.)
+    }
+
+    /// The element whose scroll margin a reveal of `target` keeps clear. A key names the box that a
+    /// windowed list puts around a row, and the app styles the row inside it.
+    pub fn margin_owner(&self, target: SlotId) -> SlotId {
+        let parent = self.core.layout_output(target).and_then(|l| l.parent);
+        let row = parent
+            .filter(|&list| self.list(list).is_some())
+            .and_then(|_| self.core.reader().child_order(target).get(0));
+        row.unwrap_or(target)
     }
 
     /// Where a list's clip stands. AppKit can move between reports. Use the prepared row
@@ -149,7 +159,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let across = list.options.across();
         let axis = usize::from(!across);
         let (block, height) = (align[usize::from(across)], f64::from(size[axis]));
-        let within = within[axis];
+        // Frames count from the left. The index counts from the first card.
+        let leftward = self.strip_leftward(id);
+        let within = if leftward {
+            let Some([_, _, width, _]) = self.core.reader_frame(child) else {
+                return Ok(());
+            };
+            f64::from(width) - within[axis] - height
+        } else {
+            within[axis]
+        };
         let margins = if bare {
             [0.; 2]
         } else {
@@ -164,9 +183,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let start = self.clip_start(list);
         let laid_out = |session: &Self| {
             let port = session.list_port(id)?;
-            Some(f64::from(
-                session.core.reader_frame(child)?[axis] - port.top,
-            ))
+            let frame = session.core.reader_frame(child)?;
+            let at = f64::from(frame[axis] - port.top);
+            Some(if leftward {
+                port.maximum + f64::from(port.height) - at - f64::from(frame[2])
+            } else {
+                at
+            })
         };
         let place = |session: &Self, top: f64| {
             let top = top + within;

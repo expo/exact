@@ -58,8 +58,9 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
 - Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
-- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once, and write it without spaces: a space separates two ids. When two elements on the page have the same one, these hosts take no name from it, and `exact check` warns at each (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one: the control keeps the title that it can match, without a warning. Each arm and each `for` row has ids of its own. The web refuses a reference to an `id` with a space that it can read when it builds.
-- The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
+- On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression, as in `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. A space separates two IDs. The web refuses a reference to an `id` with a space that it can read when it builds.
+- A control inside an `if` or `else` can use a `text` in its own arm or in the surrounding view. The `text` can come before or after the `if`, even in another component. Keep the control and its `text` in the same `match` arm or `for` row. If a component call has a `key`, put both inside that component or both outside it.
+- Use each `id` once. If the same `id` appears in the control’s arm and in the surrounding view, both elements appear together. As with any duplicate, the control takes no name from that `id` and `exact check` warns at each declaration (`lower-repeated-id`). An `id` whose value only the running app knows is not compared with a literal one. The control keeps the title that it can match, without a warning.
 - On iOS, macOS and Android, a control can include its own literal `id` in a literal `aria-labelledby` list. With `text "Draft" id="title"`, the name of `button "Remove" id="remove" aria-labelledby="remove title"` is "Remove Draft". A nonempty `aria-label` on the button takes the place of its text in that name. A field has no text of its own, so give it an `aria-label` to use its own `id` this way.
 - If `aria-labelledby` has an `id` that these hosts cannot match, or the `id` of another control, they ignore the whole list, without a message. A button then keeps its own `aria-label` or text. A field has no name unless it also has an `aria-label` or a `label` around it with a title. A description leaves out only that `id` and keeps the other texts.
 - `aria-description` adds a hint on the web, iOS, macOS and Android. Linux and Windows refuse it.
@@ -161,7 +162,7 @@ The source is drawn above the title. VoiceOver reads the title, the source and t
 
 - `order` takes a whole number and works among the children of one `row`, `column`, flex or grid box. Lower numbers come first, and the default is 0. It cannot move an element out of its row.
 - Where two of them overlap, the one with the higher `order` is drawn on top and takes the touch. A `z-index` still decides first.
-- On the web and macOS, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
+- On the web, macOS and Linux, Tab also follows the order in the view, so moving a button with `order` does not change when Tab reaches it.
 - On macOS, give a `popover` an `aria-label`. Without a name, AppKit reads its texts in the order they are drawn.
 - Keep the two orders the same unless the reading order makes better sense on its own. A sighted person who uses a screen reader or Tab sees the focus jump where they differ.
 
@@ -173,7 +174,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | iOS 18 and later | On a button or tree item | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button, tree item or combobox | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
@@ -187,7 +188,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 
 - Use `disabled`, not `aria-disabled`, to turn a control off. [`aria-disabled` does not stop a press](#aria-disabled-does-not-stop-a-press).
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
-- On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
+- On Linux, a `button` or a box with `press` and `role="checkbox"` or `role="switch"` says from `aria-checked` whether it is on. `input type="checkbox" switch` is the desktop's own switch.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
 
@@ -217,7 +218,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid` and `treegrid`. Name the container with `aria-label`. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
+On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid`, `treegrid` and an in-page `toolbar`. Name the container with `aria-label`. A toolbar’s buttons stay separate accessibility elements even though Tab visits the toolbar once. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 
 On macOS, AppKit takes the known dimensions of a grid or table from `aria-rowcount` and `aria-colcount`, and each row’s index from `aria-rowindex`. Nest a `treeitem` under its parent item to give it a deeper disclosure level. Use `aria-expanded` on the parent and `aria-posinset` on each item. Omit `aria-expanded` on leaves. AppKit has no position or set size for an `option`. An app with a `collection`, `worlds`, `surfaces` or a [shader canvas](../../@main/contract/reference/docs/recipes/gpu-shader.md) cannot use tree roles or grid and table numbers on macOS.
 
@@ -356,14 +357,38 @@ The hosts move the screen reader themselves when a screen changes:
 
 - **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, disabled or `inert`, Tab goes on from where it was.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. In a toolbar or grid, its neighbour gets the focus instead.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
-`exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
+`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button` or a box with `press`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
+
+On Linux, a [box with `press`](controls.md#press-a-widget-on-linux-and-windows) takes the focus without `tabindex` too.
+
+On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    column gap=8:
+      row gap=16:
+        column gap=8:
+          button "Name"
+          button "Address"
+        column gap=8:
+          button "Card"
+          button "Expiry date"
+      button "Send" visibility=(sent ? "hidden" : "visible") press=send
+      button "Help"
+```
+
+Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. A [toolbar or grid](controls.md#toolbars-and-grids) is one stop, whatever the `tabindex` of its buttons. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
@@ -391,6 +416,45 @@ On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
+
+### Name the active option while a field keeps the focus
+
+In a combobox or a command palette, a person types in a field while the arrow keys move through a list. Name the active option with `aria-activedescendant`, so a screen reader can say it although the focus stays in the field:
+
+```contract
+component App:
+  state commands = ["Archive", "Reply", "Forward"]
+  state at = 0
+  state done = ""
+  action run(name: string):
+    done = name
+  action move(key: string, e: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      at = key == "ArrowDown" ? min(at + 1, 2) : max(at - 1, 0)
+    elif key == "Enter":
+      preventDefault()
+      done = commands.at(at) ?? ""
+  view:
+    column gap=8 padding=16:
+      input role="combobox" aria-label="Command" placeholder="Find command" aria-expanded=true aria-controls="commands" aria-activedescendant=`command-${at}` keydown=move testId="command"
+      column id="commands" role="listbox" aria-label="Commands":
+        for name, i in commands key=name:
+          button id=`command-${i}` role="option" aria-selected=(i == at) tabindex=-1 retainFocus=true press=run(name):
+            text name
+      text done testId="done"
+```
+
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. On the web, set `"web_mounted_references": true` in `app.json`, because the options have computed ids. The [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md) also filters the list, opens and closes it, and scrolls the active option into view. For a command palette, put it in a `dialog` and write `elif k == "Escape" && open:` for its Escape key. The first Escape then closes the list, and the next one closes the dialog.
+
+- The attribute holds the `id` of one element that is shown, or is empty when none is active. An option in a list row can have it. Change `aria-selected` with it.
+- On the same field, `aria-controls` names the list, and `aria-expanded` says whether it is open.
+- On Linux and Windows, assistive technology finds the focus on the active option while the field has the keyboard, and typing still goes to the field. It is told when another option becomes active, also when a reply replaces the list. When none is active, it finds the focus on the field again.
+- On Windows, the field is a combo box in UI Automation. A client can open and close its list: the field gets the focus, or `ArrowDown` when it already has it, and `Escape` to close.
+- On Linux, GTK 4.18 and later send a focus event for the option. With an earlier GTK, the screen reader gets the option's name as an announcement, again when the name changes. Make each option a box or a `button`: any other element, such as a `text` or a checkbox, gets only the announcement on every version.
+- On iOS and iPadOS, focus the field to hear the active option. The field’s label includes “suggestions” and the number of results while open. Its value is still the text you type. On iOS 18 and later, UIKit reports the expanded or collapsed state. Earlier versions include it in the label. Exact asks UIKit to announce each change of active option once. Leave the option out of live regions to avoid repeating it.
+- On macOS, AppKit shares accessibility focus with the active option and leaves the insertion point in the field.
+- Android accepts the attribute, but TalkBack does not get it.
 
 ### Suggest where VoiceOver starts in a new window
 
@@ -590,7 +654,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, `exact press ios` in the iOS simulator, and `exact press android` in [the app in front on an Android device](platforms/android.md#press-by-testid).
 - Browsers are still adding support, so a web reader may have only the button. On Windows 11, an app names the buttons in the same UI Automation property as Chromium browsers. A reader that does not know the property, and any reader on Windows 10, has only the button.
-- On Linux, the element cannot be a `summary` or have a `press` or `href` of its own, because GTK reports nothing but the click of a button. `exact check` names the line. Put the attribute on the `text` or the merged box beside the button. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
+- A `button`, a `link`, a `summary` or a box with `press` keeps its own press beside the actions. On Linux that press is the action `click`. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
 
 ```contract-test
 test "Listen from the sentence":
@@ -623,6 +687,35 @@ component App:
 - A double tap without holding still runs `press`, without a pointer. `e.detail` is 0 then, so the playhead stays where it is.
 - iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.
 - Every other host refuses the attribute.
+
+On iOS and iPadOS, give VoiceOver names for the places where a [drag](interactions.md#drag-and-drop) can start or end. A clip can offer two destinations and keep its usual double tap.
+
+```contract
+component App:
+  state clip = "Take 1"
+  state timeline = "Take 2"
+  state playing = false
+  state width = 0
+  action sized(w: number, h: number):
+    width = w
+  action play:
+    playing = !playing
+  action insert(e: DragEvent):
+    let name = match e.items.at(0) { case some(item) => item.data, case none => "" }
+    if name != "":
+      timeline = (e.offsetX < width / 2 ? `${name} · ${timeline}` : `${timeline} · ${name}`)
+  view:
+    column gap=20:
+      link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/clip", data=clip) -exact-accessibility-drag-points="center: Move clip":
+        text clip
+      column role="button" aria-label=timeline resize=sized press=play dropAccept="x-exact/clip" drop=insert -exact-accessibility-drop-points="5% 50%: Insert before; 95% 50%: Insert after":
+        text timeline
+        text (playing ? "Playing" : "Paused")
+```
+
+Write a position as for the activation point, then a colon and the name VoiceOver should speak. Separate choices with a semicolon. Each position follows the element as it moves or resizes. An empty string clears the choices. Other hosts refuse both attributes.
+
+The names describe the drag and drop actions you already provide. Here the drop action uses `e.offsetX` to tell which half of the timeline received the clip.
 
 ### Keep details behind a short name
 
@@ -728,10 +821,11 @@ component App:
       button "Reset" id="reset" press=reset
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows refuse the value of an element of your own, such as `aria-valuenow`.
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows.
 
 - VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
-- iOS, macOS and Android need `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Without `aria-valuetext`, all three read `aria-valuenow`.
+- On Linux and Windows a screen reader gets the value, its limits and its text, and is told when `aria-valuenow` changes. When assistive technology sets another value, the host sends `ArrowUp` or `ArrowDown` until `aria-valuenow` reaches or passes it. It stops early when a key does not bring the value closer, when the action disables, hides or covers the element, or after 100 keys. Change `aria-valuenow` in the `keydown` action itself, not after a request.
+- Every host but the web needs `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
 - With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
 - VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.
 - For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.
@@ -762,7 +856,7 @@ component App:
           text "The next stop is Central Station."
 ```
 
-- `accessibilityTextSize` is `true` on iOS once the reader picks one of the large accessibility sizes. Use it to stack a row that no longer fits.
+- `accessibilityTextSize` is `true` on iOS at an accessibility size and on Android when the system font scale is 1.3 or higher. It follows the system setting even when the app fixes its root font size. Use it to stack a row that no longer fits.
 - `screenReader` is `"on"` or `"off"` on iOS and macOS and `"unknown"` everywhere else. Treat `"unknown"` as "maybe".
 - [Respect reduced motion](motion.md#respect-reduced-motion) covers `prefersReducedMotion`.
 - `prefersContrast` and `prefersReducedTransparency` follow Increase Contrast and Reduce Transparency on iOS and macOS, and the browser's media features on the web.

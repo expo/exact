@@ -29,6 +29,7 @@ admission! {
         // Each has a row in tests/awaited.tsv that says what the current engine does
         // with it beyond holding its value.
         Virtualized,
+        EstimatedItemWidth,
         InitialItemCount,
         ReachMargin,
         // Screen requests stay refused unless the target links their respective consumers.
@@ -56,7 +57,7 @@ admission! {
     }
     native_readers {
         (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, SmartInsertDelete, TextReplacement, WritingSuggestions, WritingTools, KeyboardContext, KeyboardAccessory]),
-        (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, DeferredGestureEdges, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
+        (2, [ViewportFit, StatusBarStyle, NavigationBarStyle, SystemBarsHidden, DeferredGestureEdges, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
         (8, [DisabledStyled]),
         (16, [Closedby, NavigationDetent, NavigationGrabber]),
         (32, [Destructive, AlertPart, Commandfor, Command, Popover, Popovertarget, Popovertargetaction]),
@@ -349,6 +350,7 @@ admission! {
         ("routes.presentation.sheet", Metadata),
         ("routes.presentation.full-screen", Metadata),
         ("routes.presentation.modal-on-compact", Metadata),
+        ("routes.presentation.peer", Metadata),
         ("table.route_params", Metadata),
         ("table.redirects", Metadata),
         ("table.route_guards", Metadata),
@@ -518,6 +520,7 @@ admission! {
     lists {
         ("node.List", Node(LayoutKind::Scroll)),
         ("prop.virtualized", Metadata),
+        ("prop.estimatedItemWidth", Metadata),
         ("prop.initialItemCount", Metadata),
         ("prop.reachMargin", Metadata),
         ("prop.keepMounted", Metadata),

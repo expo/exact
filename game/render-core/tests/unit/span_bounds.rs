@@ -117,3 +117,9 @@ fn seeded_full_chunk_search_is_refused() {
         eprintln!("refused N={n}: {error}");
     }
 }
+
+#[cfg(all(not(debug_assertions), target_pointer_width = "64"))]
+#[test]
+fn a_release_list_fits_in_32_bytes() {
+    assert!(size_of::<List>() <= 32);
+}

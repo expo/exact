@@ -1,5 +1,53 @@
 //! The flags that the build script takes from what a plan uses.
 
+#[test]
+fn kept_folder_selection_leaves_hello_out_and_separates_development() {
+    let sources = include_str!("../../host-sources.sh");
+    let start = sources
+        .find("    if [ \"$base\" = KeptMutationsStub.kt ]")
+        .unwrap();
+    let selection = &sources[start..];
+    let selection = &selection[..selection.find("    fi\n").unwrap() + 7];
+    let query = include_str!("../../plan-features.sh");
+    assert!(query.contains("has_kept_mutations:--has-kept-mutations"));
+    assert!(super::BUILD.contains("\"$has_kept_mutations:kept_mutations\""));
+    assert!(query.contains("if [ \"$has_kept_mutations\" = 1 ]; then has_clock=1; fi"));
+    assert!(super::BUILD.contains("Java_exact_android_KeptMutationsNative_*;"));
+    let dir = tempfile::tempdir().unwrap();
+    for (used, profile, development, expected) in [
+        (0, "release", 0, "stub:0"),
+        (0, "host-dev", 1, "stub:0"),
+        (1, "release", 0, "host/kept/KeptMutations.kt:1:false"),
+        (1, "release", 1, "host/kept/KeptMutations.kt:1:true"),
+        (1, "host-dev", 0, "host/kept/KeptMutations.kt:1:false"),
+        (1, "host-dev", 1, "host/kept/KeptMutations.kt:1:true"),
+    ] {
+        let constant = dir.path().join("KeptBuild.kt");
+        let _ = std::fs::remove_file(&constant);
+        let script = format!(
+            r#"set -eu
+host_dir=host
+base=KeptMutationsStub.kt
+f=stub
+set --
+{selection}
+printf '%s:%s' "$f" "$#"
+if [ -f "$stage/KeptBuild.kt" ]; then printf ':%s' "$(sed -n 's/.* = //p' "$stage/KeptBuild.kt")"; fi
+"#
+        );
+        let output = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .env("has_kept_mutations", used.to_string())
+            .env("profile", profile)
+            .env("development", development.to_string())
+            .env("stage", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+
 /// The script asks about the plan once and reads the answers in the same order.
 #[test]
 fn a_plan_with_sizing_titles_selects_their_layout() {
@@ -19,7 +67,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app gestures=0 has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0 has_reminder_clicks=0
+rustflags= app_dir=app gestures=0 links_records=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_share_files=0 has_live_updates=0 has_reminder_clicks=0
 {questions}
 {flags}
 done
@@ -34,6 +82,7 @@ printf '%s' "$rustflags""#
         String::from_utf8(out.stdout).unwrap()
     };
     let built = [
+        "--has-video-cuts",
         "--has-frame-forms",
         "--has-field-commands",
         "--has-set-range-text",
@@ -67,6 +116,7 @@ printf '%s' "$rustflags""#
         "--has-resize",
         "--has-load-sizes",
         "--has-list-strip",
+        "--has-list-pins",
         "--has-list-transitions",
         "",
     ]
@@ -75,6 +125,7 @@ printf '%s' "$rustflags""#
     assert_eq!(
         built,
         [
+            "--cfg exact_video_cuts ",
             "--cfg exact_android_frame_forms ",
             "--cfg exact_field_commands ",
             "--cfg exact_set_range_text ",
@@ -108,6 +159,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_geometry_observers ",
             "--cfg exact_load_sizes ",
             "--cfg exact_list_strip ",
+            "--cfg exact_list_pins ",
             "--cfg exact_list_transitions ",
             ""
         ]

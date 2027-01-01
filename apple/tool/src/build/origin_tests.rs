@@ -292,7 +292,6 @@ fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
     let guard = routed.replace("    column:", "    column navigationBack=\"back\":");
     let dialogs = "alerts, dialogs or Back guards";
     for (name, text, lacks) in [
-        ("routes", routed, "`routes`"),
         (
             "dialog",
             child(r#"dialog id="review" aria-label="Review""#),
@@ -808,9 +807,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let apple = selected.collection;
         assert!(!selected.code.paged);
         assert!(!selected.code.rereads && !selected.bundle_version);
+        assert!(!selected.code.code_shapes);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
         assert!(updated.code.rereads && updated.code.shared_answers);
+        assert!(updated.code.code_shapes);
         assert!(updated.bundle_version);
         let mut large = compiled.plan.plan().clone();
         large
@@ -1261,14 +1262,30 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
+        let services = exact_library_build::ServicesNeed {
+            timers: true,
+            life: true,
+            secrets: true,
+            files: true,
+            background: true,
+            packages: true,
+            platform: true,
+            streams: true,
+            refresh: true,
+            sockets: true,
+            ..Default::default()
+        };
         let hooks = swift_hooks::SwiftHooks {
             hover_pointer: bound,
             link_moves: bound,
             drag_results: bound,
             access_focus: bound,
             focus_pairs: bound,
+            control_events: bound,
             access_disabled: bound,
             images: bound,
+            app_code: true,
+            app_services: services,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
@@ -1306,11 +1323,16 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 args.iter().any(|s| s.contains("exact_hover_pointer")),
                 bound
             );
+            assert_eq!(services.cfgs().count(), 10);
+            for flag in services.cfgs() {
+                assert!(args.iter().any(|s| s.contains(flag)), "{flag}");
+            }
             // Without this choice the engine keeps every resolver, also that of `aria-actions`.
             assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
+            assert_eq!(dir.contains("-control-events"), bound, "{dir}");
             for suffix in [
                 "-secrets",
                 "-localized",
@@ -1348,6 +1370,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_drag_results", bound),
                 ("exact_access_focus", bound),
                 ("exact_focus_pairs", bound),
+                ("exact_control_events", bound),
                 ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),
@@ -1363,4 +1386,115 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_local_app_that_can_open_another_window_shares_its_origin() {
+    use super::swift_hooks::SwiftHooks;
+    for (link, several) in [
+        ("", false),
+        (r#"link "New" href="/" target="_blank""#, true),
+    ] {
+        let text = ORIGIN
+            .replace("component App:", "routes nav:\n  library \"/\"\n  note \"/note\"\ncomponent App:\n  state selection = \"\" restore")
+            .replace("    column:", &format!("    column:\n      {link}"));
+        let app = App::new("local-scenes", &text);
+        let target = origin::Target::Standalone(&app.0, false);
+        let (mapped, selected) =
+            origin::compile_for_build(None, &app.source(), target, false, |errors| {
+                contract::format_compile_errors(&errors).into()
+            })
+            .unwrap();
+        let origin = selected.unwrap();
+        assert_eq!(origin.account_windows, several);
+        let mut hooks = SwiftHooks {
+            local_collection: true,
+            account_windows: origin.account_windows,
+            ..Default::default()
+        };
+        hooks.configure_window_hosts(&mapped.0, true, false, true, false, false);
+        let (_, args) = origin_product::command(
+            &app.0,
+            (catalogue::target(true), false),
+            ("rust-native", "shown"),
+            (false, origin.archive, &hooks),
+        )
+        .unwrap();
+        assert_eq!(args.iter().any(|arg| arg == "windows"), several);
+        let mut sources = Vec::new();
+        hooks.attach_window_sources(&mut sources);
+        let links = |name: &str| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(links("OriginScenes.swift"), several);
+        assert!(links("OriginLinks.swift"));
+        hooks.test_identifiers = true;
+        for (name, simulator, expected) in [
+            ("notes", true, false),
+            ("notebook-scenes", false, false),
+            ("notebook-scenes", true, several),
+        ] {
+            let mut fixture = Vec::new();
+            hooks.attach_scene_fixture(name, simulator, &mut fixture);
+            assert_eq!(
+                fixture.iter().any(|p| p.ends_with("Scenes.swift")),
+                expected,
+                "{name}"
+            );
+        }
+        assert!(links("OriginRecord.swift") && !links("WindowHost.swift"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn collection_delivery_lasts_until_the_last_scene_leaves() {
+    use super::swift_hooks::{DeliveryHooks, SwiftHooks};
+    let mut hooks = String::new();
+    SwiftHooks {
+        local_collection: true,
+        account_windows: true,
+        delivery: DeliveryHooks::Origin,
+        ..Default::default()
+    }
+    .emit(&mut hooks);
+    let body = super::swift_hooks::SCENE_DELIVERY_HOOKS;
+    assert!(hooks.contains(body));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Delivery.swift");
+    let probe = r#"
+class OriginStartup { var host: DeliveryHost? }
+typealias SessionView = OriginStartup
+class OriginScenes: OriginStartup {
+  static let scenes = OriginScenes()
+  static func shared() -> OriginScenes { scenes }
+}
+class DeliveryHost {
+  var closed = false
+  static func originPlanPath(attachedTo owner: OriginStartup) -> String? {
+    owner.host = DeliveryHost()
+    return "plan"
+  }
+  static func attached(to owner: OriginStartup) -> DeliveryHost? { owner.host }
+  static func attach(_ host: DeliveryHost?, to owner: OriginStartup) { owner.host = host }
+  static func detach(from owner: OriginStartup) {
+    owner.host?.closed = true
+    owner.host = nil
+  }
+}
+MainActor.assumeIsolated {
+  let scenes = OriginScenes.shared()
+  let a = SessionView(), b = SessionView()
+  precondition(originDeliveryPlan(scenes) == "plan")
+  let host = scenes.host!
+  transferOriginDelivery(a, to: a)
+  transferOriginDelivery(b, to: b)
+  precondition(a.host === host && b.host === host)
+  releaseCollectionDelivery(a)
+  precondition(a.host == nil && b.host === host && scenes.host === host && !host.closed)
+  releaseCollectionDelivery(b)
+  closeCollectionDelivery(scenes)
+  precondition(b.host == nil && scenes.host == nil && host.closed)
+}
+"#;
+    std::fs::write(&path, format!("{body}\n{probe}")).unwrap();
+    crate::run("xcrun", &["swift".into(), path.display().to_string()]).unwrap();
 }

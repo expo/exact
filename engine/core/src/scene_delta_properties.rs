@@ -7,6 +7,11 @@ mod styles;
 pub(super) use styles::{mix_bytes, mix_u64, FNV_OFFSET};
 pub(crate) use styles::{Part, Retained};
 
+/// Whether `token` is one of the words of a `role`.
+pub fn has_role_token(role: &str, token: &str) -> bool {
+    role.split_ascii_whitespace().any(|word| word == token)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
 pub enum StringProperty {
@@ -213,7 +218,7 @@ impl Properties {
     }
     pub fn has_role_token(&self, token: &str) -> bool {
         self.with_string(StringProperty::RoleTokens, |roles| {
-            roles.split_ascii_whitespace().any(|role| role == token)
+            has_role_token(roles, token)
         }) == Some(true)
     }
     pub(crate) fn string_eq(&self, field: StringProperty, expected: &str) -> bool {
@@ -536,9 +541,12 @@ impl Field {
         matches!(self, Self::Style(..) | Self::Border { .. })
     }
 
-    /// A refused text or lookup-name binding clears the value. Any other
-    /// binding refusal must abort the transaction.
     pub fn unsets_on_refusal(self) -> bool {
+        self.in_row_header() || self == Self::String(StringProperty::Href)
+    }
+
+    /// These two values live on Row, outside its vector of fields.
+    pub fn in_row_header(self) -> bool {
         matches!(self, Self::Text | Self::String(StringProperty::TestId))
     }
 

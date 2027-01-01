@@ -78,10 +78,16 @@ mod app_library_http;
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     )
 ))]
 mod app_library_services;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod app_library_sockets;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -98,6 +104,14 @@ mod kept_secrets;
 mod layout;
 #[cfg(all(exact_native, exact_markdown_field))]
 mod markdown;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+mod models;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]
@@ -117,6 +131,14 @@ mod refusal;
 mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+pub(crate) use models::ModelRequests;
 #[cfg(all(exact_native, exact_android_surfaces))]
 mod surfaces;
 #[cfg(exact_wakelock)]
@@ -145,9 +167,9 @@ pub mod source_jni {
 }
 
 pub type JBoolean = u8;
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 pub type JWindowPreferences = JInt;
-#[cfg(not(exact_screen_turn))]
+#[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
 pub type JWindowPreferences = JBoolean;
 type JByte = i8;
 type JInt = i32;
@@ -181,11 +203,16 @@ union JValue {
     i: JInt,
     #[cfg(any(
         exact_app_http,
+        exact_app_sockets,
         exact_app_timers,
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     j: JLong,
     f: JFloat,
@@ -213,16 +240,19 @@ const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 #[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
+#[cfg(any(exact_exit_motion, not(exact_no_gestures)))]
+const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
-#[cfg(any(exact_app_http, feature = "uniform"))]
+#[cfg(any(exact_app_http, exact_app_sockets, feature = "uniform"))]
 const FN_NEW_DIRECT_BYTE_BUFFER: usize = 229;
 
 // JNIInvokeInterface function table indices.
 const VM_ATTACH_CURRENT_THREAD: usize = 4;
 const VM_DETACH_CURRENT_THREAD: usize = 5;
 const VM_GET_ENV: usize = 6;
+const VM_ATTACH_CURRENT_THREAD_AS_DAEMON: usize = 7;
 
 #[inline]
 unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
@@ -230,7 +260,7 @@ unsafe fn env_fn(env: JNIEnv, index: usize) -> *const c_void {
 }
 
 /// A `ByteBuffer` over `data`, which must stay while the buffer is used.
-#[cfg(any(exact_app_http, feature = "uniform"))]
+#[cfg(any(exact_app_http, exact_app_sockets, feature = "uniform"))]
 pub(crate) unsafe fn lend(env: JNIEnv, data: &[u8]) -> JObject {
     let lend: extern "C" fn(JNIEnv, *const u8, JLong) -> JObject =
         std::mem::transmute(env_fn(env, FN_NEW_DIRECT_BYTE_BUFFER));
@@ -373,13 +403,35 @@ unsafe fn new_string_array(env: JNIEnv, items: &[String]) -> JObjectArray {
     arr
 }
 
-/// Scoped JNI attachment guard: attaches the current thread transiently when it is not
-/// already attached to `vm`, and detaches it on drop so Rust worker threads never leak
-/// JVM thread attachments.
+/// Per-OS-thread daemon JVM attachment guard so Rust worker threads attach once and detach on
+/// thread exit, eliminating per-JNI-call `AttachCurrentThread`/`DetachCurrentThread` overhead
+/// (2-5 ms on ART) while leaving zero session state across threads (P12).
+struct ThreadJvmDetach(std::cell::Cell<JavaVM>);
+
+impl Drop for ThreadJvmDetach {
+    fn drop(&mut self) {
+        let vm = self.0.get();
+        if !vm.is_null() {
+            unsafe {
+                let detach: extern "C" fn(JavaVM) -> JInt =
+                    std::mem::transmute(vm_fn(vm, VM_DETACH_CURRENT_THREAD));
+                let _ = detach(vm);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static THREAD_JVM_DETACH: ThreadJvmDetach = const { ThreadJvmDetach(std::cell::Cell::new(ptr::null())) };
+}
+
+/// Scoped JNI attachment guard: reuses the current thread's daemon JVM attachment when present,
+/// or attaches once as a daemon (detaching cleanly on OS thread exit). Falls back to transient
+/// attach/detach if daemon attachment is unavailable.
 pub(super) struct ScopedEnv {
     vm: JavaVM,
     env: JNIEnv,
-    attached_by_guard: bool,
+    attached_transiently: bool,
 }
 
 impl ScopedEnv {
@@ -394,7 +446,21 @@ impl ScopedEnv {
             return Some(Self {
                 vm,
                 env: env.cast(),
-                attached_by_guard: false,
+                attached_transiently: false,
+            });
+        }
+        let attach_daemon: extern "C" fn(JavaVM, *mut *mut c_void, *mut c_void) -> JInt =
+            std::mem::transmute(vm_fn(vm, VM_ATTACH_CURRENT_THREAD_AS_DAEMON));
+        if attach_daemon(vm, &mut env, ptr::null_mut()) == JNI_OK && !env.is_null() {
+            let registered = THREAD_JVM_DETACH
+                .try_with(|slot| {
+                    slot.0.set(vm);
+                })
+                .is_ok();
+            return Some(Self {
+                vm,
+                env: env.cast(),
+                attached_transiently: !registered,
             });
         }
         let attach: extern "C" fn(JavaVM, *mut *mut c_void, *mut c_void) -> JInt =
@@ -403,7 +469,7 @@ impl ScopedEnv {
             return Some(Self {
                 vm,
                 env: env.cast(),
-                attached_by_guard: true,
+                attached_transiently: true,
             });
         }
         None
@@ -417,7 +483,7 @@ impl ScopedEnv {
 
 impl Drop for ScopedEnv {
     fn drop(&mut self) {
-        if self.attached_by_guard {
+        if self.attached_transiently {
             unsafe {
                 let detach: extern "C" fn(JavaVM) -> JInt =
                     std::mem::transmute(vm_fn(self.vm, VM_DETACH_CURRENT_THREAD));
@@ -599,11 +665,11 @@ impl WindowArgs {
         #[cfg(not(exact_material_type))]
         let font = self.font;
         let inputs = crate::BootInputs {
-            #[cfg(not(exact_screen_turn))]
+            #[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
             dark: self.preferences != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             dark: self.preferences & 1 != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             screen_turn: self.preferences as u32 >> 1,
             #[cfg(exact_wall_clock)]
             wall_clock: self.wall_clock,
@@ -620,7 +686,12 @@ impl WindowArgs {
             height: self.height,
             font,
         };
-        Some((inputs, viewport, JniMeasure::new(env, self.measurer)?))
+        let measure = JniMeasure::new(env, self.measurer)?;
+        #[cfg(all(target_os = "android", feature = "ibex-carrier"))]
+        if ibc.is_some() {
+            exact_js_ibex::bind_locale_vm(measure.vm.cast_mut().cast());
+        }
+        Some((inputs, viewport, measure))
     }
 }
 
@@ -662,7 +733,7 @@ unsafe fn create_with_kept_and_ibc_inner(
                 if !crate::tier2_text::install_jni(&mut engine, Some(&decoded), vm, env, measurer) {
                     return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
                 }
-                Session::open_window(engine, viewport, insets, inputs, "/", None)
+                Session::open_window(engine.into(), viewport, insets, inputs, "/", None)
             },
         )
     };
@@ -848,204 +919,7 @@ macro_rules! target_jni {
 
 target_jni!(Java_exact_android_Native_press, press);
 
-#[cfg(all(exact_native, exact_hrefs))]
-session_jni!(Java_exact_android_HrefNative_pressOrExternalHref(
-    env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    now_ms: JLong,
-    mouse: JString,
-) -> JString, fallback(ptr::null_mut()) {
-    let mouse = if cfg!(exact_press_detail) { read_jstring(env, mouse) } else { String::new() };
-    match session.press_or_href(
-        exact_scene::Target::new(revision as u64, node as u32, generation as u32),
-        now_ms.max(0) as u64,
-        mouse,
-    ) {
-        Some(url) => new_jstring(env, &url),
-        None => ptr::null_mut(),
-    }
-});
-
-session_jni!(Java_exact_android_Native_text(
-    env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    value: JString,
-    secure: JBoolean,
-    now_ms: JLong,
-) -> JBoolean, fallback(0) {
-    let Some(text) = try_read_jstring_utf16(env, value) else {
-        return 0;
-    };
-    u8::from(session.text_with_capture(
-        revision as u64,
-        node as u32,
-        generation as u32,
-        text,
-        secure != 0,
-        now_ms.max(0) as u64,
-    ))
-});
-
-target_jni!(Java_exact_android_Native_submit, submit);
-
-session_jni!(Java_exact_android_Native_fieldEditQueued(
-    _env, session: &Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-) -> JBoolean, fallback(0) {
-    u8::from(session.field_edit_queued(revision as u64, node as u32, generation as u32))
-});
-
-#[cfg(all(exact_native, exact_native_views))]
-session_jni!(Java_exact_android_NativeMeasurement_report(
-    _env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    width: JFloat,
-    height: JFloat,
-    baseline: JFloat,
-) -> JBoolean, fallback(0) {
-    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
-    let baseline = (!baseline.is_nan()).then_some(baseline);
-    u8::from(
-        session
-            .engine
-            .set_native_intrinsic(target, (width, height), baseline)
-            == exact_engine_api::Verdict::Accepted,
-    )
-});
-
-/// 1 where the child is laid out again, 0 where nothing changes and -1 for a refusal.
-#[cfg(all(exact_native, exact_native_views, exact_native_slots))]
-session_jni!(Java_exact_android_SlotNative_offer(
-    _env, session: &mut Session,
-    node: JInt,
-    generation: JInt,
-    width: JFloat,
-) -> JInt, fallback(-1) {
-    use exact_engine_api::Verdict;
-    let width = (width >= 0.).then_some(width);
-    match session.offer_slot(node as u32, generation as u32, width) {
-        Verdict::Accepted => 1,
-        Verdict::Idle => 0,
-        _ => -1,
-    }
-});
-
-#[cfg(all(exact_native, exact_composition))]
-session_jni!(Java_exact_android_CompositionNative_report(
-    env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    start: JBoolean,
-    value: JString,
-    data: JString,
-    secure: JBoolean,
-    now_ms: JLong,
-) -> JBoolean, fallback(0) {
-    let Some(text) = try_read_jstring_utf16(env, value) else { return 0 };
-    // The selection at start or the marked range at end can split a surrogate pair.
-    let mut segment = match try_read_utf16(env, data) {
-        Some(units) => crate::fields::decode_utf16_strict(&units).unwrap_or_default(),
-        None => return 0,
-    };
-    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
-    let request = (segment.len() as u64) << 1 | u64::from(secure != 0);
-    segment.push_str(&text);
-    let event = exact_engine_api::Event::Native {
-        target,
-        kind: if start != 0 {
-            exact_scene::NativeEvent::CompositionStart
-        } else {
-            exact_scene::NativeEvent::CompositionEnd
-        },
-        request,
-        value: segment,
-    };
-    u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
-});
-
-/// One big-endian record per previous control. Adjacent controls in the same
-/// cell share its bounds and keep their positions inside it.
-#[cfg(exact_focus_groups)]
-#[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_FocusNative_order(
-    env: JNIEnv,
-    _: JClass,
-    data: JByteArray,
-    focused: JInt,
-    key: JInt,
-    options: JInt,
-) -> JIntArray {
-    let Some(bytes) = read_byte_array(env, data) else {
-        return ptr::null_mut();
-    };
-    raw::new_int_array(
-        env,
-        &crate::focus::focus_order(&bytes, focused, key, options),
-    )
-}
-
-#[cfg(all(exact_native, exact_key_routes))]
-session_jni!(Java_exact_android_KeyNative_send(
-    env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    key: JString,
-    now_ms: JLong,
-) -> JBoolean, fallback(0) {
-    let Some(key) = try_read_jstring_utf16(env, key) else { return 0 };
-    u8::from(session.key(revision as u64, node as u32, generation as u32, key, now_ms.max(0) as u64))
-});
-
-/// The atoms of a field's text, which its editor asks for after each edit.
-#[cfg(all(exact_native, exact_inline_atoms))]
-#[no_mangle]
-pub unsafe extern "C" fn Java_exact_android_AtomNative_tokens(
-    env: JNIEnv,
-    _class: JClass,
-    source: JString,
-    kinds: JString,
-    faces: JString,
-    plain: JBoolean,
-) -> JString {
-    let source = try_read_utf16(env, source).unwrap_or_default();
-    let [kinds, faces] = [kinds, faces].map(|text| read_jstring(env, text));
-    new_jstring(
-        env,
-        &crate::fields::atoms(&source, &kinds, &faces, plain != 0),
-    )
-}
-
-session_jni!(Java_exact_android_Native_nativeEvent(
-    env, session: &mut Session,
-    revision: JLong,
-    node: JInt,
-    generation: JInt,
-    wire_kind: JInt,
-    value: JString,
-    now_ms: JLong,
-) -> JBoolean, fallback(0), reject(wire_kind < 0) {
-    let Some(payload) = try_read_jstring_utf16(env, value) else {
-        return 0;
-    };
-    u8::from(session.native_event(
-        revision as u64,
-        node as u32,
-        generation as u32,
-        wire_kind as u32,
-        payload,
-        now_ms.max(0) as u64,
-    ))
-});
+mod element;
 
 session_jni!(Java_exact_android_Native_scroll(
     _env, session: &mut Session,
@@ -1136,7 +1010,7 @@ session_jni!(Java_exact_android_CornerNative_set(
     session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 session_jni!(Java_exact_android_ScreenTurnNative_set(
     _env, session: &mut Session,
     turn: JInt,
@@ -1215,11 +1089,25 @@ session_jni!(Java_exact_android_Native_setSurfaceRecord(
     u8::from(session.set_surface_record(&target, &payload))
 });
 
+#[cfg(all(exact_native, exact_android_world))]
+session_jni!(Java_exact_android_WorldMotionNative_shown(
+    env, session: &mut Session
+) -> JByteArray, fallback(ptr::null_mut()) {
+    match session.take_shown_surfaces() {
+        Some(rows) => new_byte_array(env, &rows),
+        None => ptr::null_mut(),
+    }
+});
+
 #[cfg(exact_android_world)]
-session_jni!(Java_exact_android_WorldMotionNative_pending(
+session_jni!(Java_exact_android_WorldMotionNative_target(
     _env, session: &Session
-) -> JBoolean, fallback(0) {
-    u8::from(session.engine.motion_target().is_some())
+) -> JLong, fallback(-1) {
+    match session.engine.motion_target() {
+        None => -1,
+        Some(None) => -2,
+        Some(Some(node)) => JLong::from(node),
+    }
 });
 
 #[cfg(exact_android_world)]
@@ -1382,6 +1270,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
         1 => Some("targetGone"),
         2 => Some("TooLarge"),
         3 => Some("PermissionDenied"),
+        5 => Some("error Presentation needs a foreground user action"),
         4 => {
             let named = bytes.and_then(|text| String::from_utf8(text).ok());
             return session.answer_local_call(id as u64, Err(named.as_deref()), now as u64) as JBoolean;

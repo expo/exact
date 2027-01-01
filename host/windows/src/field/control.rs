@@ -7,7 +7,7 @@ use crate::clipboard;
 #[cfg(feature = "field-markdown")]
 use exact_windows_editor::Format;
 use exact_windows_editor::{
-    tsf::{Binding, EditTarget, Line, Motion, Store},
+    tsf::{Binding, EditTarget, HintFace, Line, Motion, Store},
     Document, Edit, Field, Refused,
 };
 use exact_windows_password::{Element, Focus, Password};
@@ -60,6 +60,19 @@ pub trait FieldHost {
         None
     }
     fn composition_start(&self, _field: Field) -> Result<()> {
+        Ok(())
+    }
+    /// Set for a field that hears `paste`: whether its action reads the HTML.
+    #[cfg(feature = "forms")]
+    fn hears_paste(&self) -> Option<bool> {
+        None
+    }
+    /// The next edit is a paste of this.
+    #[cfg(feature = "forms")]
+    fn pasting(&self, _copied: super::Copied) {}
+    /// The paste is over, also when it made no edit.
+    #[cfg(feature = "forms")]
+    fn pasted(&self, _field: Field) -> Result<()> {
         Ok(())
     }
     fn edit(&self, edit: Edit) -> Result<()>;
@@ -287,7 +300,12 @@ impl Control {
             #[cfg(feature = "field-drop")]
             marker: Cell::default(),
             line: match &face.placeholder {
-                Some((text, color)) => line.with_placeholder(text, *color)?,
+                Some(hint) => {
+                    let line = line.with_placeholder(&hint.text, hint.colour)?;
+                    let plain = |size: u8| HintFace::plain(size.into(), face.multiline);
+                    line.set_hint_face(hint.size.map(plain));
+                    line
+                }
                 _ => line,
             },
         })
@@ -486,6 +504,21 @@ impl Control {
             .select_mask(range.clone())
             .map_err(|_| E_INVALIDARG)?;
         self.store().select_span(range)
+    }
+
+    /// Take out a paste that the app refused. The text before it comes back with its selection
+    /// and its undo history. Check `writable` first.
+    #[cfg(feature = "forms")]
+    pub unsafe fn take_back(&self, text: &str, selection: std::ops::Range<usize>) -> Result<()> {
+        let store = self.store();
+        if !store.take_back()? || store.value()? != text {
+            store.rewrite(text, selection.end)?;
+            store.select_span(selection)?;
+        }
+        if let Some(access) = &self.access {
+            access.changed();
+        }
+        self.paint()
     }
 
     /// Show the app's text in place of the person's. Check `writable` first,
@@ -870,9 +903,57 @@ impl Control {
     }
 
     unsafe fn transfer(&self, window: &dyn FieldHost, command: u32) -> Result<()> {
+        #[cfg(feature = "forms")]
+        if let Some(html) = window.hears_paste().filter(|_| command == WM_PASTE) {
+            return self.paste(window, html);
+        }
         self.transfer_with(window, command, |store| {
             clipboard::replacement(self.hwnd, store, command, self.multiline)
         })
+    }
+
+    #[cfg(feature = "forms")]
+    unsafe fn paste(&self, window: &dyn FieldHost, html: bool) -> Result<()> {
+        self.paste_with(window, || clipboard::copied(self.hwnd, html))
+    }
+
+    #[cfg(feature = "forms")]
+    unsafe fn paste_with(
+        &self,
+        window: &dyn FieldHost,
+        read: impl FnOnce() -> Result<Option<super::Copied>>,
+    ) -> Result<()> {
+        self.transfer_with(window, WM_PASTE, |store| {
+            store.stop_group();
+            // An earlier edit goes out alone, so that the next one is the paste.
+            self.flush(window)?;
+            let place = self.active.borrow().clone().zip(store.edit_target());
+            let Some(copied) = read()? else {
+                return Ok(None);
+            };
+            // The app that copied can hold up the read. If the focus or the text changed
+            // meanwhile, nothing is pasted and the action does not run.
+            if !place.is_some_and(|(active, target)| self.stands(&active, store, &target)) {
+                return Ok(None);
+            }
+            let mut text = copied.text.clone();
+            if !self.multiline {
+                text.retain(|c| c != '\n');
+            }
+            window.pasting(copied);
+            Ok((!text.is_empty()).then_some(text))
+        })?;
+        window.pasted(self.id)
+    }
+
+    /// Whether the field still has the focus and this place for a paste.
+    unsafe fn stands(&self, active: &Rc<Active>, store: &Store, target: &EditTarget) -> bool {
+        let current = self.store();
+        let current: &Store = &current;
+        GetFocus() == self.hwnd
+            && self.still_active(active)
+            && std::ptr::eq(current, store)
+            && store.edit_target().as_ref() == Some(target)
     }
 
     pub unsafe fn transfer_with(
@@ -913,11 +994,7 @@ impl Control {
                 return Ok(());
             }
         };
-        if GetFocus() != self.hwnd
-            || !self.still_active(&active)
-            || !std::ptr::eq(self.store().as_ref(), store.as_ref())
-            || store.edit_target() != Some(target)
-        {
+        if !self.stands(&active, &store, &target) {
             return Ok(());
         }
         if let Some(private) = &self.private {

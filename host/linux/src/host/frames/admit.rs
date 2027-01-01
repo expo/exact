@@ -6,7 +6,7 @@ use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// The styles that this host draws and the bitmap painter does not.
-const DRAWN: [StyleId; 26] = {
+const DRAWN: [StyleId; 27] = {
     use StyleId::*;
     [
         Translate,
@@ -19,6 +19,7 @@ const DRAWN: [StyleId; 26] = {
         RotateAxis,
         Transition,
         Animation,
+        AnimationStartTime,
         FontWeight,
         FontStyle,
         FontFamily,
@@ -136,6 +137,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
                 .into(),
         );
     }
+    if exact_core_link::plan_uses_refresh(plan) {
+        return Err("remove refresh and refreshing. Nobody pulls a frame".into());
+    }
     if !plan.sounds.is_empty() {
         return Err("remove the sounds. Frames play none".into());
     }
@@ -175,7 +179,9 @@ pub(super) fn admit(plan: &Plan) -> Result<(), String> {
         let dialog = bindings()
             .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"));
         // The painter draws a dialog's own surface, and does not move that.
-        if dialog && bindings().any(|b| b.style_id().is_some_and(crate::host::motion::moves)) {
+        let moves =
+            |style| crate::host::motion::moves(style) || style == StyleId::AnimationStartTime;
+        if dialog && bindings().any(|b| b.style_id().is_some_and(moves)) {
             return Err("a dialog takes no transition, animation or transform in frames. Put them on a box inside it".into());
         }
     }
@@ -229,4 +235,16 @@ fn frames_ignore_touch_callout() {
     )
     .unwrap();
     admit(&plan).unwrap();
+}
+
+#[test]
+fn frames_refuse_a_pull_to_refresh() {
+    for pull in ["refresh=reload", "refreshing=busy"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = !busy\n  view:\n    column:\n      button \"Reload\" press=reload\n      scroll height=40 {pull}:\n        text \"Row\"\n"
+        ))
+        .unwrap();
+        let refusal = admit(&plan).unwrap_err();
+        assert!(refusal.contains("remove refresh"), "{pull}: {refusal}");
+    }
 }

@@ -1,8 +1,7 @@
 //! The event fields that only some hosts can answer for, and what works on the others.
 use super::press_detail;
 use contract_lower::{EventFields, LowerError, Sites};
-use exact_plan::{ActionsId, EventKind, Plan};
-use std::collections::BTreeSet;
+use exact_plan::Plan;
 
 /// Only these hosts send the fields of a key and of a press. The web answers for all of them.
 fn sends(target: &str, record: &str, field: &str) -> bool {
@@ -10,7 +9,7 @@ fn sends(target: &str, record: &str, field: &str) -> bool {
         return matches!(target, "macos" | "ios");
     }
     if field == r#"getModifierState("ScrollLock")"# {
-        return target == "android";
+        return matches!(target, "android" | "windows");
     }
     if field == "samples" {
         return target == "ios";
@@ -32,13 +31,6 @@ fn remedy(record: &str, field: &str) -> &'static str {
     }
 }
 
-/// Whether one of these actions takes the record of a `contextmenu`.
-fn opens_menu(plan: &Plan, readers: &BTreeSet<ActionsId>) -> bool {
-    let menus = plan.handlers.iter();
-    let menus = menus.filter(|h| h.event == EventKind::Contextmenu);
-    plan.takes_record(menus, 0, |id| readers.contains(&id))
-}
-
 pub(super) fn refusals(
     fields: &EventFields,
     plan: &Plan,
@@ -57,7 +49,9 @@ pub(super) fn refusals(
         if !sends(target, record, field) {
             let hosts = match record {
                 "ClipboardEvent" => "macOS or iOS",
-                "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => "web or Android",
+                "PointerEvent" if field == r#"getModifierState("ScrollLock")"# => {
+                    "web, Android or Windows"
+                }
                 "PointerEvent" if field == "samples" => "web or iOS",
                 _ => "web, macOS, iOS, Android, Linux or Windows",
             };
@@ -68,15 +62,9 @@ pub(super) fn refusals(
                 message,
                 span: read.first,
             });
-        } else if target == "linux" && record == "PointerEvent" && opens_menu(plan, &read.actions) {
-            errors.push(LowerError {
-                id: "event-field-target",
-                message: format!("On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `{name}` there and bind what the action needs, as in `contextmenu=open(\"title\")`."),
-                span: read.first,
-            });
         } else if !matches!(target, "macos" | "windows")
             && record == "MouseEvent"
-            && !matches!(field, "target" | "defaultPrevented")
+            && !matches!(field, "target" | "defaultPrevented" | "isTrusted")
         {
             let native = press_detail::unsupported(plan, &read.actions, target);
             if let Some((node, kind)) = native {

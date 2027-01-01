@@ -245,7 +245,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
             !(EXIT_MOTION && scene.exits.running) &&
             !(SHARED_ELEMENTS && scene.shared.flying) &&
             !(TEXT_SELECTION && scene.isSelecting) &&
+            !(FOCUS_STOPS && host.showsRing) &&
             !selects &&
+            !(APP_SURFACES && host.hasCanvas()) &&
             !(PULL_REFRESH && scene.refreshes) &&
             !(EXACT_BACKDROP_BLUR_ENABLED && scene.backdrops.any) &&
             !(NATIVE_CONTROLS && (scene.controls?.childCount ?: 0) > 0) &&

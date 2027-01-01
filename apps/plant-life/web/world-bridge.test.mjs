@@ -152,6 +152,21 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
           appendChild(child) {
             return this.insertBefore(child, null);
           },
+          append(...nodes) {
+            for (const node of nodes) this.appendChild(node);
+          },
+          replaceChildren(...nodes) {
+            this.children.length = 0;
+            this.append(...nodes);
+          },
+          get childNodes() {
+            return this.children;
+          },
+          cloneNode() {
+            const copy = makeEl(tag);
+            copy.append(...this.children.map((child) => child.cloneNode()));
+            return copy;
+          },
           remove() {
             if (!this.parentElement) return;
             const i = this.parentElement.children.indexOf(this);
@@ -198,6 +213,7 @@ describe('Plant Life Web single-source world bridge (LLP 1225.003, LLP 1241 D2)'
         activeElement: null,
         createElement: (tag) => makeEl(tag),
         createElementNS: (_ns, tag) => makeEl(tag),
+        createDocumentFragment: () => makeEl('fragment'),
         querySelector: (sel) => body.querySelector(sel),
         querySelectorAll: () => [],
         addEventListener() {},

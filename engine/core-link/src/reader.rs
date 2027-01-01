@@ -141,6 +141,11 @@ fn setting<'a>(
     Some(binding.direct_text(plan))
 }
 
+/// Whether this document also reports attempts to leave without a press.
+pub fn reports_all(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    setting(plan, node, PropId::FrameNavigation) == Some(Some("all"))
+}
+
 /// An address that `navigate` can go to, as a browser writes it.
 pub fn page_address(text: &str) -> Option<String> {
     let text = text.trim();
@@ -200,6 +205,35 @@ pub fn documents(
             refuse_cover(plan, &node, &refuse)?;
         }
         let page = web.filter(|_| web_page(plan, &node));
+        if matches!(host, "macOS" | "iOS") && web_page(plan, &node) {
+            let page = frame(
+                plan,
+                node,
+                &[Load, Navigate, Message, Close],
+                false,
+                &refuse,
+            )?;
+            if page.messages || page.closes {
+                return Err(refuse(
+                    "exchanges messages only with local documents. Remove `message=` and `close=` from the web page",
+                ));
+            }
+            if setting(plan, &node, PropId::NativeViewProps).is_some() {
+                return Err(refuse("cannot use `fetch=` on a web page. Remove `fetch=`"));
+            }
+            if !page.navigates || !matches!(page.sandbox, Some("" | "allow-scripts")) {
+                return Err(refuse(
+                    r#"with an HTTPS address needs `navigate=` and sandbox="" or sandbox="allow-scripts""#,
+                ));
+            }
+            use exact_core_plan::{node_bindings, BindingKey};
+            if exact_core_plan::presentation::fits_document(plan, &node)
+                || !node_bindings(plan, &node).any(|binding| binding.is_style(StyleId::Height))
+            {
+                return Err(refuse(FITS));
+            }
+            continue;
+        }
         let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
         if let Some(event) = heard.find(|e| {
             moves && page.is_none() && FRAME_EVENTS[1..].contains(e) && !events.contains(e)
@@ -234,9 +268,6 @@ pub fn documents(
             }
         }
         if let Some(web) = page {
-            if navigates && frame_veto(plan, node) != Some(false) {
-                return Err(refuse(FOLLOWS));
-            }
             if exact_core_plan::presentation::fits_document(plan, &node) {
                 return Err(refuse(FITS));
             }
@@ -365,6 +396,13 @@ fn frame<'a>(
         }
         match PropId::from_wire(binding.id) {
             Some(PropId::Src) => src = Some(literal(binding.expr)),
+            Some(PropId::FrameNavigation) => {
+                if literal(binding.expr) != Some("all") || frame_veto(plan, node) != Some(true) {
+                    return Err(refuse(
+                        r#"takes `-exact-navigation="all"` with a `navigate=` action that calls `preventDefault()` before any branch. Add that action or remove `-exact-navigation`"#,
+                    ));
+                }
+            }
             Some(PropId::Sandbox) => sandbox = literal(binding.expr),
             Some(prop @ (PropId::ScrollLeft | PropId::ScrollTop))
                 if !handlers.contains(&EventKind::Scroll) =>
@@ -466,17 +504,16 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
         ));
     }
-    if partition.is_none() && exact_core_plan::handles(plan, &node, Newwindow) {
+    let opens = exact_core_plan::handles(plan, &node, Newwindow);
+    if partition.is_none() && opens {
         return Err(refuse(
             r#"opens no window without storage of its own. Add a `partition`, or remove `newwindow=`"#,
         ));
     }
     let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
-    let veto = frame_veto(plan, node).ok_or_else(|| {
-        refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
-    })?;
-    if veto && (page.sandbox.is_none() || partition.is_some() || origins.is_some()) {
+    let veto = frame_veto(plan, node).ok_or_else(|| refuse(DECIDES))?;
+    if veto && ((page.sandbox.is_none() && partition.is_none()) || opens || origins.is_some()) {
         return Err(refuse(VETO));
     }
     let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
@@ -526,7 +563,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
                 let src = v.as_str()?;
                 (html_data(src) && !tab
                     // A message names its page on one line.
-                    || !veto && !(tab && src.contains('\n'))
+                    || !(tab && src.contains('\n'))
                         && exact_core_fetch::normalized_request_url(src)
                             .is_some_and(|url| url.starts_with("https://")))
                 .then_some(())
@@ -562,10 +599,10 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
-const VETO: &str = r#"takes `preventDefault()` only on a data:text/html page with sandbox="" or sandbox="allow-scripts". Use an inline document or remove `preventDefault()`"#;
+const VETO: &str = r#"takes `preventDefault()` on a sandboxed HTTPS or data:text/html page or an HTTPS page with a `partition`. Omit `newwindow=` and `messageOrigins` or remove `preventDefault()`"#;
 
-const FOLLOWS: &str =
-    "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";
+const DECIDES: &str =
+    "must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it";
 
 // Lowering appends a third argument to iframe posts and emits None for
 // an omitted ignoreCache. Canvas posts have only the text and surface name.

@@ -70,6 +70,49 @@ fn simulator_embeds_push_mail_or_health_alone_without_modules() {
 }
 
 #[test]
+fn simulator_embeds_arbitrary_swift_code_entitlements_beyond_healthkit() {
+    if !Path::new("/usr/bin/derq").exists() {
+        eprintln!("skipped: /usr/bin/derq not present on this host");
+        return;
+    }
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": { "id": "dev.exact.nfc", "name": "Nfc" },
+            "code": {
+                "swift": {
+                    "entitlements": {
+                        "com.apple.developer.nfc.readersession.formats": ["NDEF"]
+                    }
+                }
+            }
+        }),
+        ..contract::Manifest::default()
+    };
+    let required = Entitlements::new(
+        &manifest,
+        "dev.exact.nfc",
+        SdkTarget::Simulator,
+        false,
+        false,
+        false,
+    );
+    let out = tempfile::tempdir().unwrap();
+    let bundle = out.path().join("Nfc.app");
+    let mut args = Vec::new();
+    let files = entitle_simulator(&mut args, &bundle, true, &required).unwrap();
+    assert!(
+        args.iter().any(|a| a == "__entitlements"),
+        "expected arbitrary code.swift.entitlements to embed on Simulator: {args:?}"
+    );
+    let xml = fs::read_to_string(out.path().join("Keychain.entitlements")).unwrap();
+    assert!(
+        xml.contains("com.apple.developer.nfc.readersession.formats"),
+        "{xml}"
+    );
+    files.remove().unwrap();
+}
+
+#[test]
 fn call_only_swift_module_embeds_and_cleans_simulator_keychain_entitlements() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
@@ -433,4 +476,39 @@ fn abandoned_simulator_build_preserves_the_previous_icon_catalog_and_executable(
     assert_eq!(std::fs::read(app.join("Hello")).unwrap(), b"signed");
     assert_eq!(std::fs::read(app.join("Assets.car")).unwrap(), b"icons");
     assert!(!staged.exists());
+}
+
+#[test]
+fn a_held_output_names_the_process_that_holds_it() {
+    use super::super::publication::Output;
+    use std::io::BufRead;
+    use std::process::{Command, Stdio};
+
+    let folder = tempfile::tempdir().unwrap();
+    let refused = || Output::claim(folder.path()).err().unwrap().to_string();
+    let held = format!("holds {}. Wait until it ends", folder.path().display());
+
+    let first = Output::claim(folder.path()).unwrap();
+    let why = refused();
+    assert!(why.contains(&held) && !why.contains("process"), "{why}");
+    drop(first);
+
+    let hold = r#"use Fcntl ":flock"; $| = 1; open(my $f, "<", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print "held\n"; <STDIN>;"#;
+    let mut other = Command::new("/usr/bin/perl")
+        .args(["-e", hold])
+        .arg(folder.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut lines = std::io::BufReader::new(other.stdout.take().unwrap());
+    lines.read_line(&mut said).unwrap();
+    let why = refused();
+    drop(other.stdin.take());
+    other.wait().unwrap();
+    assert_eq!(said, "held\n");
+    let owner = format!("this app (process {}) {held}", other.id());
+    assert!(why.contains(&owner), "{why}");
+    Output::claim(folder.path()).unwrap();
 }

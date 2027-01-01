@@ -19,7 +19,7 @@ fn clock_world() -> World {
         ("  epochAtZero: number,", "  timeZone: string,\n  locale: string,\n  firstDayOfWeek: number,\n"),
         ("type Clock =", "type Build = { version: string, buildNumber: string }\n"),
         ("  resource wall =", "  resource binary = exactDelivery() as shape Build\n"),
-        ("      if !signedIn && !pending", "      text binary.version + binary.buildNumber + wall.timeZone + wall.locale + wall.firstDayOfWeek.toString()\n"),
+        ("      if !signedIn && !failed(account)", "      text binary.version + binary.buildNumber + wall.timeZone + wall.locale + wall.firstDayOfWeek.toString()\n"),
     ])
 }
 
@@ -247,7 +247,7 @@ fn a_hidden_account_pauses_live_work() {
             ),
             ("  header \"Authorization\"", "  live\n"),
             (
-                "      if !signedIn && !pending",
+                "      if !signedIn && !failed(account)",
                 "      text page.visibilityState + page.hasFocus.toString()\n",
             ),
         ],

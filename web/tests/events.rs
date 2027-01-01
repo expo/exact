@@ -64,7 +64,10 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 102);
+    assert_eq!(kinds.len(), 103);
+    let capture = admit(E::Pointerdowncapture).unwrap();
+    assert_eq!(capture.dom, "pointerdown");
+    assert_eq!(capture.attachment, Attachment::DownCapture);
     assert!(admit(E::ExactDetentChange).is_err());
     assert!(admit(E::Accessibilityfocuschange).is_err());
     assert_eq!(
@@ -268,6 +271,68 @@ fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
     let html = published_html(source);
     assert!(html.contains("Still"));
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn a_scroll_action_emptied_by_platform_selection_costs_no_web_bytes() {
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state hidden = false
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      hidden = y + e.clientHeight < e.scrollHeight
+  action seen(e: IntersectionObserverEntry):
+    hidden = !e.isIntersecting
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      text (hidden ? "More" : "End") height=300
+      view height=1 intersect=seen
+"#;
+    let plain = published_html(&source.replace(" scroll=moved", ""));
+    assert!(plain.contains("IntersectionObserver"));
+    assert_eq!(published_html(source), plain);
+
+    let guard = r#"page.platform == "android""#;
+    let bound = source
+        .replace("moved(x:", "moved(limit: number, x:")
+        .replace("scroll=moved", "scroll=moved(1 / (hidden ? 0 : 1))");
+    for live in [
+        source.replace(guard, r#"page.platform == "web""#),
+        source.replace(guard, "hidden"),
+        bound,
+    ] {
+        assert!(
+            published_html(&live).contains(r#"["scroll","Frame"]"#),
+            "{live}"
+        );
+    }
+}
+
+#[test]
+fn a_scroll_action_that_the_caller_supplies_keeps_its_listener() {
+    let html = published_html(
+        r#"component App:
+  state moves = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    moves = moves + 1
+  view:
+    column:
+      text moves.toString()
+      Scroller(moved=moved)
+      Scroller(moved=moved)
+
+component Scroller(moved: action(number, number, ScrollEvent)):
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      button (shown ? "Less" : "More") press=toggle
+      text "Tall" height=300
+"#,
+    );
+    assert!(html.contains(r#"["scroll","Frame"]"#), "{html}");
 }
 
 #[test]
@@ -630,6 +695,26 @@ fn runner_state(r: &core_engine::TestRunner<Held>) -> String {
 
 const EVENT_SOURCE: &str = include_str!("../../apps/web-fixture/events/app.contract");
 
+const CAPTURE_ONLY: &str = r#"component App:
+  state name = ""
+  action heard(e: PointerEvent):
+    name = e.target
+  view:
+    column pointerdowncapture=heard:
+      text name
+"#;
+
+#[test]
+fn capture_and_hold_ship_independently() {
+    let source = CAPTURE_ONLY;
+    let capture = published_html(source);
+    let down = published_html(&source.replace("pointerdowncapture", "pointerdown"));
+    assert!(capture.contains("DownCapture"));
+    assert!(!capture.contains("attachPointer"));
+    assert!(down.contains("attachPointer"));
+    assert!(!down.contains("DownCapture"));
+}
+
 #[test]
 fn pointer_scroll_lock_reads_the_browser_modifier() {
     let plan = contract::compile(
@@ -759,6 +844,7 @@ fn cases() -> serde_json::Value {
     for source in [
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
+        CAPTURE_ONLY,
         include_str!("fixtures/selection-popover.contract"),
         include_str!("fixtures/atom-press.contract"),
         include_str!("fixtures/snap-change.contract"),

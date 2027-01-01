@@ -97,6 +97,22 @@ pub fn reached_module_slices(plan: &Plan) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The sources of a plan whose calls open a screen of the system, which only a press can do.
+pub fn presenting_sources(plan: &Plan, map: &SourceMap) -> BTreeSet<String> {
+    let sources = map.parts().1;
+    reached(plan)
+        .filter(|(_, name, _, digest)| {
+            let declaration = declaration_text(sources, digest)
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
+            declaration.is_some_and(|d| {
+                let mut operations = d["operations"].as_array().into_iter().flatten();
+                operations.any(|op| op["name"] == name.declared && op["activation"] == true)
+            })
+        })
+        .map(|(_, name, _, _)| name.source.into())
+        .collect()
+}
+
 impl SourceMap {
     /// Project only the settings required by the compiled slices and their web target.
     pub fn web_module_config(&self, plan: &Plan, package: &str) -> Result<Option<Value>, String> {
@@ -219,6 +235,9 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = kept_mutation_refusal(plan, target, map) {
+        return Err(vec![error]);
+    }
     check_platform(plan, None, target)?;
     if map.is_none()
         && !matches!(target, "ios" | "macos")
@@ -276,15 +295,21 @@ pub fn check_plan_target(
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
-pub(crate) fn detent_change_refusal(
+pub(crate) fn event_target_refusal(
     plan: &Plan,
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let event = exact_plan::EventKind::ExactDetentChange;
-    if target == "ios" || !plan.handlers.iter().any(|h| h.event == event) {
-        return None;
-    }
+    use exact_plan::EventKind::{ExactDetentChange, Pointerdowncapture};
+    let event = plan
+        .handlers
+        .iter()
+        .map(|h| h.event)
+        .find(|event| match event {
+            ExactDetentChange => target != "ios",
+            Pointerdowncapture => target != "web",
+            _ => false,
+        })?;
     let span = map
         .and_then(|map| map.parts().0.binding_spans.as_ref())
         .and_then(|spans| {
@@ -294,6 +319,9 @@ pub(crate) fn detent_change_refusal(
                 .find_map(|(&(_, kind), &span)| (kind == event as u32).then_some(span))
         })
         .unwrap_or_default();
+    if event == Pointerdowncapture {
+        return Some(name_error("lower-attr-tag", format!("`{target}` does not send `pointerdowncapture`. Handle `pointerdown` on the child or target web."), span));
+    }
     Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
 }
 
@@ -303,7 +331,10 @@ pub(crate) fn check_target(
     sources: Option<&Sources>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(error) = detent_change_refusal(plan, target, None) {
+    if let Some(error) = visible_visits_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
+    if let Some(error) = event_target_refusal(plan, target, None) {
         return Err(vec![error]);
     }
     if !plan.route_sheet_placements.is_empty() {
@@ -398,6 +429,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if let Some(error) = kept_mutation_refusal(plan, target, None) {
+        return Err(vec![error]);
+    }
     if target != "ios" && plan.publishes_handoff() {
         return Err(vec![name_error(
             "route-handoff-target",

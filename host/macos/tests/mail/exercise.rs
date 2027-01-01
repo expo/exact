@@ -19,13 +19,19 @@ pub(in super::super) fn exercise_list_fixture(
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     fs::write(dir.join("app.contract"), contract).unwrap();
-    if matches!(case, "Spring" | "Share" | "Atoms" | "FieldAtoms") {
+    if matches!(
+        case,
+        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title" | "AutoTitle"
+    ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
             dir.join("assets/sender.png"),
             include_bytes!("assets/sender.png"),
         )
         .unwrap();
+    }
+    if matches!(case, "Title" | "AutoTitle") {
+        fs::write(dir.join("assets/broken.png"), b"invalid").unwrap();
     }
     if case == "SharedPhoto" {
         fs::create_dir(dir.join("assets")).unwrap();
@@ -84,7 +90,7 @@ pub(in super::super) fn exercise_list_fixture(
         "lang": language,
         "data": if matches!(case, "Atoms" | "Collection" | "SelectionGroup") { vec!["markdown-links"] } else { vec![] },
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
-        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio"), "compactToolbar":compact_toolbar}}}
+        "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement" | "Audio" | "UnloadKept" | "UnloadHTTP"), "compactToolbar":compact_toolbar}}}
     });
     if case == "Paste" {
         manifest["packages"] =
@@ -103,7 +109,10 @@ pub(in super::super) fn exercise_list_fixture(
     ) {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
-    if case == "Review" {
+    if case == "Screen" || (case == "Review" && worker) {
+        manifest["host"]["macos"]["window"]["autoHideToolbar"] = true.into();
+    }
+    if matches!(case, "Review" | "PaperTitle" | "Title") {
         manifest["host"]["macos"]["window"]["hiddenTitle"] = true.into();
     }
     if case == "Region" {
@@ -151,6 +160,9 @@ pub(in super::super) fn exercise_list_fixture(
                 | "DoubleClick"
                 | "TitleSegments"
                 | "Closing"
+                | "Unload"
+                | "UnloadKept"
+                | "UnloadHTTP"
                 | "WorkerRestart"
         ) || active_editor,
     )
@@ -260,5 +272,18 @@ pub(super) fn exercise_mail(ibex: bool) {
         assert_eq!(actions[action]["n"], count, "{action}");
         assert_eq!(actions[action]["work"]["published"], count, "{action}");
         assert_eq!(actions[action]["work"]["created"], 0, "{action}");
+    }
+}
+
+#[test]
+#[ignore = "sends keys to a listbox and a tree in a background AppKit window"]
+fn choice_keys_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ChoiceKeys",
+            include_str!("choices.contract"),
+            include_str!("ChoiceKeysWindow.swift"),
+        );
     }
 }

@@ -202,6 +202,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Wakelock => vec![("\"screen\"", "screen")],
             P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
@@ -1244,4 +1245,26 @@ fn a_live_time_prints_no_button_titles() {
     };
     assert!(target.accepts("div", nodes::HTML));
     assert!(!target.accepts("time", nodes::HTML));
+}
+
+#[test]
+fn keyboard_context_leaves_bound_web_editors_unchanged() {
+    let source = r#"component App:
+  state draft = "Start"
+  state query = "Find"
+  view:
+    column:
+      textarea bind=draft aria-label="Draft" keyboardDismissMode="interactive" -exact-keyboard-context="writing-role"
+      input bind=query aria-label="Search" -exact-keyboard-context="search-role"
+      text `${draft} ${query}`
+"#;
+    let plain = source
+        .replace(r#" -exact-keyboard-context="writing-role""#, "")
+        .replace(r#" -exact-keyboard-context="search-role""#, "");
+    let publish = |source: &str| {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        crate::prepare(&request).unwrap().files
+    };
+    assert!(publish(source) == publish(&plain));
 }

@@ -82,10 +82,11 @@ component App
   In standalone iOS apps and on macOS, `scroll-padding-bottom=80` keeps the end of an
   `iframe` document clear of a bar over it. Use `sandbox=""` on iOS. macOS also supports
   `sandbox="allow-scripts"`.
-- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS and Android.
-  `exact check` refuses it for Linux and Windows, which take the other two.
+- `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
+  and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
-  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS, Android
+  and Windows.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -372,7 +373,7 @@ component App
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
 - A deep link (`protocol_handlers` in app.json, `contract vocab app-json`) arrives at `navigate`.
-  In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
+  In a session, open or deliver one directly (e.g. `exact open ios '/p?url=sample%3A%2F%2Fp%2Fabc'`, or
   `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
   as `/recipe/Ramen` works on every host).
 
@@ -592,11 +593,10 @@ component App
         text "Set 2,500"
 ```
 
-- A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
-  saved (the log says so). Keep data that must survive in a source
-  (`contract vocab files-and-grants`). Only the root persists. A `reload` keeps
-  it; so does a drive with `--storage s1` (web: `--keep-storage` too).
+- Numbers, strings, bools, records, options and lists. Records read fields by name.
+  New fields use their default, `none` for options or `[]` for lists. Unreadable values
+  use the declared state. JSON over 256 KiB (web: 64 KiB) is not saved; the log says so.
+  A `reload` keeps it, as does a drive with `--storage s1` (web: `--keep-storage` too).
 - `forget units` in an action clears it.
 - `state open = false restore` keeps it with its window or tab; `forget` works there.
 
@@ -891,8 +891,8 @@ component App
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
   `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
   `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
-  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
-  `reason` is `""`.
+  override or clear with `refusal none`. Without a matching string, `reason` is `""`;
+  `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1024,7 +1024,7 @@ names: record, struct, interface, typedef, model
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
 `T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
 and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
-source's answer are this type.
+source's answer are this type. A field can start with `$`: `item.$type`.
 
 ```contract
 type Item = {
@@ -1322,11 +1322,15 @@ component App
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
   its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
   `text "A to Z"`. Side by side or on older macOS versions they stay one title.
-- On iOS and macOS, put a symbol before the text. Give it an alternative such as
-  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+- On iOS and macOS, put a symbol or a bundled picture before the text, as in
+  `image "symbol:sf/folder" alt="Folder"` or `image "assets/work.png" alt="Work"`.
+  Choose from fixed paths under `assets/`. Native menu rows cannot fetch pictures. The menu
   includes the alternative in the accessible name unless the button has its own label.
-  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  From version 27 both systems also get a request to keep that image visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
+- On the web and Android, a menu and its rows without styles of their own get the look of a
+  menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
+  inset moves it. A `class` or any other style drops the look of that element.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section
@@ -1555,7 +1559,9 @@ children sends both events. In the window, declare one
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
 without row focus events, select the pane explicitly with `press`. On iOS,
-Android and Linux a listener on a group that contains both fields and
+the same pane listeners hear text fields and controls that take keyboard
+focus. Tapping a button sends no button focus event. On Android and Linux
+a listener on a group that contains both fields and
 buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
@@ -1845,14 +1851,18 @@ component App
   its text or selection changed first. The offsets of a refusal are -1.
 - On the web, an action cannot name itself with `then=`.
 
-## ::placeholder: a text field's placeholder colour
+## ::placeholder: a text field's hint
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
 
-CSS's `::placeholder { color }` is a block: `::placeholder` on its own line under an `input` or a
-`textarea` (before its children; there a value may compute) or in a `style`, then `color=…`
-indented beneath it. It admits `color` alone, with its own alpha; the field's own block wins over its
-class's; without one each platform keeps its own placeholder colour (UIKit's, AppKit's, the
-browser's).
+Write `::placeholder` under a text `input` or `textarea`, or in a shared `style`.
+Indent `color` beneath it to set the hint colour and alpha. On the field, the colour
+can follow state. The field's own block takes precedence over its shared style.
+Without a colour, the platform chooses one.
+
+On the web, size the hint independently with `font-size=16`, a length token
+with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
+On iOS, macOS, Linux, Windows and Android, write a whole number from 1 to 127.
+Omit the size to use the field's font. The terminal refuses it.
 
 ```contract
 style Field
@@ -1869,8 +1879,7 @@ component App
           color=(dark ? "#9ca3af" : "#6b7280")
 ```
 
-- Another property in the block (`font-style`, `opacity`) is refused; so is the block on any other
-  element, which has no placeholder.
+- For `font-style` or `opacity`, style the field itself.
 - `::before` and `::after` are refused: Contract has no generated box. Write what they would show as
   a child (a `text`, an `image`).
 
@@ -1888,7 +1897,9 @@ content behind the window. Put the material on the box around a text, image, can
 The web and Linux draw a blur that approximates each. A glass button is `buttonStyle="glass"` or
 `"prominent-glass"`, and `glassGroup=<points>` on a box merges the glass inside it as
 `GlassEffectContainer` does. On iOS a glass a tap adds to a group grows out of the
-nearest glass within that spacing, and one it removes is drawn back into it.
+nearest glass within that spacing, and one it removes is drawn back into it. To keep chosen
+buttons on one shape, give siblings with `buttonStyle="glass"` the same
+`-exact-glass-union="pages"` on iOS and macOS.
 
 ```contract
 component App
@@ -1994,16 +2005,17 @@ An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
 ## status-bar: the phone's status bar icons, and hiding the system bars
-names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
+names: status bar, statusbar, navigation bar icons, -exact-navigation-bar-style, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
 `status-bar-style="light-content"` requests light text on a dark surface.
 Use `"dark-content"` on a light surface or `"auto"` to follow the local
 colour scheme. Bind the value to state to change it with a header.
 
-On Android 11 and later, the last styled box painted at the status bar
-wins. On a page inside the safe area, the first row of content decides.
-The icons keep their contrast during predictive Back. Navigation icons
-follow the system theme, as do both bars on Android 10.
+On Android, use `-exact-navigation-bar-style="light-content"` for light
+navigation buttons. It takes the same values as `status-bar-style`.
+The last styled box painted at each bar wins. Inside the safe area,
+the nearest row or column of content decides. Each bar follows the system
+theme without a declaration and keeps its contrast during predictive Back.
 
 On iOS, the top page controls the icons. A fullscreen presentation
 takes over from the stack. A medium sheet leaves the presenter in
@@ -2192,11 +2204,11 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-On macOS the report uses the window’s appearance. Use the default AppKit
-renderer. Build from source without a collection. On iOS, also leave out
-Canvas and world. To introduce a template in an update, first ship a
-binary that includes one. In a view shared with other platforms, guard
-the template and its share action with
+On macOS the report uses the window’s appearance. Build from source
+without a collection. On iOS, also leave out Canvas and world. To
+introduce a template in an update, first ship a binary that includes one.
+In a view shared with other platforms, guard the template and its share
+action with
 `if page.platform == "ios" || page.platform == "macos":`. On Android,
 share a visible element instead.
 
@@ -2223,12 +2235,11 @@ component App:
 When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
-`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+In an Android app and in standalone iOS and macOS apps,
+`share(files=["app:/data/words.csv"])` sends a copy named `words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
 before sharing. You can share up to 20 regular files under `app:/data/`,
 `app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
-keeps the sheet closed. Android shares pictures only in `files=`. Use
-`if page.canShareFiles` to offer text elsewhere.
+keeps the sheet closed. Use `if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
@@ -2713,7 +2724,7 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
-- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers. Linux offers the press too, but refuses the attribute on a `summary` and on an element that has its own `press` or `href`.
+- VoiceOver on iOS and macOS, TalkBack on Android and AT-SPI on Linux offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers.
 
 ## aria-details: more to hear on demand
 names: accessibilityCustomContent

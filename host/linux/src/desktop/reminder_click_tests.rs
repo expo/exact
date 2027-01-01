@@ -120,17 +120,23 @@ fn heard(times: usize) {
     until(&text, || shows(text.clone()));
 }
 
+/// Press a button of the page.
+#[track_caller]
+fn press(label: &'static str) {
+    until(label, || {
+        on_window(move |window| {
+            let named = |w: &gtk4::Widget| w.is::<gtk4::Button>() && says(w, label);
+            let button = find(window.upcast_ref(), &named).and_downcast::<gtk4::Button>();
+            button.inspect(|b| b.emit_clicked()).is_some()
+        })
+        .unwrap_or(false)
+    });
+}
+
 impl Desk {
     /// Press a button of the page, and return the reminder that it posts.
     fn press(&self, label: &'static str) -> BTreeMap<String, Variant> {
-        until(label, || {
-            on_window(move |window| {
-                let named = |w: &gtk4::Widget| w.is::<gtk4::Button>() && says(w, label);
-                let button = find(window.upcast_ref(), &named).and_downcast::<gtk4::Button>();
-                button.inspect(|b| b.emit_clicked()).is_some()
-            })
-            .unwrap_or(false)
-        });
+        press(label);
         let (method, args) = self.calls.recv_timeout(LIMIT).unwrap();
         assert_eq!(method, "AddNotification");
         let (_, fields): Post = args.get().unwrap();
@@ -282,6 +288,14 @@ fn desk() -> Desk {
 
 /// Open the app as its executable does with `flag`, and return when its window closes.
 fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
+    run_with(root, flag, |package| package)
+}
+
+fn run_with(
+    root: &Path,
+    flag: Option<&str>,
+    wrap: impl FnOnce(Package) -> Package,
+) -> Result<(), String> {
     let entry = root.join("app.contract");
     let compiled = contract::compile_path_ported_for_target(&entry, "linux").unwrap();
     let mut linked = api::providers::Linked::default();
@@ -289,7 +303,7 @@ fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
         contract::PortCompiled::Ordinary(plan, _) => plan,
         contract::PortCompiled::Collection(compiled) => {
             linked.collection = Some(compiled.envelope);
-            linked.envelope().unwrap().unwrap().plan().clone()
+            linked.envelope_for(false).unwrap().unwrap().into_plan()
         }
     };
     let app = linked.describe(root, &plan, false).unwrap();
@@ -310,7 +324,7 @@ fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
     Package::with_reminders(&schema, |package| {
         let linked = Linked {
             release: &release,
-            packages: vec![package],
+            packages: vec![wrap(package).with_permission(crate::providers::allowed)],
             factories: &[],
         };
         show_providers(app, plan, linked, launch)
@@ -332,14 +346,8 @@ fn app(source: &str) -> std::path::PathBuf {
     root
 }
 
-fn click_in_each_state(source: &str) {
-    if let Some(log) = private_log() {
-        // One line for each click on a used reminder.
-        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
-        assert_eq!(log.matches(line).count(), 3, "{log}");
-        return;
-    }
-    let root = app(source);
+/// Install the desktop file of this program.
+fn install() {
     let applications = glib::user_data_dir().join("applications");
     fs::create_dir_all(&applications).unwrap();
     let program = std::env::current_exe().unwrap();
@@ -348,6 +356,17 @@ fn click_in_each_state(source: &str) {
         program.display()
     );
     fs::write(applications.join(format!("{ID}.desktop")), entry).unwrap();
+}
+
+fn click_in_each_state(source: &str) {
+    if let Some(log) = private_log() {
+        // One line for each click on a used reminder.
+        let line = "The reminder was used, replaced or has expired. Nothing ran.\n";
+        assert_eq!(log.matches(line).count(), 3, "{log}");
+        return;
+    }
+    let root = app(source);
+    install();
     gtk4::init().unwrap();
 
     let desk = desk();
@@ -398,21 +417,70 @@ fn click_in_each_state(source: &str) {
     person.join().unwrap();
 }
 
+#[cfg(feature = "clipboard")]
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_a_reminder_click_runs_the_root_action_once() {
     click_in_each_state(&ORDINARY.replace("TYPES\n", "").replace("LIST\n", ""));
 }
 
-#[cfg(feature = "origin")]
+#[cfg(all(feature = "clipboard", feature = "origin"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn seeded_a_reminder_click_runs_the_root_action_of_a_collection_once() {
     click_in_each_state(&ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST));
 }
 
+#[cfg(feature = "clipboard")]
+#[path = "reminder_time_tests.rs"]
+mod times;
+
+/// The window of an app without a clipboard follows its focus for this call alone. The portal of
+/// this test has no notification server beside it, so nothing shows a reminder.
+#[cfg(not(feature = "clipboard"))]
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_press_in_the_window_in_front_requests_permission() {
+    if private_log().is_some() {
+        return;
+    }
+    let root = app(
+        r#"use requestNotificationPermission, NotificationStatus from "PACKAGE"
+component App:
+  state said = ""
+  mutation answer as shape NotificationStatus
+    then told
+    on failed(e):
+      said = e.message
+  action told(a: NotificationStatus):
+    said = a.state
+  action ask:
+    send answer = requestNotificationPermission()
+  view:
+    column:
+      button "Allow" press=ask
+      text `Reminders ${said}`
+"#,
+    );
+    gtk4::init().unwrap();
+    let desk = desk();
+    let person = std::thread::spawn(move || {
+        let act = || {
+            until("focus", || on_window(|w| w.is_active()) == Some(true));
+            press("Allow");
+            until("answer", || shows("Reminders denied".into()));
+            desk.close();
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(act)).is_err() {
+            std::process::exit(101);
+        }
+    });
+    run(&root, None).unwrap();
+    person.join().unwrap();
+}
+
 /// A program chooses the features of the window that it opens.
-#[cfg(all(feature = "origin", not(feature = "commands")))]
+#[cfg(all(feature = "clipboard", feature = "origin", not(feature = "commands")))]
 #[test]
 #[ignore = "runs with the window tests of reminders"]
 fn a_program_without_commands_refuses_a_collection_with_reminders_that_needs_them() {
@@ -534,14 +602,14 @@ fn paints_and_hears(source: &str) {
     person.join().unwrap();
 }
 
-#[cfg(feature = "commands")]
+#[cfg(all(feature = "clipboard", feature = "commands"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn a_window_with_reminders_paints_ranges_and_hears_selections_and_pointers() {
     paints_and_hears(&PAINTED.replace("TYPES\n", "").replace("LIST\n", ""));
 }
 
-#[cfg(all(feature = "commands", feature = "origin"))]
+#[cfg(all(feature = "clipboard", feature = "commands", feature = "origin"))]
 #[test]
 #[ignore = "requires a GTK display"]
 fn a_collection_with_reminders_paints_ranges_and_hears_selections_and_pointers() {

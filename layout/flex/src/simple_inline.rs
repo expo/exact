@@ -35,11 +35,11 @@ use patch::{filled_its_row, resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
-    fill_minimum, height_sets_width, held_max_content_width, is_fit_content, leaf_widths,
-    measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
-    row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
-    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_ORDER,
-    MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    fill_minimum, height_from_width, height_sets_width, held_max_content_width, is_fit_content,
+    leaf_widths, measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
+    row_item_content_width, sides_along, sized_by_ratio, stands_at_its_size,
+    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem,
+    SimpleLine, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -145,7 +145,11 @@ fn solve_simple_flex_items(
             cold_path();
             shares_baselines = true;
         }
-        let pref_ratio = if !has_kids && leaf_src.is_none() && cs.aspect_ratio.is_some() {
+        let reads_ratio = || match has_kids {
+            true => sized_by_ratio(cs),
+            false => leaf_src.is_none(),
+        };
+        let pref_ratio = if cs.aspect_ratio.is_some() && reads_ratio() {
             AspectRatio::preferred(cs.aspect_ratio).ok()?
         } else {
             None
@@ -177,7 +181,6 @@ fn solve_simple_flex_items(
         stretches_container |= stretch && has_kids;
         it.set_is_leaf(leaf_src.is_some());
         it.set_is_container(has_kids);
-        it.set_has_ratio(pref_ratio.is_some());
         it.set_has_rel_inset(
             cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4],
         );
@@ -201,6 +204,10 @@ fn solve_simple_flex_items(
         let cross_known = size[b]
             .or_else(|| offer.filter(|_| stretch && single_line && c_definite[b]))
             .map(|v| it.clamp(b, v));
+        // Its ratio gives it a width only once the column has given it its final height.
+        if a == 1 && has_kids && pref_ratio.is_some() && cross_known.is_none() {
+            return None;
+        }
         // A column item that is not stretched, or whose line is not yet sized, fits its
         // content (CSS Sizing 3 §5.2.1): its intrinsic widths, read without a layout.
         let cross_known = match (cross_known, offer) {
@@ -290,9 +297,12 @@ fn solve_simple_flex_items(
         }
         if let Some(r) = pref_ratio {
             cold_path();
+            it.set_has_ratio(!has_kids || cross_known.is_none());
             if opt_base.is_none()
                 && cross_known.is_none()
-                && (ratio_transfer(r, cs, edges, a, min[b]) > edges[a] || max[b].is_some())
+                && (has_kids
+                    || ratio_transfer(r, cs, edges, a, min[b]) > edges[a]
+                    || max[b].is_some())
             {
                 return None;
             }
@@ -765,6 +775,12 @@ fn solve_simple_flex_items(
             let it = &mut items[idx];
             main_used += i64::from(it.target.raw());
             let main_border = it.target + it.edges[a];
+            // It reads nothing of its content, so it is laid out once, at both sizes.
+            if it.has_ratio() && it.is_container() {
+                debug_assert_eq!(a, 0);
+                it.cross_known = OptU::some(height_from_width(it, tree.style(it.node))?);
+                it.set_has_ratio(false);
+            }
             if it.is_container() {
                 let reuse = guard.ids[idx].is_some()
                     && it.prebuilt_size[a] == main_border
@@ -825,13 +841,10 @@ fn solve_simple_flex_items(
                 let cross = if let Some(ck) = it.cross_known.get() {
                     ck
                 } else if it.has_ratio() {
-                    cold_path();
                     if a == 1 {
                         return None;
                     }
-                    let cs = tree.style(it.node);
-                    let r = AspectRatio::preferred(cs.aspect_ratio).ok()??;
-                    it.clamp(1, ratio_transfer(r, cs, it.edges, 1, main_border))
+                    height_from_width(it, tree.style(it.node))?
                 } else {
                     it.clamp(b, it.edges[b])
                 };

@@ -71,7 +71,9 @@ function editorLines(source,paragraphs,content,limit,hidden){
   blank(source.length+1);
   return lines;
 }
-/*}else{*//*}read*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
+/*}else{*//*}read*//*fonts{*/// On macOS, textareas with directionless selections select the text that Undo restores.
+const selectDeleted=/^Mac/.test(navigator.platform)&&document.createElement('textarea').selectionDirection==='none';
+/*}else{*//*}fonts*/// One source value and a pair of UTF-16 offsets outlive each DOM projection.
 function styledEditor(){
   const n=document.createElement('div');
   n.setAttribute('contenteditable','plaintext-only');
@@ -328,7 +330,9 @@ function styledEditor(){
     return {text:value.slice(0,a)+close+data+open+value.slice(b),caret:a+close.length+data.length,from:a,to:b,part};
   }
   function splice(a,b,data,type,prior){
-    return write(...replace(a,b,data),type,data,prior);
+/*fonts{*/    if(selectDeleted&&start===end&&a<b&&type?.startsWith('delete')&&n.hasAttribute('data-exact-fonts'))
+      prior=[value,a,b,type.endsWith('Backward')];
+/*}else{*//*}fonts*/    return write(...replace(a,b,data),type,data,prior);
   }
   // Put `text` at an offset, or move the selection of `prior` there with its hidden syntax. A move
   // is one edit, so a refused one leaves the text where it was.
@@ -410,7 +414,17 @@ function styledEditor(){
     draw();input(reverse?'historyUndo':'historyRedo');
   }
   n._styled={
-    sync(){
+/*task{*/    // WebKit sees nothing to delete before the bars of a leading empty quote.
+    backspace(e){
+      if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+      const [from,to,last]=n._indents?.[0]??[];
+      if(from!==0||last===undefined||composing||closed()||document.activeElement!==n)return;
+      read();
+      if(start!==to||end!==to)return;
+      e.preventDefault();
+      n.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,cancelable:true,inputType:'deleteContentBackward'}));
+    },
+/*}else{*//*}task*/    sync(){
       const on=!n.disabled&&!n.readOnly;
       const mode=on?'plaintext-only':'false';
       if(identity!==n.id||n.disabled)forget();
@@ -486,7 +500,8 @@ function styledEditor(){
     read();
     if(start===end)return;
     e.preventDefault();
-    e.clipboardData.setData('text/plain',value.slice(start,end));
+/*atoms{*/    if(!n._atoms||!copyAtoms(e.clipboardData,value,runs,start,end))
+  /*}else{*//*}atoms*/    e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
 /*}else{*//*}copy*//*task{*/  let pressed,touch;
@@ -516,14 +531,35 @@ function styledEditor(){
   });
 /*}else{*//*}task*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
-    e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
+    e.preventDefault();insert(/*atoms{*/(n._atoms&&e.clipboardData.getData(atomSourceType)||/*}else{*//*}atoms*/e.clipboardData.getData('text/plain')/*atoms{*/)/*}else{*//*}atoms*/.replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
   // The browser deletes dragged text before it inserts it. In a drop on this field the deletion
   // waits for the insertion, because it would replace the elements at the drop.
   let drop=null;
-  n.addEventListener('dragstart',()=>{drop=null});
-  n.addEventListener('drop',()=>{drop={}});
-  n.addEventListener('beforeinput',e=>{
+/*atoms{*/  n.addEventListener('dragstart',e=>{
+    drop=null;
+    if(!n._atoms||document.activeElement!==n||e.defaultPrevented||!e.dataTransfer||composing)return;
+    read();
+    copyAtoms(e.dataTransfer,value,runs,start,end);
+  });
+  // Some browsers expose custom types only during drop.
+  n.addEventListener('drop',e=>{
+    drop={/*task{*/x:e.clientX,y:e.clientY,/*}else{*//*}task*/source:n._atoms&&e.dataTransfer?.getData(atomSourceType).replace(/\r\n?/g,'\n')};
+  });
+/*}else{*/  n.addEventListener('dragstart',()=>{drop=null});
+/*task{*/  n.addEventListener('drop',e=>{drop={x:e.clientX,y:e.clientY}});
+/*}else{*/  n.addEventListener('drop',()=>{drop={}});
+/*}task*//*}atoms*//*task{*/  function finishDrop(){
+    // A refused insertion can still move the browser's caret to the drop.
+    const prior=drop?.prior;
+    drop=null;
+    if(prior&&prior[0]===value){
+      [,start,end,back]=prior;
+      restore();notify();
+    }
+  }
+  n.addEventListener('dragend',finishDrop);
+/*}else{*//*}task*/  n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;
     read();before=snapshot();
     if(!e.cancelable)return;
@@ -533,9 +569,21 @@ function styledEditor(){
       return;
     }
     if(e.inputType==='insertFromDrop'){
-      const prior=drop?.prior,[to]=e.getTargetRanges();
-      const text=e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
-      drop=null;
+      let prior=drop?.prior,[to]=e.getTargetRanges();
+      const text=/*atoms{*/drop?.source||/*}else{*//*}atoms*/e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
+/*task{*/      // WebKit can report the dragged selection as the insertion range.
+      if(prior&&to&&!to.collapsed){
+/*hosted{*/        const root=n.getRootNode();
+/*}else{*//*}hosted*/        const {x,y}=drop,caret=document.caretPositionFromPoint?.(x,y/*hosted{*/,{shadowRoots:root.host?[root]:[]}/*}else{*//*}hosted*/);
+        to=caret?{startContainer:caret.offsetNode,startOffset:caret.offset}:document.caretRangeFromPoint?.(x,y);
+        if(!to||!n.contains(to.startContainer)){
+          // WebKit moves the caret after this event. The host may intercept dragend.
+          const missed=drop;
+          setTimeout(()=>{if(drop===missed)finishDrop()});
+          return e.preventDefault();
+        }
+      }
+/*}else{*//*}task*/      drop=null;
       if(!prior&&!text)return;
       e.preventDefault();
       n.focus({preventScroll:true});
@@ -572,7 +620,12 @@ function styledEditor(){
         if(indent)done=splice(e.inputType==='deleteContentBackward'?indent[2]??start-1:indent[0],start,'',e.inputType);
         else if((back||ahead)&&shown[back?a-1:b]==='\n'){
           back?a--:b++;
-          // A quoted line without text leaves with its markers.
+/*fonts{*/          if(near&&n.hasAttribute('data-exact-fonts')){
+            if(near.collapsed&&e.inputType==='deleteSoftLineBackward'&&start<value.length)return e.preventDefault();
+            if(e.inputType==='deleteWordBackward')a=Math.min(a,shownBefore(near.startContainer,near.startOffset));
+            if(e.inputType==='deleteWordForward')b=Math.max(b,shownBefore(near.endContainer,near.endOffset));
+          }
+/*}else{*//*}fonts*/          // A quoted line without text leaves with its markers.
           const from=sourceAt(a,true),to=sourceAt(b,false);
           const mark=n._indents.find(([i,j,last])=>last!==undefined&&(j===from||i===to));
           if(mark)done=splice(Math.min(from,mark[0]),Math.max(to,mark[1]),'',e.inputType);
@@ -636,4 +689,6 @@ function styledEditor(){
   },true);
   return n;
 }
-document.addEventListener('selectionchange',()=>document.activeElement?._styled?.read());
+/*task{*/// The app gets the key first. A handler that stops propagation calls backspace itself.
+r.addEventListener('keydown',e=>e.target._styled?.backspace(e));
+/*}else{*//*}task*/document.addEventListener('selectionchange',()=>document.activeElement?._styled?.read());

@@ -73,8 +73,29 @@ pub fn run_script() -> Result<(), String> {
     )
 }
 
-/// The program that an app with the clipboard builds for itself. `identity` is the digest of its
-/// package.
+#[cfg(feature = "app-code")]
+pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
+    let provider = if cfg!(feature = "script") {
+        #[cfg(feature = "script")]
+        {
+            api::Provider::AccountScript
+        }
+        #[cfg(not(feature = "script"))]
+        unreachable!()
+    } else {
+        api::Provider::account(commands && cfg!(feature = "commands"))
+    };
+    let _ = HTTP;
+    run_with(
+        provider,
+        commands,
+        #[cfg(feature = "providers")]
+        None,
+    )
+}
+
+/// The program that an app with the clipboard or the login item builds for itself. `identity` is
+/// the digest of its package.
 #[cfg(feature = "providers")]
 pub(in crate::desktop) fn run_linked(
     identity: [u8; 32],
@@ -83,18 +104,26 @@ pub(in crate::desktop) fn run_linked(
     run_with(api::Provider::Providers, true, Some((identity, linked)))
 }
 
-fn run_with(
-    provider: api::Provider,
-    commands: bool,
-    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
-) -> Result<(), String> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+/// Where the app opens, and a flag or the answer of the browser.
+pub(super) fn arguments(
+    args: Vec<std::ffi::OsString>,
+) -> Result<(super::LaunchUrl, Option<String>), String> {
     let (entry, args) = super::LaunchUrl::split(&args)?;
     let arg = match args {
         [] => None,
         [one] => Some(one.to_str().ok_or("Invalid Linux account argument")?),
         _ => return Err("Unexpected Linux account arguments".into()),
     };
+    Ok((entry, arg.map(str::to_owned)))
+}
+
+fn run_with(
+    provider: api::Provider,
+    commands: bool,
+    #[cfg(feature = "providers")] linked: Option<([u8; 32], start::Linked)>,
+) -> Result<(), String> {
+    let (entry, arg) = arguments(std::env::args_os().skip(1).collect())?;
+    let arg = arg.as_deref();
     if arg == Some("--protocol") {
         entry::print_protocol(provider);
         return Ok(());
@@ -105,7 +134,7 @@ fn run_with(
     if let Some((identity, _)) = &linked {
         api::providers::check_identity(&bytes, *identity)?;
     }
-    let (app, plan) = package_api::decode_with_plan(&bytes)?;
+    let (mut app, plan) = package_api::decode_with_plan(&bytes)?;
     if app.provider(&plan) != provider {
         return Err("wrong Linux account presenter".into());
     }
@@ -114,6 +143,20 @@ fn run_with(
     let connected = linked
         .map(|(_, linked)| start::connect(&app, &plan, linked))
         .transpose()?;
+    #[cfg(feature = "app-code")]
+    let app_code = if let Some(code) = &app.app_code {
+        let lib = path.with_file_name(api::app_code::FILE);
+        code.check(&lib)?;
+        Some((
+            plan.clone(),
+            lib,
+            code.digest_bytes()?,
+            cfg!(feature = "app-code-http") && code.http,
+            crate::app_code::AppIdentity::new(&app.id, app.dev),
+        ))
+    } else {
+        None
+    };
     if arg == Some("--verify") {
         return Ok(());
     }
@@ -146,8 +189,9 @@ fn run_with(
         verify_install(&app.id, &record.auth)?;
     }
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
+    let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
-    let Some(api::Payload::Account(record)) = app.payload else {
+    let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
     #[cfg(feature = "script")]
@@ -157,14 +201,22 @@ fn run_with(
         options.editors = connected.editors;
         connected.calls
     });
+    let (id, name) = (app.id.clone(), app.name.clone());
+    let folder = namespace.clone();
     let answers = Answers {
+        images: app.images.clone(),
+        pictures: pictures.then(|| -> super::pictures::Open {
+            Box::new(move || super::account_reads(&app, &folder, super::cache_root))
+        }),
         #[cfg(feature = "script")]
         script,
+        #[cfg(feature = "app-code")]
+        app_code,
         #[cfg(feature = "providers")]
         services,
     };
     let package_api::Account { auth, envelope, .. } = *record;
-    browser::launch(&app.id, auth.clone(), callback, move |browser| {
+    browser::launch(&id, auth.clone(), callback, move |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -197,6 +249,6 @@ fn run_with(
                 other => other.to_string(),
             })
         };
-        present(config, open, browser, app.name, options, answers, turns)
+        present(config, open, browser, name, options, answers, turns)
     })
 }

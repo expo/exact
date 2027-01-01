@@ -10,7 +10,7 @@ decoration plain text-decoration-line="none"
 component App:
   state step = 0
   state note = "hi @sam"
-  state line = "🌊 @sam"
+  state line = "🌊 @sam بَّْٰٓ"
   state plain = "plain"
   action editLine(value: string):
     line = value

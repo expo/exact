@@ -132,7 +132,9 @@ final class SessionView: UIView {
     reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
-    UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
+    let size = CGFloat(snapshot?.font(id) ?? 16)
+    if snapshot?.styles[id]?.family == 8 { return UIFont(name: "ArialMT", size: size)! }
+    return UIFont.systemFont(ofSize: size)
   }
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor(
@@ -954,6 +956,7 @@ struct TextAreaProbeMain {
     checkNormalizationEvents()
     checkInputMode(window, secure: true)
     checkPromptCommit(window)
+    checkHintSizes(window)
     print("S2_TEXTAREA_SIM_PASSED")
     exit(0)
   }
@@ -979,6 +982,9 @@ struct TextAreaProbeMain {
     check(
       host.selections.isEmpty && host.edits.isEmpty,
       "a textarea without selectionchange posted an event")
+    checkPostEditRange(host, s, area)
+    area.text = "B🌊c"
+    area.selectedRange = NSRange(location: 1, length: 2)
     s.hints[2]!.editor_events = 1
     host.textViewDidChangeSelection(area)
     s.nodes[2]!.generation += 1
@@ -998,6 +1004,7 @@ struct TextAreaProbeMain {
       host.selections.count == 2 && host.selections[1].1 > host.selections[0].1
         && host.selections[1].2 == "3 3 downstream change\nB🌊c",
       "caret must advance the selection revision")
+    s.hints[2]!.editor_events |= 1 << 16
     host.edits.removeAll()
     host.textViewDidChange(area)
     check(host.edits == ["3 3"], "an edit must bring its selection, not \(host.edits)")
@@ -1289,6 +1296,15 @@ struct TextAreaProbeMain {
     check(
       host.selections.last?.2 == "0 3 none change\n",
       "secure selection exposed text or lost its range")
+    s.hints[singleID]!.editor_events = 1 << 16
+    host.edits.removeAll()
+    single.text = "A🍑B"
+    for offset in [3, 0] {
+      let position = single.position(from: single.beginningOfDocument, offset: offset)!
+      single.selectedTextRange = single.textRange(from: position, to: position)
+      postEditSelection(single)
+    }
+    check(host.edits == ["3 3", "0 0"], "a secure edit must post only its UTF-16 range")
     s.hints[singleID]!.editor_events = 0
     s.hints[singleID]!.returnkey = 0
     check(

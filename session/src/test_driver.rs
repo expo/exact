@@ -444,6 +444,18 @@ pub(crate) fn undeclared_call(
                 ));
             }
         }
+        // The app asks a source with a URL over HTTP. The plan writes `api.source` as `api__source`,
+        // and a step may leave out the name of the `api`.
+        let own = |source| (plan.str(plan.source(source).name)).replacen("__", ".", 1);
+        let end = format!(".{name}");
+        if let Some(f) = (plan.fetches.iter()).find(|f| format!(".{}", own(f.source)).ends_with(&end)) {
+            let verb = statement.replace("call", "fetch");
+            let method = format!(" method {}", plan.str(f.method));
+            let method = method.repeat(usize::from(verb != "fail fetch"));
+            let reply = " with 200 {}".repeat(usize::from(verb == "answer fetch"));
+            let why = format!("`{}` is a request to a URL. Write `{verb} {:?}{method}{reply}`.", own(f.source), plan.str(f.url));
+            return Some((step.span(), why));
+        }
         let exported = |name: &String| {
             let mut names = renamed.iter().filter(|(_, planned)| *planned == name);
             names
@@ -566,6 +578,7 @@ pub fn run<T>(
 #[derive(Clone)]
 pub(super) struct Case {
     pub(super) faults: Faults,
+    pub(super) kept: exact_kept_store::Memory,
     pub(super) settings: Option<Arc<Settings>>,
     pub(super) clock: Option<(WallTime, String)>,
     pub(super) locale: Option<String>,
@@ -582,6 +595,9 @@ impl Case {
         let plan = match app {
             AppPlan::Ordinary(plan, map) => {
                 table.prepare_streams(plan, map)?;
+                if matches!(platform, Some("ios" | "macos" | "android")) {
+                    table.presents = contract::presenting_sources(plan, map);
+                }
                 plan
             }
             AppPlan::Collection(app) => app.plan(),
@@ -650,6 +666,7 @@ fn run_case<T>(
     let settings = reloads(test) || initial.iter().any(|s| matches!(s, Step::Stored { .. }));
     let mut case = Case {
         faults: faults.clone(),
+        kept: exact_kept_store::Memory::new(0),
         settings: settings.then(|| Arc::new(Settings::new(mode.platform()))),
         clock: launch::time(initial).map_err(&at_line)?,
         locale: launch::locale(initial).map_err(&at_line)?,

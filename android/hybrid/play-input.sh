@@ -12,11 +12,22 @@ play_debug_metadata() {
         echo "Install the selected Android NDK with llvm-objcopy to prepare Play debug metadata." >&2
         exit 2
     fi
-    mkdir -p "$play_input/debug/arm64-v8a"
-    for lib in "$stage/lib/arm64-v8a/"*.so; do
-        name=$(basename "$lib")
-        [ -f "$stage/unstripped/$name" ] || continue
-        "$objcopy" --only-keep-debug "$stage/unstripped/$name" "$play_input/debug/arm64-v8a/$name.dbg"
+    for abi_dir in "$stage/lib/"*; do
+        [ -d "$abi_dir" ] || continue
+        abi=$(basename "$abi_dir")
+        mkdir -p "$play_input/debug/$abi"
+        for lib in "$abi_dir/"*.so; do
+            [ -f "$lib" ] || continue
+            name=$(basename "$lib")
+            if [ -f "$stage/unstripped/$abi/$name" ]; then
+                src="$stage/unstripped/$abi/$name"
+            elif [ -f "$stage/unstripped/$name" ]; then
+                src="$stage/unstripped/$name"
+            else
+                continue
+            fi
+            "$objcopy" --only-keep-debug "$src" "$play_input/debug/$abi/$name.dbg"
+        done
     done
 }
 
@@ -32,6 +43,13 @@ if [ -d "$stage/META-INF" ]; then
 fi
 if [ -f "$nv_stage/src/resources.zip" ]; then
     cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
+fi
+if [ -f "$stage/kotlin-aars/resources.zip" ]; then
+    cp "$stage/kotlin-aars/resources.zip" "$play_input/kotlin-resources.zip"
+    # These IDs include those of the modules' resources.
+    cp "$stage/kotlin-aars/resource-ids.txt" "$play_input/"
+elif [ ! -f "$nv_stage/src/resources.zip" ] && [ -n "${EXACT_ANDROID_ICON:-}" ]; then
+    "$build_tools/aapt2" compile --dir "$icon_res" -o "$play_input/banner.zip"
 fi
 if [ -f "$nv_stage/src/sounds.zip" ]; then cp "$nv_stage/src/sounds.zip" "$play_input/"; fi
 if [ -f "$stage/widgets.zip" ]; then cp "$stage/widgets.zip" "$play_input/"; fi

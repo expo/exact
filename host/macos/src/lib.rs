@@ -55,6 +55,7 @@ pub const DEFAULT_WINDOW: WindowConfig = WindowConfig {
     ideal_height: None,
     keep_running: false,
     compact_toolbar: false,
+    auto_hide_toolbar: false,
     hidden_title: false,
     traffic_lights: true,
     background: None,
@@ -76,6 +77,8 @@ pub struct WindowConfig {
     pub keep_running: bool,
     #[serde(default)]
     pub compact_toolbar: bool,
+    #[serde(default)]
+    pub auto_hide_toolbar: bool,
     #[serde(default)]
     pub hidden_title: bool,
     #[serde(default = "enabled")]
@@ -259,6 +262,9 @@ pub struct MacosAppConfig {
     /// Primary macOS App Group identifier from `host.macos.appGroups[0]`, if declared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_group: Option<String>,
+    /// Usage descriptions from `apple.permissions` (for compiled app code calling native APIs).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub apple_permissions: BTreeMap<String, String>,
 }
 
 // A client_mode list uses the first recognized preference.
@@ -427,6 +433,10 @@ impl MacosAppConfig {
             ("/window/hiddenTitle", &mut config.window.hidden_title),
             ("/window/keepRunning", &mut config.window.keep_running),
             ("/window/compactToolbar", &mut config.window.compact_toolbar),
+            (
+                "/window/autoHideToolbar",
+                &mut config.window.auto_hide_toolbar,
+            ),
         ] {
             if let Some(value) = macos.pointer(path) {
                 *flag = value.as_bool().ok_or_else(|| {
@@ -441,6 +451,16 @@ impl MacosAppConfig {
                 .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
         }
         config.info_keys = info_keys(value, Target::Macos)?;
+        if let Some(perms) = value
+            .pointer("/apple/permissions")
+            .and_then(|v| v.as_object())
+        {
+            for (k, v) in perms {
+                if let Some(desc) = v.as_str().filter(|s| !s.trim().is_empty()) {
+                    config.apple_permissions.insert(k.clone(), desc.to_owned());
+                }
+            }
+        }
         for (k, v) in swift_code_dict(value, "macos", "infoPlist")? {
             config.info_keys.insert(k, v);
         }
@@ -541,6 +561,7 @@ impl MacosAppConfig {
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),
             app_group: None,
+            apple_permissions: BTreeMap::new(),
         }
     }
 

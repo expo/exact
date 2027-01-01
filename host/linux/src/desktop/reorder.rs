@@ -20,33 +20,7 @@ pub(super) struct Mount {
     pub part: Part,
 }
 
-/// A control in the order of the page. GTK knows whether it takes the focus.
-#[derive(Clone)]
-pub(super) struct Spot {
-    pub widget: Widget,
-    /// The controls inside have places of their own in the order.
-    pub holds: bool,
-}
-
-/// The elements in the order of the page. Frames have them in the order of painting. A scroller
-/// stands both before and after what it holds.
-pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<u32> {
-    let mut order = Vec::new();
-    let mut next: Vec<_> = scene.roots().iter().rev().map(|&id| (id, false)).collect();
-    while let Some((id, after)) = next.pop() {
-        order.push(id);
-        let Some(item) = scene.item(id).filter(|_| !after) else {
-            continue;
-        };
-        if item.node.flags & exact_scene::flag::SCROLLS != 0 {
-            next.push((id, true));
-        }
-        next.extend(item.children.iter().rev().map(|&child| (child, false)));
-    }
-    order
-}
-
-pub(super) type Update = Box<dyn Fn(Vec<Mount>, Vec<(u64, Spot)>, Receipt)>;
+pub(super) type Update = Box<dyn Fn(Vec<Mount>, Receipt)>;
 type State = Rc<RefCell<Board>>;
 
 struct Board {
@@ -60,7 +34,6 @@ struct Board {
     receipt: Receipt,
     mounts: HashMap<u64, Mount>,
     buttons: HashMap<u64, Button>,
-    order: Vec<Spot>,
     session: ReorderSession,
     engine: Engine,
     origin: std::time::Instant,
@@ -488,58 +461,7 @@ fn grip(state: &State, m: &Mount, node: u64) -> Button {
     button
 }
 
-/// Moves the focus in the order of the page. False leaves the key to GTK.
-fn tab(window: &Window, mut order: Vec<Spot>, back: bool, groups: &groups::Groups) -> bool {
-    use gtk4::DirectionType::{TabBackward, TabForward};
-    let direction = if back { TabBackward } else { TabForward };
-    if back {
-        order.reverse();
-    }
-    let focus = gtk4::prelude::GtkWindowExt::focus(window);
-    // The focus of a field is in the text inside it.
-    let mut around = std::iter::successors(focus.clone(), Widget::parent);
-    let current = around.find_map(|w| {
-        let own = |spot: &Spot| spot.widget == w && (!spot.holds || focus.as_ref() == Some(&w));
-        order.iter().rposition(own)
-    });
-    // GTK moves the focus from what the page does not order.
-    if focus.is_some() && current.is_none() {
-        return false;
-    }
-    let passed = groups.passed(window);
-    let mut entered = Vec::new();
-    for (at, Spot { widget, holds }) in order.iter().enumerate().skip(current.unwrap_or(0)) {
-        if passed.contains(widget) || native::concealed(widget) {
-            continue;
-        }
-        // The page around a document moves the focus into it and out again.
-        if widget.has_css_class("exact-reader") {
-            return false;
-        }
-        let taken = if !holds {
-            // A text can have several links, so ask the current control too.
-            widget.child_focus(direction)
-        } else if current == Some(at) {
-            false
-        } else if widget.is::<gtk4::ScrolledWindow>() && !entered.contains(&widget) {
-            // As in GTK, a scroller takes the focus only if nothing in it does.
-            entered.push(widget);
-            false
-        } else {
-            widget.is_focusable() && widget.grab_focus()
-        };
-        if taken {
-            // GTK scrolls over several frames, and a row out of view cannot be lifted.
-            if current != Some(at) {
-                scroll::reveal(widget, false);
-            }
-            return true;
-        }
-    }
-    false
-}
-
-pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Action>) -> Update {
+pub(super) fn install(root: &Overlay, tx: Sender<Action>) -> Update {
     let layer = Fixed::new();
     layer.set_can_target(false);
     layer.set_accessible_role(gtk4::AccessibleRole::Presentation);
@@ -558,7 +480,6 @@ pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Act
         receipt: Receipt::default(),
         mounts: HashMap::new(),
         buttons: HashMap::new(),
-        order: Vec::new(),
         session: ReorderSession::new(),
         engine: Engine::new(),
         origin: std::time::Instant::now(),
@@ -567,34 +488,23 @@ pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Act
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let weak = Rc::downgrade(&state);
-    keys.connect_key_pressed(move |keys, key, _, mods| {
-        use glib::Propagation::{Proceed, Stop};
-        if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
-            || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
-            || groups.starts()
-        {
-            return Proceed;
+    // Tab puts a row that the keys lifted back.
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let tab = matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
+            && !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+        if let Some(state) = weak.upgrade().filter(|_| tab) {
+            let mut held = state.borrow_mut();
+            let board = &mut *held;
+            if board.session.phase() == Phase::KeyActive {
+                board.session.key_cancel(board.now(), &mut board.engine);
+            }
+            drop(held);
+            schedule(&state);
         }
-        let Some(state) = weak.upgrade() else {
-            return Proceed;
-        };
-        let mut board = state.borrow_mut();
-        if board.session.phase() == Phase::KeyActive {
-            let board = &mut *board;
-            board.session.key_cancel(board.now(), &mut board.engine);
-        }
-        let order = board.order.clone();
-        drop(board);
-        schedule(&state);
-        let window = keys.widget().and_then(|w| w.root()?.downcast().ok());
-        let back = mods.contains(gdk::ModifierType::SHIFT_MASK);
-        match window.is_some_and(|w| tab(&w, order, back, &groups)) {
-            true => Stop,
-            false => Proceed,
-        }
+        glib::Propagation::Proceed
     });
     root.add_controller(keys);
-    Box::new(move |mounts, order, receipt| {
+    Box::new(move |mounts, receipt| {
         let mut board = state.borrow_mut();
         if board.receipt.deliveries != receipt.deliveries {
             let board = &mut *board;
@@ -622,15 +532,6 @@ pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Act
             }
             board.mounts.insert(node, m);
         }
-        board.order = order
-            .into_iter()
-            .map(|(id, mut spot)| {
-                if let Some(button) = board.buttons.get(&id) {
-                    spot.widget = button.clone().upcast();
-                }
-                spot
-            })
-            .collect();
     })
 }
 
@@ -719,7 +620,7 @@ mod tests {
       button "After"
 "#;
 
-    /// Each link is a stop. Tab passes over "Second" and "Middle", but a click gives them the focus.
+    /// Each link is a stop, and so is a button that only screen readers pass over.
     const PASSED: &str = r#"component App:
   state rows = ["One"]
   action move(item: string, before: option<string>):
@@ -880,13 +781,6 @@ mod tests {
                 "Open Right",
                 "After",
             ];
-            // WebKit does not run in this test, so a hidden box stands in for a hidden document.
-            let hand = Hand::opened("Before").await;
-            let left = labelled(hand.0.upcast_ref(), "Add Left").unwrap();
-            let button = left.ancestor(Button::static_type()).unwrap();
-            let mut others = std::iter::successors(button.next_sibling(), Widget::next_sibling);
-            let hidden = others.find(|w| !w.can_focus()).unwrap();
-            hidden.add_css_class("exact-reader");
             around(&stops).await.0.close();
         });
     }
@@ -908,15 +802,13 @@ mod tests {
                 hand.eventually(|window| link(window).as_deref() == Some(address))
                     .await;
             }
-            for (from, key, to) in [
-                ("Second", "Tab", "Third"),
-                ("Second", "shift+Tab", "First"),
-                ("Middle", "Tab", "Lower"),
-                ("Middle", "shift+Tab", "Top"),
-            ] {
-                hand.click("1", from).await;
-                hand.focused(from).await;
-                press(&hand, key, to).await;
+            for [first, hidden, last] in [["First", "Second", "Third"], ["Top", "Middle", "Lower"]]
+            {
+                hand.click("1", first).await;
+                hand.focused(first).await;
+                press(&hand, "Tab", hidden).await;
+                press(&hand, "Tab", last).await;
+                press(&hand, "shift+Tab", hidden).await;
             }
             hand.0.close();
         });

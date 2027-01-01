@@ -7,6 +7,10 @@ use gtk4::{graphene::Point, PickFlags};
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "motion_return.rs"]
+mod motion_return;
+#[path = "motion_start.rs"]
+mod start;
 #[path = "visibility.rs"]
 mod visibility;
 
@@ -48,7 +52,7 @@ impl Stage {
     fn show(frames: Vec<Frame>, target: Target, held: bool) -> Self {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
-        let player = player(&state.window, None);
+        let player = player(&state.window, state.groups.groups.clone(), None);
         player.held.set(held);
         state.motion = Some(Box::new(player.clone()));
         state.gesture = Some(gesture::attach);
@@ -85,7 +89,7 @@ impl Stage {
 
     #[allow(deprecated)]
     fn ground(&self) -> Option<gsk::RenderNode> {
-        let w = self.widget();
+        let w = native::front(&self.widget()).clone();
         let snapshot = gtk4::Snapshot::new();
         let (wide, high) = (w.width().into(), w.height().into());
         snapshot.render_background(&w.style_context(), 0., 0., wide, high);
@@ -164,7 +168,20 @@ impl Drop for Stage {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_transition_moves_a_box_and_its_press_together() {
-    let mut stage = Stage::open(CARD, "card", 2, true);
+    moves_together(CARD);
+}
+
+/// The button inside the element's widget draws the fill.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_transition_moves_and_paints_a_button_with_actions() {
+    let source = CARD.replace("press=toggle,", "press=toggle, aria-actions=\"share\",");
+    let share = "      button \"Share\" id=\"share\" press=toggle\n";
+    moves_together(&(source + share));
+}
+
+fn moves_together(source: &str) {
+    let mut stage = Stage::open(source, "card", 2, true);
     let start = (0., [50., 20.], 100., 0xff0000ff);
     stage.expect(start);
     assert!(stage.hits(5., 5.) && !stage.hits(150., 110.));
@@ -871,27 +888,6 @@ fn seeded_exit_ends_with_the_container_it_plays_in() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
-fn seeded_element_that_returns_during_its_exit_is_a_new_box() {
-    let source = EXIT
-        .replace("step == 0", "step != 1")
-        .replace("step < 2", "step < 9");
-    let mut stage = Stage::open(&source, "card", 2, true);
-    let gone = stage.widget();
-    stage.next();
-    stage.at(10.);
-    stage.at(10.5);
-    stage.next();
-    let new = gone.prev_sibling().unwrap();
-    stage.wait();
-    let hit = stage.state.fixed.pick(20., 60., PickFlags::DEFAULT);
-    assert!(hit.is_some_and(|w| w == new || w.is_ancestor(&new)));
-    stage.at(11.);
-    assert!(gone.root().is_none() && new.root().is_some());
-    assert_eq!(stage.player.step(12.), None);
-}
-
-#[gtk4::test]
-#[ignore = "requires a GTK display"]
 fn seeded_exit_is_drawn_over_the_button_that_takes_its_place() {
     let source = EXIT.replace(
         "      text \"After\"",
@@ -1100,7 +1096,7 @@ fn an_element_removed_ten_times_leaves_no_widget_behind() {
     }
     let source = EXIT.replace("step == 0", "step % 2 == 0");
     let source = source.replace("step < 2", "step < 99");
-    // Each exit is over before the element returns, or ten play at once.
+    // Each exit is over before the element returns, or the element takes its place.
     for pause in [2., 0.01] {
         let mut stage = Stage::open(&source, "card", 20, true);
         let page = stage.state.fixed.clone().upcast::<Widget>();
@@ -1113,7 +1109,7 @@ fn an_element_removed_ten_times_leaves_no_widget_behind() {
                 now += pause;
             }
         }
-        assert_eq!(count(&page) > before, pause < 1.);
+        assert_eq!(count(&page), before);
         assert_eq!(stage.player.step(now + 1.), None);
         assert_eq!(count(&page), before);
     }

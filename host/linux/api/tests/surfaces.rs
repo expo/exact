@@ -181,12 +181,12 @@ fn seeded_an_app_without_surfaces_keeps_its_bytes() {
 }
 
 #[test]
-fn seeded_a_game_takes_no_arguments() {
+fn seeded_a_game_takes_no_arguments_or_animation_start() {
     let root = tempfile::tempdir().unwrap();
     let manifest =
         r#"{"app":{"id":"org.example.game","name":"Game"},"worlds":{"world":"chronobounce"}}"#;
     fs::write(root.path().join("app.json"), manifest).unwrap();
-    let game = |canvas: &str| {
+    let game = |canvas: &str, style: &str| {
         let source = format!(
             r#"type Hud = {{
   score: number, combo: number, bestStreak: number, shotsLeft: number, chimesRemaining: number,
@@ -196,13 +196,15 @@ component App:
   resource hud = exactSurface("world") as shape Hud
   view:
     canvas surface={canvas} width="100%" height="100%":
-      text hud.note
+      text hud.note{style}
 "#
         );
         describe(root.path(), &contract::compile(&source).unwrap(), false)
     };
-    game("world()").unwrap();
-    assert_eq!(game("world(seed=7)").unwrap_err(), "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").");
+    game("world()", "").unwrap();
+    let why = game("world()", " -exact-animation-start-time=500").unwrap_err();
+    assert!(why.contains("-exact-animation-start-time"), "{why}");
+    assert_eq!(game("world(seed=7)", "").unwrap_err(), "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").");
 }
 
 /// `app.json` serves every host, and the Linux entry can leave the canvas out.

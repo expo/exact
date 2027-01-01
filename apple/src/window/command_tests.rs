@@ -103,9 +103,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         assert!(uses.contains_key(&kind), "{kind} was not read");
     }
     // The worker's two dialog words share 0, the two blurs 3 and the three ends of a share 15.
-    // A Markdown command is a replacement, 61 to 65, without a range.
+    // A Markdown command is a replacement, 61 to 65, without a range. The argument of 99 tells
+    // whether a window closes or stays.
     uses.retain(|_, times| *times > 1);
-    let shared = [(0, 2), (3, 2), (15, 3), (61, 2), (64, 2), (65, 2)];
+    let shared = [(0, 2), (3, 2), (15, 3), (61, 2), (64, 2), (65, 2), (99, 2)];
     assert_eq!(uses, shared.into(), "a kind has two meanings");
 }
 

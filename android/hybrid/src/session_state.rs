@@ -6,6 +6,14 @@ pub struct Session {
     #[cfg(any(test, exact_android_diagnostics))]
     next_line: usize,
     pub(crate) engine: ActiveEngine,
+    #[cfg(all(
+        exact_android_world,
+        any(
+            exact_world_models,
+            all(exact_android_open_url, not(target_os = "android"))
+        )
+    ))]
+    models: Box<jni::ModelRequests>,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
     loader: Loader<<core_engine::CoreEngine as Engine>::Capability>,
@@ -43,8 +51,8 @@ pub struct Session {
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
     leaving: Vec<crate::exit_motion::Leaving>,
     dark: bool,
-    /// The bits of the screen's position that the next resize carries.
-    #[cfg(any(test, exact_screen_turn))]
+    /// Screen orientation and text size preferences for the next resize.
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     screen_turn: u32,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
@@ -132,7 +140,7 @@ pub struct Session {
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
     /// The last answer of `take_shown_surfaces`.
-    #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+    #[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
     shown_surfaces: Vec<u8>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
@@ -169,7 +177,7 @@ pub struct BootInputs<'a> {
     pub source_provider: Option<(SourceWake, SourceFactory)>,
     #[cfg(any(test, exact_reduced_motion))]
     pub reduced_motion: bool,
-    #[cfg(any(test, exact_screen_turn))]
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     pub screen_turn: u32,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,

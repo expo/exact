@@ -1195,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux and Windows relaunch on save.
@@ -1220,6 +1220,7 @@ Flags:
   --once            Build only.
   --agent-input     Allow Apple input.
   --lan             Share web on trusted LAN.
+  --release         Serve the web release build.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
@@ -1449,9 +1450,9 @@ exact check: Check Contract and hosts.
 
 Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
-Use --strict for preview and --stdin with --stdin-as for editor buffers.
+Preview with --strict. Check buffers with --stdin --stdin-as.
 
-Hosts: web, ios, macos, android, linux, windows; optional (with none, checks Contract and configured hosts).
+Hosts: web, ios, macos, android, linux, windows, tvos; optional (with none, checks Contract and configured hosts).
 Target: <path>, optional. File or app folder (default app.contract).
 Arguments:
   --variant <string>  optional. One of `variants`.
@@ -5377,42 +5378,43 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
-Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
-.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop.
+Stores need --release, --store-input, --expect and a fresh --out.
+Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
+Share IPA/APK with --profile app-drop.
 
-Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
+Hosts: web, ios, android, macos, windows, linux, tvos; optional (with none, builds for the web).
 Target: none.
 Arguments:
-  --variant <string>  optional. One of `variants`.
+  --variant <string>  optional. Variant name.
   --abis <string>  optional. Android ABIs, comma-separated.
-  --store-input <string>  optional. Play module or App Store archive.
+  --store-input <string>  optional. Play module or iOS archive.
   --expect <string>  optional. Approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
-  --sdk <string>  optional. iOS device or simulator (dataActor default).
+  --sdk <string>  optional. iOS device or simulator (dataActor default). tvOS simulator.
   --out <string>  optional. Output directory.
-  --host-pack <string>  optional. Trusted native host pack.
+  --host-pack <string>  optional. Trusted host pack.
   --bundle-id <string>  optional. CFBundleIdentifier.
-  --version <string>  optional. Debian version or CFBundleShortVersionString.
-  --build-number <string>  optional. Linux number or CFBundleVersion.
+  --version <string>  optional. Debian or CFBundleShortVersionString.
+  --build-number <string>  optional. Linux or CFBundleVersion.
   --notary-key <string>  optional. Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY).
   --notary-key-id <string>  optional. EXACT_NOTARY_KEY_ID.
-  --notary-issuer <string>  optional. Team issuer UUID (EXACT_NOTARY_ISSUER).
-  --notary-profile <string>  optional. Mac Keychain profile.
+  --notary-issuer <string>  optional. Issuer UUID (EXACT_NOTARY_ISSUER).
+  --notary-profile <string>  optional. Keychain profile.
   --sign-identity <string>  optional. Mac identity or iOS certificate fingerprint.
-  --installer-identity <string>  optional. Mac App Store package signer.
-  --provisioning-profile <string>  optional. One per provisioned iOS or macOS bundle.
+  --installer-identity <string>  optional. Mac App Store signer.
+  --extension-product <string>  optional. iOS bundleId=/path/Product.appex.
+  --provisioning-profile <string>  optional. One per provisioned bundle.
   --device <string>  optional. iPhone UDID.
 Flags:
-  --release                   Release build.
-  --plan                      Blockers and source errors.
+  --release                   Release.
+  --plan                      Report blockers.
   --unsigned                  Unsigned .app.
   --link-resources            Relink Android pack resources on Windows.
   --allow-unpinned-host-pack  Allow other iOS commits. Check ABI and digest.
-  --export-host-pack          Export Mac Core and manifest.
-  --dmg                       Mac release disk image.
+  --export-host-pack          Mac Core and manifest.
+  --dmg                       Mac release image.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
@@ -6025,17 +6027,17 @@ exact push: Check, stage or publish local updates.
 
 Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Use --against to build and sign a Mac update from source. Mobile decoding stays pending.
+Use --against to check an iOS plan and its capabilities or sign a Mac update.
 
-Hosts: macos; optional (with none, uses app.json or prepared files).
+Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Arguments:
-  --against <string>  optional. Shipped .app or its delivery.json.
+  --against <string>  optional. iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  optional. Release keys folder.
   --sequence <integer>  optional. Next sequence.
   --commit <string>  optional. Source revision.
   --set <path>  optional. Release set JSON.
-  --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
+  --ios-build <string>  optional. Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
   --fleet-sha256 <string>  optional. Require the entire pinned fleet.
   --profile <string>  optional. Policy check or direct for Mac.
   --bootstrap <path>  optional. Binary delivery.json.
@@ -6060,6 +6062,17 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "anyOf": [
+    {
+      "required": [
+        "state",
+        "target",
+        "bootstrap_sha256",
+        "plan_decoding",
+        "ios_expressions",
+        "ios_styles",
+        "ios_kinds"
+      ]
+    },
     {
       "required": [
         "state",
@@ -6143,8 +6156,27 @@ Its result, when it passes:
       ],
       "type": "object"
     },
+    "ios_kinds": {
+      "properties": {
+        "status": {
+          "enum": [
+            "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "ios_styles": {
       "properties": {
+        "missing_bindings": {
+          "description": "Counts each element and property pair with a missing style value or reader once.",
+          "minimum": 0,
+          "type": "integer"
+        },
         "status": {
           "enum": [
             "partial",
@@ -6184,6 +6216,20 @@ Its result, when it passes:
       "type": [
         "object",
         "null"
+      ]
+    },
+    "saved_states": {
+      "enum": [
+        "checked",
+        "not checked",
+        "shipped build",
+        "shipped build and newest release",
+        "shipped build; newest release not compared (plan cannot be read)",
+        "shipped build; newest release not compared (installed binary cannot run it)",
+        "shipped build not compared (plan cannot be read)",
+        "shipped build not compared (plan cannot be read) and newest release",
+        "shipped build not compared (plan cannot be read); newest release not compared (plan cannot be read)",
+        "shipped build not compared (plan cannot be read); newest release not compared (installed binary cannot run it)"
       ]
     },
     "sequence": {

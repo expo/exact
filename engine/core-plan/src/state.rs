@@ -21,11 +21,13 @@ use support::Field;
 
 mod append;
 mod event_facts;
-pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK};
+pub use event_facts::{with_facts, CAPS_LOCK, NUM_LOCK, POINTER_SCROLL_LOCK};
 mod host_reads;
 mod image;
 mod list;
 use list::forest::Payload;
+#[cfg(exact_list_text)]
+pub use list::{HeldRows, RowText};
 pub use list::{ListName, WindowFeedback};
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
@@ -130,6 +132,9 @@ struct State {
     project_fields: bool,
     order_members: bool,
     visit_inputs: Option<visits::Reader>,
+    /// The slots that tell the status of each visit's request.
+    #[cfg(exact_visit_status)]
+    visit_status: Box<[visits::StatusSlot]>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
@@ -187,6 +192,9 @@ struct State {
     kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
     /// The first ticket whose answer may be kept. Earlier requests were sent before a `reset`.
     kept_from: u64,
+    /// The first ticket of the turn of the last `reset`. The realm of an earlier call has ended.
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    reset_at: u64,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
@@ -227,12 +235,22 @@ struct State {
 type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    fn guards_read(&self, resource: usize) -> bool {
+        self.route_guards
+            .iter()
+            .any(|g| g.resources.contains(&resource))
+    }
+
     /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
     /// The guards ask for their answers again.
     fn end_kept(&mut self) {
         self.guards_ask = true;
         self.kept_seed = None;
         self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
+        #[cfg(any(exact_data_actor, not(exact_core_product)))]
+        {
+            self.reset_at = self.kept_from;
+        }
     }
     fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
         Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
@@ -288,6 +306,8 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
     state: MountedState<SELECT>,
     mounted: Sites,
     pending_views: Option<Box<geometry::PendingViews>>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    kept_mutations: kept_mutations::Local,
     journal: Vec<String>,
     now_ms: f64,
 }
@@ -295,6 +315,8 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+pub mod kept_mutations;
 #[cfg(exact_route_results)]
 mod results;
 pub use actions::mouse_record;
@@ -311,6 +333,8 @@ pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
 #[cfg(exact_live_reads)]
 mod feeds;
+#[cfg(feature = "app-modules")]
+mod iterators;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
@@ -623,8 +647,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.write_slot(slot, value, now, ActionIntents::default())
     }
 
-    /// Host and sibling resets retire the same reads as a reset written in Contract.
-    pub fn reset_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
+    /// Host and sibling resets retire the same reads as a reset written in Contract. A `fenced`
+    /// one is another window's, and [`Self::end_kept`] follows.
+    pub fn reset_route(
+        &mut self,
+        value: Value,
+        now: Option<f64>,
+        fenced: bool,
+    ) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
         self.write_slot(
             slot,
@@ -632,6 +662,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             now,
             ActionIntents {
                 did_reset: true,
+                fenced,
                 ..ActionIntents::default()
             },
         )
@@ -921,6 +952,10 @@ struct ActionIntents {
     opened: Vec<Context<Value>>,
     #[cfg(exact_locale_choice)]
     locale_choice: Option<locale::Choice>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    kept_flags: Vec<(usize, bool)>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    kept_order: Vec<kept_mutations::Intent>,
     writes: Vec<(SlotsId, Value)>,
     /// The kept values that `forget` removes, with the initial value it stored for each.
     #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
@@ -939,6 +974,7 @@ struct ActionIntents {
     around: Vec<reveals::Around>,
     head: Option<usize>,
     did_reset: bool,
+    fenced: bool,
 }
 fn install<const DATA: bool, const SELECT: u32>(
     state: &mut State,

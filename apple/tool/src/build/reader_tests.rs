@@ -108,7 +108,7 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
     for (source, says) in [
         (
             FRAME.replace("/chapter.html", "https://example.org/"),
-            "a local HTML file",
+            "`scroll=`",
         ),
         (
             FRAME.replace("/chapter.html", "/missing.html"),
@@ -132,6 +132,7 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
         (
             FRAME
                 .replace("/chapter.html", "https://example.org/")
+                .replace(" scrollTop=place scroll=moved", "")
                 .replace(r#"sandbox="""#, r#"partition="persist:work""#),
             "`partition`",
         ),
@@ -310,5 +311,23 @@ component App:
         let mut swift = String::new();
         emit(&hooks, inputs, &mut String::new(), &mut swift);
         assert_eq!(swift.contains("local/library.illustration"), expected);
+    }
+}
+
+#[test]
+fn a_reader_links_the_page_delegate_only_for_https() {
+    let dir = app();
+    for (src, page) in [("https://example.com/", true), ("/chapter.html", false)] {
+        let app = FRAME
+            .replace("/chapter.html", src)
+            .replace(" scrollTop=place scroll=moved", "");
+        let plan = contract::compile(&app).unwrap();
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        let mut sources = Vec::new();
+        Reader::select(&plan).unwrap().attach(true, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReaderPageGate.swift")),
+            page
+        );
     }
 }

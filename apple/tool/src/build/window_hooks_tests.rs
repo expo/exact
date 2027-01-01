@@ -33,13 +33,23 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     };
     let plain = app("");
     let keys = app(r#"aria-keyshortcuts="Meta+Shift+S""#);
+    let only = app(r#"-exact-menu="shortcut only" aria-keyshortcuts="Meta+Shift+S""#);
     let study = app(r#"-exact-menu="menu(Study)""#);
     let links = |plan: &exact_plan::Plan, navigation, reloadable| {
         let mut hooks = super::super::SwiftHooks::default();
+        hooks.field = true;
         hooks.configure_window_hosts(plan, navigation, false, false, false, reloadable);
         let mut source = String::new();
         hooks.emit(&mut source);
         let commands = source.contains("override var keyCommands");
+        assert_eq!(
+            source.contains("soleSession?.modals.presentedWindow"),
+            navigation && commands
+        );
+        assert_eq!(
+            source.contains("host.window ?? host.modals.presentedWindow"),
+            navigation && commands
+        );
         assert_eq!(
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
@@ -68,6 +78,7 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     for navigation in [false, true] {
         assert_eq!(links(&plain, navigation, false), (false, false));
         assert_eq!(links(&keys, navigation, false), (true, false));
+        assert_eq!(links(&only, navigation, false), (true, false));
         assert_eq!(links(&study, navigation, false), (true, true));
         assert_eq!(links(&plain, navigation, true), (true, true));
     }
@@ -100,10 +111,6 @@ fn find_and_undo_buttons_link_only_their_own_menu_actions() {
             source.matches("override func canPerformAction(").count(),
             usize::from(find || undo),
             "{keys}"
-        );
-        assert_eq!(
-            source.contains("soleSession?.modals.presentedWindow"),
-            find || undo
         );
         (find, undo)
     };
@@ -229,7 +236,7 @@ component App:
 }
 
 #[test]
-fn bar_prominence_links_only_for_header_actions_that_can_request_it() {
+fn header_prominence_links_only_for_actions_that_can_request_it() {
     let src = r#"
 routes nav:
   home "/"
@@ -386,47 +393,6 @@ fn fold_env_hooks_are_absent_by_default_and_emitted_when_selected_1245() {
     assert!(styled.contains("view.layers[id]"));
     assert!(styled.contains("heightPolicy:"));
     assert!(styled.contains("($0.transitions & 16) == 0 && ($0.transitions & 8) != 0"));
-}
-
-#[test]
-fn delivery_checks_the_plan_before_starting_each_standalone_session() {
-    use super::super::{DeliveryHooks, SwiftHooks};
-
-    let checks = |hooks: SwiftHooks| {
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        links.contains("func deliverySessionRefusal(")
-    };
-    let view = || SwiftHooks {
-        delivery: DeliveryHooks::View,
-        ..SwiftHooks::default()
-    };
-    assert!(checks(view()));
-    assert!(checks(SwiftHooks {
-        window_host: true,
-        in_app_abi: true,
-        ..view()
-    }));
-    assert!(!checks(SwiftHooks::default()));
-    assert!(!checks(SwiftHooks {
-        delivery: DeliveryHooks::Origin,
-        ..SwiftHooks::default()
-    }));
-    for canvas in [false, true] {
-        let mut links = String::new();
-        SwiftHooks {
-            worker_engine: !canvas,
-            canvas,
-            ..view()
-        }
-        .emit(&mut links);
-        assert!(links.contains("func deliverySessionRefusal("));
-        assert!(links.contains("exact_apple_check_update("));
-    }
-    assert!(!checks(SwiftHooks {
-        resident: true,
-        ..view()
-    }));
 }
 
 #[cfg(target_os = "macos")]
@@ -1452,3 +1418,47 @@ fn embedded_route_motion_names_both_blocks_and_the_standalone_host() {
 
 #[path = "window_record_tests.rs"]
 mod records;
+
+#[test]
+fn bottom_action_links_a_visible_title_only_with_an_image_and_text() {
+    use super::super::SwiftHooks;
+
+    let verb = "\n          text \"Archive\"";
+    let action = "button press=archive";
+    let hold = r#"button press=archive contextPopover="m""#;
+    for (bar, child, text, reloadable, expected) in [
+        ("", action, "", false, false),
+        ("", action, "", true, true),
+        ("", action, verb, false, true),
+        (r#" appearance="none""#, action, verb, false, false),
+        ("", "view", verb, false, false),
+        ("", r#"button popovertarget="m""#, verb, false, false),
+        ("", hold, verb, false, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state saved = false
+  action archive:
+    saved = true
+  view:
+    main navigationBack="back":
+      column id="m" popover="auto" role="menu":
+        button "Save" role="menuitem" press=archive popovertarget="m" popovertargetaction="hide"
+      row role="toolbar" toolbarPlacement="bottom"{bar}:
+        {child} aria-label="Archive":
+          image "symbol:sf/archivebox" aria-hidden=true{text}
+        button "Done"
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        SwiftHooks::default().select_chrome_extras(true, &plan, reloadable, &mut sources);
+        let linked = sources.iter().any(|p| p.ends_with("BottomAction.swift"));
+        assert_eq!(
+            linked, expected,
+            "{bar} {child} {text} reloadable={reloadable}"
+        );
+    }
+}

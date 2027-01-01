@@ -185,7 +185,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   var lastClipOffset = CGPoint.zero
   var reportedRange: (across: Bool, maximum: Double)?
   var movedGeneration: UInt32?
-  private var geometryDepth = 0
+  var geometryDepth = 0
   var adjustingGeometry: Bool { geometryDepth > 0 }
   var lastReportedOffset = 0.0
   var stripReader = MacStripReader()
@@ -204,8 +204,10 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       if oldValue != isLiveScrolling, let session = host?.session {
         setAppScrollActive(session, isLiveScrolling)
       }
+      if isLiveScrolling && !oldValue { lineWheel?.stop() }
       rowImages?.active = isLiveScrolling
       if !isLiveScrolling {
+        settleExtent()
         settleDocument()
         lineWheel?.stop()
         endsByTimer = false
@@ -287,6 +289,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   private var endsByTimer = false
   private var settleTimer: Timer?
   var deferredDisplays: NSHashTable<NSView>?
+  /// The document's size that waits for the end of a scroll.
+  var heldExtent: CGSize?
   var preparedBand = CGRect.null
   fileprivate var measuredPort: CGSize = .zero
   private struct ListPosition {
@@ -373,7 +377,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   override func viewDidHide() {
     super.viewDidHide()
     MacScrollDrag.discard(self)
-    lineWheel?.stop()
+    if isLiveScrolling { lineWheel?.stop() } else { lineWheel?.advance(to: .infinity) }
     pull?.cancel()
     rowImages = nil
   }
@@ -702,7 +706,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       MacScrollDrag.discard(self)
       pull?.cancel()
       swipe.close(self)
-      if isLiveScrolling { isLiveScrolling = false }
+      if isLiveScrolling { isLiveScrolling = false } else { lineWheel?.stop() }
     }
     fitRoundedClip()
     applyNavigationInsets(previous: previous)
@@ -1209,20 +1213,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     sectionHeaders.position(self)
   }
 
-  private var settlingDocument = false
-
-  /// At rest the clip alone holds the position. No row moves on screen.
-  private func settleDocument() {
-    let shift = flippedDoc.frame.minY
-    guard shift != 0 else { return }
-    let clip = contentView
-    let origin = CGPoint(x: clip.bounds.minX, y: clip.bounds.minY - shift)
-    settlingDocument = true
-    defer { settlingDocument = false }
-    flippedDoc.frame.origin.y = 0
-    clip.scroll(to: origin)
-    reflectScrolledClipView(clip)
-  }
+  var settlingDocument = false
 
   func moveReadingRow(x: CGFloat? = nil, y: CGFloat?) {
     guard let y else { return }
@@ -1239,7 +1230,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     defer { geometryDepth -= 1 }
     defer { swipe.place(self) }
     // NSClipView fills spare space. Filling it twice adds toolbar height to the range.
-    let target = CGSize(
+    var target = CGSize(
       width: size.width.isFinite ? max(0, size.width) : 0,
       height: size.height.isFinite ? max(0, size.height) : 0)
     let resized = paneSize.map { $0 != bounds.size } ?? false
@@ -1287,6 +1278,11 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let continued = rows > 0 && retained
     let sameCount = continued && rows == listRowCount
     let replacesPadding = rows > listRowCount && padding < 0
+    heldExtent = nil
+    if sameCount, !resized, !placed.end, correction == 0, padding == 0, holdsExtent(prev, target) {
+      heldExtent = target
+      target = prev
+    }
     // Keep the reader across appends that collapse a header and clamp the clip.
     let reading = continued && rows > listRowCount && pendingPosition?.following == false
     if !sameCount && !reading { pendingPosition = nil }

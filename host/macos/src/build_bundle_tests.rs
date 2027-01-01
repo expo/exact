@@ -18,10 +18,13 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
     assert_eq!(digest, format!("{:x}", Sha256::digest(&raw)));
     assert!(raw.len() - frame.len() >= 32 * 1024);
     assert_eq!(&frame[..8], b"EXACTZ1\0");
-    assert_eq!(crate::bundle_plan::decode(&frame).unwrap().encode(), raw);
+    assert_eq!(
+        crate::build::decode_bundled_plan(&frame).unwrap().encode(),
+        raw
+    );
     let mut truncated = frame.clone();
     truncated[8..16].copy_from_slice(&(raw.len() as u64 - 1).to_le_bytes());
-    assert!(crate::bundle_plan::decode(&truncated).is_err());
+    assert!(crate::build::decode_bundled_plan(&truncated).is_err());
     assert_eq!(&frame[8..16], &(raw.len() as u64).to_le_bytes());
 
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +54,7 @@ fn delivery_records_the_host_features_a_plan_selects() {
     // Menu titles and window appearance belong to the installed bundle.
     config.lang = "ja".to_owned();
     config.window.hidden_title = true;
+    config.window.auto_hide_toolbar = true;
     config.window.ideal_width = Some(900.);
     config.window.ideal_height = Some(700.);
     config.window.background = Some([0xf8fafc, 0x0f172a]);
@@ -70,6 +74,7 @@ fn delivery_records_the_host_features_a_plan_selects() {
         "hidden_title",
         "window_background",
         "ideal_window_size",
+        "auto_hide_toolbar",
     ] {
         assert!(!has(&text, setting), "{setting}");
     }
@@ -1264,4 +1269,86 @@ component Book:
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn a_compiled_stream_or_refresh_needs_direct_access_to_the_list_session() {
+    use super::super::{compile_presented_app, select_session, MacosAppConfig};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let manifest = serde_json::json!({"app":{"name":"Room","id":"dev.exact.room"}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component Room:
+  resource status = statusText() as shape string
+  view:
+    list virtualized=true height=100:
+      for i in range(8) key=i:
+        text `Row ${i} ${status}`
+"#,
+    )
+    .unwrap();
+    for (body, worker) in [
+        ("", true),
+        ("exact_app::refresh(\"statusText\");", false),
+        ("let _: Option<exact_app::Stream<String>> = None;", false),
+    ] {
+        let src = format!("exact_app::export!(Room: statusText);\nfn example() {{ {body} }}");
+        fs::write(dir.join("app.rs"), src).unwrap();
+        let app = compile_presented_app(dir, None, true).unwrap();
+        let mut config = MacosAppConfig::load(dir).unwrap();
+        let plan = select_session(&app, &mut config, true, dir, &manifest);
+        assert_eq!(plan.worker_engine, worker, "{body}");
+    }
+}
+
+#[test]
+fn native_measurement_selects_the_direct_mac_session() {
+    use crate::build::{compile_presented_app, core_archive_recipe, MacosAppConfig};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let provider = root.join("modules/apple");
+    fs::create_dir_all(&provider).unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.contract"),
+        r#"component App:
+  view:
+    column:
+      wrap-field width=130
+      list virtualized=true height=240 estimated-item-height=48:
+        for i in range(80) key=i:
+          row height=48:
+            text i
+"#,
+    )
+    .unwrap();
+    for (source, measure) in [
+        (
+            "Field.factory(measureAtWidth: fit) { _, events in Field(events) }",
+            true,
+        ),
+        (
+            "func measureAtWidth(_ width: CGFloat) -> CGFloat { width }",
+            false,
+        ),
+        ("", false),
+    ] {
+        fs::write(provider.join("Field.swift"), source).unwrap();
+        let app = compile_presented_app(root, None, true).unwrap();
+        let mut config = MacosAppConfig::load(root).unwrap();
+        config.worker_engine = true;
+        let selected = app.select(&mut config, true);
+        let plan = &selected.archive_plan;
+        assert_eq!(plan.native_measure, measure, "{source}");
+        assert_eq!(selected.worker_engine, !measure, "{source}");
+        let args = core_archive_recipe("out", plan, Some("links.rs")).unwrap();
+        assert_eq!(args.join(" ").contains("exact_native_measure"), measure);
+    }
 }

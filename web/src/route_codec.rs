@@ -88,9 +88,6 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.reserve_literals = shared
         || plain && opts["reserved_literals"] == true
         || contract_types::routes::shares_pages(&exact_core_route::route_table(plan), admits);
-    if let Some(why) = (shared.then(|| contract::shared_urls_refusal(plan))).flatten() {
-        return Err(why.into());
-    }
     if let Some(names) = opts["numbered_queries"].as_array() {
         for name in names {
             let base = name.as_str().unwrap_or_default();
@@ -123,6 +120,7 @@ impl CodecSpec {
             }
             match r.presentation {
                 Push => {}
+                Peer => row["peer"] = json!(true),
                 Sheet => row["presentation"] = json!("sheet"),
                 FullScreen => row["presentation"] = json!("fullscreen"),
                 ModalOnCompact => row["presentation"] = json!("modalOnCompact"),
@@ -438,10 +436,9 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                 names.dedup();
                 row["queries"] = json!(names);
             }
-            if spec.has_splits && r.parent.is_some() {
-                let parent = |&id: &u32| spec.routes.get(id as usize)?.parent;
-                let above = std::iter::successors(r.parent, parent);
-                row["anc"] = above.take(spec.routes.len()).collect();
+            // Split columns follow declared parents. The stack can add an implicit root.
+            if spec.has_splits && !opening && r.parent.is_some() {
+                row["up"] = json!(r.parent);
             }
             row
         })

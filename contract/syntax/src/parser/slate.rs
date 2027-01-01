@@ -135,7 +135,7 @@ impl Parser<'_> {
                 let sm = self.mark();
                 self.next();
                 let _ = self.discarding(|p| {
-                    let _ = p.field_name()?;
+                    let _ = p.record_field()?;
                     p.expect_punct(":")?;
                     let ty = p.type_expr()?;
                     let _ = p.parse_optional_refinement(
@@ -144,6 +144,7 @@ impl Parser<'_> {
                             field: String::new(),
                         },
                     )?;
+                    p.skip_invalid(&ty)?;
                     if p.eat_punct("=") {
                         p.field_default(&ty)?;
                     }
@@ -152,13 +153,17 @@ impl Parser<'_> {
                 self.finish(sm, crate::cst::SyntaxKind::SlashdashItem);
                 continue;
             }
-            let (fname, fspan) = self.field_name()?;
+            let (fname, fspan) = self.record_field()?;
             self.expect_punct(":")?;
             let ty = self.type_expr()?;
             self.parse_optional_refinement(crate::ast::vnext::RefinementTarget::ShapeField {
                 shape: shape_name.clone(),
                 field: fname.clone(),
             })?;
+            if let Some(at) = self.skip_invalid(&ty)? {
+                let of = (shape_name.clone(), fname.clone());
+                self.names.vnext_mut().skipped_fields.insert(of, at);
+            }
             if self.eat_punct("=") {
                 let def = self.field_default(&ty)?;
                 self.names

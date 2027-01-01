@@ -159,7 +159,7 @@ fn seeded_reader_commands_reach_a_web_page_and_its_events_reach_the_app() {
         let message = Message {
             grant: grant.clone(),
             active: Arc::downgrade(&mount),
-            said: Said::Moved(Arc::new(Mutex::new(Some(told)))),
+            said: Said::Moved(Arc::new(Mutex::new(Some((told, None))))),
             _slot: Arc::default(),
         };
         host.input(Action::Message(Box::new(message))).unwrap();
@@ -218,17 +218,20 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
     let message = |event, destination: &str| Message {
         grant: grant.clone(),
         active: Arc::downgrade(&mount),
-        said: Said::Moved(Arc::new(Mutex::new(Some(Told {
-            event,
-            url: "about:blank".into(),
-            title: String::new(),
-            back: false,
-            forward: false,
-            loading: false,
-            destination: destination.into(),
-            error: "",
-            message: String::new(),
-        })))),
+        said: Said::Moved(Arc::new(Mutex::new(Some((
+            Told {
+                event,
+                url: "about:blank".into(),
+                title: String::new(),
+                back: false,
+                forward: false,
+                loading: false,
+                destination: destination.into(),
+                error: "",
+                message: String::new(),
+            },
+            None,
+        ))))),
         _slot: Arc::default(),
     };
     let link = "https://pages.test/two";
@@ -240,6 +243,17 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
     host.input(Action::Message(Box::new(told))).unwrap();
     assert!(host.take_links().is_empty());
     assert!(!message(Currententrychange, "").pressed());
+    // Of the steps that the app decides about, only a press can open the browser.
+    for (kind, opens) in [
+        ("push", true),
+        ("form", true),
+        ("automatic", false),
+        ("redirect", false),
+    ] {
+        let told = message(Navigate, &format!("{kind}\n{link}"));
+        host.input(Action::Message(Box::new(told))).unwrap();
+        assert_eq!(host.take_links().len(), usize::from(opens), "{kind}");
+    }
 
     host.press(host.find("help").unwrap()).unwrap();
     host.submit(host.find("field").unwrap()).unwrap();
@@ -262,3 +276,78 @@ fn seeded_a_pressed_link_of_a_document_can_open_the_browser() {
 
 #[path = "reader/display_tests.rs"]
 mod display;
+
+#[test]
+fn seeded_a_step_that_waits_goes_on_only_when_the_action_lets_it() {
+    use super::super::backend::Backend as _;
+    let plan = contract::compile(
+        r#"component App
+  state home = true
+  state shown = true
+  action went(e: FrameNavigation)
+    if e.navigationType == "automatic"
+      preventDefault()
+    if e.destination == "https://pages.test/reload"
+      reload("page")
+    if e.destination == "https://pages.test/move"
+      navigate("page", "https://pages.test/two")
+    if e.destination == "https://pages.test/other"
+      reload("other")
+    if e.destination == "https://pages.test/source"
+      home = false
+    if e.destination == "https://pages.test/remove"
+      shown = false
+  view
+    column
+      iframe id="other" src="https://pages.test/" sandbox="" height=20
+      if shown
+        iframe id="page" src=(home ? "https://pages.test/" : "https://pages.test/new") sandbox="" navigate=went testId="page" height=200
+"#,
+    )
+    .unwrap();
+    let links = api::window_links(&plan);
+    let mut host: crate::Host =
+        crate::Host::boot_product(plan, "/", (), (), (300, 400), links).unwrap();
+    for (step, goes) in [
+        ("form\nhttps://pages.test/send", true),
+        ("automatic\nhttps://pages.test/send", false),
+        // The refusal was for that step alone.
+        ("push\nhttps://pages.test/other", true),
+        ("form\nhttps://pages.test/reload", false),
+        ("push\nhttps://pages.test/move", false),
+        ("push\nhttps://pages.test/source", false),
+        ("push\nhttps://pages.test/remove", false),
+    ] {
+        host.frame().unwrap();
+        host.take_asks();
+        let page = host.find("page").unwrap();
+        let (target, resource, source) = host.engine().webview_grant(page).unwrap();
+        let mount = Arc::new(AtomicBool::new(false));
+        let (answer, mut result) = oneshot::channel();
+        let told = Told {
+            event: exact_plan::EventKind::Navigate,
+            url: "https://pages.test/".into(),
+            title: String::new(),
+            back: false,
+            forward: false,
+            loading: false,
+            destination: step.into(),
+            error: "",
+            message: String::new(),
+        };
+        let message = Message {
+            grant: Grant {
+                visit: 1,
+                session: host.snapshot().header.session,
+                target,
+                resource,
+                source,
+            },
+            active: Arc::downgrade(&mount),
+            said: Said::Moved(Arc::new(Mutex::new(Some((told, Some(answer)))))),
+            _slot: Arc::default(),
+        };
+        host.input(Action::Message(Box::new(message))).unwrap();
+        assert_eq!(result.try_recv(), Ok(Some(goes)), "{step}");
+    }
+}

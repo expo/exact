@@ -4,10 +4,13 @@ use super::*;
 // Keep attribute and style projection off the stack while visiting descendants.
 pub(super) struct OpenElement {
     pub(super) close: String,
+    pub(super) place_after: Option<usize>,
     pub(super) collect_links: bool,
     pub(super) interactive: bool,
     pub(super) label: bool,
     pub(super) saved_preloads: Option<usize>,
+    /// Around a covered page, whether the markup before it shows live Markdown.
+    pub(super) saved_live_markdown: Option<bool>,
     pub(super) literal_press: Option<String>,
     pub(super) enabled: bool,
     pub(super) window: Option<crate::list_window::Window>,
@@ -37,6 +40,7 @@ pub(super) fn open(
         outlet,
         top,
         ids,
+        pending_offsets,
     } = context;
     let site = runner.view_site(node.id).ok_or_else(|| {
         if node.props.str(PropId::ListItemKey).is_some() {
@@ -115,7 +119,7 @@ pub(super) fn open(
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
-        .then(|| crate::list_window::pitch(plan, site))
+        .then(|| crate::list_window::shown(plan, runner, node.id))
         .flatten()
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.
@@ -171,8 +175,14 @@ pub(super) fn open(
     } else {
         node.node_type
     };
-    let (tag, namespace) = if crate::preview::managed(plan, &authored) {
+    let jumps = crate::media::jumps(plan, &authored);
+    let (tag, namespace) = if jumps {
+        (nodes::CUTS, nodes::HTML)
+    } else if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
+    } else if kind == NodeType::Pressable && props::has_prop(plan, site.0 as usize, PropId::Href) {
+        // A refused href can become valid on the next turn without replacing the node.
+        ("a", nodes::HTML)
     } else if kind == NodeType::Image
         && node
             .props
@@ -188,7 +198,7 @@ pub(super) fn open(
         nodes::element(kind, node.props).map_err(needs)?
     };
     let tag = match node.is_inline_run() {
-        true => nodes::inline_run(tag, node.props.str(PropId::Href).is_some()),
+        true => nodes::inline_run(tag, props::has_prop(plan, site.0 as usize, PropId::Href)),
         false => tag,
     };
     let row = row_markup
@@ -213,6 +223,10 @@ pub(super) fn open(
     } else {
         None
     };
+    // A covered page can itself be the text or the field.
+    let live_markdown_before = page.shows_live_markdown;
+    let mut saved_live_markdown = None;
+    page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
     if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
@@ -318,6 +332,11 @@ pub(super) fn open(
             .then_some(runner),
         if split_prefix { Some(&excluded) } else { None },
     );
+    let [body_css, dyn_css] = [body_css, dyn_css].map(|css| {
+        crate::svg_refs::published(plan, site.0 as usize, css, |targets, name| {
+            ids.views.row_copy(plan, runner, node.id, targets, name)
+        })
+    });
     let (css, prefix_split) = if census.development {
         (format!("{prefix}{body_css}"), None)
     } else if split_prefix {
@@ -355,10 +374,12 @@ pub(super) fn open(
         crate::text_fit::wraps(plan, site.0 as usize, &plan.node(site)),
         &props::html_attribute(crate::text_fit::ATTRIBUTE, ""),
     );
-    attrs.push_if(
-        crate::view_that_fits::chooses(plan, site.0 as usize, &plan.node(site)),
-        &props::html_attribute(crate::view_that_fits::ATTRIBUTE, ""),
-    );
+    if let Some(axis) = crate::view_that_fits::axis(plan, &plan.node(site)) {
+        attrs.push_str(&props::html_attribute(
+            crate::view_that_fits::ATTRIBUTE,
+            axis,
+        ));
+    }
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
     if styles::svg_region(node.node_type) {
@@ -458,6 +479,7 @@ pub(super) fn open(
         });
         attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
+            saved_live_markdown = Some(live_markdown_before);
             collect_links = false;
             if node.props.bool(PropId::Inert) != Some(true) {
                 interactive = false;
@@ -474,6 +496,7 @@ pub(super) fn open(
         attrs.push_str(" inert");
     }
     let implicit_role = match (node.node_type, tag) {
+        (NodeType::Text, "a") => Some("link"),
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),
@@ -496,6 +519,8 @@ pub(super) fn open(
         .as_ref()
         .filter(|_| node.props.str(PropId::NavigationKey).is_none())
         .map(|key| (PropId::NavigationKey, key));
+    let mut opening = String::new();
+    let mut video_attrs = String::new();
     for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -523,8 +548,9 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art =
-                        props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
+                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                        .map_err(needs)?
+                        .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
                     art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
@@ -576,7 +602,20 @@ pub(super) fn open(
                         page.covered = true;
                         collect_links = false;
                         if !shown || modal.is_some() {
+                            saved_live_markdown = Some(live_markdown_before);
                             attrs.push_if(!*split, " data-route-pane");
+                            if !*split
+                                && crate::page_scroll::modal_presenter(plan)
+                                && cold_presents_modal(
+                                    plan,
+                                    runner,
+                                    &node,
+                                    *outlet,
+                                    census.pattern_cover,
+                                )
+                            {
+                                attrs.push_str(" data-route-presenter");
+                            }
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
                                 attrs.push_str(" inert");
@@ -657,6 +696,22 @@ pub(super) fn open(
                         region_link = Some(href);
                     }
                 }
+                PropId::ScrollTop | PropId::ScrollLeft
+                    if !crate::page_scroll::scrolls(plan, site) =>
+                {
+                    page.bound_scroll = true;
+                    let separate = !*live || census.split_regions || census.data_regions;
+                    if separate || !census.development && page.viewport_reads.is_some() {
+                        let axis = if id == PropId::ScrollTop {
+                            "top"
+                        } else {
+                            "left"
+                        };
+                        let offset = value.as_float().expect("scroll offsets are numbers");
+                        let target = if separate { &mut attrs } else { &mut opening };
+                        target.push_str(&format!(" data-exact-{axis}=\"{offset}\""));
+                    }
+                }
                 PropId::ScrollStart => attrs.push_if(
                     crate::scroll_start::opens_at_end(plan, site.0 as usize, &plan.node(site)),
                     &props::html_attribute(crate::scroll_start::ATTRIBUTE, ""),
@@ -693,9 +748,10 @@ pub(super) fn open(
                 // The page's script starts a video that plays one part of its file, since the
                 // browser would start it at the beginning of the file.
                 PropId::Autoplay
-                    if [PropId::StartTime, PropId::EndTime]
-                        .iter()
-                        .any(|id| node.props.contains(*id)) => {}
+                    if !jumps
+                        && [PropId::StartTime, PropId::EndTime]
+                            .iter()
+                            .any(|id| node.props.contains(*id)) => {}
                 PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
@@ -708,6 +764,20 @@ pub(super) fn open(
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
                     let attr = attribute()?;
+                    if jumps
+                        && matches!(
+                            id,
+                            PropId::Src
+                                | PropId::Poster
+                                | PropId::Muted
+                                | PropId::Preload
+                                | PropId::Crossorigin
+                                | PropId::Disableremoteplayback
+                                | PropId::Playsinline
+                        )
+                    {
+                        video_attrs.push_str(&attr);
+                    }
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
@@ -856,7 +926,12 @@ pub(super) fn open(
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);
+    let attributes_end = page.html.len();
     page.html.push('>');
+    if jumps {
+        // The browser can load the first element while the script waits to start the part.
+        page.html.push_str(&format!(r#"<template shadowrootmode="open"><div><video{video_attrs} style="width:100%;height:100%;object-fit:inherit;object-position:inherit"></video></div></template>"#));
+    }
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
     }
@@ -893,6 +968,9 @@ pub(super) fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    // A textarea would display a script inside it. Place the box after its end tag,
+    // before any enclosing form or list wrapper closes.
+    let place_after = (!opening.is_empty()).then_some(close.len());
     page.keyed += usize::from(*live && login.is_some());
     close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
@@ -900,6 +978,9 @@ pub(super) fn open(
     if void || cold_mount && window.is_none() {
         page.html.push_str(&close);
         return Ok(None);
+    }
+    if place_after.is_some() {
+        pending_offsets.push((attributes_end, Opening::Attributes(opening)));
     }
     if !cold_mount {
         if tag == "textarea" {
@@ -928,12 +1009,49 @@ pub(super) fn open(
     }
     Ok(Some(OpenElement {
         close,
+        place_after,
         collect_links,
         interactive,
         label: label.is_some(),
         saved_preloads: in_dialog.then(|| page.hero_preloads.len()),
+        saved_live_markdown,
         literal_press,
         enabled,
         window,
     }))
+}
+
+/// Whether `node` is the immediate cold presenter of an active non-fullscreen modal sibling.
+fn cold_presents_modal(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    outlet: ColdOutlet<'_>,
+    pattern_cover: bool,
+) -> bool {
+    let Some(parent) = node.parent.and_then(|id| runner.view_node(id)) else {
+        return false;
+    };
+    let Some(next) = parent
+        .child_nodes()
+        .skip_while(|child| child.id != node.id)
+        .nth(1)
+    else {
+        return false;
+    };
+    let Some(site) = runner.view_site(next.id) else {
+        return false;
+    };
+    split::owns_modal_presentation(plan, site.0 as usize)
+        && matches!(
+            next.props.str(PropId::NavigationPresentation),
+            Some("modal" | "sheet")
+        )
+        && next.props.bool(PropId::Inert) != Some(true)
+        && !outlet.covers(
+            plan,
+            site,
+            next.props.str(PropId::NavigationKey),
+            pattern_cover,
+        )
 }

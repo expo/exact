@@ -76,6 +76,7 @@ fn verify_runner(
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::PictureCache => " --features picture-cache",
+            api::Runner::Sounds => " --features sounds",
             api::Runner::AppCode => " --features app-code",
             api::Runner::AppCodeHttp => " --features app-code-http",
             api::Runner::Script => " --features script",
@@ -165,8 +166,8 @@ fn functions(
     super::linux::compile_script_with_direct(compile, map, plan, native, direct, release)
 }
 
-pub(super) fn check_collection(root: &Path, plan: &Plan) -> Result<(), String> {
-    stage::check_app_code(root, exact_library_build::Host::Windows, plan, true)?;
+pub(super) fn check_collection(root: &Path, _plan: &Plan) -> Result<(), String> {
+    exact_library_build::detect_all_for(root, exact_library_build::Host::Windows)?;
     Err(COLLECTION.into())
 }
 
@@ -177,17 +178,19 @@ pub(super) fn check(
     plan: &Plan,
     pack: bool,
 ) -> Vec<api::Refusal> {
-    let app_code =
-        match stage::check_app_code(root, exact_library_build::Host::Windows, plan, false) {
-            Ok(info) => info,
-            Err(why) => return vec![api::Refusal::from(why)],
-        };
+    let app_code = match stage::check_app_code(root, exact_library_build::Host::Windows, plan) {
+        Ok(info) => info,
+        Err(why) => return vec![api::Refusal::from(why)],
+    };
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut modules = providers::collect(root, plan, &mut app);
@@ -236,6 +239,8 @@ pub(super) fn check(
 
 pub(super) struct Package {
     testing: bool,
+    #[cfg(any(windows, test))]
+    display_calls: BTreeSet<String>,
     pub(super) app: api::App,
     pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
@@ -375,11 +380,14 @@ pub(super) fn compile_with(
         let all: Vec<_> = refusals.into_iter().map(|r| r.message).collect();
         all.join("\n")
     };
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     if testing && !root.join("app.json").exists() {
         app.id = "local.exact.test".into();
@@ -425,6 +433,12 @@ pub(super) fn compile_with(
     };
     Ok(Package {
         testing,
+        #[cfg(any(windows, test))]
+        display_calls: if testing {
+            receipt::display_calls(&plan, &map)
+        } else {
+            BTreeSet::new()
+        },
         app,
         runner,
         keeps,
@@ -797,7 +811,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
     if portable && (!release || package.modules.is_none()) {
-        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
+        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query, declared sound or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);
@@ -1128,7 +1142,7 @@ export function ask(token: string): string {
     }
 
     #[test]
-    fn setup_needs_each_general_program_and_no_picture_cache() {
+    fn setup_needs_each_general_program_and_none_for_a_single_need() {
         let without = |missing: api::Runner| {
             general(|runner| match runner == missing {
                 true => Err(runner.program()),
@@ -1136,6 +1150,7 @@ export function ask(token: string): string {
             })
         };
         without(api::Runner::PictureCache).unwrap();
+        without(api::Runner::Sounds).unwrap();
         without(api::Runner::Standard).unwrap_err();
         without(api::Runner::Sockets).unwrap_err();
         without(api::Runner::Video).unwrap_err();

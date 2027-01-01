@@ -166,6 +166,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Only equally uncovered matches compete on row scope. An unscoped action
         // still reads the last mounted match, even if another one is uncovered.
         let shared = targets.is_some_and(|map| map.values().all(|target| target.unique));
+        #[cfg(exact_engine_development)]
+        let authored = self.authored_test();
         let session = self.session.as_mut().expect("open session");
         let view = &mut self.view;
         // A hostless session can run actions without ever taking a revision.
@@ -259,8 +261,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let measured = view.measured.as_ref();
                 let insets = measured.and_then(|m| m.insets.get(&slot));
                 let insets = insets.filter(|(generation, _)| *generation == node.generation);
-                let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
-                if let Some(numbers) = Self::scroll_metrics(session, slot, travel, insets) {
+                let insets = insets.map(|(_, edges)| *edges);
+                #[cfg(exact_engine_development)]
+                let insets = if authored
+                    && insets.is_none()
+                    && session.observed_window_position(slot).is_none()
+                {
+                    Some([0., 0., Self::authored_bottom_inset(session, slot), 0.])
+                } else {
+                    insets
+                };
+                if let Some(numbers) =
+                    Self::scroll_metrics(session, slot, travel, insets.unwrap_or_default())
+                {
                     geometry.scrollers.insert(id.clone(), numbers);
                 }
             }
@@ -381,7 +394,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The padding edge of an element in its border box. Read the style when the presenter
     /// owns the painted snapshot or a native widget draws the border.
-    fn padding_edge(
+    pub(super) fn padding_edge(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
@@ -870,8 +883,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
-    /// Visit each live node's `(slot, host_id, test_id)` when the session or epoch moved past
-    /// `since`, returning the new `(session_id, epoch)`.
+    /// Visit each live node's `(slot, host_id, test_id)` when the session is another than in `since`
+    /// or one of these changed after it, returning the new `since`.
     pub fn test_identifiers(
         &self,
         since: Option<(u64, u64)>,
@@ -879,15 +892,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<(u64, u64)> {
         let session = self.session.as_ref()?;
         let reader = session.reader();
-        let state = (self.view.scene.session(), reader.epoch());
+        let state = (self.view.scene.session(), reader.names());
         if since == Some(state) {
             return None;
         }
-        session.for_each_test_identifier(|id, name| {
-            if let Some(number) = reader.number(id) {
-                f(id.slot, number, name);
-            }
-        });
+        reader.for_each_tested(|id, number, name| f(id.slot, number, name));
         Some(state)
     }
 
@@ -901,6 +910,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn live_time(&self, node: u32) -> Option<(f64, &'static str)> {
         let slot = self.view.numbers.id(node)?;
         self.session.as_ref()?.live_time(slot)
+    }
+
+    /// The endpoints in Unix milliseconds and direction of a published interval progress control.
+    pub fn live_progress(&self, node: u32) -> Option<(f64, f64, bool)> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.live_progress(slot)
     }
 
     /// Pair a revision with the mounted nodes whose test identifiers the host needs

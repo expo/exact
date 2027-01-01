@@ -2,6 +2,7 @@
 use super::SourceMap;
 use crate::{share::skips_share, CompileError, RelatedLocation};
 use contract_syntax::Span;
+use exact_core_link::has_tilt;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::svg::{transform::TransformFn, TransformList};
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -136,6 +137,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let requests_leading = exact_core_plan::requests_leading(plan);
     let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
@@ -148,6 +150,11 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if matches!(target, "web" | "terminal") && b.is_prop(PropId::EstimatedItemWidth) {
+                if let Some(value) = b.direct_text(plan) {
+                    return Some((b, format!(r#"`{target}` cannot size a strip with `estimated-item-width="{value}"`. Give the item width and `estimated-item-width` the same number."#)));
+                }
+            }
             if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
                 return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
             }
@@ -161,6 +168,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && requests_leading(b) {
+                return Some((b, crate::terminal::no_font_leading(target)));
             }
             if !matches!(target, "ios" | "macos") && scales_font(b) {
                 return Some((b, crate::terminal::no_scaled_font(target)));
@@ -655,7 +665,7 @@ fn check_node_features(
             id: "type-popover-command",
             span: site.map_or(Span::default(), |(_, span)| span),
             message: format!(
-                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, `showPopover("reading", source="sentence")`."#
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, Windows and Linux, `showPopover("reading", source="sentence")`."#
             ),
         });
         error.file = site.map(|(file, _)| file.into());
@@ -728,6 +738,7 @@ pub(crate) fn check_saved_host_support(
     errors.extend(route_result_refusal(plan, target, None));
     check_window_placement(plan, target, None, &mut errors);
     check_sidebar(plan, target, None, &mut errors);
+    check_tilts(plan, target, None, &mut errors);
     check_templates(plan, target, None, &mut errors);
     check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
@@ -828,6 +839,51 @@ pub(crate) fn reorder_refusals(
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
+fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut Vec<CompileError>) {
+    use exact_core_plan::{node_bindings, presentation, BindingKey};
+    if matches!(target, "web" | "macos") {
+        return;
+    }
+    let mut photos = None;
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let Some(value) = node_bindings(plan, &node)
+            .find(|b| b.is_style(StyleId::Transform) && has_tilt(plan, b))
+        else {
+            continue;
+        };
+        let message = if target == "ios" {
+            let targets = photos.get_or_insert_with(|| {
+                (0..plan.nodes.len() as u32)
+                    .filter_map(|id| presentation::drag(plan, NodesId(id), true))
+                    .map(|(target, _)| target)
+                    .collect::<BTreeSet<_>>()
+            });
+            let owner = if presentation::may_have_gesture(plan, &node) {
+                "gesture"
+            } else if targets.contains(&NodesId(index as u32)) {
+                "transformDragFor"
+            } else {
+                continue;
+            };
+            format!("On iOS, `{owner}` controls this box’s transform. Put `rotateX()` or `rotateY()` on a box inside it or use `pan` for the drag.")
+        } else {
+            format!("The web, iOS and macOS draw `rotateX()` and `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")
+        };
+        let source = map.and_then(|m| {
+            m.binding_source(index, value.kind, value.id)
+                .or_else(|| m.node(index).map(|(file, (span, _))| (file, span)))
+        });
+        errors.push(
+            contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: source.map_or(Span::default(), |(_, span)| span),
+                message,
+            }
+            .into(),
+        );
+    }
+}
+
 /// Whether the plan has a `transform` list, and the first function in one that has no property
 /// of its own.
 fn saved_transform(
@@ -851,7 +907,7 @@ fn saved_transform(
     });
     let bindings = boxes.flat_map(|node| node_bindings(plan, &node).collect::<Vec<_>>());
     let in_box = bindings
-        .filter(|b| b.is_style(StyleId::Transform))
+        .filter(|b| b.is_style(StyleId::Transform) && !has_tilt(plan, b))
         .map(|b| {
             let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0);
             let texts = ops.flatten().filter(|op| op.op == Opcode::Str);
@@ -900,11 +956,23 @@ fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-attr-value",
-        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
-        span,
-    }.into())
+    let message = match target {
+        "ios" | "macos" => return None,
+        "web" | "android" | "linux" | "windows" => format!(
+            "This plan needs pairwise `-exact-system` spacing. Rebuild from source for `{target}` to use fixed spacing."
+        ),
+        _ => format!(
+            r#"`{target}` cannot measure `-exact-system` spacing. Write a number or a design token such as `gap="space.sm"` or `padding="space.md"`."#
+        ),
+    };
+    Some(
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            message,
+            span,
+        }
+        .into(),
+    )
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {

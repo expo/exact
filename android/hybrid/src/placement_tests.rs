@@ -264,8 +264,9 @@ fn a_failed_measurement_keeps_a_sibling_withdrawal_pending() {
             text i
       list virtualized=true listStyle="none" estimated-item-height=160 testId="sibling" width="100%" height=600
         for i in range(broken + 200) key=i - broken
-          row width="100%" height=(i == 35 && i < broken ? 30 / (50 - broken) : i < broken ? 30 : 160)
-            text i
+          row width="100%" height=(i < broken ? 30 : 160)
+            for j in [i] key=(i == 35 && i < broken ? j / (50 - broken) : j)
+              text j
 "#,
     );
     let press = |chat: &mut Chat, name| {
@@ -578,17 +579,76 @@ fn a_snapping_strip_describes_the_stops_it_has_not_built() {
 }
 
 #[test]
-fn a_strip_read_from_the_right_is_refused_by_name() {
-    let page = |list: &str| {
-        let page = r#"column width="100%""#;
-        let source = strip("").replace(page, &format!(r#"{page} direction="rtl""#));
-        contract::compile(&source.replace("virtualized=true estimated-item-width=w", list)).unwrap()
-    };
-    let refused =
-        exact_core_link::emit(&page("virtualized=true estimated-item-width=w")).unwrap_err();
-    assert!(
-        format!("{refused:?}").contains("list.window-axis"),
-        "{refused:?}"
+fn a_strip_read_from_the_right_keeps_key_order_and_anchors_from_the_right() {
+    let source = strip(r#"overflow-x="scroll" scroll-snap-type="x mandatory""#)
+        .replace("column width", r#"column direction="rtl" width"#);
+    let mut chat = Chat::boot(&source);
+    chat.take();
+    let feed = chat.target("feed").node;
+    let scene = chat.session.snapshot();
+    let (_, runs) = scene.row::<exact_scene::SnapPort>(feed).unwrap();
+    assert_eq!(runs.as_str(), "2 0 0 -8 2000 104");
+    let end = 2000. * 104. - 8. - 320.;
+    for (at, key) in [(end, 0), (0., 1999), (end - 1500. * 104., 1500)] {
+        chat.scroll(at, end, false);
+        let cards = chat.cards();
+        assert!(cards.len() < 20 && cards.is_sorted_by_key(|card| card.0));
+        assert!(
+            cards.contains(&(key, (1999 - key) as f32 * 104.)),
+            "{cards:?}"
+        );
+    }
+    chat.press("prepend");
+    let row = chat.row().unwrap();
+    assert_eq!((row.kind, row.total), (1, -104.));
+    let at = end - 1500. * 104.;
+    chat.answer(Some(row), 0, at, false);
+    chat.scroll(at, end + 104., false);
+    assert_eq!(chat.row(), None);
+    assert!(chat.cards().contains(&(1500, 499. * 104.)));
+}
+
+#[test]
+fn kept_fields_follow_keys_and_leave_in_request_order() {
+    let mut chat = Chat::boot(
+        r#"component App:
+  state rows = range(200)
+  state keep = [2, 3]
+  action prepend:
+    rows = [999].concat(rows)
+  action replace:
+    keep = [3, 4]
+  action remove:
+    rows = rows.filter(n => n != 3)
+  view:
+    column:
+      button "Prepend" press=prepend testId="prepend"
+      button "Replace" press=replace testId="replace"
+      button "Remove" press=remove testId="remove"
+      list virtualized=true listStyle="none" height=200 estimated-item-height=40 keep-mounted=keep testId="feed":
+        for i in rows key=i:
+          row height=40:
+            input aria-label=`Word ${i}` testId=`word-${i}`
+"#,
     );
-    exact_core_link::emit(&page("")).expect("without a window the strip builds every card");
+    chat.take();
+    let field = |chat: &Chat, name: &str| {
+        let t = chat.target(name);
+        (t.node, t.generation)
+    };
+    let second = field(&chat, "word-2");
+    let third = field(&chat, "word-3");
+    let gone = |chat: &Chat, name: &str| !chat.session.test_ids.values().any(|id| id == name);
+    chat.scroll(4000., 7800., false);
+    assert!(gone(&chat, "word-4"));
+    chat.press("prepend");
+    assert_eq!(field(&chat, "word-2"), second);
+    assert_eq!(field(&chat, "word-3"), third);
+    chat.press("replace");
+    assert!(gone(&chat, "word-2"));
+    assert_eq!(field(&chat, "word-3"), third);
+    let fourth = field(&chat, "word-4");
+    chat.press("remove");
+    assert!(gone(&chat, "word-3"));
+    assert_eq!(field(&chat, "word-4"), fourth);
 }

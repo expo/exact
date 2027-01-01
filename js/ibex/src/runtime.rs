@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// Extracts typed [`CallSignature`]s for every declared source in `plan`.
 pub fn signatures_from_plan(plan: &Plan) -> Result<BTreeMap<String, CallSignature>, RuntimeFault> {
     let mut out = BTreeMap::new();
-    let mut shapes = PlanShapes::new(plan);
+    let mut shapes = PlanShapes::answers(plan);
     for source in &plan.sources {
         let name = plan.str(source.name);
         if name.starts_with("exact") {
@@ -24,7 +24,7 @@ pub fn signatures_from_plan(plan: &Plan) -> Result<BTreeMap<String, CallSignatur
             })?;
             args.push(shape);
         }
-        let result = shapes.shape(source.ty).map_err(|detail| {
+        let result = shapes.answer(source).map_err(|detail| {
             RuntimeFault::runtime_error(format!("{name}: return shape: {detail}"))
         })?;
         out.insert(

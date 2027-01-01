@@ -7,7 +7,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-build = "../../plan/build/field_defaults.rs"
+build = "build.rs"
 
 [[example]]
 name = "profile_call"
@@ -48,6 +48,9 @@ ibex-vm = { workspace = true, features = ["web-apis"] }
 ibex-vm = { workspace = true, features = ["host-time-zone"] }
 libc = "0.2"
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+
 [target.'cfg(not(unix))'.dependencies]
 getrandom = "0.4"
 
@@ -78,3 +81,7 @@ path = "tests/host_copies.rs"
 [[test]]
 name = "idle_arraybuffer_release"
 path = "tests/idle_arraybuffer_release.rs"
+
+[[test]]
+name = "bench_10mb_bytes"
+path = "tests/bench_10mb_bytes.rs"

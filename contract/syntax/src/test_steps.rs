@@ -22,6 +22,20 @@ pub enum StreamEvent {
     Error,
 }
 
+/// How an authored test answers a WebSocket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SocketAnswer {
+    /// Events in milliseconds after opening.
+    Schedule {
+        /// Text messages and an optional end.
+        events: Vec<(u32, StreamEvent)>,
+        /// The code that `Close` sends.
+        code: u16,
+    },
+    /// The deployment or a change to it, as JSON.
+    Convex(String),
+}
+
 /// What to check on the messages that `app.ts` sent to a WebSocket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SocketCheck {
@@ -94,7 +108,7 @@ macro_rules! concat_words {
     ($first:literal $(, $rest:literal)*) => { concat!($first $(, ", ", $rest)*) };
 }
 
-failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode" });
+failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode", Unsent => "unsent" });
 failure_words!(CallFailureKind { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
 
 /// A failed app call, either a protocol failure or an application error.
@@ -185,6 +199,7 @@ impl Step {
     /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
     pub fn host_refusal(&self, host: &str) -> Option<String> {
         let word = match self {
+            Self::AnswerSocket { answer: SocketAnswer::Convex(_), .. } if host != "web" => "answer socket … with convex",
             Self::Burst { .. } if host == "web" => return None,
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
@@ -446,14 +461,13 @@ pub enum Step {
     AnswerSocket {
         /// Prefix of the WebSocket URL.
         prefix: String,
-        /// The text of each message, in milliseconds after opening, and then the end.
-        events: Vec<(u32, StreamEvent)>,
-        /// The code that `Close` sends.
-        code: u16,
+        /// The server that handles this address.
+        answer: SocketAnswer,
         /// Where.
         span: Span,
     },
-    /// An immediate HTTP response supplied by the test at request delivery.
+    /// An HTTP response supplied by the test at request delivery (whole body, or streamed in
+    /// timed parts with optional trailing error).
     AnswerFetch {
         /// Prefix of the released request URL.
         prefix: String,
@@ -465,8 +479,10 @@ pub enum Step {
         status: u16,
         /// Ordered header fields, including the body's content type.
         headers: Vec<(String, String)>,
-        /// UTF-8 text or serialized JSON.
+        /// UTF-8 text or serialized JSON (empty when `parts` is `Some`).
         body: String,
+        /// Optional scheduled response chunks (`parts [at MS "chunk", ...] [error at MS]`).
+        parts: Option<Vec<(u32, StreamEvent)>>,
         /// Where.
         span: Span,
     },
@@ -783,6 +799,8 @@ pub enum Step {
         name: String,
         /// None saves the reference. Some compares each channel with this tolerance.
         within: Option<u8>,
+        /// The share of the pixels that may differ by more, in hundredths of a percent.
+        except: u16,
         /// Where.
         span: Span,
     },

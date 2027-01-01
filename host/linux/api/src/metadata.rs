@@ -21,13 +21,14 @@ fn join(stack: &mut Stack, other: &Stack) -> Option<()> {
 }
 
 fn reserved(key: &str) -> bool {
-    // The painter reads a dialog's backdrop from its dataset. Pages change at once here. A frame
-    // without a height always takes that of its document.
+    // The painter reads a dialog's backdrop and the size of a field's hint from the dataset. Pages
+    // change at once here. A frame without a height always takes that of its document.
     !matches!(
         key,
         "exact-backdrop-color"
             | "exact-backdrop-filter"
             | "exact-frame-sizing"
+            | "exact-placeholder-size"
             | "exact-view-transition-new"
             | "exact-view-transition-old"
     ) && matches!(key.split('-').next(), Some("exact" | "bitmap" | "symbol"))
@@ -179,7 +180,7 @@ pub(super) fn has_page(_payload: Option<&Payload>) -> bool {
     false
 }
 
-// The page policy validates these two bindings on every iframe.
+// The page policy validates these bindings on every iframe.
 // Other properties and styles still need normal desktop admission.
 pub(super) fn page_bindings(
     p: &Plan,
@@ -188,7 +189,10 @@ pub(super) fn page_bindings(
     node.bindings.iter().filter_map(|id| {
         let b = p.binding(id);
         (b.kind == BindingKind::Prop
-            && matches!(PropId::from_wire(b.id), Some(PropId::Src | PropId::Sandbox)))
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::Src | PropId::Sandbox | PropId::FrameNavigation)
+            ))
         .then_some(id.0)
     })
 }

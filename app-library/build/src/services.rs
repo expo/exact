@@ -1,11 +1,14 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
-//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`)
+//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`)
 //! (`LLP 1279 step 5`, `P9`).
 
-use crate::{capabilities, detect_all, keeps_secrets, sends, sources, Host, Language};
-use std::{fs, path::Path};
+use crate::{
+    code_text::{compiled_code, is_ident_byte, CodeText},
+    keeps_secrets, opens_sockets, sends, sources, Host, Language,
+};
+use std::{collections::BTreeSet, path::Path, sync::LazyLock};
 
-/// Which Step 5a host services compiled app code uses, so apps without them link zero bytes (P9).
+/// Which host services compiled app code uses, so apps without them link zero bytes (P9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServicesNeed {
     pub timers: bool,
@@ -13,115 +16,85 @@ pub struct ServicesNeed {
     pub secrets: bool,
     pub files: bool,
     pub background: bool,
+    pub packages: bool,
+    pub platform: bool,
+    pub streams: bool,
+    pub refresh: bool,
+    pub sockets: bool,
+    pub transfers: bool,
 }
 
 impl ServicesNeed {
+    /// True when any Step 5a host service (`LibraryServices`) is needed.
+    /// WebSockets (`sockets`) are gated independently so WebSocket-only apps do not link
+    /// timers/secrets/files/background host code (P9).
     pub const fn any(self) -> bool {
-        self.timers || self.life || self.secrets || self.files || self.background
+        self.timers
+            || self.life
+            || self.secrets
+            || self.files
+            || self.background
+            || self.packages
+            || self.platform
+            || self.streams
+            || self.refresh
     }
-}
 
-/// Strips `//` line comments, `/* ... */` block comments, and quoted string/char literals from
-/// compiled source code so comments and diagnostic messages never trigger false positives.
-pub(crate) fn strip_comments_and_strings(source: &str) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'/' && i + 1 < bytes.len() {
-            if bytes[i + 1] == b'/' {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            if bytes[i + 1] == b'*' {
-                i += 2;
-                let mut depth = 1usize;
-                while i + 1 < bytes.len() && depth > 0 {
-                    if bytes[i] == b'/' && bytes[i + 1] == b'*' {
-                        depth += 1;
-                        i += 2;
-                    } else if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-                        depth -= 1;
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                out.push(' ');
-                continue;
-            }
-        }
-        // Rust raw strings: r"...", r#"..."#, br"...", br#"..."#
-        if bytes[i] == b'r'
-            && i + 1 < bytes.len()
-            && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#')
-            && (i == 0
-                || !is_ident_byte(bytes[i - 1])
-                || (bytes[i - 1] == b'b' && (i == 1 || !is_ident_byte(bytes[i - 2]))))
-        {
-            let mut hashes = 0usize;
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j] == b'#' {
-                hashes += 1;
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'"' {
-                j += 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'"'
-                        && j + hashes < bytes.len()
-                        && bytes[j + 1..=j + hashes].iter().all(|&b| b == b'#')
-                    {
-                        j += 1 + hashes;
-                        break;
-                    }
-                    j += 1;
-                }
-                out.push(' ');
-                i = j;
-                continue;
-            }
-        }
-        if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push(' ');
-            continue;
-        }
-        // Single-quoted character literals ('x', '\n', '\"') without mistaking Rust lifetimes ('a).
-        if bytes[i] == b'\'' {
-            if i + 2 < bytes.len() && bytes[i + 1] != b'\\' && bytes[i + 2] == b'\'' {
-                out.push(' ');
-                i += 3;
-                continue;
-            }
-            if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
-                out.push(' ');
-                i += 4;
-                continue;
-            }
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
+    /// The `--cfg` of each service, which turns on its part of a phone's or Mac's core.
+    fn switches(self) -> [(&'static str, bool); 10] {
+        [
+            ("exact_app_timers", self.timers),
+            ("exact_app_life", self.life),
+            ("exact_app_library_secrets", self.secrets),
+            ("exact_app_files", self.files),
+            ("exact_app_background", self.background),
+            ("exact_app_packages", self.packages),
+            ("exact_app_platform", self.platform),
+            ("exact_app_streams", self.streams),
+            ("exact_app_refresh", self.refresh),
+            ("exact_app_sockets", self.sockets),
+        ]
     }
-    out
-}
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    pub fn cfgs(self) -> impl Iterator<Item = &'static str> {
+        self.switches()
+            .into_iter()
+            .filter_map(|(name, needed)| needed.then_some(name))
+    }
+
+    /// Ends the name of the folder of a core with these services. It is a number, because a
+    /// folder's name is at most 255 bytes long and has many other parts.
+    pub fn folder_suffix(self) -> String {
+        let bits = self
+            .switches()
+            .iter()
+            .rev()
+            .fold(0, |bits, (_, needed)| bits * 2 + u32::from(*needed));
+        if bits == 0 {
+            String::new()
+        } else {
+            format!("-services{bits:x}")
+        }
+    }
+
+    /// The services needed, as the Mac host's list of linked capabilities names them.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        [
+            ("core.app_timers", self.timers),
+            ("core.app_life", self.life),
+            ("core.app_library_secrets", self.secrets),
+            ("core.app_files", self.files),
+            ("core.app_background", self.background),
+            ("core.app_sockets", self.sockets),
+            ("core.app_transfers", self.transfers),
+            ("core.app_packages", self.packages),
+            ("core.app_platform", self.platform),
+            ("core.app_streams", self.streams),
+            ("core.app_refresh", self.refresh),
+        ]
+        .into_iter()
+        .filter_map(|(name, needed)| needed.then_some(name))
+    }
 }
 
 /// Checks whether `needle` occurs in `haystack` with identifier boundaries at both ends where
@@ -149,70 +122,73 @@ fn has_code_pattern(haystack: &str, needle: &str) -> bool {
     false
 }
 
-fn has_any(haystack: &str, needles: &[&str]) -> bool {
-    needles
+/// How an app names one part of the kit in each language.
+struct Names {
+    /// In Rust, C, Swift, Kotlin and Alien, and through the C interface in the others.
+    any: &'static [&'static str],
+    /// After `exact::` in C++.
+    cpp: &'static [&'static str],
+    /// After `exact.` in Zig.
+    zig: &'static [&'static str],
+    /// How the kit's functions begin in Laser S and Blood, which have no modules in a module.
+    flat: &'static [&'static str],
+}
+
+impl Names {
+    fn in_code(&self, code: &[CodeText]) -> bool {
+        code.iter().any(|code| self.in_text(code))
+    }
+
+    fn in_text(&self, code: &CodeText) -> bool {
+        let text = &code.text;
+        let after = |root: &str, names: &[&str]| {
+            names
+                .iter()
+                .any(|name| has_code_pattern(text, &format!("{root}{name}")))
+        };
+        match code.language {
+            Language::Laser => calls_kit(text, "", self.flat),
+            Language::Blood => calls_kit(text, "exact.", self.flat),
+            Language::Zig => after("", self.any) || after("exact.", self.zig),
+            Language::C | Language::Cpp => {
+                after("", self.any)
+                    || after("exact::", self.cpp)
+                    || (text.contains("using namespace exact;") && after("", self.cpp))
+            }
+            _ => after("", self.any),
+        }
+    }
+}
+
+/// Every function of the Laser S and Blood kits. Their names have no module in front, so only a
+/// name that the kit has counts as a use of it.
+static FLAT_NAMES: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    [
+        include_str!("../../laser/exact_app.lsr"),
+        include_str!("../../blood/exact_app.blood"),
+        include_str!("../../blood/exact_net.blood"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter_map(|line| {
+        line.strip_prefix("pub ")
+            .unwrap_or(line)
+            .strip_prefix("fn ")
+    })
+    .filter_map(|rest| rest.split('(').next())
+    .collect()
+});
+
+fn calls_kit(text: &str, root: &str, starts: &[&str]) -> bool {
+    FLAT_NAMES
         .iter()
-        .any(|needle| has_code_pattern(haystack, needle))
+        .filter(|name| starts.iter().any(|start| name.starts_with(start)))
+        .any(|name| has_code_pattern(text, &format!("{root}{name}")))
 }
 
-fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if path != root || name == "src" {
-                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
-                    collect_rust_sources(&path, root, out);
-                }
-            }
-            continue;
-        }
-        if path.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if dir == root && matches!(name, "app.rs" | "build.rs" | "store.rs") {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            out.push('\n');
-            out.push_str(&strip_comments_and_strings(&text));
-        }
-    }
-}
-
-fn compiled_code_text(app: &Path) -> Option<String> {
-    let entries = detect_all(app).ok()?;
-    if entries.is_empty() {
-        return None;
-    }
-    let mut code = String::new();
-    let mut has_rust = false;
-    for (lang, entry) in entries {
-        if let Ok(raw) = fs::read_to_string(&entry) {
-            if !code.is_empty() {
-                code.push('\n');
-            }
-            code.push_str(&strip_comments_and_strings(&raw));
-        }
-        if lang == Language::Rust {
-            has_rust = true;
-        }
-    }
-    if has_rust {
-        collect_rust_sources(app, app, &mut code);
-    }
-    Some(code)
-}
-
-fn uses_http_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_http_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::http",
             "http::get(",
             "http::post(",
@@ -221,7 +197,39 @@ fn uses_http_code(code: &str) -> bool {
             "http::delete(",
             "http::request(",
             "http::send(",
+            "http::background_download(",
+            "http::background_upload(",
+            "http::background_transfers(",
+            "http::background_transfer(",
+            "http::cancel_background_transfer(",
+            "http::forget_background_transfer(",
+            "http::transfer_events(",
+            "background_download(",
+            "background_upload(",
+            "background_transfers(",
+            "background_transfer(",
+            "cancel_background_transfer(",
+            "forget_background_transfer(",
+            "transfer_events(",
+            "exact_http_get(",
+            "exact_http_post(",
+            "exact_http_put(",
+            "exact_http_patch(",
+            "exact_http_delete(",
+            "exact_http_request(",
+            "exact_http_send(",
+            "exact_http_send_with_drop(",
+            "exact_http_spawn(",
+            "exact_http_open(",
+            "exact_http_read(",
+            "exact_http_body_chunk(",
+            "exact_http_cancel(",
+            "exact_transfer_",
+            "exact::http::",
             "EXACT_SEND",
+            "EXACT_HTTP_OPEN",
+            "EXACT_TRANSFER",
+            "Http.Request(",
             "Http.get(",
             "Http.post(",
             "Http.put(",
@@ -229,15 +237,136 @@ fn uses_http_code(code: &str) -> bool {
             "Http.delete(",
             "Http.request(",
             "Http.send(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
+            "HTTP.Request(",
+            "HTTP.get(",
+            "HTTP.post(",
+            "HTTP.put(",
+            "HTTP.patch(",
+            "HTTP.delete(",
+            "HTTP.request(",
+            "HTTP.send(",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "WORK_HTTP_OPEN",
+            "WORK_TRANSFER",
             "Abi.SEND",
+            "(http-get",
+            "(http-post",
+            "(http-put",
+            "(http-patch",
+            "(http-delete",
+            "(http-request",
+            "(http-send",
+            "(http-open",
+            "(http-save-file",
+            "(transfer-",
         ],
-    )
+        cpp: &["http", "transfers"],
+        zig: &["http", "transfers"],
+        flat: &["http_", "transfer_"],
+    }
+    .in_code(code)
 }
 
-fn uses_timers_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_sockets_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "exact_app::socket",
+            "socket::connect(",
+            "exact_ws_",
+            "Socket.connect(",
+            "Socket.open(",
+            "EXACT_WS_CONNECT",
+            "EXACT_WS_SEND",
+            "EXACT_WS_READ",
+            "EXACT_WS_CLOSE",
+            "WORK_WS_CONNECT",
+            "WORK_WS_SEND",
+            "WS_CONNECT",
+            "(ws-connect",
+            "(ws-send",
+            "(ws-recv",
+            "(ws-close",
+        ],
+        cpp: &["socket"],
+        zig: &["ws"],
+        flat: &["ws_"],
+    }
+    .in_code(code)
+}
+
+fn uses_background_transfer_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "http::background_download(",
+            "http::background_upload(",
+            "http::background_transfers(",
+            "http::background_transfer(",
+            "http::cancel_background_transfer(",
+            "http::forget_background_transfer(",
+            "http::transfer_events(",
+            "background_download(",
+            "background_upload(",
+            "background_transfers(",
+            "background_transfer(",
+            "cancel_background_transfer(",
+            "forget_background_transfer(",
+            "transfer_events(",
+            "exact_transfer_",
+            "HTTP.backgroundDownload(",
+            "HTTP.backgroundUpload(",
+            "HTTP.backgroundTransfers(",
+            "HTTP.backgroundTransfer(",
+            "HTTP.cancelBackgroundTransfer(",
+            "HTTP.forgetBackgroundTransfer(",
+            "HTTP.transferEvents(",
+            "Http.backgroundDownload(",
+            "Http.backgroundUpload(",
+            "Http.backgroundTransfers(",
+            "Http.backgroundTransfer(",
+            "Http.cancelBackgroundTransfer(",
+            "Http.forgetBackgroundTransfer(",
+            "Http.transferEvents(",
+            "exact_transfer_forget(",
+            "EXACT_TRANSFER",
+            "EXACT_TRANSFER_START_DOWNLOAD",
+            "EXACT_TRANSFER_START_UPLOAD",
+            "EXACT_TRANSFER_FORGET",
+            "WORK_TRANSFER",
+            "(transfer-download",
+            "(transfer-upload",
+            "(transfer-list",
+            "(transfer-cancel",
+            "(transfer-status",
+            "(transfer-forget",
+            "(transfer-wait",
+            "(transfer-subscribe",
+            "(transfer-sub-next",
+            "(transfer-unsubscribe",
+            "(transfer-call",
+        ],
+        cpp: &["transfers", "http::background_", "http::transfer_events"],
+        zig: &["transfers"],
+        flat: &["transfer_"],
+    }
+    .in_code(code)
+}
+
+fn uses_timers_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::sleep",
             "exact_app::interval",
             "exact_app::timeout",
@@ -250,9 +379,15 @@ fn uses_timers_code(code: &str) -> bool {
             "sleep(",
             "sleepMs(",
             "interval(",
+            "intervalMs(",
             "timeout(",
+            "withTimeout(",
+            "withTimeoutMs(",
+            "Time.",
+            "ExactInstant",
             "now_ms(",
             "nowMs(",
+            "nowDuration(",
             "mono_ns(",
             "monoNs(",
             "random_bytes(",
@@ -264,14 +399,28 @@ fn uses_timers_code(code: &str) -> bool {
             "exact_clock(",
             "TIMER_SET",
             "TIMER_CLEAR",
+            "(sleep ",
+            "(clock-now",
         ],
-    )
+        cpp: &[
+            "sleep",
+            "sleep_ms",
+            "timeout",
+            "timeout_ms",
+            "now_ms",
+            "mono_ns",
+            "Instant",
+            "random_bytes",
+        ],
+        zig: &["timers", "nowMs", "monoNs", "randomBytes"],
+        flat: &["timer_", "clock_", "random_"],
+    }
+    .in_code(code)
 }
 
-fn uses_life_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_life_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::life",
             "life::",
             "life()",
@@ -285,14 +434,24 @@ fn uses_life_code(code: &str) -> bool {
             "exact_life_",
             "LIFE_BEGIN_TASK",
             "LIFE_END_TASK",
+            "(life-state",
+            "(life-next",
+            "(life-subscribe",
+            "(life-sub-next",
+            "(life-unsubscribe",
+            "(life-begin-task",
+            "(life-end-task",
         ],
-    )
+        cpp: &["life"],
+        zig: &["life"],
+        flat: &["life_"],
+    }
+    .in_code(code)
 }
 
-fn uses_secrets_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_secrets_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::secrets",
             "secrets::",
             "Secrets.",
@@ -303,14 +462,21 @@ fn uses_secrets_code(code: &str) -> bool {
             "SECRET_WRITE",
             "SECRET_DELETE",
             "SECRET_KEY_",
+            "(secret-read",
+            "(secret-write",
+            "(secret-delete",
+            "(secret-call",
         ],
-    )
+        cpp: &["secrets"],
+        zig: &["secrets"],
+        flat: &["secret_"],
+    }
+    .in_code(code)
 }
 
-fn uses_files_code(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_files_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::files",
             "files::",
             "exact_app::blocking",
@@ -324,14 +490,22 @@ fn uses_files_code(code: &str) -> bool {
             "FILE_PRIVATE",
             "FILE_PICK",
             "FILE_WATCH",
+            "(file-dirs",
+            "(file-asset",
+            "(file-private-",
+            "(file-watch-",
+            "(file-call",
         ],
-    )
+        cpp: &["files"],
+        zig: &["files"],
+        flat: &["file_"],
+    }
+    .in_code(code)
 }
 
-fn uses_background_api(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_background_api(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "exact_app::background",
             "background::",
             "Background.",
@@ -342,14 +516,140 @@ fn uses_background_api(code: &str) -> bool {
             "BG_REQUEST",
             "BG_UNREGISTER",
             "BG_AVAILABILITY",
+            "(bg-availability",
+            "(bg-register",
+            "(bg-request",
+            "(bg-unregister",
+            "(bg-call",
         ],
-    )
+        cpp: &["background"],
+        zig: &["background"],
+        flat: &["bg_"],
+    }
+    .in_code(code)
 }
 
-fn schedules_background_tasks(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_packages_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "exact_packages::",
+            "exact_packages.",
+            "exact.packages.",
+            "exact_app::packages",
+            "packages::call(",
+            "packages::subscribe(",
+            "exact_pkg_",
+            "exact_package_call(",
+            "exact_package_subscribe(",
+            "EXACT_PACKAGE_CALL",
+            "EXACT_PACKAGE_SUBSCRIBE",
+            "import ExactPackages",
+            "ExactPackages.",
+            "Packages.call(",
+            "Packages.subscribe(",
+            "WORK_PACKAGE_CALL",
+            "WORK_PACKAGE_SUBSCRIBE",
+            "(import exact_packages",
+            "(pkg-",
+        ],
+        cpp: &["packages"],
+        zig: &["packages"],
+        flat: &["pkg_"],
+    }
+    .in_code(code)
+}
+
+fn uses_platform_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "exact_app::platform",
+            "platform::main_thread(",
+            "exact_platform_main_thread(",
+            "EXACT_PLATFORM_MAIN",
+            "Platform.mainThread",
+            "WORK_PLATFORM_MAIN",
+            "(platform-main",
+            "(def exact-main",
+        ],
+        cpp: &["platform"],
+        zig: &["platform"],
+        flat: &["platform_"],
+    }
+    .in_code(code)
+}
+
+fn uses_streams_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "Stream<",
+            "EveryStream<",
+            "exact_app::stream",
+            "exact_stream_open(",
+            "exact_stream_emit",
+            "EXACT_STREAM_OPEN",
+            "EXACT_STREAM_EMIT",
+            "(stream-open-",
+            "(stream-send",
+            "(stream-end",
+            "(stream-keep-open",
+            "-stream-send",
+        ],
+        cpp: &["Stream", "EveryStream"],
+        zig: &["stream"],
+        flat: &["stream_"],
+    }
+    .in_code(code)
+}
+
+fn uses_refresh_code(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            "exact_app::refresh",
+            "exact_app::refresh_all",
+            "exact_app::refresh_many",
+            "exact_app::refresher",
+            "exact_app::Refresher",
+            "refresh(",
+            "refresh_all(",
+            "refresh_many(",
+            "refreshAll(",
+            "refreshMany(",
+            "refresher(",
+            "Refresher",
+            "exact_on_wake(",
+            "exact_refresher_",
+            "exact_refresh(",
+            "exact_refresh_all(",
+            "exact_refresh_many(",
+            "EXACT_REFRESH",
+            "WORK_REFRESH",
+            "(refresh ",
+            "(refresh-many",
+            "(refresh-all",
+        ],
+        cpp: &[
+            "refresh",
+            "refresh_all",
+            "refresh_many",
+            "refresher",
+            "Refresher",
+            "on_wake",
+        ],
+        zig: &[
+            "refresh",
+            "refreshMany",
+            "refreshAll",
+            "Refresher",
+            "onWake",
+        ],
+        flat: &["refresh", "on_wake_"],
+    }
+    .in_code(code)
+}
+
+fn schedules_background_tasks(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "background::register(",
             "background::request(",
             "Background.register(",
@@ -357,10 +657,17 @@ fn schedules_background_tasks(code: &str) -> bool {
             "EXACT_BG_REGISTER",
             "EXACT_BG_REQUEST",
             "exact_bg_send(",
+            "exact_bg_register(",
             "BG_REGISTER",
             "BG_REQUEST",
+            "(bg-register",
+            "(bg-request",
         ],
-    )
+        cpp: &["background::register_task", "background::request"],
+        zig: &["background.register", "background.request"],
+        flat: &["bg_register", "bg_request"],
+    }
+    .in_code(code)
 }
 
 fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value) -> bool {
@@ -380,26 +687,60 @@ fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value)
     })
 }
 
-fn uses_biometric_unlock(code: &str) -> bool {
-    has_any(
-        code,
-        &[
+fn uses_biometric_unlock(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
             "UnlockPolicy::UserPresence",
             "UnlockPolicy::BiometryAny",
             "UnlockPolicy::BiometryCurrentSet",
+            "UnlockPolicy.userPresence",
+            "UnlockPolicy.biometryAny",
+            "UnlockPolicy.biometryCurrentSet",
+            ".userPresence",
+            ".biometryAny",
+            ".biometryCurrentSet",
+            "UnlockPolicy.USER_PRESENCE",
+            "UnlockPolicy.BIOMETRY_ANY",
+            "UnlockPolicy.BIOMETRY_CURRENT_SET",
             "EXACT_SECRET_UNLOCK_USER_PRESENCE",
             "EXACT_SECRET_UNLOCK_BIOMETRY_ANY",
             "EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET",
         ],
-    )
+        cpp: &[],
+        zig: &[],
+        flat: &[],
+    }
+    .in_code(code)
 }
 
-fn uses_keychain_access_group(code: &str) -> bool {
-    has_any(code, &[".access_group(", "EXACT_SECRET_ACCESS_GROUP"])
+fn uses_keychain_access_group(code: &[CodeText]) -> bool {
+    Names {
+        any: &[
+            ".access_group(",
+            "accessGroup:",
+            "accessGroup =",
+            "EXACT_SECRET_ACCESS_GROUP",
+        ],
+        cpp: &[],
+        zig: &[],
+        flat: &[],
+    }
+    .in_code(code)
 }
 
-fn uses_shared_app_group_dir(code: &str) -> bool {
-    has_any(code, &["files::dirs(", "Files.dirs(", "EXACT_FILE_DIRS"]) && code.contains(".shared")
+fn uses_shared_app_group_dir(code: &[CodeText]) -> bool {
+    code.iter().any(|code| {
+        let reads_dirs = [
+            "files::dirs(",
+            "Files.dirs(",
+            "EXACT_FILE_DIRS",
+            "files.dirs(",
+        ]
+        .iter()
+        .any(|name| has_code_pattern(&code.text, name));
+        let shared = code.text.contains(".shared") || code.text.contains("EXACT_FILE_DIRS_SHARED");
+        reads_dirs && shared
+    })
 }
 
 fn has_background_grant(manifest: &serde_json::Value) -> bool {
@@ -429,17 +770,26 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let Some(code) = compiled_code_text(app) else {
+    let code = compiled_code(app);
+    if code.is_empty() {
         return ServicesNeed::default();
-    };
+    }
     let background =
         uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
+    let packages = uses_packages_code(&code)
+        || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
     ServicesNeed {
         timers: uses_timers_code(&code),
         life: uses_life_code(&code),
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
+        packages,
+        platform: uses_platform_code(&code),
+        streams: uses_streams_code(&code),
+        refresh: uses_refresh_code(&code),
+        sockets: uses_sockets_code(&code),
+        transfers: uses_background_transfer_code(&code),
     }
 }
 
@@ -450,9 +800,7 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Option<Host>,
 ) -> Result<(), String> {
-    let Some(code) = compiled_code_text(app) else {
-        return Ok(());
-    };
+    let code = compiled_code(app);
 
     if uses_http_code(&code) && !sends(manifest) {
         return Err(
@@ -461,11 +809,17 @@ pub fn check_service_grants(
         );
     }
 
+    if uses_sockets_code(&code) {
+        if !opens_sockets(manifest) {
+            return Err(
+                "Compiled app code uses WebSockets, which require a `net.websocket` grant in app.json (for example, `\"grants\": [\"net.websocket wss://api.example.com\"]`)."
+                    .into(),
+            );
+        }
+    }
+
     let uses_secrets = uses_secrets_code(&code);
     if uses_secrets {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_secrets").into());
-        }
         if !keeps_secrets(manifest) {
             return Err(
                 "Compiled app code uses secrets or hardware keys, which require a `secret.keep` grant in app.json (for example, `\"grants\": [\"secret.keep api.token\"]`)."
@@ -509,9 +863,6 @@ pub fn check_service_grants(
 
     let uses_bg = uses_background_api(&code);
     if uses_bg {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_background").into());
-        }
         if !has_background_grant(manifest) {
             return Err(
                 "Compiled app code uses background work, which requires the `\"background.sync\"` grant in app.json."

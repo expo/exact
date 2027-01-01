@@ -6,7 +6,7 @@ use exact_plan::{ResourcesId, ResourcesRow};
 use std::path::Path;
 
 /// The instance of `app.ts` that `dataActor` keeps (LLP 1192 D1).
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Client {
     sources: Vec<String>,
     /// What the `net.websocket` lines of `app.ts` allow, as sources of a content security policy.
@@ -14,6 +14,10 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    pub(super) fn has_source(&self, name: &str) -> bool {
+        self.sources.iter().any(|source| source == name)
+    }
+
     pub(super) fn read(
         manifest: &serde_json::Value,
         app: &Path,
@@ -37,7 +41,14 @@ impl Client {
             ("auth", "Account apps end their sources with the login"),
             ("rust", "Implement its sources in app.ts"),
         ] {
-            if !manifest[key].is_null() && (key == "auth" || !manifest[key]["module"].is_null()) {
+            let blocked = match key {
+                "auth" => !manifest[key].is_null(),
+                _ => {
+                    !manifest[key]["module"].is_null()
+                        && !exact_library_build::drawing_only_module(app)
+                }
+            };
+            if blocked {
                 return Err(refused(format!(
                     "remove it for the web, or remove {key}. {instead}"
                 )));
@@ -61,8 +72,7 @@ impl Client {
     /// The script that loads `app.ts` and keeps the instance (`app-client.js`).
     pub(super) fn runtime(&self, plan: &Plan, trusted: bool, loader: &str, load: &str) -> String {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
-        // The blocks of the first two are inside the others.
-        let source = select_template(&source, "blur", plan.facts.blur_redirects());
+        // The blocks of the first are inside the others.
         let source = select_template(&source, "restart", restarts(plan));
         let source = select_template(&source, "guards", !plan.route_guards.is_empty());
         let source = select_template(&source, "reset", resets(plan));
@@ -75,6 +85,15 @@ impl Client {
     }
 }
 
+/// Whether each call of a source of `app.ts` gives one value, and no later one. A `dataActor` can
+/// give later ones.
+pub(crate) fn answers_once(plan: &Plan, name: &str) -> bool {
+    let module = &plan.facts.app_module;
+    let streams = module.local_imports && module.iterator_sources.contains(name);
+    let shared = module.client.as_ref().is_some_and(|c| c.has_source(name));
+    !(streams || shared)
+}
+
 /// Whether the script can reset the router, by an action or by a guard that refuses a tab.
 pub(crate) fn resets(plan: &Plan) -> bool {
     plan.router.is_some() && (operations(plan).reset || refusable_tabs(plan))
@@ -85,7 +104,7 @@ pub(crate) fn resets(plan: &Plan) -> bool {
 pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
     let client = plan.facts.app_module.client.as_ref();
     let source = plan.str(row.source);
-    client.is_some_and(|client| client.sources.iter().any(|name| name == source))
+    client.is_some_and(|client| client.has_source(source))
         && (resets(plan) || !plan.route_guards.is_empty())
 }
 
@@ -96,14 +115,12 @@ pub(crate) fn restarts(plan: &Plan) -> bool {
     })
 }
 
-/// Makes the end of the client part of the turn that resets the router.
+/// Makes the end of the client part of the turn that resets the router (`reset-rows.js`).
 pub(super) fn wire(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     if plan.facts.app_module.client.is_none() || !resets(plan) {
         return Ok(());
     }
-    runtime.after("function release(){", "$clientTurn();")?;
-    runtime.after("function snapshot(){return {", "client:$clientReset,")?;
-    runtime.after("function putBack(saved){", "$clientReset=saved.client;")
+    runtime.after("function release(){", "$clientTurn();")
 }
 
 fn sockets(lines: &[String]) -> Result<Vec<String>, String> {

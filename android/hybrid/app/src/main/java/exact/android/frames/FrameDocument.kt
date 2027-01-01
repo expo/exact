@@ -14,6 +14,7 @@ internal data class FrameDocument(
 ) {
     val opens get() = policy and 1 != 0
     val veto get() = policy and 2 != 0 || (inline && listens(NAVIGATE))
+    val reportsAll get() = veto && (!inline || policy and 4 != 0)
     val scripts = flags and 1 != 0
     val fits = flags and 128 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)
@@ -131,6 +132,9 @@ internal data class FrameDocument(
         const val WINDOW = 5
         // Sent as NAVIGATE with bit 3 set in the state.
         const val FORM = 6
+        const val REDIRECT = 7
+        const val AUTOMATIC = 8
+        const val PRESS = 9
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }

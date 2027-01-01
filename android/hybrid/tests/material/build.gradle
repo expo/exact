@@ -18,7 +18,7 @@ def host = tasks.register('hostSources', Sync) {
         include '**/*.kt'
         // tests/updates.rs compiles the host with updates. Ibex carries the app sources here.
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
-        exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
+        exclude '**/*Stub.kt', '**/LibraryTransfersUnused.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
         // The tests take the markdown text with inline atoms.
         exclude '**/atoms/MarkdownLabels.kt', '**/appcode/*Dev.kt'
         exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
@@ -61,7 +61,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main {
-        java.srcDirs = ["$repo/android/shell/java"]
+        java.srcDirs = ["$repo/android/shell/java", "$repo/android/shell/models"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
     }
     // WidgetPaintTest draws with the layouts that the build gives a widget.
@@ -91,6 +91,8 @@ android {
                 inputs.file(System.getenv('EXACT_ANDROID_JNI'))
             }
             maxHeapSize = '2400m'
+            // DocumentsTest passes a pipe channel’s file descriptor to Android.
+            jvmArgs '--add-opens=java.base/sun.nio.ch=ALL-UNNAMED'
             // Robolectric's Android 16 and later sandboxes reach into these JDK packages.
             jvmArgs '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED', '--add-opens=java.base/java.io=ALL-UNNAMED'
         }

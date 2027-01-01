@@ -386,7 +386,7 @@ fn pages_with_a_pinned_child_share_a_script() {
                   text "Pinned" color="ink"
 "#,
     );
-    for (development, threads) in [(false, 1), (false, 2), (true, 1)] {
+    for (development, threads) in [(false, 1), (false, 2), (true, 1), (true, 2)] {
         let (uncached, _) = publish(&source, development, threads, false);
         let (prepared, census) = publish(&source, development, threads, true);
         let named = format!("development {development}, {threads} threads");

@@ -8,7 +8,7 @@ import { decodePng } from '../../tools/browser/png.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { tool } from '../../tools/browser/paths.mjs';
 import { fixtureReady } from './support/browser.mjs';
-import { once } from './support/differential.mjs';
+import { once, rejectionMessage } from './support/differential.mjs';
 
 import { interestCopies, interestHints, keyboardPress, intrinsicBounds, intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { blurWithoutHints, dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
@@ -1035,7 +1035,7 @@ impl Rows {
         expect(await read(page, 'mutation-message')).toContain('saved: list length 3 exceeds the declared maximum 2');
         const before = dev ? await comparisons(page) : 0;
         await page.getByTestId('save').click();
-        await settled(page, 'mutation', 'offline');
+        await settled(page, 'mutation', 'unknown');
         expect(await read(page, 'saved')).toBe('2');
         expect(calls).toBe(3);
         if (dev) expect(await comparisons(page) - before).toBe(0);
@@ -1155,7 +1155,7 @@ impl Rows {
     });
     await exercise(html);
     const missingBound = once(html, 'keptBounds(row.slice())', 'row');
-    await expect(exercise(missingBound, true)).rejects.toThrow('Received: "64"');
+    expect(await rejectionMessage(exercise(missingBound, true))).toContain('Received: "64"');
   }, 30000);
 
   test(`${mode} typed write work follows the plan with tabs and scrollers`, async () => {

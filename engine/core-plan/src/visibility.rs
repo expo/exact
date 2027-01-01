@@ -35,18 +35,21 @@ pub(crate) fn timing(value: &exact_plan::Value) -> Option<[f64; 2]> {
     let text = crate::presentation::transition_text(value)?;
     let list = exact_motion::Transitions::parse(text).ok()?;
     let t = list.matching(exact_motion::Property::Visibility)?;
+    t.starts().then_some([ms(t.delay), ms(t.duration)])
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn ms(seconds: f64) -> f64 {
     // Undo the parser's seconds conversion without moving a whole-millisecond
     // deadline one floating-point step past the corresponding clock tick.
-    let ms = |seconds: f64| {
-        let value = seconds * 1000.;
-        let nearest = value.round();
-        if (value - nearest).abs() <= 2. * f64::EPSILON * value.abs() {
-            nearest
-        } else {
-            value
-        }
-    };
-    t.starts().then_some([ms(t.delay), ms(t.duration)])
+
+    let value = seconds * 1000.;
+    let nearest = value.round();
+    if (value - nearest).abs() <= 2. * f64::EPSILON * value.abs() {
+        nearest
+    } else {
+        value
+    }
 }
 
 #[cfg(exact_core_no_std)]
@@ -66,8 +69,186 @@ pub(crate) fn timed_list(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
         .filter(|b| timed_binding(p, b))
 }
 
+#[cfg(not(exact_core_no_std))]
+/// End time of a mounted visibility track, in milliseconds.
+pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
+    let a = track(p, b)?;
+    Some(ms(a.delay) + ms(a.duration) * a.iterations)
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn has_hidden_stop(p: &Plan, b: &BindingsRow) -> bool {
+    track(p, b).is_some_and(|a| {
+        a.keyframes
+            .0
+            .iter()
+            .any(|frame| shows(frame) == Some(false))
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
+    use exact_motion::{Easing, Property, StepPosition};
+    if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
+        return None;
+    }
+    let value = crate::literal_value(p, b)?;
+    let mut list = crate::named_animations(p, value.as_str()?)?;
+    let [a] = list.0.as_slice() else { return None };
+    let frames = &a.keyframes.0;
+    if a.paused
+        || a.iterations < 1.
+        || a.iterations.fract() != 0.
+        || a.duration <= 0.
+        || a.delay < 0.
+        || !matches!(
+            a.easing,
+            Easing::Linear
+                | Easing::Ease
+                | Easing::EaseIn
+                | Easing::EaseOut
+                | Easing::EaseInOut
+                | Easing::Steps {
+                    position: StepPosition::JumpEnd,
+                    ..
+                }
+        )
+        || frames.first()?.offset != 0.
+        || frames.last()?.offset != 1.
+        || frames
+            .windows(2)
+            .any(|pair| pair[0].offset >= pair[1].offset)
+    {
+        return None;
+    }
+    for (i, frame) in frames.iter().enumerate() {
+        shows(frame)?;
+        if frame.transform.is_some()
+            || i + 1 < frames.len() && frame.easing.is_some()
+            || frame
+                .values
+                .iter()
+                .any(|(k, _)| *k != Property::Visibility && *k != Property::Opacity)
+        {
+            return None;
+        }
+    }
+    list.0.pop()
+}
+
+#[cfg(not(exact_core_no_std))]
+fn has_opacity(track: &exact_motion::Animation) -> bool {
+    track.keyframes.0.iter().any(|frame| {
+        frame
+            .values
+            .iter()
+            .any(|(key, _)| *key == exact_motion::Property::Opacity)
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn android_track(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, Easing, FillMode};
+    let frames = &a.keyframes.0;
+    let hide = a.iterations == 1.
+        && a.direction == Direction::Normal
+        && a.fill == FillMode::Both
+        && frames.len() == 2
+        && shows(&frames[0]) == Some(true)
+        && shows(&frames[1]) == Some(false);
+    !matches!(a.easing, Easing::Steps { .. }) && (hide || !has_opacity(a))
+}
+
+/// A reveal can attach the layer partway through playback. A fade that
+/// stays visible until it hides for good can use the layer's own clock.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn needs_opacity_start(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, FillMode};
+    if !has_opacity(a) {
+        return false;
+    }
+    let frames = &a.keyframes.0;
+    let reverse = matches!(
+        a.direction,
+        Direction::Reverse | Direction::AlternateReverse
+    );
+    let mut hidden = a.delay > 0. && !matches!(a.fill, FillMode::Both | FillMode::Backwards);
+    let mut visible = false;
+    for i in 0..frames.len() {
+        let frame = &frames[if reverse { frames.len() - 1 - i } else { i }];
+        if shows(frame) == Some(true) {
+            if hidden {
+                return true;
+            }
+            visible = true;
+        } else {
+            hidden = true;
+        }
+    }
+    // Another play or a return to the underlying style can reveal the box.
+    hidden
+        && (visible && a.iterations > 1. || !matches!(a.fill, FillMode::Both | FillMode::Forwards))
+}
+
+/// A layer created after a hidden interval needs the original session start.
+#[cfg(not(exact_core_no_std))]
+pub fn timed_opacity(p: &Plan) -> bool {
+    !p.keyframes.is_empty()
+        && p.bindings
+            .unique_iter()
+            .any(|b| track(p, &b).as_ref().is_some_and(needs_opacity_start))
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn shows(frame: &exact_motion::animation::Keyframe) -> Option<bool> {
+    frame
+        .values
+        .iter()
+        .find(|(k, _)| *k == exact_motion::Property::Visibility)
+        .map(|(_, v)| v.x > 0.)
+}
+
+#[cfg(exact_core_no_std)]
+pub fn fade(_: &Plan, _: &BindingsRow) -> Option<f64> {
+    None
+}
+
+pub fn fades(p: &Plan) -> bool {
+    cfg!(exact_visibility_keyframes)
+        && !p.keyframes.is_empty()
+        && p.bindings.unique_iter().any(|b| fade(p, &b).is_some())
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
+    !awaited(p, node)
+        && node_bindings(p, node).all(|b| {
+            !b.is_style(StyleId::AnimationTimeline)
+                && !b.is_style(StyleId::AnimationStartTime)
+                && !b.is_style(StyleId::ExitAnimation)
+                && !b.is_style(StyleId::Transition)
+                && (!declaration(&b)
+                    || crate::binding_closed_values(p, &b, |v| word(v.as_str()?).map(|_| ()))
+                        .is_some())
+        })
+        && node_bindings(p, node)
+            .filter(|b| b.is_style(StyleId::Animation))
+            .count()
+            == 1
+}
+
 pub fn timed(p: &Plan) -> bool {
-    p.nodes.iter().any(|n| timed_list(p, &n).is_some())
+    fades(p) || p.nodes.iter().any(|n| timed_list(p, &n).is_some())
+}
+
+pub(crate) fn changing_panel(p: &Plan, node: &NodesRow) -> Option<BindingsRow> {
+    node_bindings(p, node)
+        .any(|b| declaration(&b) && crate::literal_value(p, &b).is_none())
+        .then(|| timed_list(p, node))?
+}
+
+pub fn has_changing_panel(p: &Plan) -> bool {
+    fades(p) || p.nodes.iter().any(|n| changing_panel(p, &n).is_some())
 }
 
 /// A hidden layer keeps the transform from which its next transition starts.
@@ -142,7 +323,7 @@ pub fn apple_transition(
 
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| declaration(&b))
+    p.bindings.unique_iter().any(|b| declaration(&b))
 }
 
 /// Scene projection of an admitted declaration. Admission checked the value and its owner.
@@ -294,7 +475,7 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
             // AppKit only replaces sidebar tabs, already covered by toolbarPlacement.
             if uikit && SELECT & crate::TABS != 0 {
                 crate::visit_native_tab_bars(
-                    p,
+                    self,
                     true,
                     |_| true,
                     |id, _| sites[id.0 as usize].bar = true,

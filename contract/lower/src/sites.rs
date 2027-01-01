@@ -233,6 +233,8 @@ pub struct Sites {
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
+    /// The first `"#id"` in the `files=` of each share, keyed the same way.
+    pub share_pictures: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The path of each showFile call, with its value when literal.
@@ -282,6 +284,10 @@ pub struct Sites {
     pub compact_group: Option<Span>,
     /// First editable navigation title.
     pub title_editor: Option<Span>,
+    /// First command in the navigation title's menu.
+    pub title_menu: Option<Span>,
+    /// First header with a user arrangement.
+    pub bar_customization: Option<Span>,
     /// First button reserved for a navigation item’s trailing edge or overflow.
     pub bar_placement: Option<Span>,
     /// First priority on a button in the iOS bottom toolbar.
@@ -298,12 +304,18 @@ pub struct Sites {
     pub tab_placement: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
+    /// First request for Android navigation button contrast.
+    pub navigation_icons: Option<Span>,
     /// First date picker that limits selection to listed days.
     pub list_only: Option<Span>,
     /// First `list` on a time, date and time or colour picker.
     pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
+    /// First element naming drag destinations for VoiceOver.
+    pub drop_points: Option<Span>,
+    /// First element naming drag sources for VoiceOver.
+    pub drag_points: Option<Span>,
     /// First button designated for Magic Tap.
     pub magic_tap: Option<Span>,
     /// First button designated for accessibility Escape.
@@ -312,6 +324,8 @@ pub struct Sites {
     pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
+    /// First button that shares its glass with others.
+    pub glass_unions: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
@@ -336,6 +350,8 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// First native button that shows a spinner.
     pub button_spinner: Option<Span>,
+    /// First alert with an explicit Quit policy.
+    pub alert_quit: Option<Span>,
     /// First alert with a severity.
     pub severity: Option<Span>,
     /// First picture in an alert.
@@ -367,11 +383,9 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
-    /// First one on an element that has a press or a link of its own.
-    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
-    /// First bottom bar that reserves room on a sibling scroller.
+    /// First bottom bar that reserves room on a named scroller.
     pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,

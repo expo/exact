@@ -16,7 +16,15 @@ internal open class PageClient(
         WebResourceResponse("text/html", "UTF-8", 200, "OK", emptyMap(), page.inlineHtml().inputStream())
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-        if (!page.inline || !request.isForMainFrame || request.url.toString() != url) return null
+        if (!request.isForMainFrame) return null
+        if (!page.inline) {
+            // WebView skips shouldOverrideUrlLoading for POST. A 204 keeps the current document.
+            if (!page.veto || request.method != "POST" || !FrameDocument.link(request.url.scheme)) return null
+            val destination = request.url.toString()
+            view.post { send(FrameDocument.FORM, "", "", destination) }
+            return WebResourceResponse("text/plain", "UTF-8", 204, "No Content", emptyMap(), null)
+        }
+        if (request.url.toString() != url) return null
         return try {
             document()
         } catch (_: IllegalArgumentException) {
@@ -28,7 +36,17 @@ internal open class PageClient(
         if (FrameDocument.link(request.url.scheme)) {
             if (!request.isForMainFrame) return false
             val destination = request.url.toString()
-            if (page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
+            if (page.inline && page.veto && destination.startsWith(url)) return !destination.startsWith("$url#")
+            if (page.reportsAll) {
+                // WebView cannot suspend the request. The app can start a fresh GET.
+                val kind = when {
+                    request.isRedirect -> FrameDocument.REDIRECT
+                    request.hasGesture() -> FrameDocument.PRESS
+                    else -> FrameDocument.AUTOMATIC
+                }
+                send(kind, "", "", destination)
+                return true
+            }
             if (request.hasGesture() && !request.isRedirect) {
                 send(FrameDocument.NAVIGATE, "", "", destination)
             }

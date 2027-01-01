@@ -2,7 +2,7 @@
 //! and `__exact_export!`) over [`crate::ir::AppIr`].
 
 use super::{inline_enum_values, rust_type_expr};
-use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind};
+use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind, StreamMode};
 use crate::rust_naming::{field_name, type_name};
 use std::fmt::Write as _;
 
@@ -239,6 +239,61 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
         write!(call_args, ", __a{idx}").unwrap();
     }
 
+    if let Some(stream_info) = src.stream {
+        let elem_ty = if stream_info.is_bytes {
+            "::exact_app::Bytes".to_owned()
+        } else {
+            ret_ty
+        };
+        let mode_ty = match stream_info.mode {
+            StreamMode::Latest => "::exact_app::Latest",
+            StreamMode::Every => "::exact_app::Every",
+        };
+        let stream_ty = format!("::exact_app::Stream<{elem_ty}, {mode_ty}>");
+        let stream_call_args = format!("{call_args}, __out");
+        let stream_method_call = if method == source_name {
+            let n = src.params.len();
+            if n == 0 {
+                "let $tok = __app; let $tok = $tok.$tok(__out); $tok".to_owned()
+            } else {
+                let mut tuple_items: Vec<String> = (0..n).map(|i| format!("__a{i}")).collect();
+                tuple_items.push("__out".to_owned());
+                let tuple = tuple_items.join(", ");
+                let fields = (0..=n)
+                    .map(|i| format!("$tok.{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("let $tok = ({tuple}); let $tok = __app.$tok({fields}); $tok")
+            }
+        } else {
+            let args_list: Vec<String> = (0..src.params.len())
+                .map(|i| format!("__a{i}"))
+                .chain(std::iter::once("__out".to_owned()))
+                .collect();
+            format!("__app.{method}({})", args_list.join(", "))
+        };
+        writeln!(
+            out,
+            "                #[allow(non_snake_case)]\n                \
+                 fn __call<'__a>(__app: &'__a $app{sig_params}, __out: {stream_ty}) -> impl ::core::future::Future<Output = impl ::exact_app::__private::IntoStreamOutcome> + '__a {{\n                    \
+                     {stream_method_call}\n                \
+                 }}\n                \
+                 let __app = ::std::rc::Rc::clone($this);\n                \
+                 let __out = <{stream_ty}>::open_for_current_call();\n                \
+                 ::core::option::Option::Some(::std::boxed::Box::pin(async move {{\n                    \
+                     let __res = __call(&__app.0{stream_call_args}).await;\n                    \
+                     ::exact_app::__private::IntoStreamOutcome::into_stream_outcome(__res)?;\n                    \
+                     ::core::result::Result::Ok(::exact_app::__private::Answer::StreamDone)\n                \
+                 }}) as ::exact_app::__private::Answering)\n            \
+             }}\n        \
+         }} else {{\n            \
+             ::core::option::Option::None\n        \
+         }}\n    }}}};"
+        )
+        .unwrap();
+        return;
+    }
+
     let method_call = if method == source_name {
         match src.params.len() {
             0 => "let $tok = __app; let $tok = $tok.$tok(); $tok".to_owned(),
@@ -339,6 +394,12 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
                         .to_owned(),
                 )
             }
+            DirectReturnIr::Unit => ("()".to_owned(), "let _ = v".to_owned()),
+            DirectReturnIr::String => (
+                "::std::string::String".to_owned(),
+                "unsafe { out.cast::<::exact_app::abi::View>().write(::exact_app::slab::string_into_direct_view(v)) }"
+                    .to_owned(),
+            ),
         };
         let fn_ret = if func.fallible {
             format!("::core::result::Result<{ret_ty}, ::core::primitive::i32>")
@@ -401,7 +462,13 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
         } else {
             format!("for<{}> ", lts.join(", "))
         };
-        let null_check = if func.params.is_empty() {
+        let null_check = if matches!(func.ret, DirectReturnIr::Unit) {
+            if func.params.is_empty() {
+                "false"
+            } else {
+                "args.is_null()"
+            }
+        } else if func.params.is_empty() {
             "out.is_null()"
         } else {
             "args.is_null() || out.is_null()"

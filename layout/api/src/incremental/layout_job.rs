@@ -68,7 +68,8 @@ impl LayoutJob {
         let turn = self.tree.turn();
         let (made, made_env) = work.memos_of;
         // A turn that only changes a root changes few content widths.
-        let resizes = self.state.deferred.collecting.is_some() && made.0 + 1 == turn.0;
+        let resizes = self.state.deferred.collecting.is_some() || self.state.deferred.early;
+        let resizes = resizes && made.0 + 1 == turn.0;
         let settles = self.state.deferred.settling.is_some();
         let kept = !settles && env == made_env && (made == turn || resizes);
         work.keep_memos(&self.state.arena, kept, (turn, env));
@@ -231,8 +232,11 @@ impl LayoutJob {
                 break;
             };
             node = obs.parent();
-            if obs.held != Held::Below {
-                self.state.save_observed_for_txn(id);
+            let old = obs.held;
+            if old != Held::Below {
+                if self.state.txn.saves_observed_field(id) {
+                    self.state.txn.undo.push(TxnUndo::Held { key: id, old });
+                }
                 self.state.any_patched_descendant = true;
                 self.state.caches.observation_mut(&id).unwrap().held = Held::Below;
             }

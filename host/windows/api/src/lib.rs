@@ -14,7 +14,11 @@ pub use art::Art;
 pub use exact_linux_api::app_code::AppCode;
 #[cfg(feature = "script")]
 pub use package::sends;
-pub use package::{decode, describe, encode, is_package, keeps, writes, App, Window, WindowKind};
+#[cfg(feature = "modules")]
+pub use package::WINDOW_ONLY;
+pub use package::{
+    decode, describe, encode, is_package, keeps, keeps_state, writes, App, Window, WindowKind,
+};
 
 /// The standard runner handles the package's plain text command itself.
 pub fn needs_modules(plan: &exact_plan::Plan) -> bool {
@@ -50,7 +54,7 @@ pub fn protocol(runner: Runner) -> String {
     package_protocol(runner, runner != Runner::Plain, true)
 }
 
-const EVENT_FACTS: &str = "/event-facts";
+const EVENT_FACTS: &str = "/event-facts-v2";
 
 // Leave the bytes of apps that read neither feature alone.
 fn package_protocol(runner: Runner, decorations: bool, events: bool) -> String {

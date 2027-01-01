@@ -101,8 +101,19 @@ pub(super) fn check_report(
         let compiled = session.check_target(&path, request.host, &mut report.files);
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
-            Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::admit_ordinary(&plan) {
+            Ok(compiled) if host == "tvos" => {
+                use exact_apple_tool::build::tvos;
+                let admitted = match compiled {
+                    Ordinary(plan, map) => tvos::admit(map.compiled_app_root(), &plan),
+                    Collection(_) => Err(tvos::COLLECTION.into()),
+                };
+                if let Err(reason) = admitted {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, reason.to_string()));
+                }
+                None
+            }
+            Ok(Ordinary(mut plan, map)) if host == "ios" => {
+                match exact_apple_tool::build::admit_ordinary(&mut plan, &map) {
                     Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
@@ -287,7 +298,6 @@ pub(super) fn check_report(
     if let Some((host, mut plan, ref map, is_origin, account)) = admission_plan {
         if !is_origin {
             match host {
-                "ios" => ios::select_scroll_views(&mut plan, map),
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => linux::select_scroll_views(map, &mut plan),
@@ -360,6 +370,10 @@ pub(super) fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        let unused = settings.and_then(|m| contract::native::unused_share_target(m, host));
+        findings.extend(
+            unused.map(|why| Diagnostic::new(ids::CHECK_WARNING, why).actual("share_target")),
+        );
         if let Some(message) =
             exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
         {
@@ -417,7 +431,8 @@ pub(super) fn check_report(
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
+        let watch =
+            watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry, true));
         let watch = watch.and_then(|result| match result {
             Ok(product) => Some(product),
             Err(errors) => {
@@ -741,9 +756,16 @@ pub(super) fn check_report(
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let has_app_code = exact_android_tool::app_code::present(app_dir);
             if has_app_code {
+                let installed_missing_sdk =
+                    std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
+                        let root = std::path::PathBuf::from(root);
+                        !root.join("app-library/sdk/Cargo.toml").is_file()
+                            && !exact_toolchain::manifest(&root)
+                                .is_ok_and(|core| core.parts.contains_key("android-builder"))
+                    });
                 let has_pack = pack
                     || request.flags.get("export-host-pack") == Some(&true)
-                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || installed_missing_sdk
                     || (cfg!(windows) && request.verb == "build");
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
@@ -903,6 +925,7 @@ pub(super) fn check_report(
                 refuse(message, Some("command.copyText".into()), None, [].into());
             }
         }
+        admit::name_bar_buttons(&ctx, &mut ios_refusals);
         for r in ios_refusals {
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
@@ -1015,6 +1038,13 @@ pub(super) fn check_report(
             {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
+                for warning in crate::ops::release::service_probes::app_machine_service_warnings(
+                    app_dir,
+                    &manifest_json,
+                    request.host.as_deref(),
+                ) {
+                    findings.push(Diagnostic::new(ids::CHECK_WARNING, warning));
+                }
                 // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
                 let release = request.flags.get("release") == Some(&true);
                 if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
@@ -1078,6 +1108,21 @@ fn check_rust_app_code(
     let sdk = contract::root::sdk_root();
     let root = if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf())
+    } else if host == Some("android") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+        exact_toolchain::manifest(sdk)
+            .ok()
+            .and_then(|core| {
+                exact_toolchain::install_core_parts(
+                    sdk,
+                    &core,
+                    exact_toolchain::Use::AndroidBuild,
+                    app,
+                )
+                .ok()
+            })
+            .and_then(|mut parts| parts.remove("android-builder").map(|p| p.directory))
+            .filter(|dir| dir.join("app-library/sdk/Cargo.toml").is_file())
+            .unwrap_or_else(contract::root::checkout)
     } else {
         contract::root::checkout()
     };

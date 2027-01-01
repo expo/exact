@@ -1,0 +1,26 @@
+component App:
+  state at = 0
+  state mode = 0
+  derive direction = mode < 2 ? "row" : "column"
+  derive pages = mode == 3 ? "none" : "pages"
+  action prev:
+    at = at - 1
+  action next:
+    at = at + 1
+  action more:
+    mode = (mode + 1) % 5
+  view:
+    column padding=24 gap=24 align-items="flex-start":
+      row flex-direction=direction gap=8:
+        button "Previous" testId="prev" buttonStyle="glass" -exact-glass-union=pages press=prev disabled=(at == 0) width="5.5rem" height=44
+        if mode >= 2:
+          button "Middle" testId="middle" buttonStyle="glass" press=more width=56 height=32
+        if mode != 1:
+          button "Next" testId="next" buttonStyle="glass" -exact-glass-union=pages press=next disabled=(mode == 4) width="5.5rem" height=44
+        button "More" testId="more" buttonStyle="glass" press=more width="5.5rem" height=44
+      row gap=8:
+        if mode >= 2:
+          button "Before" testId="before" buttonStyle="plain" press=more width=56 height=32 z-index=(mode == 3 ? 1 : 0)
+        if mode != 4:
+          button "First" testId="first" buttonStyle="clear-glass" appearance="auto" border-radius=(mode == 2 ? 8 : 12) -exact-glass-union="pages" press=more width="5.5rem" height=44
+        button "Last" testId="last" buttonStyle="glass" -exact-glass-union="pages" press=more width="5.5rem" height=44

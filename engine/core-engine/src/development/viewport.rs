@@ -229,6 +229,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 && !self.settle_focus(writes)?
             {
                 self.hold_captures();
+                #[cfg(exact_motion_results)]
+                self.play_motions();
                 return Ok(());
             }
             self.reveal_elements(commands, &mut followed, writes)?;
@@ -470,7 +472,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let range = if horizontal {
-            port.maximum
+            Self::authored_bottom(session, id, port.maximum).1
         } else {
             port.horizontal_maximum
         };
@@ -580,7 +582,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let port = session.core().scroll_port(id).expect("a scroller");
         let ([along, across], range) = match horizontal {
-            true => (by, port.maximum),
+            true => (by, Self::authored_bottom(session, id, port.maximum).1),
             false => ([by[1], by[0]], port.horizontal_maximum),
         };
         let numbers = &mut self.view.numbers;

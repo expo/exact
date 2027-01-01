@@ -1,6 +1,23 @@
 use exact_macos::build::{emit_links, select_for_plan};
 use exact_macos::MacosAppConfig;
 
+#[test]
+fn kept_mutations_share_an_app_without_opening_more_windows() {
+    use exact_macos::admit::admit_plan;
+    use std::path::Path;
+    let source = include_str!("../mail/unload.contract").replace(
+        "component App:",
+        "component App:\n  mutation bought as shape string keep 5m",
+    );
+    let plan = contract::compile(&source).unwrap();
+    assert!(plan.has_kept_mutations(), "{source}");
+    admit_plan(&plan, Path::new("."), false).unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("kept"), false);
+    assert!(!selected.multi_window);
+    let (_, swift) = emit_links(&selected);
+    assert!(swift.contains("exact_app_create("));
+}
+
 /// A reminder's tap is compiled into an app that keeps its window and into one that does not.
 #[test]
 fn macos_reminder_tap_reads_only_what_every_app_declares() {
@@ -26,5 +43,87 @@ fn macos_reminder_tap_reads_only_what_every_app_declares() {
                 "keepRunning {keeps} declares no `{name}`"
             );
         }
+    }
+}
+
+#[test]
+fn beforeunload_requires_a_permanent_root_in_one_standalone_window() {
+    use exact_macos::admit::admit_plan;
+    use std::path::Path;
+    let source = include_str!("../mail/unload.contract");
+    let plan = contract::compile(source).unwrap();
+    admit_plan(&plan, Path::new("."), false).unwrap();
+    let config = MacosAppConfig::defaults_for("review");
+    for release in [false, true] {
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+        assert!(swift.contains("class MacUnloadReview"));
+    }
+    let nested = source.replace(
+        "column beforeunload=before:",
+        "column:\n      row beforeunload=before:\n        text \"Nested\"",
+    );
+    let errors =
+        admit_plan(&contract::compile(&nested).unwrap(), Path::new("."), false).unwrap_err();
+    assert!(format!("{errors:?}").contains("permanent root"));
+}
+
+#[test]
+fn beforeunload_requires_ownership_of_the_window_and_session() {
+    use exact_macos::admit::check_macos_product;
+    let source = include_str!("../mail/unload.contract");
+    let app = tempfile::tempdir().unwrap();
+    let refused = |source: &str, origin, account, reason: &str| {
+        let plan = contract::compile(source).unwrap();
+        let errors =
+            check_macos_product(&plan, app.path(), None, origin, account, true, true).unwrap_err();
+        assert!(format!("{errors:?}").contains(reason), "{errors:?}");
+    };
+    refused(source, true, false, "one standalone window");
+    refused(source, false, true, "one standalone window");
+    refused(
+        &source.replace(" beforeunload=before", ""),
+        false,
+        false,
+        "command.cancelClose",
+    );
+    for command in ["openWindow", "restartSession"] {
+        let routed = format!(
+            "routes nav:\n  home \"/\"\n{}",
+            source.replace(
+                "dirty = false\n  view:",
+                &format!("dirty = false\n    {command}(path(\"home\"))\n  view:")
+            )
+        );
+        refused(&routed, false, false, "one standalone window");
+    }
+    let manifest = serde_json::json!({"host":{"macos":{"workspace":{
+        "panes":["source","items","detail"], "dividers":["left","right"],
+        "documentField":"body","documentTitle":"title","rows":"rows"
+    }}}});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    refused(source, false, false, "one standalone window");
+}
+
+#[test]
+fn embedded_session_cannot_review_application_quit() {
+    let source = include_str!("../mail/unload.contract");
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    for source in [
+        source.replace("    cancelClose()\n", ""),
+        source.replace(" beforeunload=before", ""),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let out = app.path().join("host");
+        let error = exact_macos::build::embedded_swift(app.path(), &plan, &out).unwrap_err();
+        assert!(
+            error.contains("beforeunload") && error.contains("cancelClose"),
+            "{error}"
+        );
+        assert!(!out.exists());
     }
 }

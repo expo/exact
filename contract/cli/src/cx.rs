@@ -22,6 +22,9 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) contract_overlays: BTreeMap<PathBuf, Arc<str>>,
     pub(crate) design_overlay: Option<(PathBuf, Arc<str>)>,
     pub(crate) preview: Option<String>,
+    /// The reader names the declarations as they are written
+    /// ([`contract_syntax::normalize_authored`]).
+    pub(crate) as_written: bool,
     /// The app whose design an entry that is not `app.contract` takes.
     pub(crate) design_app: Option<PathBuf>,
     pub(crate) policy: Option<ActivePolicy>,
@@ -53,6 +56,7 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,
     pub(crate) observed_paths: Option<&'a mut Vec<PathBuf>>,
+    pub(crate) signatures: Option<Box<crate::edits::SignatureEdits>>,
     pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,
 }
 

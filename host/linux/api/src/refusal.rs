@@ -116,7 +116,7 @@ impl From<Refusals> for String {
     }
 }
 
-fn only(p: &Plan, b: &BindingsRow, words: &[&str]) -> bool {
+pub(super) fn only(p: &Plan, b: &BindingsRow, words: &[&str]) -> bool {
     let known = |v: Value| match v {
         // An arm without the declaration leaves the initial value.
         Value::Option(None) => Some(()),
@@ -135,4 +135,11 @@ pub(super) fn plain_border(p: &Plan, b: &BindingsRow) -> bool {
 /// button. Another word names a shape that Linux would not show.
 pub(super) fn desktop_cursor(p: &Plan, b: &BindingsRow) -> bool {
     only(p, b, &["auto", "default", "pointer"])
+}
+
+/// Whether this is the `tabindex` of a button that Tab stops at or passes over, such as an option
+/// whose field keeps the focus.
+pub(super) fn button_stop(p: &Plan, tab: &BindingsRow) -> bool {
+    let known = |v: &_| matches!(v, Value::Number(n) if [0., -1.].contains(n));
+    exact_core_plan::literal_values(p, tab).is_some_and(|all| all.iter().all(known))
 }

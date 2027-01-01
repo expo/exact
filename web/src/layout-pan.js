@@ -23,7 +23,7 @@ function attachLayoutPan(node, type, run) {
     // A mouse keeps its pointer ID, so a contact that this pan ignores also ends the wait for a click.
     suppressClick = undefined;
     if (start.button !== 0 || contact ||
-        start.composedPath().find(el => layoutPans.has(el)/*switch{*/ && pans(el)/*}else{*//*}switch*//*start{*/ && startsPan(el, start)/*}else{*//*}start*/) !== node) return;
+        start.composedPath().find(el => /*start{*/stopsPan(el) || /*}else{*//*}start*/layoutPans.has(el)/*switch{*/ && pans(el)/*}else{*//*}switch*//*start{*/ && startsPan(el, start)/*}else{*//*}start*/) !== node) return;
     const key = node.dataset.k;
     const eligible = () => r.isConnected && r.contains(node) && node.dataset.k === key &&
       !node._retired && !node.closest(':is([disabled],:disabled):not(fieldset),[inert],[hidden]') && !node.matches(':disabled');

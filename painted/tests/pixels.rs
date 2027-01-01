@@ -72,7 +72,6 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
         let Drawing {
             node,
             roles,
-            inks,
             rectangle,
             paint,
             patterns,
@@ -94,7 +93,6 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
                 && figure.is_none()
                 && decor.is_none()
                 && *roles == Default::default()
-                && inks.is_empty()
                 && unread.is_none()
                 && faded.is_none(),
             "node {node} has more than boxes; this rasterizer draws boxes only"

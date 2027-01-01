@@ -99,6 +99,9 @@ fn the_scene_that_starts_a_motion_carries_its_ticket_and_one_answer_runs_the_act
         SLIDE,
         r#"margin-left=(graded ? 80 : 0) -exact-layout-transition="200ms ease""#,
     ] {
+        if style.contains("layout-transition") && !cfg!(exact_layout_motion) {
+            continue;
+        }
         let mut app = App::open(style);
         let card = app.scene.by_test_id("card").unwrap();
         app.press("grade");

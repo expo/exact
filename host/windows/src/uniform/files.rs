@@ -155,7 +155,10 @@ fn saved_decoder_replaces_the_uniform_raster_on_growth() {
         lines: &[],
         colours: Default::default(),
         posed: &[],
+        raised: &[],
         forced: None,
+        framed: &[],
+        over: &[],
     };
     let mut scene = exact_scene::Snapshot::default();
     scene.header.revision = 1;

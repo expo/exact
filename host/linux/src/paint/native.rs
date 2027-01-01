@@ -5,6 +5,8 @@ use crate::font;
 #[cfg(feature = "native-fields")]
 use crate::frame::inner;
 use crate::frame::{Clip, Frame, Grid, Radii, Rect};
+#[cfg(feature = "native-fields")]
+use exact_core_engine::TerminalNodeMeta;
 use exact_scene::text::WhiteSpace;
 use exact_scene::Kind;
 
@@ -43,6 +45,16 @@ impl Label<'_> {
             .is_some_and(|kind| {
                 kind == Kind::Field || cfg!(feature = "toggles") && kind == Kind::Select
             })
+    }
+
+    /// The size of the hint that an empty field shows, if it is not that of the field's text.
+    /// `meta` is the companion's row of this label.
+    #[cfg(feature = "native-fields")]
+    pub fn hint_size(&self, view: &View<'_>, meta: &TerminalNodeMeta) -> Option<u8> {
+        let data = meta.dataset.as_deref().filter(|_| self.field(view))?;
+        let size = exact_core_plan::native_tables::placeholder_size(data)?;
+        let value = super::field_value(view.snapshot, view.companion, view.typed, self.id);
+        value.is_empty().then_some(size)
     }
 }
 
@@ -162,6 +174,34 @@ pub trait Native {
     /// dialog or a popover, each with the place of its left top corner. They are above all that was
     /// drawn so far.
     fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
+
+    /// Tells one that composes that a node shows something in this part of the page, and whether that hides all
+    /// that is under it. The delegate says whether the frame has to [turn](Self::turn) before the node is drawn.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn shows(&mut self, _id: u32, _kind: Kind, _seen: Rect, _hides: bool) -> bool {
+        false
+    }
+
+    /// As [`Self::shows`], for a box that is turned, scaled or moved with all that is in it. `_paints` is whether
+    /// the host paints some of that itself.
+    #[cfg(all(feature = "drawn-elsewhere", feature = "poses"))]
+    fn shows_posed(&mut self, _id: u32, _seen: Rect, _paints: bool) -> bool {
+        false
+    }
+
+    /// Gives the frame the pixels that the node of the last [`Self::shows`] is drawn on.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn turn(&mut self, _frame: &mut Frame) {}
+
+    /// Tells one that composes that a sticky box shows at `to`, and not at `from`, where its scroller has it. Both
+    /// are how far its top is from the window's.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn sticks(&mut self, _id: u32, _from: f32, _to: f32) {}
+
+    /// Tells one that composes that what comes next, until it is told so again, is a box that has left the page,
+    /// or the page again.
+    #[cfg(all(feature = "drawn-elsewhere", feature = "motion-ends"))]
+    fn leaves(&mut self, _left: Option<&crate::host::motion::exits::Leaving>) {}
 
     /// Whether the delegate shows a node otherwise under the pointer.
     #[cfg(feature = "drawn-elsewhere")]

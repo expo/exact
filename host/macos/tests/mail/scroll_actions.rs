@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+#[ignore = "runs the offscreen AppKit smooth scroll fixture"]
+fn smooth_position_writes() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Smooth",
+            include_str!("smooth.contract"),
+            include_str!("SmoothWindow.swift"),
+        );
+    }
+}
+
 pub(super) fn exercise_scroll_actions(worker: bool) {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();

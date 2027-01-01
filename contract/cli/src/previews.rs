@@ -618,6 +618,7 @@ fn build_preview_file(
     p: &PreviewDecl,
 ) -> File {
     let mut synth = written.clone();
+    synth.names.authored_root = Some(base_file.authored_root().span);
     let mut stub_actions: Vec<Action> = Vec::new();
     let mut provides = p.provides.clone();
     let mut body = p.body.clone();

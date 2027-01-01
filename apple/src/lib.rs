@@ -28,7 +28,7 @@ use exact_engine_api::*;
 use exact_engine_selected::Interim;
 #[cfg(not(exact_core_no_std))]
 use exact_loader::Exchange;
-use exact_loader::{Loaded, faults::Faults};
+use exact_loader::{faults::Faults, Loaded};
 use exact_scene::{Array, Header, Metrics, Revision, Target};
 #[cfg(not(exact_core_no_std))]
 mod running;
@@ -48,6 +48,12 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_kept_mutations)
+))]
+pub mod kept_folder;
 #[cfg(any(
     exact_text_language,
     all(
@@ -73,8 +79,14 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_mac_combobox)]
+mod combobox;
 #[cfg(exact_focus_look)]
 mod focus_look;
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -371,7 +383,7 @@ impl<E: Engine> SessionState<E> {
     }
 
     /// Borrow the loaded engine without mutating it.
-    #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+    #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) fn engine_ref(&self) -> Option<&SessionLoader<E>> {
         self.engine.as_ref()
     }
@@ -779,7 +791,7 @@ pub unsafe extern "C" fn exact_session_orientationlock(
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub mod streams;
 #[cfg(any(exact_event_streams, feature = "event-streams", test))]
-pub use streams::{StreamEmit, exact_session_stream_input, exact_session_take_streams};
+pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]
 pub mod sounds;
@@ -971,6 +983,12 @@ pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(all(test, exact_app_library, any(exact_app_http, exact_app_sockets)))]
+mod swift_test_library;
+/// Held by a test that opens hundreds of connections, and by one that a late network event would
+/// fail: Network.framework starts every connection of a process on one thread.
+#[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]
+static MANY_CONNECTIONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 // The current engine's sessions, made through its link registry.
 #[cfg(all(test, not(exact_core_product)))]
 mod tests;
@@ -1066,6 +1084,8 @@ mod core_product;
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
 ))]
 mod session_dates;
+#[cfg(all(exact_native_measure, not(exact_core_product)))]
+pub use core_product::measure_native;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
@@ -1264,7 +1284,7 @@ pub unsafe extern "C" fn exact_mac_window_page(
 pub use exact_core_engine::RowPairConfig;
 #[cfg(all(exact_native, not(exact_core_no_std)))]
 #[doc(hidden)]
-pub use exact_core_engine::{GONE, ends_held_state};
+pub use exact_core_engine::{ends_held_state, GONE};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub use exact_core_engine::{
@@ -1334,11 +1354,11 @@ pub unsafe extern "C" fn exact_session_image_sizes(
 }
 
 #[cfg(not(exact_core_no_std))]
-pub use exact_core_engine::{DEFAULT_VIEWPORT, Lifecycle, LifecyclePublisher};
-#[cfg(exact_host_appkit)]
-pub use exact_core_plan::ListRows;
+pub use exact_core_engine::{Lifecycle, LifecyclePublisher, DEFAULT_VIEWPORT};
 #[cfg(exact_native)]
 pub use exact_core_plan::lists::{ACROSS as LIST_STRIP, SECTION_REORDER};
+#[cfg(exact_host_appkit)]
+pub use exact_core_plan::ListRows;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod captured_session;
@@ -1401,6 +1421,8 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(any(test, exact_app_library))]
+mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
 #[cfg(any(
@@ -1412,11 +1434,17 @@ mod library_http;
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )
     )
 ))]
 pub mod library_services;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod library_sockets;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,
@@ -1426,7 +1454,7 @@ pub mod library_services;
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;
-#[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
+#[cfg(all(feature = "tier2-text", exact_tier2_text))]
 pub mod tier2_text;
 #[cfg(exact_update_script)]
 pub mod update_script;

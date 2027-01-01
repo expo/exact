@@ -17,13 +17,21 @@ final class TextControl: SceneControlBase {
     }
     #if HREFS
       let ink: ExactSceneTextColour? = host.snapshot?.row(id, .textcolour)
+      #if APPEARANCE
+        let authored = ink.map { host.labelInk($0) }
+      #else
+        let authored = ink.map { host.packedControlColour($0.light, $0.dark) }
+      #endif
       let colour =
-        ink.map { host.packedControlColour($0.light, $0.dark) }
-        ?? (host.snapshot?.row(id, .href) as ExactSceneHref? == nil ? .label : .link)
+        authored ?? (host.snapshot?.row(id, .href) as ExactSceneHref? == nil ? .label : .link)
     #elseif APPEARANCE
       let colour = host.labelInk(host.snapshot?.row(id, .textcolour))
     #else
       let colour = UIColor.label
+    #endif
+    #if UNIFORM
+      // The renderer draws the words that the engine laid out.
+      label.isHidden = host.tier2TextViewType(id) != nil
     #endif
     if label.textColor != colour { label.textColor = colour }
     host.applyLabel(label, id)

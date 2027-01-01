@@ -6,6 +6,8 @@ mod background;
 mod device;
 #[path = "ios/events.rs"]
 mod events;
+#[path = "ios/header_menu.rs"]
+mod header_menu;
 #[path = "ios/percentages.rs"]
 mod percentages;
 
@@ -1098,6 +1100,10 @@ fn scroll_behavior_refusals_name_the_declaration_and_repair() {
             &format!("exact check {host}"),
             &[("app.contract", source.as_bytes())],
         );
+        if host == "macos" {
+            assert!(finding(&report, "style.scroll_behavior").is_none());
+            continue;
+        }
         let error = finding(&report, "style.scroll_behavior").unwrap();
         let range = error.range.as_ref().unwrap();
         assert_eq!(&source[range.start..range.end], "scroll-behavior");

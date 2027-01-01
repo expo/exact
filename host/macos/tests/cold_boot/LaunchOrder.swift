@@ -31,6 +31,7 @@ let macosCanHideButtons = true
 let macosHasHiddenTitle = false
 let macosHasWindowBackground = false
 let macosUsesOrigin = false
+let macosIsUniform = false
 let macosHasMultiWindow = false
 let macOpensStore = false
 let readsWindowContent = false
@@ -127,11 +128,19 @@ struct MacInlineHits {
 struct MacBorderLayers {
   func layout(_ view: NSView) {}
 }
+func macShadowBackground(_ view: NSView) -> CALayer? { nil }
 struct MacBackground {
   func reset() {}
   func painted(_ layer: CALayer?) {}
 }
 struct ExactScenePaint {}
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 @MainActor enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}

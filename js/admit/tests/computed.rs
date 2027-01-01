@@ -19,8 +19,24 @@ fn method_and_field_keys_keep_shared_admission() {
 }
 
 #[test]
-fn app_uses_shared_diagnostics() {
-    for src in ["x[k]", "({[k]:v})", "o.constructor", "o[k].constructor"] {
+fn app_keys_require_confinement_and_constructor_reads_still_fail() {
+    for src in ["x[k]", "({[k]:v})", "x[i] += 1"] {
+        assert!(Bundle::new(src)
+            .admit_segment(0..src.len(), AppAuthored, Default::default())
+            .is_err());
+        let (code, report) = Bundle::confined_stateless(src)
+            .unwrap()
+            .admit_segment(0..src.len(), AppAuthored, Default::default())
+            .unwrap();
+        assert_eq!(code, src);
+        assert_eq!(report.runtime_keys, [1]);
+    }
+    let nested = "o[k].constructor";
+    assert!(Bundle::confined_stateless(nested)
+        .unwrap()
+        .admit_segment(0..nested.len(), AppAuthored, Default::default())
+        .is_err());
+    for src in ["o.constructor", "o['constructor']", "o.eval"] {
         let check = |b: Bundle<'_>| {
             b.admit_segment(0..src.len(), AppAuthored, Default::default())
                 .unwrap_err()
@@ -46,12 +62,9 @@ fn key_lists_require_a_locale_provider() {
         r#"const key = ["toString", "toLocaleString"][i]; key + "=" + n[key]()"#,
     ] {
         let bundle = Bundle::confined_stateless(src).unwrap();
-        assert!(bundle
-            .admit_segment(0..src.len(), AppAuthored, grants)
-            .is_err());
-        bundle
-            .admit_segment(0..src.len(), NodeModules, grants)
-            .unwrap();
+        for origin in [AppAuthored, NodeModules] {
+            bundle.admit_segment(0..src.len(), origin, grants).unwrap();
+        }
         let finding = bundle.intl().1.expect(src);
         assert!(finding.symbol.starts_with("toLocale"), "{finding:?}");
         assert!(finding.reason.contains("formatDate"));
@@ -219,5 +232,83 @@ fn an_actor_traps_only_a_packages_deferred_global_fetch() {
             .admit_segment(0..src.len(), NodeModules, Default::default())
             .unwrap();
         assert!(check_actor_globals(&text).is_err());
+    }
+}
+
+#[test]
+fn seeded_deferred_browser_reads_throw_only_when_reached() {
+    let src = r#"function popup(url) {
+        if (typeof window === "undefined") return false;
+        return window.open(url) && globalThis.document.cookie.split(";") && navigator.locks.request(url);
+    }"#;
+    for actor in [false, true] {
+        let bundle = Bundle::confined_native(src, actor).unwrap();
+        let (code, report) = bundle
+            .admit_segment(0..src.len(), AppAuthored, Default::default())
+            .unwrap();
+        assert_eq!(report.admitted_traps.len(), 3);
+        assert!(code.contains("typeof window"));
+        for name in ["window", "globalThis.document", "navigator"] {
+            assert!(code.contains(&format!("may not read `{name}`")), "{code}");
+        }
+    }
+    let methods = r#"
+        const read = () => globalThis.document.cookie;
+        const page = { read() { return globalThis["document"].cookie } };
+        class Page { read() { return globalThis.document.cookie } }
+    "#;
+    let (_, report) = Bundle::confined_stateless(methods)
+        .unwrap()
+        .admit_segment(0..methods.len(), AppAuthored, Default::default())
+        .unwrap();
+    assert_eq!(report.admitted_traps.len(), 3);
+    assert!(
+        report.admitted_traps.iter().all(|trap| trap.in_function),
+        "{report:?}"
+    );
+    for src in [
+        "const url = window.location",
+        "(() => document.cookie)()",
+        "function f() { return Date.now() }",
+        "function f() { return globalThis.crypto }",
+        "function f() { return globalThis[key] }",
+        "function f() { return [...frames] }",
+        "function f() { window = {} }",
+        "function f() { return window[eval(k)] }",
+    ] {
+        assert!(
+            Bundle::confined_stateless(src)
+                .unwrap()
+                .admit_segment(0..src.len(), AppAuthored, Default::default())
+                .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn seeded_dispatch_requires_every_call_to_rule_out_a_formatter() {
+    let dispatch = "const call = (load, key) => async (...args) => (await load())[key](...args);";
+    let src = format!(r#"{dispatch} const read = call(load, "read"), save = call(load, "save");"#);
+    assert_eq!(
+        Bundle::confined_stateless(&src).unwrap().intl(),
+        (false, None)
+    );
+    for extra in [
+        "call(load, name)",
+        "call(load, 'toLocaleString')",
+        "call(...args, 'read')",
+        "leak(call)",
+        "export {call}",
+    ] {
+        let changed = format!("{src} {extra}");
+        assert!(
+            Bundle::confined_stateless(&changed)
+                .unwrap()
+                .intl()
+                .1
+                .is_some(),
+            "{changed}"
+        );
     }
 }

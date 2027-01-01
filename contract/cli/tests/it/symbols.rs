@@ -1287,3 +1287,81 @@ fn a_pan_with_a_condition_refers_to_its_action() {
     assert_eq!(at_line(&graph, "off", pan).len(), 1);
     assert_eq!(at_line(&graph, "n", pan).len(), 1);
 }
+
+#[test]
+fn a_kept_mutation_keeps_its_authored_symbols() {
+    let src = "source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"\ncomponent App:\n  state accountId = \"account\"\n  mutation bought as shape string keep 5m for accountId closes close within 30d\n  derive reference = operation(bought)?.id ?? \"\"\n  view:\n    text reference\n";
+    let api = src.replace("source close() -> string?:\n  url \"https://shop.example/{operation}\"\n  method \"POST\"", "api shop:\n  url \"https://shop.example\"\n  source close() -> string?:\n    post \"/{operation}\"").replace("closes close", "closes shop.close");
+    for src in [src, api.as_str()] {
+        let fixture = Fixture::new();
+        for graph in [fixture.query(src), fixture.editor_query(src)] {
+            assert!(
+                !defs(&graph)
+                    .iter()
+                    .any(|d| d["name"].as_str().unwrap().starts_with("@operation:")),
+                "{graph}"
+            );
+            let used = at_line(&graph, "bought", line(src, "derive reference"));
+            assert_eq!(used.len(), 1, "{graph}");
+            assert_eq!(
+                target(&graph, used[0]),
+                definition(&graph, "mutation", "bought", None)
+            );
+            assert_eq!(spelling(used[0]), "bought");
+            for name in ["accountId", "close"] {
+                let used = at_line(&graph, name, line(src, "mutation bought"));
+                assert_eq!(used.len(), 1, "{name}: {graph}");
+                assert_eq!(spelling(used[0]), name);
+            }
+        }
+        let file = contract_syntax::parse(src).unwrap();
+        let query = contract::why_json(&file, "App");
+        assert_eq!(
+            query["matches"][0]["states"],
+            serde_json::json!(["accountId"])
+        );
+    }
+}
+
+/// A second source adds only the reference to itself: the resource stays one definition, and
+/// what reads, refreshes or tests it refers to that one.
+#[test]
+fn a_second_source_leaves_one_resource() {
+    let sources = "source first() -> string:\n  url \"https://notes.example/first\"\nsource second() -> string:\n  url \"https://notes.example/second\"\n";
+    let owner = "  resource x = first() as shape string else second()\n  action again:\n    refresh x\n  view:\n    text (failed(x) ? \"\" : x)\n";
+    let screen = "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Home:\n";
+    let f = Fixture::new();
+    for (place, refused) in [
+        ("component App:\n", ""),
+        (screen, ""),
+        // A file that does not load is read on its own.
+        (
+            "component App:\n",
+            "use Missing from \"./missing.contract\"\n",
+        ),
+    ] {
+        let with = format!("{refused}{sources}{place}{owner}");
+        let without = with.replace(" else second()", "");
+        let read = |source: &str| {
+            let path = f.write("app.contract", source);
+            let why = contract::why_path_json(&path, "x", None);
+            let json = match contract::editor_symbols_json(&path, None) {
+                Ok(json) => json,
+                Err(partial) if !refused.is_empty() => partial.json,
+                Err(partial) => panic!("{:?}", partial.errors),
+            };
+            let mut graph: Value = serde_json::from_str(&json).unwrap();
+            let all = graph["references"].as_array_mut().unwrap();
+            all.retain(|r| r["name"] != "second");
+            (graph, why)
+        };
+        assert_eq!(read(&with), read(&without), "{with}");
+        let graph = read(&with).0;
+        let x = definition(&graph, "resource", "x", None);
+        for (at, count) in [("refresh x", 1), ("text (failed", 2)] {
+            let found = at_line(&graph, "x", line(&with, at));
+            assert_eq!(found.len(), count, "{at}: {graph}");
+            assert!(found.iter().all(|r| target(&graph, r) == x));
+        }
+    }
+}

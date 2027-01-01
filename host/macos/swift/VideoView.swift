@@ -38,14 +38,14 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private var statusObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   /// A seek waits for the first item, then belongs to that pass until it completes.
-  private var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
+  var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
   /// Where a seek that still runs will arrive.
   var resumeAt: CMTime? {
     guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
     else { return nil }
     return pendingSeek.time
   }
-  private var seekID: UInt64 = 0
+  private(set) var seekID: UInt64 = 0
   /// Play was asked for at the end. AVPlayer stays stopped if a second seek replaces the rewind
   /// while it plays, so playback starts when the last seek is done.
   private var playsAfterSeek = false
@@ -123,6 +123,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   func stopPlayback() {
     forgetPoster(self)
+    forgetCuts(self)
     unwatchVideo(self)
     releasePlayer()
     placePicture()
@@ -130,6 +131,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   private func releasePlayer() {
     cancelVideoStart(player)
+    cancelCuts(player)
     currentItemObserver?.invalidate()
     currentItemObserver = nil
     statusObserver = nil
@@ -160,16 +162,20 @@ final class SceneVideoView: NSView, MacBorderSurface {
       lastLabel = label
       setAccessibilityLabel(label.isEmpty ? nil : label)
     }
-    let source = takePart(self, source, flags)
+    let (raw, cutsChanged) = takeCuts(self, source, flags)
+    let source = takePart(self, raw, flags)
     let previous = playback
     playback = Playback(
       flags: playsPart(self) ? flags & ~2 : flags, fit: fit, volume: volume, rate: rate,
       position: position)
     let layoutChanged = previous.fit != fit || previous.showsControls != playback.showsControls
-    let sourceChanged =
+    let fileChanged =
       !self.source.utf8.elementsEqual(source.utf8) || previous.bundled != playback.bundled
+    let sourceChanged = cutsChanged || fileChanged
+    let positioned = position >= 0 && previous.position != position
+    let place = cutsChanged && !fileChanged && !positioned ? cutPosition(self) : nil
     if sourceChanged {
-      forgetPoster(self)
+      if fileChanged { forgetPoster(self) }
       self.source = source
       rebuildPlayer()
     } else if previous.looping != playback.looping && !preparingVideo(player) {
@@ -192,7 +198,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
     let part =
       sourceChanged ? nil : changePart(self, paused: playback.paused || previous.paused)
-    if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
+    if let place {
+      seek(to: place.time, notify: place.notify)
+    } else if fileChanged ? position > 0 : positioned {
       seek(to: Double(position))
     } else if let part {
       movePoster(self)
@@ -203,7 +211,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
       if playback.paused {
         player.pause()
       } else if pendingSeek == nil, let item = player.currentItem,
-        partRests(self) ?? (item.duration.isNumeric && item.currentTime() >= item.duration)
+        partRests(self)
+          ?? (cutCapped(player) || (item.duration.isNumeric && item.currentTime() >= item.duration))
       {
         playsAfterSeek = true
         seek(to: .zero, on: item)
@@ -235,7 +244,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       snapshotStillLayer.contents = nil
       return
     }
-    let asset = AVURLAsset(url: url)
+    let asset = player?.currentItem?.asset ?? AVURLAsset(url: url)
     let gen = AVAssetImageGenerator(asset: asset)
     gen.appliesPreferredTrackTransform = true
     gen.requestedTimeToleranceBefore = .zero
@@ -296,7 +305,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     placePicture()
     resolvedAssetURL = resolveURL()
     guard let url = resolvedAssetURL else { return watchVideo(self, nil, source, nil) }
-    let pending = startVideo(self, url, playback.flags)
+    let pending = startCuts(self, url) ?? startVideo(self, url, playback.flags)
     let queuePlayer = pending ?? AVQueuePlayer()
     if pending == nil { fillQueue(queuePlayer, AVPlayerItem(url: url)) }
     player = queuePlayer
@@ -314,11 +323,13 @@ final class SceneVideoView: NSView, MacBorderSurface {
 
   /// Moves the player each time it is asked.
   func seek(to seconds: Double, notify: Bool = true) {
+    seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), notify: notify)
+  }
+
+  private func seek(to time: CMTime, notify: Bool) {
     if notify { movePoster(self) }
     guard let player else { return }
-    seek(
-      to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem,
-      notify: notify)
+    seek(to: time, on: player.currentItem, notify: notify)
     videoMoves(self, arrived: false, seeked: false)
   }
 
@@ -326,9 +337,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let time = withinPart(self, time)
     seekID &+= 1
     let item = notify && item?.status != .readyToPlay ? nil : item
-    pendingSeek = (time, item, notify)
+    let goal = item == nil ? time : cutGoal(player, time)
+    pendingSeek = (goal, item, notify)
     guard let item else { return }
-    item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+    item.seek(to: goal, toleranceBefore: .zero, toleranceAfter: .zero) {
       [weak self, seekID] finished in
       DispatchQueue.main.async {
         guard let self, self.seekID == seekID, let item = self.pendingSeek?.item else { return }
@@ -467,6 +479,17 @@ final class SceneVideoView: NSView, MacBorderSurface {
 ) {}
 @MainActor private func unwatchVideo<T: NSView>(_: T) {}
 @MainActor private func videoMoves<T: NSView>(_: T, arrived: Bool, seeked: Bool) {}
+
+// VideoCuts.swift supplies these when the app queues cuts.
+@MainActor private func forgetCuts<T>(_: T) {}
+private func cancelCuts<T>(_: T) {}
+@MainActor private func takeCuts<T>(_: T, _ source: String, _: UInt32) -> (String, Bool) {
+  (source, false)
+}
+@MainActor private func cutPosition<T>(_: T) -> (time: CMTime, notify: Bool)? { nil }
+@MainActor private func startCuts<T>(_: T, _: URL) -> AVQueuePlayer? { nil }
+@MainActor private func cutCapped<T>(_: T) -> Bool { false }
+@MainActor private func cutGoal<T>(_: T, _ time: CMTime) -> CMTime { time }
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: NSView>(_: T, _ raw: String, _: UInt32) -> String { raw }

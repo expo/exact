@@ -8,14 +8,14 @@ const LETTERS: usize = 512 << 10;
 /// The letters that this thread drew last. Each page and each dialog has an atlas of its own, and one that
 /// is full is replaced, but the letters are mostly the same.
 #[derive(Default)]
-struct Letters {
+struct Drawn {
     masks: QuickMap<GlyphKey, Option<Mask>>,
     /// The oldest first.
     order: VecDeque<GlyphKey>,
     bytes: usize,
 }
 
-impl Letters {
+impl Drawn {
     fn draw(&mut self, key: &GlyphKey) -> Option<Mask> {
         if let Some(mask) = self.masks.get(key) {
             return mask.clone();
@@ -38,12 +38,25 @@ fn bytes(mask: &Option<Mask>) -> usize {
 }
 
 thread_local! {
-    static DRAWN: RefCell<Letters> = RefCell::default();
+    static DRAWN: RefCell<Drawn> = RefCell::default();
+}
+
+/// The letters and texts of a view that more than one thread draws.
+#[derive(Default)]
+pub struct Lettering(Drawn, crate::runs::Texts);
+
+impl Lettering {
+    /// Gives them to this thread before it draws, and takes them back afterwards.
+    pub fn swap(&mut self) {
+        DRAWN.with_borrow_mut(|letters| std::mem::swap(letters, &mut self.0));
+        crate::runs::swap(&mut self.1);
+    }
 }
 
 /// Lets go of the letters that this thread keeps for its next page.
 pub fn forget_letters() {
     DRAWN.take();
+    crate::runs::forget();
 }
 
 /// What is drawn once as a mask that its colour is shown through, or as four rows of colours.
@@ -65,7 +78,11 @@ impl MaskKey {
             Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
             Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
             // The last two have any number.
-            Item::Quad(_) | Item::Image(_) | Item::Border(_) | Item::Shade(_) => None,
+            Item::Quad(_)
+            | Item::Image(_)
+            | Item::Border(_)
+            | Item::Shade(_)
+            | Item::Letters(_) => None,
         }
     }
 
@@ -92,6 +109,12 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// Whether the other one is on the same shelf and begins where this one ends.
+    pub fn is_beside(&self, right: &Self) -> bool {
+        let end = [self.at[0] + self.size[0], self.at[1]];
+        self.texture == right.texture && end == right.at
+    }
+
     /// As the shader takes it.
     pub fn word(self) -> u32 {
         self.at[0] | self.at[1] << 16
@@ -122,6 +145,7 @@ pub(crate) struct Atlas {
     most: usize,
     /// Every mask drawn.
     pub masks: QuickMap<MaskKey, Held>,
+    letters: QuickMap<GlyphKey, Held>,
 }
 
 impl Atlas {
@@ -131,6 +155,7 @@ impl Atlas {
             shelves: vec![vec![]],
             most: 1,
             masks: QuickMap::default(),
+            letters: QuickMap::default(),
         }
     }
 
@@ -154,6 +179,17 @@ impl Atlas {
     /// How many textures it has.
     pub fn textures(&self) -> usize {
         self.shelves.len()
+    }
+
+    /// As [`Self::hold`].
+    #[inline(always)]
+    pub fn letter(&mut self, key: &GlyphKey, new: &mut Vec<(Place, Mask)>) -> Option<Held> {
+        if let Some(held) = self.letters.get(key) {
+            return Some(*held);
+        }
+        let held = self.hold(MaskKey::Glyph(*key), new)?;
+        self.letters.insert(*key, held);
+        Some(held)
     }
 
     /// Has a mask, and gives `new` one that was not here yet. None when it does not fit, and the atlas is
@@ -229,7 +265,7 @@ mod tests {
             scale: 4f32.to_bits(),
             quarter: 0,
         };
-        let mut letters = Letters::default();
+        let mut letters = Drawn::default();
         for glyph in (1..200).chain([199]) {
             assert_eq!(letters.draw(&key(glyph)), rasterize(&key(glyph)));
         }

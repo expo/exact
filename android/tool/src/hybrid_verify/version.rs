@@ -19,8 +19,6 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     };
     let fields = if play {
         HybridVerifyOptions::check_play_renderer(&manifest)?;
-        reject_if!(manifest.television() =>
-            "A Play build cannot package host.android.television yet. Remove it, or build a direct APK with exact build android.");
         ":".into()
     } else {
         let options = HybridVerifyOptions::default().with_version_env()?;
@@ -40,9 +38,7 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
 /// PNG icon.
 pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> {
     let manifest = super::app_manifest(app)?;
-    if let Some(banner) = manifest.television_banner(app)? {
-        write_resource(res, "drawable-xhdpi", "exact_tv_banner.png", &banner)?;
-    }
+    stage_banner(&manifest, app, res)?;
     let Some(png) = manifest.png_icon(app, "maskable")? else {
         return Ok(false);
     };
@@ -50,10 +46,28 @@ pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> 
     Ok(true)
 }
 
+/// The Play worker supplies the distribution icon separately.
+pub(crate) fn stage_play_icons(app: &std::path::Path, res: &std::path::Path) -> Result<()> {
+    let manifest = super::app_manifest(app)?;
+    stage_banner(&manifest, app, res)?;
+    record(&manifest, app, true)
+}
+
+fn stage_banner(manifest: &Manifest, app: &std::path::Path, res: &std::path::Path) -> Result<()> {
+    if let Some(banner) = manifest.television_banner(app)? {
+        write_resource(res, "drawable-xhdpi", "exact_tv_banner.png", &banner)?;
+    }
+    Ok(())
+}
+
 /// Record the alternate icons of a build that can reach other people. A Play build stops when it
 /// adds a name, because its receipt covers the app's folder as it was.
 pub fn record_icons(app: &std::path::Path, play: bool) -> Result<()> {
-    let added = super::app_manifest(app)?.record_launcher_icons(app)?;
+    record(&super::app_manifest(app)?, app, play)
+}
+
+fn record(manifest: &Manifest, app: &std::path::Path, play: bool) -> Result<()> {
+    let added = manifest.record_launcher_icons(app)?;
     if added.is_empty() {
         return Ok(());
     }

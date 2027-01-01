@@ -40,6 +40,7 @@ extension AccountOriginEntries {
           plan, record, support, appId, accountLeaseRoot(Bundle.main), viewport.0, viewport.1,
           viewport.2, measure, host)!
         installIbexSockets(origin)
+        installAccountAppCode(origin)
         return origin
       },
       pump: { exact_account_origin_pump($0) },
@@ -72,5 +73,6 @@ extension AccountOriginEntries {
 
 private func installIbexSockets<T>(_ origin: T) {}
 
+private func installAccountAppCode<T>(_ origin: T) {}
 private func linkAccountRefresh<T>(_ entries: inout T) {}
 private func linkAccountPictures<T>(_ entries: inout T) {}

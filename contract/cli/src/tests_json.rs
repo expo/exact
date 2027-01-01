@@ -1,7 +1,7 @@
 //! The tests as JSON for the driver (LLP 1012).
 
 use contract_syntax::{
-    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, Step, TapForm, TestDecl,
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, SocketAnswer, Step, TapForm, TestDecl,
 };
 
 /// A JSON string.
@@ -327,6 +327,16 @@ fn step_json(step: &Step, s: &mut String) {
         Step::Close { .. } => s.push_str("{\"op\":\"close\""),
         Step::Back { .. } => s.push_str("{\"op\":\"back\""),
         Step::BeforeData { .. } => s.push_str("{\"op\":\"before-data\""),
+        Step::AnswerSocket {
+            prefix,
+            answer: SocketAnswer::Convex(json),
+            ..
+        } => {
+            s.push_str("{\"op\":\"answer-socket\",\"prefix\":");
+            q(prefix, s);
+            s.push_str(",\"convex\":");
+            s.push_str(json);
+        }
         Step::AnswerEvents {
             resource: name,
             events,
@@ -334,11 +344,15 @@ fn step_json(step: &Step, s: &mut String) {
         }
         | Step::AnswerSocket {
             prefix: name,
-            events,
+            answer: SocketAnswer::Schedule { events, .. },
             ..
         } => {
             use contract_syntax::StreamEvent;
-            if let Step::AnswerSocket { code, .. } = step {
+            if let Step::AnswerSocket {
+                answer: SocketAnswer::Schedule { code, .. },
+                ..
+            } = step
+            {
                 s.push_str(&format!(
                     "{{\"op\":\"answer-socket\",\"code\":{code},\"prefix\":"
                 ));
@@ -371,6 +385,7 @@ fn step_json(step: &Step, s: &mut String) {
             status,
             headers,
             body,
+            parts,
             ..
         } => {
             s.push_str("{\"op\":\"answer-fetch\",\"prefix\":");
@@ -379,10 +394,26 @@ fn step_json(step: &Step, s: &mut String) {
                 s.push_str(&format!(",\"request\":{}", serde_json::json!(request)));
             }
             s.push_str(",\"response\":");
-            s.push_str(
-                &serde_json::json!({ "status": status, "headers": headers, "body": body })
-                    .to_string(),
-            );
+            if let Some(parts) = parts {
+                use contract_syntax::StreamEvent;
+                let parts_json: Vec<serde_json::Value> = parts
+                    .iter()
+                    .map(|(at, ev)| match ev {
+                        StreamEvent::Value(chunk) => serde_json::json!({ "at": at, "body": chunk }),
+                        StreamEvent::Close => serde_json::json!({ "at": at, "end": "close" }),
+                        StreamEvent::Error => serde_json::json!({ "at": at, "end": "error" }),
+                    })
+                    .collect();
+                s.push_str(
+                    &serde_json::json!({ "status": status, "headers": headers, "parts": parts_json })
+                        .to_string(),
+                );
+            } else {
+                s.push_str(
+                    &serde_json::json!({ "status": status, "headers": headers, "body": body })
+                        .to_string(),
+                );
+            }
         }
         Step::FailFetch {
             prefix,
@@ -632,6 +663,7 @@ fn step_json(step: &Step, s: &mut String) {
             rect,
             name,
             within,
+            except,
             ..
         } => {
             let op = if within.is_some() {
@@ -645,6 +677,9 @@ fn step_json(step: &Step, s: &mut String) {
             q(name, s);
             if let Some(n) = within {
                 s.push_str(&format!(r#","within":{n}"#));
+            }
+            if *except > 0 {
+                s.push_str(&format!(r#","except":{}"#, f64::from(*except) / 100.0));
             }
         }
         Step::ExpectRefusal { target, .. } => {

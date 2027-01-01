@@ -131,6 +131,7 @@ extension MultilineLineHeightMain {
     trimmedLines(view)
     editors()
     inputs()
+    editorMarks()
 
     let worker = WorkerCoreTextMeasurer()
     let faults =
@@ -141,6 +142,7 @@ extension MultilineLineHeightMain {
         return out
       } + narrowestWidthFaults("off-main", worker.measure)
     check(faults.isEmpty, faults.joined(separator: "\n"))
+    editorFitting()
     lineRooms()
     print("LINE_GAP_PASSED")
     exit(0)

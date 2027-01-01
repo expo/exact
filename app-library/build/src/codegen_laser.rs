@@ -30,12 +30,13 @@ pub(crate) fn generate_laser_files(
     export: &ExportDecl,
     direct: &AppDirectSurface,
     hooks: LaserHooks,
+    pkgs_c: &str,
 ) -> Result<GeneratedLaser, String> {
     let ir = crate::ir::build(plans, export, direct)?;
     let schema = render_schema_c(&ir, "exact_lsr");
     let types_lsr = render_types_lsr(&ir, &schema.type_ids);
     let entry_lsr = render_entry_lsr(&ir, export, hooks);
-    let bridge_c = bridge_c::render_bridge_c(&ir, export, hooks, &schema.c_code);
+    let bridge_c = bridge_c::render_bridge_c(&ir, export, hooks, &schema.c_code, pkgs_c);
     Ok(GeneratedLaser {
         types_lsr,
         entry_lsr,
@@ -43,7 +44,7 @@ pub(crate) fn generate_laser_files(
     })
 }
 
-fn lsr_ident(name: &str) -> String {
+pub(crate) fn lsr_ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
         "and", "as", "assert", "break", "const", "continue", "each", "edit", "else", "extern",
         "false", "fast", "fn", "for", "gives", "if", "in", "inline", "keep", "law", "let", "match",
@@ -378,22 +379,61 @@ fn emit_pv_write_expr(out: &mut String, indent: &str, ty: &TypeRef, expr: &str, 
     }
 }
 
-fn is_scalar_lsr_ty(ty: &TypeRef) -> bool {
-    matches!(
-        ty,
-        TypeRef::Number | TypeRef::Bool | TypeRef::Unit | TypeRef::StringEnum(_)
-    )
-}
-
-fn lsr_move_expr(ty: &TypeRef, var: &str) -> String {
-    if is_scalar_lsr_ty(ty) {
-        var.to_owned()
-    } else {
-        format!("take(edit {var})")
+fn lsr_owns_list_inner<'a>(ty: &'a TypeRef, ir: &'a AppIr, seen: &mut BTreeSet<&'a str>) -> bool {
+    match ty {
+        TypeRef::Number | TypeRef::Bool | TypeRef::Unit | TypeRef::StringEnum(_) => false,
+        TypeRef::String | TypeRef::InlineStringEnum(_) | TypeRef::List(_) => true,
+        TypeRef::Option(inner) => lsr_owns_list_inner(inner, ir, seen),
+        TypeRef::Record(name) => {
+            if !seen.insert(name.as_str()) {
+                return false;
+            }
+            ir.records
+                .iter()
+                .find(|r| r.name == *name)
+                .is_some_and(|r| {
+                    r.fields
+                        .iter()
+                        .any(|f| lsr_owns_list_inner(&f.ty, ir, seen))
+                })
+        }
+        TypeRef::TaggedEnum(name) => {
+            if !seen.insert(name.as_str()) {
+                return false;
+            }
+            ir.tagged_enums
+                .iter()
+                .find(|t| t.name == *name)
+                .is_some_and(|t| {
+                    t.variants
+                        .iter()
+                        .flat_map(|v| &v.fields)
+                        .any(|f| lsr_owns_list_inner(&f.ty, ir, seen))
+                })
+        }
     }
 }
 
-fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tmp: &mut usize) {
+fn lsr_owns_list(ty: &TypeRef, ir: &AppIr) -> bool {
+    lsr_owns_list_inner(ty, ir, &mut BTreeSet::new())
+}
+
+fn lsr_move_expr(ty: &TypeRef, ir: &AppIr, var: &str) -> String {
+    if lsr_owns_list(ty, ir) {
+        format!("take(edit {var})")
+    } else {
+        var.to_owned()
+    }
+}
+
+fn emit_pv_read_stmt(
+    out: &mut String,
+    indent: &str,
+    ty: &TypeRef,
+    ir: &AppIr,
+    var: &str,
+    tmp: &mut usize,
+) {
     match ty {
         TypeRef::Number => {
             let _ = writeln!(out, "{indent}let {var} = try pv_r_f64(data, edit p)");
@@ -421,11 +461,13 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
         }
         TypeRef::Record(rn) => {
             let rty = lsr_ident(rn);
-            let _ = writeln!(out, "{indent}var {var} = try pv_r_{rty}(data, edit p)");
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
+            let _ = writeln!(out, "{indent}{kw} {var} = try pv_r_{rty}(data, edit p)");
         }
         TypeRef::TaggedEnum(tn) => {
             let tty = lsr_ident(tn);
-            let _ = writeln!(out, "{indent}var {var} = try pv_r_{tty}(data, edit p)");
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
+            let _ = writeln!(out, "{indent}{kw} {var} = try pv_r_{tty}(data, edit p)");
         }
         TypeRef::Option(inner) => {
             let opt = lsr_opt_name(inner);
@@ -438,11 +480,11 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
                  {indent}var {var}: {opt} = {opt}.None\n\
                  {indent}if {has}:"
             );
-            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, &iv, tmp);
+            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
             let _ = writeln!(
                 out,
                 "{indent}\t{var} = {opt}.Some(v: {})",
-                lsr_move_expr(inner, &iv)
+                lsr_move_expr(inner, ir, &iv)
             );
         }
         TypeRef::List(inner) => {
@@ -457,13 +499,17 @@ fn emit_pv_read_stmt(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tm
                  {indent}for {idx} in 0..<{n}:",
                 lsr_type_owned(ty)
             );
-            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, &iv, tmp);
-            let _ = writeln!(out, "{indent}\t{var}.add({})", lsr_move_expr(inner, &iv));
+            emit_pv_read_stmt(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
+            let _ = writeln!(
+                out,
+                "{indent}\t{var}.add({})",
+                lsr_move_expr(inner, ir, &iv)
+            );
         }
     }
 }
 
-fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
+fn emit_record_pv(out: &mut String, r: &RecordIr, ir: &AppIr) {
     let ty = lsr_ident(&r.name);
     let mut tmp = 0;
     let _ = writeln!(
@@ -486,8 +532,8 @@ fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
     for f in &r.fields {
         let fname = lsr_ident(&f.name);
         let v = format!("rf_{fname}");
-        emit_pv_read_stmt(out, "\t", &f.ty, &v, &mut tmp);
-        args.push(format!("{fname}: {}", lsr_move_expr(&f.ty, &v)));
+        emit_pv_read_stmt(out, "\t", &f.ty, ir, &v, &mut tmp);
+        args.push(format!("{fname}: {}", lsr_move_expr(&f.ty, ir, &v)));
     }
     if args.is_empty() {
         let _ = writeln!(out, "\treturn {ty}()\n");
@@ -496,7 +542,7 @@ fn emit_record_pv(out: &mut String, r: &RecordIr, _ir: &AppIr) {
     }
 }
 
-fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, _ir: &AppIr) {
+fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, ir: &AppIr) {
     let ty = lsr_ident(&t.name);
     let mut tmp = 0;
     let _ = writeln!(
@@ -555,8 +601,8 @@ fn emit_tagged_pv(out: &mut String, t: &TaggedEnumIr, _ir: &AppIr) {
                     let fname = lsr_ident(&f.name);
                     let fv = format!("vf_{fname}");
                     out.push_str("\t\tif not try pv_r_opt(data, edit p): return ExactErr.Value\n");
-                    emit_pv_read_stmt(out, "\t\t", &f.ty, &fv, &mut tmp);
-                    inits.push(format!("{fname}: {}", lsr_move_expr(&f.ty, &fv)));
+                    emit_pv_read_stmt(out, "\t\t", &f.ty, ir, &fv, &mut tmp);
+                    inits.push(format!("{fname}: {}", lsr_move_expr(&f.ty, ir, &fv)));
                 } else {
                     out.push_str("\t\ttry pv_r_skip(data, edit p, 0)\n");
                 }
@@ -879,9 +925,15 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
     if has_sources {
         out.push_str("record ExactAppBox:\n\tapp: App\n\t_keep: u8[+]\n\n");
         if hooks.has_app_init {
-            out.push_str(
-                "pub fn exact_laser_init(edit box: ExactAppBox):\n\tapp_init(edit box.app)\n\n",
-            );
+            if hooks.has_app_init_rt {
+                out.push_str(
+                    "pub fn exact_laser_init(edit box: ExactAppBox, rt: u64):\n\tapp_init(edit box.app, rt)\n\n",
+                );
+            } else {
+                out.push_str(
+                    "pub fn exact_laser_init(edit box: ExactAppBox, rt: u64):\n\tapp_init(edit box.app)\n\n",
+                );
+            }
         }
         out.push_str(
             "pub fn exact_laser_dispatch(edit box: ExactAppBox, call: u64, source: u8[], data: u8[], views: u64[]) -> bool:\n",
@@ -912,7 +964,7 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
                 match &p.kind {
                     SourceParamKind::Value(ty) => {
                         let av = format!("a{idx}");
-                        emit_pv_read_or_fail(&mut out, "\t\t", ty, &av, &mut tmp);
+                        emit_pv_read_or_fail(&mut out, "\t\t", ty, ir, &av, &mut tmp);
                         call_args.push(av);
                     }
                     SourceParamKind::Table { record, .. } => {
@@ -950,6 +1002,99 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
         } else {
             out.push_str("\tpass\n\n");
         }
+
+        out.push_str("pub fn exact_laser_timer(edit box: ExactAppBox, call: u64, tid: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_timer {
+            out.push_str("\ton_timer(edit box.app, call, tid, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_life(edit box: ExactAppBox, rt: u64, kind: u32, task_id: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_life {
+            out.push_str("\ton_life(edit box.app, rt, kind, task_id, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_service(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, rep_h: u64, task_id: u64, remaining_ms: u64, ok: bool, has_data: bool, has_remaining_ms: bool):\n");
+        if hooks.has_on_service {
+            out.push_str("\ton_service(edit box.app, call, tag, ctx, SvcReply(handle: rep_h, task_id:, remaining_ms:, ok:, has_data:, has_remaining_ms:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_http_stream(edit box: ExactAppBox, call: u64, req_id: u64, kind: u32, flags: u32, handle: u64, a: u64, b: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_http_stream {
+            out.push_str("\ton_http_stream(edit box.app, call, req_id, HttpStreamEvent(handle:, a:, b:, kind:, flags:), tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_transfer(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, kind: u32, handle: u64, ok: bool):\n");
+        if hooks.has_on_transfer {
+            out.push_str("\ton_transfer(edit box.app, call, tag, ctx, TransferEvent(handle:, kind:, ok:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_ws(edit box: ExactAppBox, rt: u64, sock_id: u64, kind: u32, code: u32, handle: u64, tag: u64, ctx: u64):\n");
+        if hooks.has_on_ws {
+            out.push_str(
+                "\ton_ws(edit box.app, rt, sock_id, WsEvent(handle:, kind:, code:), tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_package(edit box: ExactAppBox, rt: u64, call: u64, tag: u64, ctx: u64, ev_kind: u32, rep_h: u64, ok: bool):\n");
+        if hooks.has_on_package {
+            out.push_str("\ton_package(edit box.app, call, tag, ctx, PkgReply(handle: rep_h, rt:, event_kind: ev_kind, ok:))\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_file_change(edit box: ExactAppBox, rt: u64, watch_id: u64, change_kind: u32, path: u8[], tag: u64, ctx: u64):\n");
+        if hooks.has_on_file_change {
+            out.push_str(
+                "\ton_file_change(edit box.app, rt, watch_id, change_kind, path, tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_on_main(pk: u32, a_app: u64, a_act: u64, jvm: u64, cl: u64, i_scene: u64, i_win: u64, i_vc: u64, m_win: u64, w_hwnd: u64, l_gtk: u64, tag: u64, ctx: u64) -> u64:\n");
+        if hooks.has_on_main {
+            out.push_str(
+                "\tlet h = PlatformHandles(android_application: a_app, android_activity: a_act, java_vm: jvm, class_loader: cl, ios_window_scene: i_scene, ios_window: i_win, ios_view_controller: i_vc, macos_window: m_win, windows_hwnd: w_hwnd, linux_gtk_window: l_gtk, platform_kind: pk)\n\
+                 \treturn on_main(h, tag, ctx)\n\n",
+            );
+        } else {
+            out.push_str("\treturn u64(pk)\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_platform(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, result: u64, ok: bool):\n");
+        if hooks.has_on_platform {
+            out.push_str("\ton_platform(edit box.app, call, tag, ctx, result, ok)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str("pub fn exact_laser_stream_demand(edit box: ExactAppBox, call: u64, credits: u32, tag: u64, ctx: u64):\n");
+        if hooks.has_on_stream_demand {
+            out.push_str("\ton_stream_demand(edit box.app, call, credits, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
+
+        out.push_str(
+            "pub fn exact_laser_wake(edit box: ExactAppBox, rt: u64, tag: u64, ctx: u64):\n",
+        );
+        if hooks.has_on_wake {
+            out.push_str("\ton_wake(edit box.app, rt, tag, ctx)\n\n");
+        } else {
+            out.push_str("\tpass\n\n");
+        }
     } else {
         out.push_str("record ExactAppBox:\n\t_keep: u8[+]\n\n");
         out.push_str("pub fn exact_laser_noop(edit box: ExactAppBox):\n\tpass\n\n");
@@ -963,7 +1108,14 @@ fn render_entry_lsr(ir: &AppIr, export: &ExportDecl, hooks: LaserHooks) -> Strin
     out
 }
 
-fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str, tmp: &mut usize) {
+fn emit_pv_read_or_fail(
+    out: &mut String,
+    indent: &str,
+    ty: &TypeRef,
+    ir: &AppIr,
+    var: &str,
+    tmp: &mut usize,
+) {
     // Wrap fallible read in a helper match so `exact_laser_dispatch` stays infallible (`-> bool`).
     match ty {
         TypeRef::Number => {
@@ -1015,18 +1167,20 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
         }
         TypeRef::Record(rn) => {
             let rty = lsr_ident(rn);
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
             let _ = writeln!(
                 out,
-                "{indent}var {var} = pv_r_{rty}(data, edit p) else:\n\
+                "{indent}{kw} {var} = pv_r_{rty}(data, edit p) else:\n\
                  {indent}\texact_fail(call, \"E_ARGUMENTS\", \"invalid {rty}\")\n\
                  {indent}\treturn true"
             );
         }
         TypeRef::TaggedEnum(tn) => {
             let tty = lsr_ident(tn);
+            let kw = if lsr_owns_list(ty, ir) { "var" } else { "let" };
             let _ = writeln!(
                 out,
-                "{indent}var {var} = pv_r_{tty}(data, edit p) else:\n\
+                "{indent}{kw} {var} = pv_r_{tty}(data, edit p) else:\n\
                  {indent}\texact_fail(call, \"E_ARGUMENTS\", \"invalid {tty}\")\n\
                  {indent}\treturn true"
             );
@@ -1044,11 +1198,11 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
                  {indent}var {var}: {opt} = {opt}.None\n\
                  {indent}if {has}:"
             );
-            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, &iv, tmp);
+            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
             let _ = writeln!(
                 out,
                 "{indent}\t{var} = {opt}.Some(v: {})",
-                lsr_move_expr(inner, &iv)
+                lsr_move_expr(inner, ir, &iv)
             );
         }
         TypeRef::List(inner) => {
@@ -1065,8 +1219,12 @@ fn emit_pv_read_or_fail(out: &mut String, indent: &str, ty: &TypeRef, var: &str,
                  {indent}for {idx} in 0..<{n}:",
                 lsr_type_owned(ty)
             );
-            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, &iv, tmp);
-            let _ = writeln!(out, "{indent}\t{var}.add({})", lsr_move_expr(inner, &iv));
+            emit_pv_read_or_fail(out, &format!("{indent}\t"), inner, ir, &iv, tmp);
+            let _ = writeln!(
+                out,
+                "{indent}\t{var}.add({})",
+                lsr_move_expr(inner, ir, &iv)
+            );
         }
     }
 }
@@ -1107,6 +1265,15 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
         "pub fn exact_laser_direct_{fname}({}) -> i32:",
         door_params.join(", ")
     );
+    if matches!(f.ret, DirectReturnIr::Unit) {
+        if f.fallible {
+            let _ = writeln!(out, "\t{fname}({}) else: return -4", call_args.join(", "));
+        } else {
+            let _ = writeln!(out, "\t{fname}({})", call_args.join(", "));
+        }
+        out.push_str("\treturn 0\n\n");
+        return;
+    }
     if f.fallible {
         let _ = writeln!(
             out,
@@ -1117,6 +1284,10 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
         let _ = writeln!(out, "\tlet res = {fname}({})", call_args.join(", "));
     }
     match &f.ret {
+        DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String => {
+            out.push_str("\treturn exact_lsr_direct_ret_str(res)\n\n");
+        }
         DirectReturnIr::Number => {
             out.push_str(
                 "\tif not is_finite(res): return -4\n\

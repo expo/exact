@@ -42,7 +42,7 @@ final class MacWakeHost {
   }
 
   /// An armed timer did not count the time asleep.
-  @objc private func woke() {
+  @objc func woke() {
     guard armedAt != nil, let host = timerHost else { return }
     stopTimer()
     rearm(host)
@@ -110,6 +110,15 @@ final class MacWakeHost {
     guard let host = displayLinkHost, let at = armedAt else { return cancel() }
     let now = macHostNowMs()
     guard now >= at else { return }
+    fireArmed(host, now: now)
+  }
+
+  func advanceDuringQuit(_ host: SessionView) {
+    guard let at = armedAt else { return }
+    let now = macHostNowMs()
+    guard now >= at else { return }
+    // A queued dispatch timer must not fire again after the quit is cancelled.
+    stopTimer()
     fireArmed(host, now: now)
   }
 

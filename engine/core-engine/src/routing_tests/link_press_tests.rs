@@ -119,6 +119,7 @@ component App:
     main navigationKey=`${{top(nav).id}}` {navigate}:
       link "Literal" href="" testId="literal" {target}
       link "Bound" href=place testId="bound" {target}
+      link "Unset" href=path("item", place) testId="unset" {target}
       button "Ask" href="" commandfor="ask" command="show-modal" target="_blank" testId="ask"
       dialog id="ask" aria-label="Ask":
         text "Sure?"
@@ -141,6 +142,7 @@ component App:
             let dropped = (Verdict::Dropped, "/".to_owned(), 0);
             assert_eq!(press(&mut h, "literal"), dropped, "literal {case}");
             assert_eq!(press(&mut h, "bound"), dropped, "bound {case}");
+            assert_eq!(press(&mut h, "unset"), dropped, "unset {case}");
             let node = h.node("literal");
             let click = Event::MousePress {
                 node,

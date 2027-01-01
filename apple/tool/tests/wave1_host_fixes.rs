@@ -163,8 +163,8 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     );
     let singular = seed(
         "style_singular_transform",
-        "if mayHit(child, child.convert(point, from: view),",
-        "if child.transform.a != 0 && mayHit(child, child.convert(point, from: view),",
+        "if let p = boxPoint(child, point, view), mayHit(child,",
+        "if child.transform.a != 0, let p = boxPoint(child, point, view), mayHit(child,",
     );
     let unmasked = seed(
         "style_unmasked_reach",

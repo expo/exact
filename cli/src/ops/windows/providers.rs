@@ -94,22 +94,39 @@ pub(super) fn stage(
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
+    let share = exact_core_plan::share_required(plan);
+    let pull_refresh = exact_core_link::plan_uses_refresh(plan);
     let modules = api::needs_modules(plan);
-    let app_code_host = app.app_code.is_some()
-        && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
-    if uniform {
-        drawn(plan)?;
-    } else if !custom_sidebar
-        && !testing
-        && !modules
-        && plan.surfaces.is_empty()
-        && queries.is_none()
-        && !app_code_host
-    {
+    let app_code_host = app.app_code.as_ref().is_some_and(|code| {
+        portable
+            || exact_core_link::reader::selected(plan)
+            || !app.streams.is_empty()
+            || !code.services.is_empty()
+    });
+    // The ready-made programs with the store and with the player of sounds run no code of the app.
+    let beside =
+        |own| app.app_code.is_some() || api::admit(plan, app).is_ok_and(|runner| runner != own);
+    let keeps_pictures = app.picture_cache.is_some() && beside(api::Runner::PictureCache);
+    let sounds = exact_core_plan::sounds_required(plan);
+    let sounds_beside = sounds && (portable || beside(api::Runner::Sounds));
+    let more = uniform
+        || keeps_pictures
+        || sounds_beside
+        || custom_sidebar
+        || testing
+        || modules
+        || !plan.surfaces.is_empty()
+        || queries.is_some()
+        || app_code_host;
+    if !more && !share && !pull_refresh {
         return Ok(None);
     }
     let mut stage = Stage::default();
     stage.custom_sidebar = custom_sidebar;
+    stage.share = share;
+    stage.pull_refresh = pull_refresh;
+    stage.keeps_pictures = keeps_pictures;
+    stage.sounds = sounds;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -140,7 +157,7 @@ pub(super) fn stage(
                 }
                 stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
-                reminders(&mut stage, (root, plan, id), app)?;
+                reminders(&mut stage, (root, plan, id), app, testing)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -172,6 +189,21 @@ pub(super) fn stage(
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
+            if testing && schema.package_id == "local/screen-capture" {
+                local::install::check_display_fixture(&schema)?;
+                stage.place(
+                    &schema,
+                    vec![
+                        ("mod.rs", PACKAGE.as_bytes().to_vec()),
+                        ("api.rs", codegen::generate_windows(&schema)?.into_bytes()),
+                        (
+                            "implementation.rs",
+                            include_bytes!("display_fixture.rs").to_vec(),
+                        ),
+                    ],
+                )?;
+                continue;
+            }
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
@@ -208,7 +240,14 @@ pub(super) fn stage(
     }
     let mut identity = app.id.clone();
     if let Some(selected) = queries {
-        let names = exact_core_plan::app_sources(plan);
+        let names: Vec<String> = exact_core_plan::app_sources(plan)
+            .into_iter()
+            .filter(|name| {
+                !app.app_code
+                    .as_ref()
+                    .is_some_and(|c| c.sources.iter().any(|s| s == name))
+            })
+            .collect();
         // An edit to the data crate replaces the program even when the plan stays the same.
         let hash = if selected.supply == exact_engine_carrier::Supply::Sdk {
             let mut hash = Sha256::new();
@@ -234,6 +273,12 @@ pub(super) fn stage(
     if app.app_code.is_some() {
         identity.push_str(" app-code");
     }
+    if app.picture_cache.is_some() {
+        identity.push_str(" pictures");
+    }
+    if sounds {
+        identity.push_str(" sounds");
+    }
     stage.provider_images = !stage.libraries.is_empty()
         && plan
             .nodes
@@ -250,6 +295,9 @@ pub(super) fn stage(
     if stage.queries.is_some() {
         stamp.insert_str(0, "queries:");
     }
+    if !more {
+        stamp.insert_str(0, api::WINDOW_ONLY);
+    }
     app.providers = Some(stamp);
     Ok(Some(stage))
 }
@@ -259,27 +307,72 @@ fn reminders(
     stage: &mut Stage,
     (root, plan, id): (&Path, &Plan, &str),
     app: &api::App,
+    testing: bool,
 ) -> Result<(), String> {
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
     stage.taskbar_badge = schema.slices.iter().any(|s| s.name == "badge");
-    stage.toasts = schema.slices.iter().any(|s| s.name != "badge");
+    let asks = local::asks_permission(&schema);
+    let posts = schema
+        .slices
+        .iter()
+        .any(|s| matches!(&*s.name, "local" | "dismiss"));
+    stage.toasts = asks || posts;
+    stage.toast_identity = stage.toasts && !testing && !app.dev;
+    stage.toast_activation = stage.toast_identity && schema.slice("local").is_some();
+    let (parameter, activate) = if stage.toast_activation {
+        (
+            "active: exact_windows_app::modules::reminders::Activation",
+            ".with_activation(active)",
+        )
+    } else {
+        ("", "")
+    };
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
+    let mut wraps = String::new();
+    let mut setup = String::new();
     if stage.toasts {
-        source.push_str(&toast_sender(stage, root, app)?);
-        provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
+        // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+        // 128 characters, as an app.id has.
+        let sender = match app.dev {
+            true => format!("{:.124}-dev", app.id),
+            false => app.id.clone(),
+        };
+        source.push_str(&format!("const ID: &str = {sender:?};\n"));
+    }
+    if posts {
+        source.push_str(&toasts(stage, root, app)?);
+        provider = format!("Box::new(Reminders(Toasts::new(ID, NAME, ICON){activate}))");
         if stage.taskbar_badge {
             provider = format!("Some({provider})");
         }
+        if local::timed_reminders(plan) {
+            source.push_str("use exact_windows_app::modules::reminders::{Ahead, LocalTime};\n");
+            let schedule = if stage.toast_activation {
+                ".with_activation(active.clone())"
+            } else {
+                ""
+            };
+            setup = format!("    let ahead = Ahead(Toasts::new(ID, NAME, ICON){schedule});\n");
+            wraps.push_str(".map(|package| package.with_times(ahead, LocalTime))");
+        }
+    }
+    if asks {
+        source.push_str("use exact_windows_app::modules::reminders::allowed;\n");
+        wraps.push_str(".map(|package| package.with_permission(|_| allowed(ID)))");
     }
     if stage.taskbar_badge {
         source.push_str("use exact_windows_app::modules::badge;\n");
         provider = format!("Box::new(badge::Badges(badge::set, {provider}))");
+    } else if !posts {
+        // The permission read answers every call, so this provider hears none.
+        source.push_str("use exact_windows_app::modules::badge;\n");
+        provider = "Box::new(badge::Badges(|_: u32| Ok(()), None))".into();
     }
     source.push_str(&format!(
-        r#"pub fn package() -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), || {provider})
+        r#"pub fn package({parameter}) -> Result<Package, String> {{
+{setup}    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
 }}
 "#
     ));
@@ -291,13 +384,7 @@ fn reminders(
     Ok(())
 }
 
-fn toast_sender(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String, String> {
-    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
-    // 128 characters, as an app.id has.
-    let sender = match app.dev {
-        true => format!("{:.124}-dev", app.id),
-        false => app.id.clone(),
-    };
+fn toasts(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String, String> {
     let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
     let picture = match icon {
         Some((_, bytes)) => {
@@ -307,7 +394,7 @@ fn toast_sender(stage: &mut Stage, root: &Path, app: &api::App) -> Result<String
         None => "None",
     };
     Ok(format!(
-        "use exact_windows_app::modules::reminders::{{Reminders, Toasts}};\nconst ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+        "use exact_windows_app::modules::reminders::{{Reminders, Toasts}};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
         app.name
     ))
 }
@@ -318,7 +405,15 @@ fn queries(
     app: &mut api::App,
 ) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
     use exact_engine_carrier::live;
-    if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
+    let remaining: Vec<String> = exact_core_plan::app_sources(plan)
+        .into_iter()
+        .filter(|name| {
+            !app.app_code
+                .as_ref()
+                .is_some_and(|c| c.sources.iter().any(|s| s == name))
+        })
+        .collect();
+    if remaining.is_empty() || !live::unanswered(root) {
         return Ok(None);
     }
     let manifest = contract::Manifest::read(root)?;
@@ -332,7 +427,7 @@ fn queries(
     // Admission still checks the rest of the plan if this provider fails.
     // The author chose Rust, so a missing app.ts export is no further error.
     app.providers = Some("queries:".into());
-    let names = exact_core_plan::app_sources(plan).join(", ");
+    let names = remaining.join(", ");
     if !manifest.data_actor().is_empty() {
         return Err(format!(
             "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."
@@ -343,14 +438,6 @@ fn queries(
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))
-}
-
-/// Refuses what the uniform renderer does not draw on Windows yet (LLP 1172.023.007 D19).
-fn drawn(plan: &Plan) -> Result<(), String> {
-    match plan.surfaces.is_empty() {
-        true => Ok(()),
-        false => Err("The uniform renderer does not draw a canvas on Windows yet. Remove it, or remove `renderer` from app.json.".into()),
-    }
 }
 
 /// Cargo, once everything that compiles a program of this kind is here.
@@ -396,7 +483,7 @@ fn needs_clang(runner: api::Runner, script: bool) -> bool {
 
 fn missing_tools(missing: &[&str]) -> String {
     format!(
-            "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer compile on this computer. Install {}, then open a new terminal.",
+            "Windows tests and apps with native modules, Rust queries, surfaces, `share`, `refresh`, `refreshing`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video compile on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
 }
@@ -438,7 +525,7 @@ fn source() -> Result<PathBuf, String> {
 
 fn missing_source(installed: &Path) -> String {
     format!(
-        "Windows tests and apps with native modules, Rust queries, surfaces or the uniform renderer need the Windows host source. Put the Exact source of this version in {}.",
+        "Windows tests and apps with native modules, Rust queries, surfaces, `share`, `refresh`, `refreshing`, the uniform renderer, or a `pictureCache` or declared sounds beside app code, a stream, a web page or a video need the Windows host source. Put the Exact source of this version in {}.",
         installed.display()
     )
 }
@@ -531,9 +618,12 @@ pub(super) fn link(
         super::image::check_libraries(folder)?;
     }
     let uniform = uniform(root)?;
-    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let app_code = app
+        .app_code
+        .as_ref()
+        .map(|code| (code.http, code.services.as_slice()));
     let (mut stage, manifest) = program_for(
-        (stage, uniform, embedded.is_some(), app_code),
+        (stage, uniform, embedded.is_some(), app.script, app_code),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -580,15 +670,15 @@ pub(super) fn link(
         },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
-        verify_providers(root, plan, app)?;
+        verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
 }
 
-fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App, testing: bool) -> Result<(), String> {
     let mut now = app.clone();
     now.providers = None;
-    collect(root, plan, &mut now)?;
+    stage(root, plan, &mut now, testing, false)?;
     if now.providers != app.providers {
         return Err("A Rust provider changed during the build. Build again.".into());
     }
@@ -657,7 +747,7 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
-        (stage, uniform, portable, None),
+        (stage, uniform, portable, false, None),
         source,
         runner,
         identity,
@@ -667,14 +757,19 @@ fn program(
 }
 
 fn program_for(
-    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    (stage, uniform, portable, script, app_code): (
+        &Stage,
+        bool,
+        bool,
+        bool,
+        Option<(bool, &[String])>,
+    ),
     source: &Path,
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
-    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
         api::Runner::AppCode => ("app-code", "AppCode"),
@@ -682,22 +777,35 @@ fn program_for(
         api::Runner::Script => ("script", "Script"),
         api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
         api::Runner::ScriptAppCodeHttp => ("script-app-code-http", "ScriptAppCodeHttp"),
-        api::Runner::Web if standalone_app_code => ("web-only", "Web"),
+        api::Runner::Web if !script => ("web-only", "Web"),
         api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams if standalone_app_code => ("streams-only", "Streams"),
+        api::Runner::Streams if !script => ("streams-only", "Streams"),
         api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
+        api::Runner::Sockets if !script => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
         api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
+        api::Runner::Sounds => ("sounds", "Sounds"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
     if stage.custom_sidebar {
         feature.push_str(r#", "custom-sidebar""#);
     }
-    if let Some((script, http)) = app_code {
+    if stage.pull_refresh {
+        feature.push_str(r#", "pull-refresh""#);
+    }
+    if stage.share {
+        feature.push_str(r#", "share""#);
+    }
+    if stage.keeps_pictures && runner != api::Runner::PictureCache {
+        feature.push_str(r#", "picture-cache""#);
+    }
+    if stage.sounds && runner != api::Runner::Sounds {
+        feature.push_str(r#", "sounds""#);
+    }
+    if let Some((http, services)) = app_code {
         if !matches!(
             runner,
             api::Runner::AppCode
@@ -712,6 +820,16 @@ fn program_for(
                 (false, false) => r#", "app-code""#,
             };
             feature.push_str(extra);
+        }
+        for svc in services {
+            match svc.as_str() {
+                "timers" => feature.push_str(r#", "app-code-timers""#),
+                "life" => feature.push_str(r#", "app-code-life""#),
+                "secrets" => feature.push_str(r#", "app-code-secrets""#),
+                "files" => feature.push_str(r#", "app-code-files""#),
+                "background" => feature.push_str(r#", "app-code-background""#),
+                _ => {}
+            }
         }
     }
     let mut lookup = String::new();
@@ -773,6 +891,15 @@ fn program_for(
     if stage.toasts {
         feature.push_str(r#", "reminders""#);
     }
+    if stage.toast_identity && !stage.toast_activation {
+        feature.push_str(r#", "toast-identity""#);
+    }
+    let activation = if stage.toast_activation {
+        feature.push_str(r#", "toast-activation""#);
+        "active"
+    } else {
+        ""
+    };
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);
     }
@@ -836,7 +963,8 @@ fn program_for(
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
-        packages.push_str(&format!("{name}::package()?, "));
+        let argument = if name == "reminders" { activation } else { "" };
+        packages.push_str(&format!("{name}::package({argument})?, "));
     }
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
@@ -844,7 +972,7 @@ fn program_for(
 {lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
+    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
 }}
 "
     );

@@ -481,4 +481,360 @@ const retry=new RowEdit(0,0,sibling);
 if(same(row,retry,first))throw Error('reused a refused version');
 "#
     ));
+    // The hint of a long list names the edit that one row could not skip.
+    let runtime = crate::tests::form(RUNTIME, &["shaped", "row-edits", "cuts"]);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{runtime}
+const routeDepth=[1], row='[[0,"a"]]', other='[[0,"b"]]', first=new RowEdit(0,0,row);
+const inputs=edit=>Array(64).fill(0).with(20,edit);
+if(shapeSameInputs(inputs(first),inputs(0),row)||$cuts[0]!==20)throw Error('no hint');
+if(!shapeSameInputs(inputs(first),inputs(0),other))throw Error('the hint hid an unrelated edit');
+"#
+    ));
+}
+
+#[test]
+fn repeated_readers_recheck_the_field_that_changed() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"type Screen = { width: number }
+type Reading = { id: number, name: string, height: number }
+source latest() -> Reading[]:
+  url "https://numbers.example/rows"
+component App:
+  resource screen = exactViewport() as shape Screen
+  resource readings = latest() as shape Reading[]
+  action update:
+    refresh readings
+  view:
+    column:
+      text `${screen.width}`
+      button "Refresh" press=update
+      text match readings.at(readings.length - 1) { case some(r) => `${r.height}`, case none => "Loading" }
+      for i in range(222) key=i:
+        column:
+          for j in [i] key=j:
+            text match readings.at(j) { case some(r) => `${r.name} ${r.height}`, case none => "Waiting" }
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let (_, after_equality) = html.split_once("&&shapeSameInputs(a,b));").unwrap();
+    let (runtime, _) = after_equality.split_once("const bindingCache=").unwrap();
+    let check = r#"
+let reads=0;
+const cacheEqual=(a,b)=>{reads++;return Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b)};
+const a=Array.from({length:256},(_,i)=>[i]),b=a.slice();
+b[255]=[-0];
+for(let i=0;i<20;i++){
+  if(cacheEqual([a],[b])||cacheEqual([b],[a]))throw Error('changed');
+}
+if(reads>=512)throw Error('prefix');
+const first=Array(257).fill(0);
+if(cacheEqual(first,first.with(0,-0)))throw Error('first field');
+const shorter=Array(64).fill(0);
+if(cacheEqual(shorter,shorter.with(1,1)))throw Error('collision');
+b[255]=[255];
+if(!cacheEqual(a,b))throw Error('stale');
+b[255]=[-0];
+if(cacheEqual(a,b)||!cacheEqual(b,b.slice()))throw Error('different pair');
+b[255]=[255];
+b[0]=[NaN];
+if(cacheEqual(a,b))throw Error('earlier change');
+const deep=n=>n?[...Array(63).fill(0),deep(n-1)]:[1];
+const x=deep(12),y=deep(12);
+if(cacheEqual(shorter,shorter.with(63,1)))throw Error('tail');
+reads=0;
+if(!cacheEqual(x,y)||reads>2000)throw Error('nested');
+"#;
+    crate::tests::run_js(&format!("{runtime}{check}"));
+}
+
+#[test]
+fn a_row_compares_only_the_positions_it_reads() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2]
+  derive head = first(prices) ?? 0
+  derive same = prices.at(0) ?? 0
+  derive second = prices.at(1) ?? 0
+  derive last = prices.at(-1) ?? 0
+  derive count = prices.length
+  derive dynamic = prices.at(prices.length) ?? 0
+  derive nested = first([1].map(i => prices)) ?? []
+  derive sliced = first(prices.slice(1, 2)) ?? 0
+  derive picked = [1].map(i => prices.at(1) ?? 0)
+  derive many = prices.length > 1
+  action add:
+    prices = prices.concat([3])
+  view:
+    button `${prices.length}` press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let codes = |ids: &[usize]| {
+        ids.iter()
+            .map(|&i| plan.derives[i].body)
+            .collect::<Vec<_>>()
+    };
+    let read = |ids: &[usize]| {
+        let view = inputs(&plan, codes(ids), &scope).unwrap();
+        // The first expression guards the rows while the view is covered.
+        let guard = codes(&ids[..1]);
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert!(members.values.iter().all(|input| view.contains(input)));
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.[0]"]);
+    assert_eq!(read(&[2]), ["s0?.[1]"]);
+    assert_eq!(read(&[3]), ["s0?.at(-1)"]);
+    assert_eq!(read(&[0, 4]), ["s0?.[0]", "s0?.length"]);
+    assert_eq!(read(&[9, 0]), ["s0?.[0]", "s0?.length>1"]);
+    for whole in [5, 6, 7, 8] {
+        assert_eq!(read(&[whole]), ["s0"], "derive {whole}");
+        assert_eq!(read(&[0, whole]), ["s0"], "derive {whole}");
+    }
+}
+
+#[test]
+fn appending_a_price_keeps_the_rows_that_read_the_first() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state prices = [2, 3]
+  action add:
+    prices = prices.concat([prices.length])
+  action raise:
+    prices = [5].concat(prices.slice(1))
+  action clear:
+    prices = []
+  view:
+    column:
+      button "Add" press=add
+      button "Raise" press=raise
+      button "Clear" press=clear
+      text `${prices.length}`
+      for i in [1, 2] key=i:
+        button press=add:
+          text `${i * (first(prices) ?? 7)}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [add, raise, clear, ...rows] = buttons(root);
+const shown = () => walk(root).slice(3);
+let kept = rows.map(n => n._row);
+assert.ok(kept.every(Boolean));
+const same = () => rows.map((n, i) => n._row === kept[i]);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '2', '4'], [true, true]]);
+raise.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '5', '10'], [false, false]]);
+clear.onclick(ev());
+assert.deepEqual(shown(), ['0', '7', '14']);
+kept = rows.map(n => n._row);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['1', '0', '0'], [false, false]]);
+"#,
+    );
+}
+
+#[test]
+fn a_nested_local_edit_keeps_other_rows() {
+    use crate::component_factories::component_dom;
+
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state count = 2
+  action more:
+    count = count + 1
+  view:
+    column:
+      button "More" press=more
+      for n in range(count) key=n:
+        column:
+          Product(number=n)
+
+component Product(number: number):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Units" press=toggle
+      if open:
+        Quantity(start=number)
+
+component Quantity(start: number):
+  state units = start
+  action add:
+    units = units + 1
+  view:
+    button press=add:
+      text units.toString()
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [more, first, second] = buttons(root);
+const other = first.parentElement.parentElement;
+const before = other._row;
+assert.ok(before);
+const kept = first._row;
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1']);
+buttons(root)[3].onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '2']);
+assert.equal(other._row, before);
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units']);
+second.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1']);
+more.onclick(ev());
+assert.deepEqual(walk(root), ['More', 'Units', 'Units', '1', 'Units']);
+assert.equal(first._row, kept);
+"#,
+    );
+}
+
+/// Runs a catalog whose products keep state of their own. `rows()` returns how many row
+/// descriptions the page made since the last call.
+fn product_catalog(size: usize, edit: impl Fn(String) -> String, checks: &str) -> String {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(&format!(
+        r#"component App:
+  state descending = false
+  state limit = {size}
+  action flip:
+    descending = !descending
+  action resize:
+    limit = limit == {size} ? {size} - 1 : {size}
+  view:
+    column:
+      button "Flip" press=flip
+      button "Resize" press=resize
+      for i in range(limit) key=descending ? limit - 1 - i : i:
+        column:
+          Product(number=descending ? limit - 1 - i : i)
+
+component Product(number: number):
+  state over = false
+  state open = false
+  action enter(value: bool):
+    over = value
+  action toggle:
+    open = !open
+  view:
+    column:
+      button press=toggle hover=enter:
+        text `Item ${{number}} ${{over ? "here" : "away"}}`
+      if open:
+        Quantity(start=number)
+
+component Quantity(start: number):
+  state units = start
+  state share = 1
+  action add:
+    units = units + 1
+  action split:
+    units = units + 1
+    share = 1 / (start - start)
+  view:
+    column:
+      button press=add:
+        text `Units ${{units}}`
+      button "Split" press=split
+      text `Share ${{share}}`
+"#
+    ))
+    .unwrap();
+    let script = component_dom::extract_scripts(&page);
+    let miss = "bindingCache.set(identity,{inputs";
+    assert_eq!(script.matches(miss).count(), 1);
+    let counted = script.replace(
+        miss,
+        "if(String(id).startsWith('n'))globalThis.made=(globalThis.made||0)+1;bindingCache.set(identity,{inputs",
+    );
+    let setup = r#"
+const assert = require('node:assert/strict');
+const [flip, resize] = buttons(root);
+const list = flip.parentElement;
+const rows = () => { const n = globalThis.made || 0; globalThis.made = 0; return n; };
+const item = n => buttons(list).find(b => walk(b)[0]?.startsWith(`Item ${n} `));
+const part = (n, name) => buttons(item(n).parentElement).find(b => walk(b)[0]?.startsWith(name));
+let at = 0;
+const hover = (n, on) => { item(n).emit(on ? 'pointerenter' : 'pointerleave'); frame(at += 16); };
+const press = n => n.onclick ? n.onclick(ev()) : n.emit('click');
+"#;
+    component_dom::run(&edit(counted), &format!("{setup}{checks}"))
+}
+
+#[test]
+fn an_edit_in_one_product_makes_only_its_rows() {
+    let work = |size| {
+        product_catalog(
+            size,
+            |script| script,
+            r#"
+const work = {}, count = (name, act) => { rows(); act(); work[name] = rows(); };
+count('hover', () => { for (let i = 0; i < 6; i++) { hover(i % 2, true); hover(i % 2, false); } });
+count('open', () => press(item(1)));
+count('add', () => press(part(1, 'Units')));
+assert.equal(walk(part(1, 'Units'))[0], 'Units 2');
+count('close', () => press(item(1)));
+press(item(1));
+assert.equal(walk(part(1, 'Units'))[0], 'Units 1');
+console.log(JSON.stringify(work));
+"#,
+        )
+    };
+    let small = work(48);
+    assert_eq!(small, work(192), "a larger catalog makes more rows");
+    assert!(small.contains("\"hover\":"), "{small}");
+}
+
+/// The page with its row checks must show what the page shows when each edit rechecks all rows.
+#[test]
+fn products_match_a_full_check_after_moves_refusals_and_reopening() {
+    let checks = r#"
+let seed = 7;
+const pick = n => (seed = (seed * 48271) % 2147483647) % n;
+const seen = [];
+for (let step = 0; step < 400; step++) {
+  const n = pick(4), act = pick(9);
+  if (act === 0) press(flip);
+  else if (act === 1) press(resize);
+  else if (act < 4) hover(n, pick(2) === 1);
+  else if (act < 6) press(item(n));
+  else { const b = part(n, act === 8 ? 'Split' : 'Units'); if (b) press(b); }
+  seen.push(walk(list).join());
+}
+assert.ok(new Set(seen).size > 100);
+console.log(require('node:crypto').createHash('sha256').update(seen.join('|')).digest('hex'));
+"#;
+    let outside = |result: &'static str| {
+        product_catalog(
+            48,
+            move |script| {
+                let method = "outside(key,previous){";
+                assert_eq!(script.matches(method).count(), 1);
+                script.replace(method, &format!("{method}{result}"))
+            },
+            checks,
+        )
+    };
+    let full = outside("return false;");
+    assert_eq!(outside(""), full);
+    // Seed: skip every edit, whichever row it was in.
+    let seeded = std::panic::catch_unwind(|| outside("return true;"));
+    assert!(seeded.map_or(true, |shown| shown != full));
 }

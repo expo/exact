@@ -162,3 +162,25 @@ fn system_spacing_on_appkit() {
         );
     }
 }
+
+#[test]
+#[ignore = "returns to a scrolled collection in an offscreen AppKit window"]
+fn local_collection_back() {
+    exercise_list_fixture(
+        false,
+        "CollectionBack",
+        include_str!("back.contract"),
+        include_str!("CollectionBack.swift"),
+    );
+}
+
+#[test]
+#[ignore = "reads the clip of a virtualized strip in an offscreen AppKit window"]
+fn a_windowed_strip_from_the_right() {
+    exercise_list_fixture(
+        true,
+        "RightStrip",
+        include_str!("../../../../apple/tool/tests/gestures/rtl-window/app.contract"),
+        include_str!("RightStripWindow.swift"),
+    );
+}

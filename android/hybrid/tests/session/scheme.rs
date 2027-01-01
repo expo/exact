@@ -22,8 +22,13 @@ fn boot(plan: &[u8], dark: bool, top: f32) -> Session {
 
 #[test]
 fn first_frame_and_updates_use_the_same_scheme_for_paint_and_viewport() {
-    let plan = compile_plan(
-        r#"type Media = { prefersColorScheme: string, safeAreaTop: number }
+    // Only a page that covers the bars reads their size.
+    let cover = if cfg!(exact_native) {
+        r#"viewport-fit="cover""#
+    } else {
+        ""
+    };
+    let source = r#"type Media = { prefersColorScheme: string, safeAreaTop: number }
 type Rect = { height: number }
 type Keys = { occupancy: Rect? }
 type Box = { keyboard: Keys? }
@@ -31,11 +36,11 @@ component App:
   resource vp = exactViewport() as shape Media
   resource box = exactGeometry("target") as shape Box
   view:
-    column id="target" width=220 height=80:
+    column id="target" width=220 height=80 COVER:
       text `${vp.prefersColorScheme}:${vp.safeAreaTop}` color="light-dark(#123456,#abcdef)" testId="appearance"
       text (match box.keyboard { case some(k) => "measured", case none => "absent" }) testId="keyboard"
-"#,
-    );
+"#;
+    let plan = compile_plan(&source.replace("COVER", cover));
     for (dark, top) in [(false, 0.), (false, 24.), (true, 0.), (true, 24.)] {
         let mut session = boot(&plan, dark, top);
         let mut view = wire::Mirror::default();

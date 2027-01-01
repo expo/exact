@@ -48,13 +48,12 @@ impl Surfaces {
     }
 }
 
-/// Checks compiled app code (`app.rs`, `app.c`, refusing `app.swift`/`app.kt` and unsupported
-/// combinations) for a desktop host. Shared by Linux and Windows.
+/// Checks compiled app code for a desktop host, refusing `app.swift` and `app.kt`. Shared by
+/// Linux and Windows.
 pub(super) fn check_app_code(
     root: &Path,
     host: exact_library_build::Host,
     plan: &exact_plan::Plan,
-    collection: bool,
 ) -> Result<Option<exact_library_build::DesktopAppCode>, String> {
     let manifest = match std::fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
@@ -62,13 +61,7 @@ pub(super) fn check_app_code(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
         Err(e) => return Err(format!("app.json: {e}")),
     };
-    exact_library_build::check_desktop(
-        root,
-        host,
-        &manifest,
-        &exact_core_plan::app_sources(plan),
-        collection,
-    )
+    exact_library_build::check_desktop(root, host, &manifest, &exact_core_plan::app_sources(plan))
 }
 
 /// Builds `app.rs` or `app.c` into the desktop shared library at `out_lib`, returning watched
@@ -303,21 +296,27 @@ impl<P: Product> Shown<P> {
         mut say: impl FnMut(&str),
     ) -> Result<Option<ExitStatus>, String> {
         let closed = |child: &mut Child| child.try_wait().map_err(|e| e.to_string());
-        let mut changed = false;
         if let Some(status) = closed(&mut self.child)? {
             return Ok(Some(status));
         }
-        inputs.rebuild(false, |_| changed = true);
-        if !changed {
-            return Ok(None);
-        }
-        let next = build(&mut self.child);
-        if let Ok(next) = &next {
-            inputs.built(next.read());
-        }
-        if let Some(status) = closed(&mut self.child)? {
-            return Ok(Some(status));
-        }
+        let next = loop {
+            let mut changed = false;
+            inputs.rebuild(false, |_| changed = true);
+            if !changed {
+                return Ok(None);
+            }
+            let next = build(&mut self.child);
+            let superseded = inputs.superseded();
+            if let Ok(next) = &next {
+                inputs.built(next.read());
+            }
+            if let Some(status) = closed(&mut self.child)? {
+                return Ok(Some(status));
+            }
+            if !superseded {
+                break next;
+            }
+        };
         let next = next.and_then(|next| match self.product.held().or(next.held()) {
             Some(why) => Err(why.to_owned()),
             None => Ok(next),
@@ -440,7 +439,7 @@ mod tests {
         fs::write(&entry, "one").unwrap();
         let mut inputs = InputWatch::new(app.path());
         inputs.watch_data(|_| Ok(BTreeSet::new()));
-        let opened = Cell::new(0);
+        let (opened, replaced) = (Cell::new(0), Cell::new(false));
         let first = Page("one".into(), &opened, hidden.clone());
         let mut shown = Shown {
             child: first.launch(app.path()).unwrap(),
@@ -462,7 +461,11 @@ mod tests {
             };
             let build = |child: &mut Child| {
                 person("build", child);
-                match text.trim() {
+                if text == "early" && !replaced.replace(true) {
+                    fs::write(&entry, "late").unwrap();
+                    return Ok(Page("early".into(), &opened, hidden.clone()));
+                }
+                match fs::read_to_string(file).unwrap().trim() {
                     "broken" => Err("app.contract:1:1".into()),
                     text => Ok(Page(text.into(), &opened, hidden.clone())),
                 }
@@ -481,8 +484,11 @@ mod tests {
         assert_eq!(save("one", ""), (false, 2, 1));
         assert_eq!(save("second", ""), (false, 3, 2));
         assert_eq!(save("hidden", ""), (false, 4, 3));
-        assert_eq!(save("three", "build"), (true, 4, 3));
-        assert_eq!(save("fourth", "open"), (true, 4, 5));
+        // A save during the build replaces it, so only the window of that save opens.
+        assert_eq!(save("early", ""), (false, 5, 4));
+        assert_eq!(save("late", ""), (false, 6, 4));
+        assert_eq!(save("three", "build"), (true, 6, 4));
+        assert_eq!(save("fourth", "open"), (true, 6, 6));
         assert_eq!(
             said,
             ["app.contract:1:1", "The Windows window is up to date."]

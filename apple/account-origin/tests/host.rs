@@ -24,6 +24,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "scenes/calls.rs"]
+mod calls;
 #[path = "../../tool/src/build/origin_records.rs"]
 mod origin_records;
 #[path = "../../tool/tests/support/own_simulator.rs"]
@@ -419,6 +421,7 @@ fn swiftc(dir: &Path, args: &[&str], sources: &[PathBuf], out: &[&str]) {
         .arg(cache)
         .args(out)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -670,6 +673,19 @@ fn seeded_swift_host_mutations_are_refused() {
 /// What the rest of the app gives the scene controller and the hooks, for a Simulator typecheck.
 const APP: &str = r#"
 import UIKit
+// UIKit constructs these objects. Supply the getters the launch code reads.
+@objcMembers final class Connection: NSObject {
+  var stateRestorationActivity: NSUserActivity? = NSUserActivity(activityType: "saved")
+  var userActivities = Set<NSUserActivity>()
+  @objc(URLContexts) var urls = Set<UIOpenURLContext>()
+  var shortcutItem: UIApplicationShortcutItem?
+}
+
+final class Context: NSObject {
+  @objc(URL) let url: URL
+  init(_ address: String) { url = URL(string: address)! }
+}
+
 class SceneDelegate: UIResponder {}
 final class AppDelegate: UIResponder, UIApplicationDelegate {
   func allocateSessionId() -> UInt64 { 1 }
@@ -686,8 +702,14 @@ final class SessionView: UIView {
   init(frame: CGRect, identity: UInt64, openAtCreation: Bool) { super.init(frame: frame) }
   required init?(coder: NSCoder) { nil }
   func resize(_ frame: CGRect) -> Bool { true }
+  var opened = [String]()
   var restored: NSUserActivity?
+  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool {
+    restored = activity
+    return true
+  }
   func open(_ location: String, launching: Bool = false, restoring: NSUserActivity? = nil) {
+    opened.append(location)
     restored = restoring
   }
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
@@ -791,6 +813,7 @@ fn typecheck(links: &str) -> Result<(), String> {
         .arg("-module-cache-path")
         .arg(cache)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     match run.status.success() {
@@ -974,7 +997,13 @@ heard!.release!(heard!.context)
     let request = Request {
         id: 1,
         picture: None,
-        peer: Some(peer),
+        peers: Some(
+            [
+                std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, peer.port())),
+                peer,
+            ]
+            .into(),
+        ),
         stream: None,
         method: "GET".into(),
         url: "https://account.invalid/api/me".into(),
