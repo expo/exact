@@ -199,7 +199,7 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
-Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts, unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
@@ -1120,7 +1120,7 @@ component Status:
       text "."
 ```
 
-Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. On iOS and macOS, a symbol taller than the letters makes its line taller only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Screen readers say its `aria-label`, and copied text leaves it out.
 
 On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
@@ -1181,7 +1181,7 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+Declare a `font` outside any component. Exact checks every declaration and ships every face of it, also when no style selects the family: a canvas, a module or your own style sheet can ask for it by name. Remove the declaration to leave its files out.
 
 Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
