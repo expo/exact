@@ -498,6 +498,8 @@ pub enum Answer {
         node: u32,
         role: String,
     },
+    /// The finger moves an element with `pan`.
+    TestPans,
     /// The finger scrolls the node this far, along the axes that the node scrolls.
     TestScrollPort {
         horizontal: bool,

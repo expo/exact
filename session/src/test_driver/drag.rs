@@ -75,17 +75,9 @@ pub(super) fn scroll(
     horizontal: bool,
     by: [f64; 2],
 ) -> Result<Answer, String> {
-    let Step::Drag {
-        from: None,
-        release: None,
-        press: None,
-        over: None,
-        hold: None,
-        ..
-    } = step
-    else {
+    if !plain(step) {
         return Ok(Answer::TestPointerMount(None));
-    };
+    }
     let [along, across] = if horizontal { by } else { [by[1], by[0]] };
     let event = if across == 0. {
         Event::Scroll {
@@ -97,4 +89,53 @@ pub(super) fn scroll(
         Event::Pan { node, by }
     };
     call(client, Op::Input(event))
+}
+
+/// Whether the step says only how far the finger goes.
+fn plain(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::Drag {
+            from: None,
+            release: None,
+            press: None,
+            over: None,
+            hold: None,
+            ..
+        }
+    )
+}
+
+/// The distance reaches `pan` at once, and the finger lifts at rest.
+pub(super) fn pan(client: &Client, step: &Step, node: u32) -> Result<Answer, String> {
+    match step {
+        Step::Drag { dx, dy, .. } if plain(step) => {
+            let by = [*dx, *dy];
+            call(client, Op::Input(Event::Drag { node, by }))
+        }
+        _ => Ok(Answer::TestPointerMount(None)),
+    }
+}
+
+/// Moves the row of a grip to the place of another row, or says why it cannot.
+pub(super) fn onto(
+    client: &Client,
+    target: &str,
+    grip: u32,
+    to: &str,
+    known_ids: &[String],
+) -> Result<Option<String>, String> {
+    let Some(onto) = find(client, to)? else {
+        let hint = missing_hint(to, known_ids);
+        return Ok(Some(format!(
+            "the Contract test found no place {to:?} to drop {target:?} on{hint}"
+        )));
+    };
+    match call(client, Op::Input(Event::Drop { grip, onto }))? {
+        Answer::Verdict(Verdict::Accepted) => settle(client).map(|()| None),
+        Answer::Verdict(Verdict::Dropped) => Ok(Some(format!(
+            "dragging {target:?} to {to:?} moved no row: {target:?} must be an enabled handle with `reorderFor`, and {to:?} in another row of a list with `reorderdrop`"
+        ))),
+        _ => Err(format!("could not drop {target:?} on {to:?}")),
+    }
 }

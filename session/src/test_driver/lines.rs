@@ -259,6 +259,16 @@ pub(super) fn run_lines(
                 if has_request_assertions {
                     take_requests(client, Some(faults))?;
                 }
+                if let Step::Drag {
+                    to: Some((to, _)), ..
+                } = step
+                {
+                    if let Some(why) = drag::onto(client, target, node, to, &known_ids)? {
+                        fail(why);
+                        break;
+                    }
+                    continue;
+                }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal {
                         node,
@@ -274,6 +284,7 @@ pub(super) fn run_lines(
                     Answer::TestScrollPort { horizontal, by } => {
                         drag::scroll(client, step, node, horizontal, by)?
                     }
+                    Answer::TestPans => drag::pan(client, step, node)?,
                     answer => answer,
                 };
                 let refusal = match answer {
