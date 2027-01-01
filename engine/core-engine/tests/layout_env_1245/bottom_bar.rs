@@ -246,3 +246,46 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_nested_visit_neither_claims_nor_blocks_the_reservation() {
+    let plan = compile(
+        r##"
+component App:
+  state duplicate = false
+  action toggle:
+    duplicate = !duplicate
+  view:
+    column position="relative" height=320:
+      button "Toggle" press=toggle testId="toggle"
+      scroll id="books" testId="books" flex=1
+      column display="none" id=(duplicate ? "books" : "")
+      column navigationKey="2":
+        scroll id="books" testId="inner" height=40
+        scroll id="detail" testId="inside" height=40
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #books 8px"
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #detail 8px"
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let books = node_id(&mut engine, "books");
+    let inner = node_id(&mut engine, "inner");
+    let inside = node_id(&mut engine, "inside");
+    let node = node_id(&mut engine, "toggle");
+    for step in 0..3 {
+        if step > 0 {
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert!(scene.row::<ScrollPolicy>(inside).is_none());
+        assert!(scene.row::<ScrollPolicy>(inner).is_none());
+        let edges = scene
+            .row::<ScrollPolicy>(books)
+            .map(|(p, _)| (p.content_bottom, p.vertical_bottom));
+        assert_eq!(edges, (step != 1).then_some((48., 40.)));
+    }
+}
