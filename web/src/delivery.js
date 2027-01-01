@@ -838,6 +838,7 @@ export function createDeliveryClient({
     if (older.some((rel) => readsBoth(manifestOf(st, rel).schema, current, schema.writes))) return undefined;
     // An active release that failed twice and could not be replaced will not become a recovery.
     if (st.active?.failed && !st.stable) return undefined;
+    if (await nothingRuns(st)) return undefined;
     throw new Error('install intact recovery that reads the current and migrated state');
   }
 
@@ -858,6 +859,13 @@ export function createDeliveryClient({
       if (st.blobs[digest]?.cached !== undefined && !(await blobStore?.has(digest))) return false;
     }
     return true;
+  }
+
+  // Whether the browser dropped the blobs of the active release and nothing else can read the
+  // persisted state. Only another release gets such a page running again.
+  async function nothingRuns(st) {
+    if (!st.active || (await cachedBlobsHeld(st, st.active))) return false;
+    return !(await releaseIntact(st, st.fallback)) && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema);
   }
 
   // Returns false, changing nothing, when no intact recovery can read the persisted state.
@@ -1298,10 +1306,10 @@ export function createDeliveryClient({
           current.stable = false;
           nextActivation(current);
         } else {
-          // The page already runs these bytes, so they keep their boot attempt and their health.
-          // Failures under another range belong to its release and do not count for this one.
+          // These bytes keep the health that they showed. Failures and boot attempts under another
+          // range belong to its release and do not count for this one.
           if (rangeOf(current.active.sequence) !== rangeOf(seq)) {
-            current.abnormal = 0;
+            nextActivation(current);
             delete current.active.failed;
           }
           current.active.sequence = seq;

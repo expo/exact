@@ -343,7 +343,8 @@ pub(crate) struct Renewal {
     pub release_files: Vec<PathBuf>,
     /// The first sequence that the replaced release keys cannot sign for an app, and whether
     /// this root opens it. If not, only a new binary with that `targets_seq_floor` does. None if
-    /// the keys stay, if no sequence is left, or if this folder signed nothing and so cannot tell.
+    /// the keys stay, if no sequence is left, or if the sequence file is not above the floor of the
+    /// bootstrap, so that nothing shows what the old keys signed.
     pub above_old_keys: Option<(u64, bool)>,
     /// The oldest root that a release can still lead to the newest one, when that is not the first.
     pub oldest: Option<u64>,

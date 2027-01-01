@@ -802,9 +802,16 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
     (
         "failures of an older range counted",
         &[
-            ("            current.abnormal = 0;\n            delete current.active.failed;\n", "            delete current.active.failed;\n"),
+            ("            nextActivation(current);\n            delete current.active.failed;\n", "            delete current.active.failed;\n"),
         ],
         "the failures of a sequence do not count",
+    ),
+    (
+        "boot attempt of an older range kept",
+        &[
+            ("            nextActivation(current);\n            delete current.active.failed;\n", "            current.abnormal = 0;\n            delete current.active.failed;\n"),
+        ],
+        "signed again under the next root are another release",
     ),
     (
         "mark of a failed release kept in a new range",
@@ -854,6 +861,20 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
             ("    const older = held.filter((rel) => !sameRange(rel));\n", "    const older = [];\n    for (const rel of held) if (!sameRange(rel) && (await releaseIntact(st, rel))) older.push(rel);\n"),
         ],
         "a lost blob of an older range",
+    ),
+    (
+        "recovery release without its blobs locks out its fix",
+        &[
+            ("    if (await nothingRuns(st)) return undefined;\n", ""),
+        ],
+        "lost its blobs before it was healthy",
+    ),
+    (
+        "lost blobs allow a migration that the embedded build cannot follow",
+        &[
+            ("return !(await releaseIntact(st, st.fallback)) && !schemaReads(embeddedSchema(bootstrap), st.persistedSchema);", "return !(await releaseIntact(st, st.fallback));"),
+        ],
+        "lost its blobs before it was healthy",
     ),
     (
         "unproven release counted as a recovery",

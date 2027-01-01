@@ -440,6 +440,17 @@ fn a_stream_above_its_range_goes_on_once_the_binary_names_its_last_release() {
     let staged = feed.stage("one", "two");
     assert_eq!(staged.verdict, Verdict::Pass, "{:?}", staged.findings);
     assert_eq!(take("two"), date + 1);
+
+    // An app that was built without the floor takes neither.
+    floor(0);
+    let refused = feed.stage("one", "two");
+    let message = &refused.findings[0].message;
+    assert_ne!(refused.verdict, Verdict::Pass, "{message}");
+    assert!(
+        message.contains(&format!("has sequence {}", date + 1))
+            && message.contains("takes none from 2199023255552"),
+        "{message}"
+    );
 }
 
 #[test]

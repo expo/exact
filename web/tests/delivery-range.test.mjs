@@ -99,15 +99,15 @@ test('the same bytes signed again under the next root are another release', asyn
   const open = tab(storage, 'tab-2');
   await open.launch();
   await open.markFirstPixel(1_000);
-  const epoch = stored(storage).activationEpoch;
   expect(stored(storage).fallback.sequence).toBe(3);
 
-  // The open page keeps its boot attempt, and no older release stays behind it.
+  // The attempt of the open page belongs to the old release, and no older release stays behind it.
   await t.applySignedBundle(renewed(2 * RANGE, { payloads, schema: KEEP }));
   expect(stored(storage).active.sequence).toBe(2 * RANGE);
   expect(stored(storage).fallback).toBe(null);
-  expect(stored(storage).activationEpoch).toBe(epoch);
-  expect(await open.markHealthy(31_000)).toBe(true);
+  expect(await open.markHealthy(31_000)).toBe(false);
+  await expect(open.reportUnhealthy('broken', 2_000)).rejects.toThrow(/stale boot attempt/);
+  expect(stored(storage).quarantined).toEqual({});
   expect((await failTwice(storage, 2 * RANGE)).kind).toBe('embedded');
 
   // The failure binds these bytes in this range alone.
@@ -126,9 +126,9 @@ test('the failures of a sequence do not count for the same bytes in a later rang
   await tab(storage, 'fail-2').launch();
   expect(stored(storage).abnormal).toBe(1);
   await t.applySignedBundle(renewed(2 * RANGE, { payloads }));
-  // The attempt of the open page is the only one that can still count.
+  // The launch of the open page does not count either.
   expect(stored(storage).abnormal).toBe(0);
-  expect(stored(storage).pending.owner).toBe('fail-2');
+  expect(stored(storage).pending).toBe(null);
   const next = tab(storage, 'tab-1');
   expect((await next.launch()).sequence).toBe(2 * RANGE);
   await next.markFirstPixel(1_000);
@@ -214,6 +214,42 @@ test('a lost blob of an older range does not lock the recovery release out', asy
     await expect(evicted.launch()).rejects.toThrow(/lost its cached blobs/);
     await evicted.applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }));
     expect((await evicted.launch()).sequence).toBe(2 * RANGE);
+
+    // Nor does it before the data is migrated, which the embedded build could not follow.
+    const before = memoryStorage();
+    await tab(before, 'tab-u', { hasBootLease: () => false }).applySignedBundle(thief(3, { schema: KEEP }));
+    await bootHealthy(before, 'tab-1');
+    globalThis.caches = memoryCaches();
+    await tab(before, 'tab-2').applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }));
+    expect(stored(before).active.sequence).toBe(2 * RANGE);
+  } finally {
+    delete globalThis.caches;
+  }
+});
+
+test('a recovery release that lost its blobs before it was healthy gives way to its fix', async () => {
+  globalThis.caches = memoryCaches();
+  try {
+    for (const migrated of [true, false]) {
+      const storage = memoryStorage();
+      const t = tab(storage, 'tab-u', { hasBootLease: () => false });
+      await t.applySignedBundle(thief(4, { schema: KEEP }));
+      await bootHealthy(storage, 'tab-1');
+      await t.applySignedBundle(renewed(2 * RANGE, { schema: MIGRATE }));
+      if (migrated) await tab(storage, 'fail-1').launch();
+      globalThis.caches = memoryCaches();
+      const evicted = tab(storage, 'tab-2');
+      const fix = () => evicted.applySignedBundle(renewed(2 * RANGE + 1, { schema: MIGRATE }));
+      if (migrated) {
+        await expect(evicted.launch()).rejects.toThrow(/lost its cached blobs/);
+        await fix();
+        expect((await evicted.launch()).sequence).toBe(2 * RANGE + 1);
+      } else {
+        // The embedded build still reads the data, so a page runs without the fix.
+        await expect(fix()).rejects.toThrow(/install intact recovery/);
+        expect((await evicted.launch()).kind).toBe('embedded');
+      }
+    }
   } finally {
     delete globalThis.caches;
   }
