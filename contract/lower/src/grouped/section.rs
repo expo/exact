@@ -1,4 +1,5 @@
 use super::*;
+use contract_syntax::Nodes;
 
 /// Whether a section's `display` only shows or hides it: `"block"` or
 /// `"none"`, written or chosen between, or unset (the side of a class choice
@@ -84,7 +85,7 @@ pub(super) fn section(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: vec![m("margin-bottom", metric, span)],
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
             instance: *instance,
         })
@@ -464,6 +465,9 @@ pub(super) fn section(
     if !cardless {
         group.push(m("row-gap", "separator-gap", span));
     }
+    if cardless {
+        group.push(crate::system_spacing::wrapper(span));
+    }
     group.push(s("overflow", "hidden", span));
     // The card casts the shadow; the section also contains its header and footer.
     if !shadows.is_empty() {
@@ -496,7 +500,7 @@ pub(super) fn section(
         tag: "column".into(),
         positional: Vec::new(),
         attrs: group,
-        children: body,
+        children: body.into(),
         span,
         instance: *instance,
     });
@@ -507,7 +511,7 @@ pub(super) fn section(
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: sheet,
-        children: out,
+        children: out.into(),
         span,
         instance: *instance,
     })

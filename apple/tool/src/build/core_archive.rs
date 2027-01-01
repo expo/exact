@@ -243,6 +243,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.glass_availability, "exact_glass_availability"),
         (plan.screen_turn, "exact_screen_turn"),
@@ -388,6 +393,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_canvas_visibility"),
         (true, DYNAMIC),
         (host.phone, "exact_phone_saves"),
+        (host.config.native_measure, "exact_native_measure"),
         (true, "exact_layout_pan"),
         (true, "exact_pinch"),
         (true, "exact_selection_events"),
@@ -838,6 +844,7 @@ pub struct CoreArchivePlan {
     pub shared_streams: bool,
     pub lossless_changes: bool,
     pub app_module_views: bool,
+    pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
@@ -928,6 +935,7 @@ pub struct CoreArchivePlan {
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
+    pub kept_mutations: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -1082,6 +1090,7 @@ impl CoreArchivePlan {
             && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
+            && !self.kept_mutations
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
@@ -1133,6 +1142,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.native_measure, "exact_native_measure"),
         (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),

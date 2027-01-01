@@ -5,6 +5,7 @@ pub(super) fn link(
     mut action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
     let BuildInputs {
+        products,
         options,
         app,
         source,
@@ -535,7 +536,7 @@ pub(super) fn link(
             let lists = is_resident || selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        let navigation = router || dynamic_core;
+        let navigation = router || dynamic_core || plan.has_kept_mutations();
         let late_bar = navigation && (reloadable || selection::late_bar(&plan));
         sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
@@ -759,7 +760,7 @@ pub(super) fn link(
             && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
-                own.is_core() && !own.has_companions(),
+                own.supports_worker(),
                 own.config.uikit.button_metrics,
                 simulator,
             )
@@ -773,7 +774,6 @@ pub(super) fn link(
             && !owner.element_scroll
             && !canvas
             && !companion
-            && !own.packages.selected()
             && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
@@ -1430,8 +1430,10 @@ pub(super) fn link(
     let packages = keeps
         .then(|| linked::packages(&mut own.packages, app_dir, &out))
         .transpose()?;
+    let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            staged: &staged,
             share_code: share_code.as_ref(),
             flags,
             shared_host,
