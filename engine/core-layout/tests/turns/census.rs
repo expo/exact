@@ -189,6 +189,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "may_change",
             "assert_stands",
             "asks_generally",
+            "asks_texts",
             "declines_text",
             "depth",
             "resizes",

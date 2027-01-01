@@ -391,6 +391,24 @@ impl TxnState {
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
     }
+    /// Whether the turn has edited nothing but one text that breaks its own lines, and that once.
+    #[cfg(debug_assertions)]
+    fn edits_one_text(&self) -> bool {
+        use TxnUndo::{Fields, Insert, Leaf, Remove, Reparent, TextField};
+        let undo = self.undo.full.iter().flatten().chain(&self.undo.top);
+        let mut edits = undo.filter(|undo| {
+            matches!(
+                undo,
+                Fields { .. }
+                    | Insert { .. }
+                    | Leaf { .. }
+                    | Remove(_)
+                    | Reparent(_)
+                    | TextField { .. }
+            )
+        });
+        matches!(edits.next(), Some(TextField { .. })) && edits.next().is_none()
+    }
     /// The cache of `key` gets an answer that the turn may not record. A rollback has to empty the
     /// cache: an edit that leaves a text's size changes no epoch above the text, so the answer
     /// would still hold.
