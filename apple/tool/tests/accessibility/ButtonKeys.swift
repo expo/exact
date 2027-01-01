@@ -2,7 +2,7 @@ import XCTest
 
 final class Observe: XCTestCase {
   // Typing text detaches the simulated hardware keyboard between keys and drops focus.
-  @MainActor private func send(_ usage: UIKeyboardHIDUsage) throws {
+  @MainActor private func send(_ usage: UIKeyboardHIDUsage, duration: Double = 0.09) throws {
     let device = XCUIDevice.shared
     let cls: AnyClass = try XCTUnwrap(NSClassFromString("XCDeviceEvent"))
     let create = NSSelectorFromString("deviceEventWithPage:usage:duration:")
@@ -13,7 +13,7 @@ final class Observe: XCTestCase {
     let make = try XCTUnwrap(class_getClassMethod(cls, create))
     let perform = try XCTUnwrap(class_getInstanceMethod(XCUIDevice.self, send))
     let event = unsafeBitCast(method_getImplementation(make), to: Make.self)(
-      cls, create, 7, UInt32(usage.rawValue), 0.09)
+      cls, create, 7, UInt32(usage.rawValue), duration)
     var error: NSError?
     let sent = unsafeBitCast(method_getImplementation(perform), to: Send.self)(
       device, send, event, &error)
@@ -50,9 +50,10 @@ final class Observe: XCTestCase {
     XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
     try send(.keyboardTab)
 
-    func checkKeys(_ item: XCUIElement, _ mark: String) throws {
+    func checkKeys(_ item: XCUIElement, _ space: String, _ enter: String? = nil) throws {
       for key in [UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter] {
         XCTAssertTrue(item.hasFocus, app.debugDescription)
+        let mark = key == .keyboardSpacebar ? space : enter ?? space
         let before = status.label
         try send(key)
         let changed = status.wait(for: \.label, toEqual: before + mark, timeout: 4)
@@ -63,9 +64,11 @@ final class Observe: XCTestCase {
       }
     }
 
-    func check(_ letter: UIKeyboardHIDUsage, _ item: XCUIElement, _ mark: String) throws {
+    func check(
+      _ letter: UIKeyboardHIDUsage, _ item: XCUIElement, _ space: String, _ enter: String? = nil
+    ) throws {
       try send(letter)
-      try checkKeys(item, mark)
+      try checkKeys(item, space, enter)
     }
 
     try send(.keyboardP)
@@ -77,9 +80,39 @@ final class Observe: XCTestCase {
     try check(.keyboardR, app.buttons["Row"], "R")
     try check(.keyboardL, app.links["Detail"], "/detail")
     try check(.keyboardD, app.buttons["Drawn"], "D")
+    let controls = app.descendants(matching: .any)
+    try check(.keyboardC, controls["Check"], "C", "c")
+    try check(.keyboardS, controls["Sound"], "S", "s")
+    try check(.keyboardA, app.buttons["Choice"], "A")
+    try check(.keyboardT, app.buttons["Page"], "T")
+    try check(.keyboardM, app.buttons["More"], "+", "-")
+    try check(.keyboardV, app.buttons["Intercept"], "V")
+    try check(.keyboardB, app.links["Browse"], "", "B")
+    try send(.keyboardP)
+    XCTAssertTrue(app.buttons["Plain"].hasFocus, app.debugDescription)
+    for key in [UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter] {
+      let before = status.label
+      try send(key, duration: 1.2)
+      XCTAssertEqual(status.label, before + "P")
+    }
+    for key in [UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter] {
+      try send(.keyboardO)
+      try send(key)
+      let dismiss = app.buttons["Dismiss"]
+      XCTAssertTrue(dismiss.waitForExistence(timeout: 5), app.debugDescription)
+      dismiss.tap()
+      XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+    }
     try send(.keyboardK)
     XCTAssertTrue(app.buttons["Fallback"].waitForExistence(timeout: 5))
     try check(.keyboardE, app.buttons["Empty"], "S")
     try check(.keyboardP, app.buttons["Plain"], "P")
+    try send(.keyboardF)
+    let editor = app.textFields["Editor"]
+    let log = status.label
+    try send(.keyboardSpacebar)
+    try send(.keyboardReturnOrEnter)
+    XCTAssertEqual(editor.value as? String, " ")
+    XCTAssertEqual(status.label, log)
   }
 }

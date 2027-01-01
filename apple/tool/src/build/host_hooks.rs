@@ -46,6 +46,7 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
+        files.swift(self.field_keys, "keyboard/ControlKey");
         files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
         files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
         if self.toolbar_keys && self.visual_effects {
@@ -205,11 +206,14 @@ extension FocusGroup {
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);
         }
         if self.field_keys {
+            out.push_str("struct HeldKeyFocus {\n");
             out.push_str(if self.key_target {
-                "struct HeldKeyFocus { let id: UInt32? }\n"
+                "  let id: UInt32?\n"
             } else {
-                "struct HeldKeyFocus { init(id: UInt32?) {}\n  var id: UInt32? { nil } }\n"
+                "  init(id: UInt32?) {}\n  var id: UInt32? { nil }\n"
             });
+            out.when(self.control_focus, "  var activation: ControlKey?\n");
+            out.push_str("}\n");
             let _ = writeln!(out, "let sendsKeyTarget = {}", self.key_target);
             let _ = writeln!(out, "let sendsKeyCaps = {}", self.key_caps);
         }

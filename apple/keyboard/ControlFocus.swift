@@ -11,6 +11,12 @@ extension Snapshot {
     return FocusStop(id: id, generation: node.generation)
   }
 
+  fileprivate func isPressLink(_ id: UInt32) -> Bool {
+    guard role(id) == .link, let node = node(id) else { return false }
+    return node.flags & SceneFlag.fieldInput != 0 || node.kind == SceneKind.text.rawValue
+      || node.kind == SceneKind.box.rawValue
+  }
+
   func focusPath(_ id: UInt32) -> some Sequence<UInt32> {
     sequence(first: id) { UInt32(exactly: self.parent($0)) }
   }
@@ -30,8 +36,13 @@ extension ControlEnvironment {
   }
 }
 
+@MainActor private func editorHasKeys<T>(_: T) -> Bool { false }
 @MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
 @MainActor private func showKeyboardLook<T>(_: T) {}
+
+@MainActor private func afterControlKey<T>(_: T, _: String?, _ press: @escaping () -> Void) {
+  press()
+}
 
 extension UIControl {
   fileprivate func canActivate(_ scene: Snapshot, _ id: UInt32) -> Bool {
@@ -81,19 +92,26 @@ extension SessionView: ControlEnvironment {
     guard let control = focusView(stop, scene), control.canActivate(scene, stop.id) else {
       return []
     }
-    return [" ", "\r"].map { input in
+    let inputs = scene.isPressLink(stop.id) ? ["\r"] : [" ", "\r"]
+    return inputs.map { input in
       let key = UIKeyCommand(input: input, modifierFlags: [], action: #selector(activateControl))
       key.wantsPriorityOverSystemBehavior = true
+      if #available(iOS 26, *) { key.repeatBehavior = .nonRepeatable }
       return key
     }
   }
 
   @objc func activateControl(_ key: UIKeyCommand) {
-    guard let scene = snapshot, let stop = focusedControl(scene),
-      let control = focusView(stop, scene), control.canActivate(scene, stop.id)
-    else { return }
-    showKeyboardLook(self)
-    control.activateFromKeyboard()
+    guard let scene = snapshot, let stop = focusedControl(scene) else { return }
+    let input = key.input
+    afterControlKey(self, input) { [weak self] in
+      guard let self, let scene = self.snapshot, self.focusedControl(scene) == stop,
+        let control = self.focusView(stop, scene), control.canActivate(scene, stop.id),
+        input == "\r" || !scene.isPressLink(stop.id)
+      else { return }
+      showKeyboardLook(self)
+      control.activateFromKeyboard()
+    }
   }
 
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
@@ -101,7 +119,7 @@ extension SessionView: ControlEnvironment {
   }
 
   func focusedControl(_ scene: Snapshot) -> FocusStop? {
-    guard let window = controlWindow, window.isKeyWindow,
+    guard let window = controlWindow, window.isKeyWindow, !editorHasKeys(window),
       let view = window.windowScene?.focusSystem?.focusedItem as? UIControl,
       let id = UInt32(exactly: view.tag), views[id] === view
     else { return nil }

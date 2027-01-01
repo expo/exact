@@ -507,7 +507,7 @@ final class KeyboardHost: NSObject {
     return input.isDescendant(of: view)
   }
 
-  private func activeEditor(in window: UIWindow, search: Bool = true) -> UIView? {
+  fileprivate func activeEditor(in window: UIWindow, search: Bool = true) -> UIView? {
     if let editor, editor.window === window, editor.isFirstResponder { return editor }
     guard search else { return nil }
     editor = Self.firstResponder(in: window)
@@ -871,3 +871,9 @@ final class KeyboardHost: NSObject {
 @inline(__always) private func followsKeyboardGuide<T: UIViewController>(_: T) -> Bool { false }
 @inline(__always) func keyboardGuideMoved<T: UIViewController>(_: T) {}
 private func endRevealTravel(_: some UIScrollView) {}
+
+@MainActor func editorHasKeys(_ window: UIWindow) -> Bool {
+  guard let screen = window.rootViewController as? ScreenController else { return false }
+  return KeyboardHost.attached(to: screen)?.activeEditor(in: window, search: false)
+    is any UITextInput
+}
