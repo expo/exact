@@ -119,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.
@@ -509,6 +509,17 @@ impl Report<'_> {
                 }
                 continue;
             }
+            if let Some(why) =
+                exact_core_plan::swipes::delete_refusal(self.plan, &binding, "Windows")
+            {
+                self.refuse(why, Some(site));
+                continue;
+            }
+            // A grouped list names a size for the switch in a row. Only the Mac has a smaller one
+            // there, and Windows draws its one size.
+            if exact_core_plan::implicit_control_size(&binding) {
+                continue;
+            }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
                 true => self.menu(node, &binding, site),
                 false if binding.is_prop(PropId::TabIndex) => {
@@ -828,6 +839,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
         PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,

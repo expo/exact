@@ -22,8 +22,8 @@ nothing.
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
-| `copyText` | Yes | Not with `worlds` or a `canvas` drawer | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
-| [`copyImage`](#copy-a-picture) | No | Not with a `collection`, `worlds` or a `canvas` drawer | No | Not with a `collection` | No | No |
+| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
+| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -664,8 +664,9 @@ The companion may have been removed. Keep the receiving element mounted
 until the reply arrives. Collections and UIKit Canvas apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
-`exact check android` refuses both if `app.json` has a nonempty `worlds`
-object. Use `openURL` with one argument. `openURL("app-settings:")`
+`exact check android` refuses both if the app declares an origin
+collection, uses a `canvas` element or has a nonempty `worlds` object in
+`app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
 opens the app's settings.
 
 `share(title=, text=, html=, url=, files=, preview=)` opens the system share sheet. Use
@@ -861,9 +862,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS, use a standalone app without a collection, a Rust world or a Canvas drawer.
-On macOS, use a standalone app without a collection, a Rust world, a Rust surface or
-a shader canvas. Quick Look reads a private copy and Exact removes it on close.
+On iOS, use a standalone app without a collection, `worlds` or a Canvas drawer
+in `data/`. On macOS, use a standalone app without a collection, `surfaces`,
+`worlds` or a [shader canvas](../contract/reference/docs/recipes/gpu-shader.md).
+Quick Look reads a private copy and Exact removes it on close.
 The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
 opens over the page or sheet.
 
@@ -1130,8 +1132,9 @@ its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
-it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
-the app has both a `canvas` element and a `data/Cargo.toml` file.
+it also refuses `wakelock` beside `surfaces` or a
+[shader canvas](../contract/reference/docs/recipes/gpu-shader.md). On iOS, it
+refuses `wakelock` if the app draws a canvas from its `data/` crate.
 
 ## Keep a screen out of screenshots
 

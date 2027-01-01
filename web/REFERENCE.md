@@ -512,7 +512,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
-| `web.app-code` | Fix the app's compiled code file as the message says. The web refuses `app.swift`. An app can have several compiled files, such as `app.c` and `app.cpp`. A file must compile when the Contract uses one of its sources or `app.ts` uses one of its direct functions. Two compiled files cannot export the same source. Export each app source that the Contract uses from a compiled file or from `app.ts`, not from both. |
+| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web supports `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt` and `app.aln`, and refuses `app.swift`. An app can combine multiple compiled files beside `app.ts` with at most one large-runtime language (`app.kt` or `app.aln`). Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -897,13 +897,13 @@ fetches none of those answers again until a `refresh`.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`.
-- A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`. A request that cannot be made because a header would contain a line break keeps its message, which names only the source and the header, and is not in `answer.failures`.
-- The server does not send a read with an argument that is `NaN` or infinite, as `0 / 0` gives. That read alone fails with code `error`. The browser asks for it only after a `refresh` or with another argument. A list that asks one `app.ts` source with both `none` and such a number gets a 500, and `answer.refusal` names the resource.
+- A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`.
+- A non-finite argument (such as `0 / 0`) or a header value with a line break or zero byte fails only that read. The server and browser check before sending a request or calling the app. The page and `answer.failures` get the source name and the cause, with no argument or header value. For a list that asks with both `none` and `some(0 / 0)`, the browser adopts the answer for `none` and reports the other member as failed. A valid argument lets the read start again.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
 - An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
 - The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
 - Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
-- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in `app.rs` or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
@@ -935,7 +935,7 @@ let answer = request::render_public(&server, url, limits, fetch, |ask| {
 - The browser asks for every `app.ts` source that you do not name, and `answer.left_out` lists those of the first view. `render_interactive` leaves all of them to the browser.
 - A guard can read a source that you name, such as `when allowed` with `resource allowed = access() as shape bool else empty()`. Your resolver then decides the page before the server reads anything else, and `false` gives the guard's redirect. If you do not name the source, the published page is served (`None`), and the browser asks its guard.
 - For a source with `pages`, the resolver answers the first page. The browser calls `app.ts` for the later ones, so both must give the same cursors.
-- Preparation refuses a source of `dataActor`, a function that can return an iterator, and any source of an app with `app.rs` or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
+- Preparation refuses a source of `dataActor`, a function that can return an iterator, and any source of an app with [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
 
 ### URL snapshots
 
@@ -1487,16 +1487,15 @@ that list's first item. It still checks other lengths in the body and
 ignores conditions on enclosing views, even when an `if` would guarantee
 an empty list.
 
-The publisher keeps up to 16 distinct numeric stops for a bound length.
-Offsets, box dimensions, flex basis, flex factors and scale can also read
-continuous numbers. Each number must be finite. Offsets and scale allow
-negative values. Sizes and flex factors must be nonnegative.
-
-A component that a page calls more than once can also use a numeric prop in
-any other style that takes a number, such as `opacity`, `letter-spacing` or
-`border-top-width`. The page writes the number as it writes the literal, and
-keeps the last valid style at a number that the literal refuses, such as a
-fraction for `z-index`.
+Every style that takes a number, such as `opacity`, `letter-spacing`,
+`border-top-width`, `z-index` or `width`, can read a changing one, as in
+`opacity=level`. The line works the same in the view of a page and in a
+component, however often the page calls it. The page writes the number as it
+writes the literal. A number that is not finite or that the literal refuses,
+such as a fraction for `z-index` or a negative width, refuses the action that
+set it: its writes are undone and the last valid style stays. An `:active`
+block is the exception. It takes a literal or a choice between literals, as in
+`opacity=(on ? 0.5 : 0.8)`.
 
 A line height must be nonnegative. Use `line-height=n` to multiply the font
 size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write
