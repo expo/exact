@@ -25,6 +25,21 @@ struct Hits {
 }
 
 impl Run {
+    /// The same look for other bytes, with the face of `node`.
+    pub fn moved(&self, node: u32, bytes: std::ops::Range<usize>) -> Self {
+        Self {
+            node,
+            bytes,
+            decoration: self.decoration,
+            #[cfg(feature = "line-looks")]
+            line_look: self.line_look.clone(),
+            ink: self.ink,
+            backgrounds: self.backgrounds.clone(),
+            #[cfg(feature = "text-links")]
+            hits: None,
+        }
+    }
+
     pub fn tracks_hits(&self) -> bool {
         #[cfg(feature = "text-links")]
         return self.hits.is_some();
@@ -72,6 +87,8 @@ pub(super) struct Paragraph {
     #[cfg(feature = "line-looks")]
     colours: (Palette, Option<u32>),
     #[cfg(feature = "line-looks")]
+    page: Palette,
+    #[cfg(feature = "line-looks")]
     node: u32,
     backgrounds: Vec<u32>,
 }
@@ -110,6 +127,8 @@ pub(super) fn paragraph<'a>(
         #[cfg(feature = "line-looks")]
         colours: (from.palette, from.ink),
         #[cfg(feature = "line-looks")]
+        page: from.page,
+        #[cfg(feature = "line-looks")]
         node: id,
         ..Default::default()
     };
@@ -135,26 +154,72 @@ pub(super) fn paragraph<'a>(
     Some(paragraph)
 }
 
-/// The text of `id` as one run, when one of its lines has a colour or a place of its own.
+/// The text of `id` as one run, when one of its lines has not the colour or the place that its
+/// letters give it.
 #[cfg(feature = "line-looks")]
 pub(super) fn inked(
     view: &View<'_>,
     id: u32,
     text: &str,
     space: WhiteSpace,
-    (palette, ink, alpha): (Palette, u32, u32),
+    (page, palette, ink, alpha): (Palette, Palette, u32, u32),
 ) -> Option<Paragraph> {
-    (view.snapshot).row::<exact_scene::TextLineInk>(id)?;
+    (view.companion.node(id)).filter(|meta| meta.text_decoration_line != 0)?;
     let mut paragraph = Paragraph {
         colours: (palette, Some(ink)),
+        page,
         node: id,
         ..Default::default()
     };
     paragraph.append(view, id, text, space, ink, (palette, alpha));
+    (paragraph.runs.first()?).line_look.as_ref()?;
     if !space.preserves() {
         paragraph.trim();
     }
     Some(paragraph)
+}
+
+/// The captions of the button `id` as runs of `text`, which joins them, when one of their lines has
+/// not the colour or the place that its letters give it.
+#[cfg(feature = "line-looks")]
+pub(super) fn captions(
+    view: &View<'_>,
+    id: u32,
+    text: &str,
+    (page, palette, ink, alpha): (Palette, Palette, u32, u32),
+) -> Vec<Run> {
+    let lined = Lined {
+        scene: view.snapshot,
+        companion: view.companion,
+        node: id,
+        page,
+        palette,
+        ink: Some(ink),
+    };
+    let mut start = 0;
+    let runs: Vec<_> = words::words(view.snapshot, id)
+        .map(|(node, part)| {
+            // A space joins it to the next one.
+            let bytes = start..(start + part.len() + 1).min(text.len());
+            start = bytes.end;
+            let (decoration, look) = lined.of(node, palette, Some(ink), alpha);
+            Run {
+                node,
+                decoration,
+                line_look: look.map(Box::new),
+                bytes,
+                ink,
+                backgrounds: Vec::new(),
+                #[cfg(feature = "text-links")]
+                hits: None,
+            }
+        })
+        .filter(|run| !run.bytes.is_empty())
+        .collect();
+    match runs.iter().any(|run| run.line_look.is_some()) {
+        true => runs,
+        false => Vec::new(),
+    }
 }
 
 impl Paragraph {
@@ -238,6 +303,7 @@ impl Paragraph {
             scene: view.snapshot,
             companion: view.companion,
             node: self.node,
+            page: self.page,
             palette: self.colours.0,
             ink: self
                 .colours

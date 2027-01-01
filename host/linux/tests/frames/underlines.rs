@@ -186,3 +186,65 @@ fn a_line_that_changes_on_a_box_changes_under_the_text_inside_it() {
         assert!(pressed.frame().pixels == wanted, "{state}");
     }
 }
+
+/// How many pixels the lowest row of these has.
+fn lowest(pixels: &[(usize, usize)]) -> usize {
+    let bottom = pixels.iter().map(|p| p.1).max().unwrap_or(0);
+    pixels.iter().filter(|p| p.1 == bottom).count()
+}
+
+#[test]
+fn seeded_text_without_a_line_of_its_own_shows_that_of_a_box_in_the_look_of_the_box() {
+    let text = "text \"HHHHH\" color=\"#ff0000\" font-size=12";
+    let line = "text-decoration=\"underline\"";
+    // The letters of a box can have the colour of a box around it.
+    for view in [
+        format!("      column color=\"#00ff00\" {line}:\n        {text}\n"),
+        format!("      column color=\"#00ff00\":\n        column {line}:\n          {text}\n"),
+        format!(
+            "      column color=\"#00ff00\" {line}:\n        {text} {}\n",
+            underline("#0000ff", "12px")
+        ),
+    ] {
+        assert!(lowest(&lines(&view, 1.)[0]) > 30, "{view}");
+    }
+    let top = |size: u32| {
+        let view = format!("      column text-decoration=\"underline #00ff00\" font-size={size}:\n        {text} line-height=\"40px\"\n");
+        lines(&view, 1.)[0][0].1
+    };
+    assert!(top(60) > top(12), "the font of the box places the line");
+}
+
+#[test]
+fn seeded_a_box_without_an_underline_hands_on_the_one_above_it() {
+    let green = underline("#00ff00", "4px");
+    let text = format!("text \"HHHHH\" {}\n", underline("#0000ff", "9px"));
+    let direct = lines(&format!("      column {green}:\n        {text}"), 1.);
+    let view = format!(
+        "      column {green}:\n        column text-decoration=\"none\":\n          {text}"
+    );
+    assert_eq!(lines(&view, 1.), direct);
+}
+
+#[test]
+fn seeded_the_colour_scheme_of_the_box_that_draws_a_line_chooses_its_colour() {
+    let pair = underline("light-dark(#00ff00, #0000ff)", "4px");
+    let red = underline("#ff0000", "9px");
+    let view =
+        format!("      column {pair}:\n        text \"HHHHH\" color-scheme=\"dark\" {red}\n");
+    let [green, blue] = lines(&view, 1.);
+    assert!(lowest(&green) > 30 && blue.is_empty());
+}
+
+#[test]
+fn seeded_a_button_with_the_look_of_the_host_shows_the_underline_around_it() {
+    let green = underline("#00ff00", "4px");
+    let button = "button appearance=\"auto\" width=200 height=60";
+    for button in [
+        format!("{button} \"HHHHH\""),
+        format!("{button}:\n          text \"HHHHH\""),
+    ] {
+        let view = format!("      column {green}:\n        {button}\n");
+        assert!(lowest(&lines(&view, 1.)[0]) > 30, "{view}");
+    }
+}

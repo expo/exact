@@ -39,7 +39,8 @@ fn seen(title: &str, spaces: &[inline::Piece]) -> usize {
 pub(super) fn runs(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
-    palette: crate::paint::Palette,
+    // That of the whole scene, and that of the node.
+    [page, palette]: [crate::paint::Palette; 2],
     node: u32,
     title: &mut String,
     visit: u64,
@@ -59,6 +60,7 @@ pub(super) fn runs(
         scene,
         companion,
         node,
+        page,
         palette: palette.enter(companion, node),
         // Letters that change with a state take their colour from the widget.
         ink: own_ink.filter(|_| own == [None; 3] && !moves),

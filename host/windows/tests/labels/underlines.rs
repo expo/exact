@@ -24,6 +24,11 @@ fn seeded_text_shows_its_own_underline_and_that_of_each_box_around_it() {
     };
     let green = "text-decoration=\"underline #00ff00\" text-underline-offset=\"4px\"";
     let blue = "text-decoration=\"underline #0000ff\" text-underline-offset=\"9px\"";
+    // A button with the look of the system shows the line of the box around it.
+    let view =
+        "      column {outer}:\n        button \"HHHHH\" appearance=\"auto\" width=200 height=60";
+    let [line, _] = shown(view, green, "", 96);
+    assert!(line.len() > 30, "{}", line.len());
     for view in [
         "      text {outer}:\n        text \"HHH \"\n        text \"HHH\" {inner}\n        text \" HHH\"",
         "      text {outer}:\n        text \"HHH \"\n        text \"HHH\" font-size=14 {inner}",

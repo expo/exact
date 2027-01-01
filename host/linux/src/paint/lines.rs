@@ -51,6 +51,8 @@ pub struct Lined<'a> {
     pub scene: &'a Snapshot,
     pub companion: &'a TerminalCompanion,
     pub node: u32,
+    /// The palette of the whole scene.
+    pub page: Palette,
     pub palette: Palette,
     /// The colour of its letters, if it is fixed.
     pub ink: Option<u32>,
@@ -81,6 +83,25 @@ impl Lined<'_> {
         (palette, palette.text_ink(self.scene, id).or(ink))
     }
 
+    /// The colours around and in the letters of a box that holds this text.
+    fn colours_around(&self, id: u32) -> (Palette, Option<u32>) {
+        let palette = self.page.at(self.scene, self.companion, Some(id));
+        if palette.contrast().is_some() {
+            let ink = self.palette.text_ink(self.scene, id);
+            return (self.palette, ink.or(self.ink));
+        }
+        let coloured = |id: u32| {
+            let palette = self.page.at(self.scene, self.companion, Some(id));
+            palette.text_ink(self.scene, id)
+        };
+        // Letters that take their colour from the box can change it with a state.
+        let ink = match (coloured(id), coloured(self.node)) {
+            (ink, own) if ink == own => self.ink,
+            (ink, _) => ink.or_else(|| Some(palette.canvas_text())),
+        };
+        (palette, ink)
+    }
+
     /// The underlines of the run `id`, from its own to the outermost.
     fn underlines(&self, id: u32, palette: Palette, alpha: u32) -> Vec<Underline> {
         let parent = |id| {
@@ -103,19 +124,18 @@ impl Lined<'_> {
                 inside &= owner != self.node;
                 owner = above;
             }
-            let row = self.row(shown);
-            let around = (owner != id).then(|| {
-                let ink = match inside {
-                    true => self.colours(owner).1,
-                    false => palette.text_ink(self.scene, owner).or(self.ink),
-                };
-                Around {
-                    letters: ink.map(|ink| faded(ink, alpha)),
-                    face: self
-                        .face(owner)
-                        .or(self.face(self.node))
-                        .unwrap_or_default(),
-                }
+            let row = self.row(owner);
+            let (palette, ink) = match (owner == id, inside) {
+                (true, _) => (palette, None),
+                (_, true) => self.colours(owner),
+                _ => self.colours_around(owner),
+            };
+            let around = (owner != id).then(|| Around {
+                letters: ink.map(|ink| faded(ink, alpha)),
+                face: self
+                    .face(owner)
+                    .or(self.face(self.node))
+                    .unwrap_or_default(),
             });
             // High contrast draws each line in the colour of its letters.
             let own = row.lines & 1 != 0 && palette.contrast().is_none();

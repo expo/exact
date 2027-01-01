@@ -500,6 +500,7 @@ fn seeded_every_label_of_a_window_shows_each_underline_around_its_words() {
     };
     for view in [
         format!("      text {face} height=60 {{outer}}:\n        text \"HHH \"\n        text \"HHH\" {{inner}}\n"),
+        format!("      column {{outer}}:\n        column text-decoration=\"none\":\n          text \"HHHHH\" {face} height=60 {{inner}}\n"),
         format!("      button width=200 height=60 {{outer}}:\n        text \"HHHHH\" {face} {{inner}}\n"),
         format!("      button appearance=\"none\" height=60 {{outer}}:\n        text \"HHHHH\" {face} {{inner}}\n"),
     ] {
@@ -509,6 +510,41 @@ fn seeded_every_label_of_a_window_shows_each_underline_around_its_words() {
         assert!(none.is_empty() && no.is_empty(), "{view}");
         assert_eq!(shown(&view, green, blue), [line, own], "{view}");
     }
+}
+
+/// A text that no longer draws a line of its own does no work in each frame.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_label_without_its_underline_leaves_the_frame_clock() {
+    let control = |line: &str| {
+        let (mut controls, ..) = decorated(&format!("      text \"HHH\" height=60 {line}\n"));
+        controls.remove(0)
+    };
+    let c = control("text-decoration=\"underline\" text-underline-offset=\"4px\"");
+    let mut native = Native::bind(
+        &c,
+        mpsc::channel().0,
+        Rc::default(),
+        &Default::default(),
+        None,
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    native.apply(&c, 0, &mut Default::default());
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    composition::picture(&window, &native.widget);
+    let paragraph = native
+        .widget
+        .clone()
+        .downcast::<inline::Paragraph>()
+        .unwrap();
+    assert!(paragraph.follows_pixels());
+    native.apply(&control(""), 0, &mut Default::default());
+    composition::picture(&window, &native.widget);
+    assert!(!paragraph.follows_pixels());
+    window.close();
 }
 
 #[gtk4::test]

@@ -353,9 +353,7 @@ impl ObjectImpl for ParagraphData {
 
 impl WidgetImpl for ParagraphData {
     fn unmap(&self) {
-        if let Some((clock, signal)) = self.painted.take() {
-            clock.disconnect(signal);
-        }
+        self.leave_pixels();
         self.parent_unmap();
     }
 
@@ -438,6 +436,12 @@ impl ParagraphData {
             }
         });
         *painted = Some((clock, signal));
+    }
+
+    fn leave_pixels(&self) {
+        if let Some((clock, signal)) = self.painted.take() {
+            clock.disconnect(signal);
+        }
     }
 }
 
@@ -660,7 +664,15 @@ impl Paragraph {
         imp.dark.set(c.palette.dark);
         imp.parts.replace(parts(c).cloned().unwrap_or_default());
         imp.moved.replace(text::moved(c));
+        if imp.moved.borrow().is_empty() {
+            imp.leave_pixels();
+        }
         self.queue_draw();
+    }
+
+    #[cfg(test)]
+    pub fn follows_pixels(&self) -> bool {
+        self.imp().painted.borrow().is_some()
     }
 
     /// The mouse for an element whose action takes its record.

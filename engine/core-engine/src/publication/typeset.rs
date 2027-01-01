@@ -110,6 +110,13 @@ impl<const SELECT: u32> Sites<SELECT> {
         ))]
         if let Some(style) = computed_style {
             line_ink(sides, node, kind, style);
+            // The underline of a box has the colour of the box's letters, which it does not draw.
+            let layout = row.layout.filter(|l| l.text.colour());
+            let boxed = typography.is_none() && underlines_inside(kind, style);
+            if let Some(layout) = layout.filter(|_| boxed) {
+                let [light, dark] = layout.text.ink(layout.color, layout.dark);
+                side(sides, TextColour::new(node, light, dark));
+            }
         }
         if let Some(text) = typography {
             // Android draws text and sets up its editors with the size layout measured.
@@ -196,6 +203,17 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
+/// Whether the host itself draws the underline of this box under the text inside it.
+pub(super) fn underlines_inside(kind: Kind, style: &exact_core::style_ir::ComputedStyle) -> bool {
+    cfg!(not(any(
+        exact_native,
+        target_os = "android",
+        target_os = "ios",
+        exact_no_scene_colours
+    ))) && kind != Kind::Text
+        && style.text_decoration_line() & 1 != 0
+}
+
 /// The look of the lines that a text shows. A host that draws the lines itself also reads the
 /// underline of a box around an underlined text, which shows beneath the text's own.
 #[cfg(any(
@@ -208,8 +226,7 @@ fn line_ink(
     kind: Kind,
     style: &exact_core::style_ir::ComputedStyle,
 ) {
-    let underlined = cfg!(not(exact_native)) && style.text_decoration_line() & 1 != 0;
-    if kind != Kind::Text && !underlined {
+    if kind != Kind::Text && !underlines_inside(kind, style) {
         return;
     }
     let [underline, through] = style.line_inks();
