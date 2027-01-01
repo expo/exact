@@ -296,7 +296,7 @@ fn entry() -> LaunchUrl {
 
 /// Run this test again in a process of its own, unless this is that process. GTK keeps to the
 /// thread that started it.
-pub(super) fn in_own_process() -> bool {
+fn in_own_process() -> bool {
     const ALONE: &str = "EXACT_TEST_ALONE";
     if std::env::var_os(ALONE).is_some() {
         return true;
