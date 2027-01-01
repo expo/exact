@@ -396,7 +396,7 @@ fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread:
         "forged delivery.json root must refuse build"
     );
 
-    // 3. Spin up a non-blocking loopback HTTP server and run web/tests/delivery.test.mjs in bun.
+    // 3. Spin up a non-blocking loopback HTTP server and run DELIVERY_SUITE in bun.
     let v2 = build_signed_bundle(&keys, 2, base_now + 20, b"<h1>web-v2</h1>");
     let v3 = build_signed_bundle(&keys, 3, base_now + 40, b"<h1>web-v3-stale</h1>");
     let v5 = build_signed_bundle(&keys, 5, base_now + 70, b"<h1>web-v5-bad</h1>");
@@ -472,7 +472,13 @@ fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread:
 
 /// The limit only stops a suite that hangs. Its longest test signs and checks more than a hundred
 /// root chains, which takes several seconds on a busy machine.
-const DELIVERY_SUITE: [&str; 4] = ["test", "--timeout", "60000", "web/tests/delivery.test.mjs"];
+const DELIVERY_SUITE: [&str; 5] = [
+    "test",
+    "--timeout",
+    "60000",
+    "web/tests/delivery.test.mjs",
+    "web/tests/delivery-range.test.mjs",
+];
 
 #[test]
 fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_suite() {
