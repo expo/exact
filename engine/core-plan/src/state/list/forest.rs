@@ -102,6 +102,23 @@ impl Sole for Sites<'_> {
         self.windows.regions.contains(&region)
     }
 
+    fn surround(&mut self, node: &str, children: &[Node<Value>], footer: bool) {
+        if let Some(Pending::New(window, rows)) = self.landing.found.get_mut(node) {
+            let list = &mut window.list;
+            // A second panel pass can reuse a window prepared by the first.
+            if rows.len() != list.mounted.len() {
+                return;
+            }
+            list.marks = [list.row_start() != 0, footer];
+            if footer {
+                rows.push(children.last().unwrap().clone());
+            }
+            if list.row_start() != 0 {
+                rows.insert(0, children[0].clone());
+            }
+        }
+    }
+
     fn windows(&self) -> bool {
         true
     }
@@ -1235,7 +1252,16 @@ impl Windows {
         core: &CoreSession,
         id: SlotId,
     ) -> Option<&Instances<Value>> {
-        Some(&self.owner(core, id)?.live)
+        let window = self.owner(core, id)?;
+        // The enclosing component bound the fixed views. Only row subtrees
+        // have an entry in the window's mount table.
+        if exact_core_regions::template::LIST_MARKS
+            && window.list.marks != [false; 2]
+            && !window.list.mounts.live.contains_key(&id)
+        {
+            return None;
+        }
+        Some(&window.live)
     }
 
     #[cfg(debug_assertions)]

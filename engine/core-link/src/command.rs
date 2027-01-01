@@ -114,6 +114,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
     ("--has-list-strip", features::lists::uses_strip),
+    ("--has-list-marks", features::lists::uses_marks),
     ("--has-list-transitions", |plan| {
         link::plan_uses_box_lists(plan) && features::presentation::uses_list_transition(plan)
     }),

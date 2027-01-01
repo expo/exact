@@ -556,6 +556,13 @@ component Feed(id: string, title: string):
         children
 "#;
     scrolls_apart(source);
+    for body in [
+        "view height=17\n        children",
+        "children\n        view height=23",
+        "view height=17\n        children\n        view height=23",
+    ] {
+        scrolls_apart(&source.replace("        children", &format!("        {body}")));
+    }
     let filling = source.replace(
         "    column:\n      button press=open",
         "    column height=120:\n      button press=open",

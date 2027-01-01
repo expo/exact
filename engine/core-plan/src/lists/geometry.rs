@@ -334,7 +334,21 @@ fn filled_row_template(
     let mut multiple = false;
     for (i, node) in p.nodes.iter().enumerate() {
         if direct(node.parent, node.arm) {
-            return Err("list.window-content");
+            let id = NodesId(i as u32);
+            if node.parent != Some(port)
+                || node.node_type != NodeType::View as u8
+                || has_style(p, port)
+                || runs_across(p, port)
+                || !style(p, port, StyleId::Appearance)
+                    .and_then(|b| unthemed_literal(p, &b))
+                    .is_some_and(|v| v.as_str() == Some("none"))
+                || !unique_style_binding(p, id, StyleId::Height)
+                    .and_then(|b| unthemed_literal(p, &b))
+                    .and_then(|v| layout_units(&v))
+                    .is_some_and(|h| h > 0)
+            {
+                return Err("list.window-content");
+            }
         }
         if node.arm == Some(arm) && node.parent.is_none() {
             multiple |= root.replace(NodesId(i as u32)).is_some();

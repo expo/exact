@@ -1319,3 +1319,124 @@ fn a_window_keeps_survivors_in_order_across_moves_and_insertions() {
         previous = next;
     }
 }
+
+#[test]
+fn fixed_views_surround_only_the_mounted_rows() {
+    for (before, after) in [(0, 0), (17, 0), (0, 23), (17, 23)] {
+        let mark = |h| {
+            if h == 0 {
+                String::new()
+            } else {
+                format!("view height={h} testId=\"m{h}\"")
+            }
+        };
+        let mut s = boot(&format!(
+            r#"component App:
+  view:
+    list id="feed" testId="list" listStyle="none" virtualized=true height=100 estimated-item-height=20:
+      {}
+      for i in range(100) key=i:
+        view height=20
+      {}
+"#,
+            mark(before),
+            mark(after)
+        ));
+        let id = s.target("list").unwrap();
+        let ends = [s.target("m17"), s.target("m23")];
+        assert_eq!(ends.map(|id| id.is_some()), [before > 0, after > 0]);
+        for at in [0., 1000., 2000., 0.] {
+            settle(&mut s, id, at);
+            assert_eq!(s.list_total_count(id), Some(100));
+            let list = s.list(id).unwrap();
+            assert_eq!(list.marks, [before > 0, after > 0]);
+            for (slot, h) in ends.into_iter().zip([before, after]) {
+                if let Some(slot) = slot {
+                    assert_eq!(s.core.reader_frame(slot).unwrap()[3], h as f32, "at {at}");
+                }
+            }
+            assert_eq!(
+                s.window_extent(id),
+                Some(f64::from(2000 + before + after)),
+                "at {at}, port {:?}",
+                s.list_port(id).unwrap().padding
+            );
+            assert_eq!(
+                s.window_row("feed", &Value::Number(50.), None),
+                Some((id, f64::from(1000 + before), 20.))
+            );
+            assert_eq!(ends, [s.target("m17"), s.target("m23")]);
+            let children = s.reader().child_order(id);
+            if before > 0 {
+                assert_eq!(children.get(0), ends[0]);
+            }
+            if after > 0 {
+                assert_eq!(children.get(children.len() - 1), ends[1]);
+            }
+            assert!(mounted_rows(&s, id).len() < 100);
+        }
+    }
+}
+
+#[test]
+fn fixed_views_bound_the_reach_events() {
+    let mut s = boot(
+        r#"component App:
+  state count = 100
+  action reached:
+    count = count + 1
+  view:
+    list id="feed" testId="list" virtualized=true listStyle="none" height=90 estimated-item-height=30 reach-margin="0px" reachstart=reached reachend=reached:
+      view height=120
+      for i in range(count) key=i:
+        view height=30
+      view height=110
+"#,
+    );
+    let id = s.target("list").unwrap();
+    for (at, edge) in [
+        (120., None),
+        (0., Some(EventKind::Reachstart)),
+        (3030., None),
+        (3140., Some(EventKind::Reachend)),
+    ] {
+        assert_eq!(s.report_window(id, at).unwrap().edge, edge, "at {at}");
+        drain(&mut s);
+    }
+}
+
+#[test]
+fn fixed_views_leave_the_row_work_unchanged() {
+    let run = |before: &str, after: &str, leading: f64, trailing: f64| {
+        let mut s = boot(&format!(
+            r#"component App:
+  state count = 100
+  action append:
+    count = count + 1
+  view:
+    list testId="list" listStyle="none" virtualized=true height=100 estimated-item-height=20 scrollFollowEnd=true:
+      {before}
+      for i in range(count) key=i:
+        view height=20
+      {after}
+"#
+        ));
+        let id = s.target("list").unwrap();
+        let mut steps = vec![];
+        let end = 1900. + leading + trailing;
+        for at in [360., 840., 1260.] {
+            settle(&mut s, id, at + leading);
+            let work = s.core().table_work().read();
+            assert_eq!(s.window_position(id), Some((at + leading, end)));
+            steps.push((mounted_rows(&s, id), work.rows_rendered, work.rows_visited));
+        }
+        settle(&mut s, id, end);
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert_eq!(s.window_position(id), Some((end + 20., end + 20.)));
+        steps
+    };
+    assert_eq!(
+        run("view height=17", "view height=23", 17., 23.),
+        run("", "", 0., 0.)
+    );
+}
