@@ -422,7 +422,7 @@ pub struct CoreEngine<
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
     #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-    kept_mutations: kept_mutations::Local,
+    kept_mutations: Box<kept_mutations::Local>,
     /// Present in the engine of a document that a server renders for a request.
     #[cfg(feature = "ssr")]
     pub document: Option<Box<data::DocumentReads>>,
@@ -969,6 +969,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Set the display grid before opening this session. Sibling scenes inherit it.
     pub fn set_border_grid(&mut self, grid: exact_core::style_ir::BorderGrid) {
         self.host.border_grid = Some(grid);
+    }
+
+    /// Supply the selected native view factories before opening the session.
+    #[cfg(exact_native_measure)]
+    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeMeasure) {
+        self.host.native_measure = Some(measure);
     }
 
     /// Install a host preference store before the first open. A store is
