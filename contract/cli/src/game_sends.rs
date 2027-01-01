@@ -64,7 +64,12 @@ fn refused(
             if !sends || skips_command(plan, &ops, at, target) {
                 return None;
             }
-            if target == "android" && send != PERMISSION_SEND && !lists_clips(plan, op.args[0]) {
+            let answers = match target {
+                "android" => true,
+                "ios" | "macos" => !lists_clips(plan, op.args[0]),
+                _ => false,
+            };
+            if answers && send != PERMISSION_SEND {
                 return None;
             }
             if send == PERMISSION_SEND && map.is_some_and(|map| map.motion_game(action, op.pc)) {
@@ -81,15 +86,15 @@ fn refused(
         let message = r#"For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package."#;
         return refused_at(sites, "permission-target", message);
     }
-    if target == "android" {
+    if matches!(target, "ios" | "macos") {
         let message = format!(
-            r#"`android` answers `{}` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`."#,
+            r#"`{target}` answers `{}` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`."#,
             &send[1..]
         );
         return refused_at(sites, "model-target", &message);
     }
     let message = format!(
-        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`."#,
+        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`."#,
         &send[1..]
     );
     refused_at(sites, "model-target", &message)

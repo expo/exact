@@ -54,6 +54,7 @@ mod list_maximum;
 mod lists;
 mod literals;
 mod match_arms;
+pub use match_arms::each_arm as each_match_arm;
 mod media;
 mod mutations;
 pub mod native_view;
@@ -99,6 +100,7 @@ pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
 mod uses;
+mod visits;
 mod vnext;
 pub use vnext::{visit_commands, visit_scoped};
 

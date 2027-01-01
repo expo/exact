@@ -21,43 +21,7 @@ use std::time::{Duration, Instant};
 
 const APP_KT: &str = include_str!("fixtures/kotlin_phone_check.kt");
 
-const APP_JSON: &str = r#"{
-  "name": "PhoneCheckKotlin",
-  "app": {
-    "id": "dev.exact.appcode",
-    "name": "PhoneCheckKotlin"
-  },
-  "host": {
-    "ios": { "minimumOS": "18.0" }
-  },
-  "packages": ["@exact/device"],
-  "grants": [
-    "net.fetch http://127.0.0.1:18422",
-    "net.websocket ws://127.0.0.1:18423",
-    "secret.keep phone_secret",
-    "secret.keep enclave_key",
-    "secret.keep peer_key",
-    "background.sync"
-  ],
-  "background_tasks": [
-    { "id": "refresh", "kind": "refresh", "handler": "bgRefresh" },
-    { "id": "process", "kind": "processing", "handler": "bgProcess" }
-  ],
-  "code": {
-    "kotlin": {
-      "cinterop": [
-        {
-          "name": "PhoneCalc",
-          "package": "demo.phonecalc",
-          "headers": ["clib/phone_calc.h"],
-          "headerFilter": ["clib/*"],
-          "sources": ["clib/phone_calc.c"]
-        }
-      ]
-    }
-  }
-}
-"#;
+const APP_JSON: &str = include_str!("../../../app-library/phone-check-swift/app.kotlin.json");
 
 const APP_CONTRACT: &str = include_str!("../../../app-library/phone-check-swift/app.contract");
 const APP_TS: &str = include_str!("../../../app-library/phone-check-swift/app.ts");
