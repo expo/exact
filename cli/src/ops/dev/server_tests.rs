@@ -850,20 +850,18 @@ struct Demo;
 exact_app::export!(Demo: echo);
 impl Demo {
     async fn echo(&self, word: String) -> Result<String, Error> {
-        #[cfg(target_os = "ios")]
-        {
-            use std::io::Write;
-            std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();
-        }
+        PROBE
         Ok(word)
     }
 }
 "#;
-    fs::write(
-        root.join("app.rs"),
-        library.replace("ADDRESS", &address.to_string()),
-    )
-    .unwrap();
+    let probe = r#"use std::io::Write;
+        std::net::TcpStream::connect("ADDRESS").unwrap().write_all(word.as_bytes()).unwrap();"#;
+    let source = root.join("app.rs");
+    let installed = library
+        .replace("PROBE", probe)
+        .replace("ADDRESS", &address.to_string());
+    fs::write(&source, installed).unwrap();
     let edit = |word: &str| {
         let page = format!(
             "component App:\n  resource answer = echo(\"{word}\") as shape string\n  view:\n    text answer\n"
@@ -912,6 +910,8 @@ impl Demo {
         assert_eq!(received, word);
     };
     expect("bundled");
+    // Web refuses raw sockets. Only the installed library can report the edited word.
+    fs::write(source, library.replace("PROBE", "")).unwrap();
     edit("edited");
     let built = server.refresh();
     assert!(built.passed, "{}", built.summary);
