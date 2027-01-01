@@ -736,6 +736,10 @@ fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
     let run = |style: &str| inside("text", style, "font-size=40");
     for (body, expected) in [
         (text("letter-spacing=1"), false),
+        (
+            text(r#"text-decoration="underline" text-underline-offset=4"#),
+            true,
+        ),
         (text(r#"line-height="normal""#), false),
         (text("line-height=1.2"), false),
         (text("line-height=1.5"), false),
@@ -1001,13 +1005,14 @@ fn pointer_and_context_handlers_link_only_what_the_app_reads() {
 }
 
 #[test]
-fn only_reading_pointer_fields_links_touch_facts_or_history() {
+fn pointer_actions_link_only_the_touch_facts_and_history_they_need() {
     use crate::build::{
         core_product::{registered_product, Own, Selected},
         swift_hooks::SwiftHooks,
         swift_link::context_sources,
     };
     for (event, field, samples, facts) in [
+        ("pointerdowncapture", "offsetX", false, true),
         ("pointermove", "offsetX", false, false),
         ("pointermove", "samples.length", true, false),
         ("pointermove", "movementY", false, true),
@@ -1031,7 +1036,7 @@ fn only_reading_pointer_fields_links_touch_facts_or_history() {
         hooks.select_plan_readers(&plan, &Selected::default(), false);
         let mut files = Vec::new();
         context_sources(&mut files, &hooks, false, false);
-        let moves = event == "pointermove";
+        let moves = event != "contextmenu";
         assert_eq!(
             files
                 .iter()
