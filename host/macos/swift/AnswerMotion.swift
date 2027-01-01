@@ -25,8 +25,6 @@
   }
 }
 
-@inline(__always) func watchesEntries(_: SessionView) -> Bool { true }
-
 @MainActor func watchEntry(
   _ host: SessionView, _ id: UInt32, _ animation: CAAnimation?, _ track: String,
   _ reattaching: Bool

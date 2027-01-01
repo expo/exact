@@ -5,8 +5,10 @@ import UIKit
   static let token = MotionHostAssocKey()
 }
 
+@inline(__always) private func watchesEntries<T>(_: T) -> Bool { false }
+
 @inline(__always) private func watchMotion(
-  _: some UIView, _: UInt32, _: CAAnimation?, _: @autoclosure () -> String, _: Bool, _: String
+  _: some UIView, _: UInt32, _: CAAnimation?, _: @autoclosure () -> String, _: Bool, _: Bool
 ) {}
 
 private let pressDuration: CFTimeInterval = 0.12
@@ -954,6 +956,7 @@ final class MotionHost: NSObject {
         spec, index: idx, initialLocalTime: time, nodeId: id, runToken: state.runToken,
         layers: layers, bgLayer: backgroundLayer, basis: basis, restingBg: background,
         isDark: isDark, isExit: false,
+        watchDelay: watchesEntries(session),
         observe: { watchMotion(session, id, $0, enterSpecs.entryKey(idx), reattaching, $1) })
       let holdsPose: Bool
       switch outcome {
@@ -965,7 +968,7 @@ final class MotionHost: NSObject {
         state.keys.append(contentsOf: added)
         holdsPose = spec.fillsBefore
       case .completedImmediately:
-        if reattaching { watchMotion(session, id, nil, enterSpecs.entryKey(idx), true, "") }
+        if reattaching { watchMotion(session, id, nil, enterSpecs.entryKey(idx), true, true) }
         state.completedSpecs.insert(idx)
         holdsPose = spec.fillsAfter
       case .paused:

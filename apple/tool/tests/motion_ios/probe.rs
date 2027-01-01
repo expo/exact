@@ -446,34 +446,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     };
     let long_wires = toggled("long", 10_000., 0.);
     let early_wires = toggled("early", 1000., -500.);
-    let pause_toggle_running_wire = wire(
-        &[anim_op(
-            "pauseToggle",
-            400.0,
-            0.0,
-            1.0,
-            0,
-            1,
-            false,
-            0.0,
-            1.0,
-        )],
-        &[],
-    );
-    let pause_toggle_paused_wire = wire(
-        &[anim_op(
-            "pauseToggle",
-            400.0,
-            0.0,
-            1.0,
-            0,
-            1,
-            true,
-            0.0,
-            1.0,
-        )],
-        &[],
-    );
+    let [pause_toggle_running_wire, pause_toggle_paused_wire] = toggled("pauseToggle", 400., 0.);
 
     let valid_raw = encode_wire(
         &[anim_op("ok", 200.0, 0.0, 1.0, 0, 1, false, 0.0, 1.0)],
@@ -515,6 +488,14 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let pair = wire(&[pulse(200.), pulse(10000.)], &[]);
     let short = wire(&[pulse(100.)], &[]);
     let long_first = wire(&[pulse(10000.), pulse(100.)], &[]);
+    let delayed = |fill| {
+        wire(
+            &[anim_op("pulse", 0., 250., 1., 0, fill, false, 0., 1.)],
+            &[],
+        )
+    };
+    let delay = delayed(3);
+    let unfilled = delayed(0);
     let midpoints = super::list_midpoints();
     let harness = format!(
         r#"import Foundation
@@ -1122,7 +1103,10 @@ func runProbe() {{
   let entryEnd = Date().addingTimeInterval(5)
   while entries.isEmpty && Date() < entryEnd {{ RunLoop.main.run(mode: .default, before: entryEnd) }}
   check(entries == [true], "the entry must finish once, got \(entries)")
-  let rows = ["single": {single:?}, "pair": {pair:?}, "short": {short:?}, "longFirst": {long_first:?}]
+  let rows = [
+    "single": {single:?}, "pair": {pair:?}, "short": {short:?}, "longFirst": {long_first:?},
+    "delay": {delay:?}, "unfilled": {unfilled:?},
+  ]
   checkRepeatedEntries(session, entryId) {{ name in
     beginMotionResults(session)
     snap.keyframeWires[entryId] = rows[name].map {{ Array($0.utf8) }}

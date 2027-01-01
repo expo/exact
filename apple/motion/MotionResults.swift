@@ -11,9 +11,8 @@ import QuartzCore
   private struct Track: Hashable {
     let id: UInt32
     let entry: String
-    let property: String
   }
-  private var keyframes: [Track: MotionStop] = [:]
+  private var keyframes: [Track: (group: MotionGroup, stops: [MotionStop])] = [:]
 
   static func of(_ host: SessionView) -> MotionResults {
     if let current = objc_getAssociatedObject(host, key) as? MotionResults { return current }
@@ -36,24 +35,30 @@ import QuartzCore
 
   func begin() {
     groups.removeAll(keepingCapacity: true)
-    keyframes = keyframes.filter { $0.value.end != nil }
+    keyframes = keyframes.filter { $0.value.stops.contains { $0.end != nil } }
   }
 
   /// Resizing or retiming keeps the original answer. A past end has no replacement animation.
   func watch(
-    _ id: UInt32, _ animation: CAAnimation?, _ entry: String, resumes: Bool, property: String
+    _ id: UInt32, _ animation: CAAnimation?, _ entry: String, resumes: Bool, first: Bool
   ) {
-    guard let animation else {
-      for (key, stop) in keyframes where key.id == id && key.entry == entry {
-        stop.release()?(true)
+    let key = Track(id: id, entry: entry)
+    let previous = first && resumes ? keyframes.removeValue(forKey: key) : nil
+    // Register the replacement before releasing old properties so the group stays open.
+    defer { previous?.stops.forEach { $0.release()?(true) } }
+    guard let animation else { return }
+    if first {
+      if resumes {
+        guard let previous, previous.stops.contains(where: { $0.end != nil }) else { return }
+        keyframes[key] = (previous.group, [])
+      } else {
+        keyframes[key] = (group(id), [])
       }
-      return
     }
-    let key = Track(id: id, entry: entry, property: property)
-    let held = resumes ? keyframes[key]?.release() : nil
-    let stop = MotionStop(animation, held ?? group(id).start())
+    guard let owner = keyframes[key]?.group else { return }
+    let stop = MotionStop(animation, owner.start())
+    keyframes[key]?.stops.append(stop)
     animation.delegate = stop
-    keyframes[key] = stop
   }
 }
 
@@ -121,15 +126,17 @@ private final class MotionStop: NSObject, CAAnimationDelegate {
   }
 }
 
+@inline(__always) func watchesEntries(_: SessionView) -> Bool { true }
+
 @MainActor func watchMotion(_ host: SessionView, _ id: UInt32, _ animation: CAAnimation) {
   MotionResults.of(host).group(id).watch(animation)
 }
 
 @MainActor func watchMotion(
   _ host: SessionView, _ id: UInt32, _ animation: CAAnimation?, _ track: @autoclosure () -> String,
-  _ resumes: Bool, _ property: String = ""
+  _ resumes: Bool, _ first: Bool = true
 ) {
-  MotionResults.of(host).watch(id, animation, track(), resumes: resumes, property: property)
+  MotionResults.of(host).watch(id, animation, track(), resumes: resumes, first: first)
 }
 
 @MainActor func beginMotionResults(_ host: SessionView) {

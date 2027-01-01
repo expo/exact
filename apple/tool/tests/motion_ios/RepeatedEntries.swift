@@ -41,4 +41,18 @@
   follow("last")
   change("longFirst")
   expect(["added", "original", "cancelled both", "last"])
+
+  change("single")
+  guard results.groups[id] == nil else { fatalError("lengthening started a second wait") }
+  for name in ["delay", "unfilled"] {
+    answers.removeAll()
+    change("none")
+    change("single")
+    follow(name)
+    let began = CACurrentMediaTime()
+    change(name)
+    guard results.groups[id] == nil else { fatalError("new wait for " + name) }
+    expect([name])
+    guard CACurrentMediaTime() - began >= 0.15 else { fatalError("early answer for " + name) }
+  }
 }

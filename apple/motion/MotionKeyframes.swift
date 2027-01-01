@@ -493,7 +493,7 @@ extension MotionHost: AppleKeyframeTracks {
     _ spec: MotionAnimSpec, index idx: Int, initialLocalTime: Double, nodeId: UInt32,
     runToken: UInt64, layers: [CALayer], bgLayer: CALayer, basis: KeyframeBasis,
     restingBg: CGColor?, isDark: Bool, isExit: Bool,
-    observe: (CAAnimation, String) -> Void = { _, _ in },
+    watchDelay: Bool = false, observe: (CAAnimation, Bool) -> Void = { _, _ in },
     exitDelayDelegate: CAAnimationDelegate? = nil
   ) -> AttachSpecOutcome {
     if spec.stops.isEmpty { return .none }
@@ -505,7 +505,8 @@ extension MotionHost: AppleKeyframeTracks {
       if effectiveDelay <= 0.0 {
         return .completedImmediately
       }
-      guard isExit || spec.fillsBefore || spec.fillsAfter, let target = layers.first else {
+      guard isExit || watchDelay || spec.fillsBefore || spec.fillsAfter, let target = layers.first
+      else {
         return .none
       }
       var delayedKeys: [String] = []
@@ -565,7 +566,7 @@ extension MotionHost: AppleKeyframeTracks {
         anim.delegate = exitDelayDelegate
       }
       let key = "exact.keyframe.\(idx).delay"
-      observe(anim, "delay")
+      observe(anim, true)
       target.add(anim, forKey: key)
       delayedKeys.append(key)
       return .delayedZeroActive(delayedKeys)
@@ -598,7 +599,7 @@ extension MotionHost: AppleKeyframeTracks {
           anim.delegate = MotionCompletionDelegate(
             host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
         }
-        if !spec.infinite && li == 0 { observe(anim, path) }
+        if !spec.infinite && li == 0 { observe(anim, addedKeys.isEmpty) }
         target.add(anim, forKey: key)
       }
       if !targets.isEmpty { addedKeys.append(key) }
