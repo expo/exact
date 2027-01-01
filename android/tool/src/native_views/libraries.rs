@@ -972,11 +972,20 @@ def refuse(source, problem, remedy):
 # replaces the classes of both with the names that they match in the library's scope.
 modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode|includedescriptorclasses)'
 keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
-# Desugaring puts interface methods in a companion whose name ends in $-CC.
-pattern = r'[\w$.*?<>]+(?:\$-CC)?'
+# A Dalvik name can hold a hyphen, as in the $-CC that desugaring adds.
+pattern = r'[\w$.*?<>-]+'
 kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
-spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
+spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%-]*\}})?'
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
+
+# These permit R8 to change more, adapt resources and strings to new names, or do nothing in R8.
+specific = r'-(?:assume[a-z]+|identifiernamestring|alwaysinline|maximumremovedandroidloglevel)\s'
+spare = re.compile(specific + r'.*|-(?:' + '|'.join((
+    r'(?:keeppackagenames|adaptresourcefilenames|adaptresourcefilecontents|adaptclassstrings)\b[\w\s$.,*?!/<>-]*',
+    r'optimizations\s[\w\s,*!/]+', r'optimizationpasses\s+\d+', r'renamesourcefileattribute(?:\s+\w+)?',
+    r'(?:repackageclasses|flattenpackagehierarchy)(?:\s+(?:[\w$.-]+|\'[\w$.-]*\'|"[\w$.-]*"))?',
+    'allowaccessmodification|overloadaggressively|mergeinterfacesaggressively|keepparameternames|verbose',
+    'dontpreverify|dontusemixedcaseclassnames|dontskipnonpubliclibraryclass(?:es|members)')) + ')', re.S)
 
 annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
 # The two lists hold every attribute of a class file (JVMS 4.7) except SourceFile and
@@ -1004,7 +1013,9 @@ def consumer(source, data):
     condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
-    for match in re.finditer(r'-(?:assume[a-z]+|identifiernamestring)\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|\$-CC|[^-])+|-', text):
+    # It reads a hyphen after a part of a name as more of that name.
+    part = r'(?:[^{}-]|(?<=[\w$*?>.])-)*'
+    for match in re.finditer(rf'{specific}{part}(?:\{{[^{{}}]*\}})?|-?(?:[^-]|(?<=[\w$*?>.])-)+|-', text):
         rule = match[0].strip()
         if not rule:
             continue
@@ -1019,18 +1030,18 @@ def consumer(source, data):
                 result.append((*valid.groups(), condition, number))
                 condition = None
             continue
-        if not condition and (rule.startswith(('-assume', '-identifiernamestring'))
-                              or re.fullmatch(r'-keeppackagenames\b[\w\s$.,*?!]*', rule)):
-            # An assumption allows R8 to remove more, in subclasses and superclasses outside the
-            # library too. The others matter to a build that renames classes, and Exact renames none.
+        if not condition and spare.fullmatch(rule):
+            # An assumption reaches subclasses and superclasses outside the library, too.
             omitted.append(line + ' ' + rule.split()[0])
             continue
-        warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
+        filters = re.fullmatch(r'(-dont(?:warn|note))(?:\s+([\w$.*?-]+(?:\s*,\s*[\w$.*?-]+)*))?', rule)
         kept = re.fullmatch(r'-keepattributes\s+([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
         kept = kept and {name: attribute(name) for name in re.findall(r'[\w*]+', kept[1])}
-        if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
-            # These filters name missing types, which have no program class owner.
-            result.append((rule, '', None, number))
+        if not condition and filters:
+            # These filters name missing types, which have no program class owner. One that names
+            # nothing gets the classes of the library at the end.
+            every = not all(re.search(r'[\w$]', name) for name in (filters[2] or '').split(','))
+            result.append((filters[1] if every else rule, '', None, number))
         elif not condition and kept and None not in kept.values():
             names = ','.join(filter(None, kept.values()))
             if 'EnclosingMethod' in names and 'InnerClasses' not in names:
@@ -1440,6 +1451,15 @@ for user, used in uses.items():
 # library of its project. An archive beside it names no dependencies, so it counts as using all.
 owners = {id(a['jars']): a['module'] for a in artifacts}
 for rule in rules:
+    # R8 also takes the class that refers to a missing one. The rest of the app still reports its own.
+    own = ','.join(sorted({name for digest in rule['scope'].values() for name in classes[digest]}))
+    for i, (head, *_, line) in reversed(list(enumerate(rule['directives']))):
+        if head in ('-dontwarn', '-dontnote'):
+            if own:
+                rule['directives'][i] = (head + ' ' + own, '', None, line)
+            else:
+                del rule['directives'][i]
+                rule['omitted'].append(f"{rule['source']}:{line} {head}")
     key = owners[id(rule['scope'])]
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}

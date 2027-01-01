@@ -338,6 +338,23 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "-keeppackagenames sdk.** @more.pro",
             "unsupported consumer rule -keeppackagenames",
         ),
+        ("-verbose @more.pro", "unsupported consumer rule -verbose"),
+        (
+            "-repackageclasses '' @more.pro",
+            "unsupported consumer rule -repackageclasses",
+        ),
+        (
+            "-optimizations !field/* -dontoptimize",
+            "unsupported consumer rule -dontoptimize",
+        ),
+        (
+            "-dontwarn !big.C1,**",
+            "unsupported consumer rule -dontwarn",
+        ),
+        (
+            "-ignorewarnings",
+            "unsupported consumer rule -ignorewarnings",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let big = [("big", library(&classes, rule), &[][..])];
@@ -441,6 +458,118 @@ fn seeded_rules_of_published_libraries_are_accepted() {
             format!("{source}:14 -keepattributes JavascriptInterface"),
             format!("{source}:15 -keepattributes SourceFile"),
         ])
+    );
+}
+
+/// Rules of firebase-auth 25.0.0, play-services-basement 18.12.1, appcenter 5.0.0, af-android-sdk
+/// 6.15.2, posthog 7.7.2, ARCore 1.6.0, Plaid 5.4.0, userexperior 7.4.5 and cronet-embedded 143.
+/// The last two are written for this test. Desugaring gives default methods such names.
+const OPTIONAL: &str =
+    "-keepclassmembers class * extends com.google.android.gms.internal.firebase-auth-api.zzaot {
+  <fields>;
+}
+-dontwarn com.google.android.gms.common.util.VisibleForTesting
+-dontskipnonpubliclibraryclasses
+-verbose
+-adaptresourcefilecontents
+-adaptresourcefilenames okhttp3/internal/publicsuffix/PublicSuffixDatabase.gz
+-keepparameternames
+-renamesourcefileattribute SourceFile
+-optimizations !code/simplification/arithmetic,!code/simplification/cast,!field/*,!class/merging/*
+-optimizationpasses 5
+-allowaccessmodification
+-dontpreverify
+-dontusemixedcaseclassnames
+-alwaysinline class * {
+    @org.chromium.build.annotations.AlwaysInline *;
+}
+-maximumremovedandroidloglevel 1 @org.chromium.build.annotations.DoNotStripLogs class ** {
+   <methods>;
+}
+-repackageclasses ''
+-keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }";
+
+#[test]
+fn seeded_options_that_an_app_can_do_without_are_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let auth = "com/google/android/gms/internal/firebase-auth-api/zzaot";
+    let product = library(
+        &[
+            (auth, ""),
+            (&format!("sdk/Token extends {auth}"), ""),
+            ("sdk/Feed", ""),
+        ],
+        OPTIONAL,
+    );
+    let (staged, rules, said) = resolve(tmp.path(), &product, &[], &library(&[], ""));
+    assert_eq!(
+        rules,
+        "-keepclassmembers class sdk.Token extends com.google.android.gms.internal.firebase-auth-api.zzaot {
+  <fields>;
+}
+-dontwarn com.google.android.gms.common.util.VisibleForTesting
+-keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }
+"
+    );
+    assert_eq!(said, "");
+    let omitted = staged["runtime"]["rules"][0]["omitted"].as_array().unwrap();
+    let omitted: Vec<_> = omitted
+        .iter()
+        .map(|o| o.as_str().unwrap().rsplit_once("rules.pro:").unwrap().1)
+        .collect();
+    assert_eq!(
+        omitted,
+        [
+            "5 -dontskipnonpubliclibraryclasses",
+            "6 -verbose",
+            "7 -adaptresourcefilecontents",
+            "8 -adaptresourcefilenames",
+            "9 -keepparameternames",
+            "10 -renamesourcefileattribute",
+            "11 -optimizations",
+            "12 -optimizationpasses",
+            "13 -allowaccessmodification",
+            "14 -dontpreverify",
+            "15 -dontusemixedcaseclassnames",
+            "16 -alwaysinline",
+            "19 -maximumremovedandroidloglevel",
+            "22 -repackageclasses",
+        ]
+    );
+}
+
+#[test]
+fn seeded_a_filter_for_every_warning_covers_only_the_library_that_brings_it() {
+    let quiet = "-dontwarn\n-dontwarn a.B, **\n-dontnote *\n-dontwarn com.acme-sdk.**,**.Gone";
+    let tmp = tempfile::tempdir().unwrap();
+    let (staged, rules, _) = resolve(
+        tmp.path(),
+        &library(&[("app/Api", "")], ""),
+        &[
+            (
+                "sdk",
+                library(&[("sdk/A", ""), ("sdk/B", "")], quiet),
+                &["io"],
+            ),
+            ("io", library(&[("io/Sink", "")], ""), &[]),
+            ("empty", library(&[], "-dontwarn"), &[]),
+        ],
+        &library(&[("exact/local/one/Read", "")], ""),
+    );
+    assert_eq!(
+        rules,
+        "-dontwarn sdk.A,sdk.B
+-dontwarn sdk.A,sdk.B
+-dontnote sdk.A,sdk.B
+-dontwarn com.acme-sdk.**,**.Gone
+"
+    );
+    // Without names, R8 would read the option as a filter for the whole app.
+    let empty = &staged["runtime"]["rules"][1];
+    assert_eq!(empty["directives"], serde_json::json!([]));
+    assert_eq!(
+        empty["omitted"],
+        serde_json::json!(["empty.jar!/META-INF/proguard/rules.pro:1 -dontwarn"])
     );
 }
 
@@ -771,6 +900,56 @@ fn seeded_r8_accepts_a_library_without_an_optional_androidx_class() {
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shrink("Broken")));
     let refusal = refused.unwrap_err().downcast::<String>().unwrap();
     assert!(refusal.contains("Missing class other.Node"), "{refusal}");
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_still_reports_a_class_that_another_library_misses() {
+    let code = Sources::new(&[
+        MAIN,
+        ("gone/Node.java", "public class Node {}"),
+        (
+            "sdk/Quiet.java",
+            "public class Quiet { public boolean of(Object o) { return o instanceof gone.Node; } }",
+        ),
+        (
+            "other/Loud.java",
+            "public class Loud { public boolean of(Object o) { return o instanceof gone.Node; } }",
+        ),
+        ("sdk/Unused.java", "public class Unused {}"),
+    ]);
+    let host = code.jar(&["exact/android/"], "");
+    let shrink = |rules: &str, other: &str| {
+        let sdk = code.jar(
+            &["sdk/"],
+            &format!("-keep class sdk.Quiet {{ *; }}\n{rules}"),
+        );
+        let other = [("other", code.jar(&["other/"], other), &[][..])];
+        let (_, consumer, _) = resolve(code.dir.path(), &sdk, &other, &library(&[], ""));
+        code.shrink(&host, &consumer)
+    };
+    let refused = |rules: &str, other: &str| {
+        let shrunk = std::panic::AssertUnwindSafe(|| shrink(rules, other));
+        let refusal = std::panic::catch_unwind(shrunk).unwrap_err();
+        *refusal.downcast::<String>().unwrap()
+    };
+    let loud = "-keep class other.Loud { *; }";
+    let kept = ["exact.android.Main", "sdk.Quiet"];
+    assert_eq!(shrink("-dontwarn", ""), kept);
+    // R8 reads a hyphen inside a name as a part of it, not as the start of an option.
+    for name in [
+        "-dontwarn gone.Node,a.b-dontshrink",
+        "-dontwarn gone.Node,a.*-dontshrink",
+        "-dontwarn gone.Node\n-keep class * extends sdk.Unused-dontshrink",
+        "-dontwarn gone.Node\n-keepclassmembers class sdk.Quiet { void a-dontshrink(); }",
+    ] {
+        assert_eq!(shrink(name, ""), kept, "{name}");
+    }
+    for (rules, other, user) in [("", "", "sdk.Quiet"), ("-dontwarn **", loud, "other.Loud")] {
+        let refusal = refused(rules, other);
+        assert!(refusal.contains("Missing class gone.Node"), "{refusal}");
+        assert!(refusal.contains(&format!("{user}.of(")), "{refusal}");
+    }
 }
 
 #[test]
