@@ -282,6 +282,22 @@ fn a_members_block_holds_members_only() {
         assert_eq!(error.id, "syntax-members-section", "{section}: {error}");
         assert!(error.message.contains("`provide`"), "{error}");
     }
+    // A word that is no section anywhere keeps its own refusal and remedy.
+    for (section, id, remedy) in [
+        ("states x = 1", "syntax-unknown-section", "`state`"),
+        ("timer tick = 100", "syntax-unknown-section", "`task`"),
+        ("foo x = 1", "syntax-unknown-section", "`foo`"),
+        ("contract:", "syntax-contract-block", "app.test.contract"),
+    ] {
+        app.write(
+            "more.contract",
+            &format!("members App\n  state n = 0\n  {section}\n"),
+        );
+        let error = app.refuse(SMALL);
+        assert_eq!(error.id, id, "{section}: {error}");
+        assert!(error.message.contains(remedy), "{section}: {error}");
+        assert!(!error.message.contains("component's own body"), "{error}");
+    }
 }
 
 #[test]

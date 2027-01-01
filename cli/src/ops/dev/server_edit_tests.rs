@@ -237,3 +237,46 @@ component Counter:
     assert!(changed.passed, "{}", changed.summary);
     assert_eq!(request(&server, "GET", &updates, "").0, 404);
 }
+
+/// The policy is a response header, so an open page has to load again to get a new one.
+#[test]
+fn a_changed_policy_reloads_an_open_page_whose_files_stay_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    let manifest = |origin: &str| {
+        let csp = serde_json::json!({"connect-src": [origin]});
+        let app = serde_json::json!({"id": "test.policy", "name": "Policy"});
+        write(
+            "app.json",
+            &serde_json::json!({"app": app, "host": {"web": {"csp": csp}}}).to_string(),
+        );
+    };
+    manifest("https://one.example");
+    let source = "component App:\n  state n = 0\n  resource x = greet() as shape string\n  action add:\n    n = n + 1\n  view:\n    button `${x} ${n}` press=add\n";
+    write("app.contract", source);
+    fs::create_dir_all(root.join("node_modules/words")).unwrap();
+    write("node_modules/words/index.ts", "export const word = 'hello'");
+    write(
+        "app.ts",
+        "import {word} from 'words'\nexport function greet() { return word }",
+    );
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let updates = format!("/__exact_dev/views?{}", first.revision);
+    write(
+        "app.contract",
+        &format!("// Moves every position.\n{source}"),
+    );
+    assert_ne!(server.refresh().revision, first.revision);
+    assert_eq!(request(&server, "GET", &updates, "").0, 200);
+
+    manifest("https://two.example");
+    let changed = server.refresh();
+    assert!(changed.passed, "{}", changed.summary);
+    assert_ne!(changed.revision, first.revision);
+    let (_, headers, _) = request(&server, "GET", "/", "");
+    assert!(headers.contains("https://two.example"), "{headers}");
+    assert_eq!(request(&server, "GET", &updates, "").0, 404);
+}

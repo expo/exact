@@ -60,6 +60,11 @@ impl Views {
         }
     }
 
+    /// Whether an open page can take nothing but new source positions.
+    pub(super) fn only_sites(&self) -> bool {
+        self.paths.len() == 1 && self.paths.contains_key("$sites")
+    }
+
     /// Take over the open pages of `before` if the site at `to` differs from the one at `from` only
     /// in its views. A page with one of the changed views reloads by itself.
     pub(super) fn follow(&mut self, before: &Self, from: &Path, to: &Path) {

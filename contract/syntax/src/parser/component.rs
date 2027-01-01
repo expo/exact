@@ -162,7 +162,25 @@ impl Parser<'_> {
                         "parts" => Some("parts"),
                         _ => None,
                     };
-                    if block && !MEMBER_KINDS.contains(&w.as_ref()) {
+                    // A word that is no section at all gets its own refusal below.
+                    let section = section_kind.is_some()
+                        || matches!(
+                            w.as_ref(),
+                            "slot"
+                                | "members"
+                                | "in"
+                                | "in-out"
+                                | "event"
+                                | "out"
+                                | "fragment"
+                                | "chrome"
+                                | "always"
+                                | "after"
+                                | "never"
+                                | "requires"
+                                | "tool"
+                        );
+                    if block && section && !MEMBER_KINDS.contains(&w.as_ref()) {
                         let allowed = MEMBER_KINDS.join("`, `");
                         return self.err(
                             "syntax-members-section",

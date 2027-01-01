@@ -543,7 +543,11 @@ impl DevServer {
                 let shown = active.retained.last().filter(|_| !force);
                 if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
                 {
-                    views.follow(before, shown, &out);
+                    // The policy is a header, which only a reload brings. That of a split page
+                    // also names its views, so it changes with each of them.
+                    if !views.only_sites() || active.policies == policies {
+                        views.follow(before, shown, &out);
+                    }
                 }
                 next.views = views;
                 next.retained.push(out);
