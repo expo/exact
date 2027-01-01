@@ -1,7 +1,7 @@
 //! `-exact-view-that-fits` chooses by natural width or by height at the offered width (LLP 1186.009).
 //!
 //! The width of the box comes from its first version, so no choice can change it. A version is
-//! measured again when something in it changes or it has a new width to wrap at.
+//! measured again when something in it changes or the box offers it a different size.
 use super::*;
 
 /// How a version stands in the solvers' tree.
@@ -13,8 +13,8 @@ enum Stand {
     Hidden,
     /// At its natural width.
     Measured,
-    /// At the offered width alongside the other versions, to measure its height.
-    Wrapping,
+    /// Remember the height offered before stacking the versions for measurement.
+    Wrapping(LayoutUnit),
 }
 
 #[derive(Clone, Copy)]
@@ -24,8 +24,8 @@ struct Version {
     width: LayoutUnit,
     /// Whether nothing in it has changed since `width` was read.
     read: bool,
-    /// The width offered by a vertical box and the height of this version at that width.
-    wrapped: Option<(LayoutUnit, LayoutUnit)>,
+    /// The size offered by a vertical box and the height of this version at that size.
+    wrapped: Option<([LayoutUnit; 2], LayoutUnit)>,
 }
 
 #[derive(Clone, Default)]
@@ -84,6 +84,10 @@ impl CoreLayoutDriver {
         };
         if let Some(Some(width)) = state.boxes.get(&id) {
             out.contain_width(*width);
+            // Keep the chosen version's margins inside the panel.
+            if out.display == Display::Block && self.fits_height(id) {
+                out.display = Display::FlowRoot;
+            }
             if out.min_size[0] == LengthValue::Auto {
                 out.min_size[0] = LengthValue::Px(0.);
             }
@@ -212,6 +216,18 @@ impl CoreLayoutDriver {
         let tree = self.job.tree();
         let mut changed = BTreeSet::new();
         for key in self.job.txn_edited() {
+            // Raising a limit can leave the current version and its box the same size.
+            if self
+                .key_to_slot
+                .find(&key)
+                .is_some_and(|&id| self.fits_height(id))
+            {
+                changed.extend(
+                    tree.children(key)
+                        .iter()
+                        .filter_map(|key| self.key_to_slot.find(key).copied()),
+                );
+            }
             let around = core::iter::successors(Some(key), |&key| tree.parent(key));
             let ids = around.filter_map(|key| self.key_to_slot.find(&key).copied());
             for id in ids.filter(|id| state.of.contains_key(id)) {
@@ -296,7 +312,7 @@ impl CoreLayoutDriver {
         // after the choice, so no choice in this layout binds the next one.
         let measuring = self.versions().is_some_and(|state| {
             state.of.iter().any(|(&id, version)| {
-                matches!(version.stand, Stand::Measured | Stand::Wrapping)
+                matches!(version.stand, Stand::Measured | Stand::Wrapping(_))
                     && matches!(self.nodes.find(&slot_key(id)), Some(meta) if meta.participates)
             })
         });
@@ -526,17 +542,22 @@ impl CoreLayoutDriver {
                 continue;
             };
             let tall = match version.wrapped {
-                Some((at, tall)) if at == width && version.stand == Stand::Hidden => tall,
-                _ if matches!(version.stand, Stand::Shown | Stand::Wrapping) => {
+                Some((at, tall)) if at == [width, height] && version.stand == Stand::Hidden => tall,
+                _ if matches!(version.stand, Stand::Shown | Stand::Wrapping(_)) => {
                     let tall = self.outer_size(id, key, width)?.height;
-                    if version.wrapped != Some((width, tall)) {
-                        version.wrapped = Some((width, tall));
+                    let offered = match version.stand {
+                        Stand::Wrapping(before) => before,
+                        _ => height,
+                    };
+                    let measurement = Some(([width, offered], tall));
+                    if version.wrapped != measurement {
+                        version.wrapped = measurement;
                         self.versions_mut().of.insert(id, version);
                     }
                     tall
                 }
                 _ => {
-                    version.stand = Stand::Wrapping;
+                    version.stand = Stand::Wrapping(height);
                     self.stand(id, version)?;
                     measuring = true;
                     continue;

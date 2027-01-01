@@ -108,6 +108,7 @@ impl Parents {
     const NONE: Self = Self(0);
     /// A box that a computed value sizes.
     const COMPUTED: Self = Self(1 << 2);
+    const BOUNDED_COLUMN: Self = Self(1 << 3);
     const VERTICAL: Self = Self(1 << 4);
 
     fn each(self) -> impl Iterator<Item = (bool, bool)> {
@@ -123,7 +124,9 @@ impl Parents {
     /// The element itself as a parent, at each place where it is drawn.
     pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
         if vertical(attrs)
-            && (flex_bounds(attrs) && self.each().all(|(bounded, _)| bounded)
+            && (self == Self::BOUNDED_COLUMN
+                && flex_bounds(attrs)
+                && shrinking_scroll(attrs, true, false)
                 || attrs
                     .iter()
                     .rfind(|a| a.name == "height")
@@ -207,9 +210,11 @@ impl crate::Lowerer<'_> {
                     rows.extend(attrs.iter().cloned());
                     let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
                     let inside = parents.inside(tag, fixed, &rows);
-                    // A keyed call keeps its frame. A height prop still gives a vertical
-                    // version a percentage basis, whatever value the caller supplies.
-                    if inside != Parents::VERTICAL && sized_by_call(component, attrs) {
+                    // A height prop preserves the distinction between a bounded column,
+                    // a vertical panel and a block that only stacks its children.
+                    if !matches!(inside, Parents::VERTICAL | Parents::BOUNDED_COLUMN)
+                        && sized_by_call(component, attrs)
+                    {
                         Parents::COMPUTED
                     } else {
                         inside

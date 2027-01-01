@@ -553,3 +553,28 @@ component Panel:
         "lower-scroll-unbounded"
     );
 }
+
+#[test]
+fn a_keyed_flex_panel_needs_a_column_even_with_a_height_prop() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(tall=240) key="a":
+        scroll:
+          view height=500
+      Panel(tall=240) key="b":
+        scroll:
+          view height=500
+component Panel(tall: number):
+  slot
+  view:
+    view height=tall:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        children
+"#;
+    assert_eq!(
+        contract::compile(source).err().map(|e| e.id).as_deref(),
+        Some("lower-scroll-unbounded")
+    );
+    contract::compile(&source.replace("view height=tall", "column height=tall")).unwrap();
+}

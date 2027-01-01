@@ -66,7 +66,7 @@ function fit(boxes){
     }
     for(const {box,widths} of level)known.get(box).rule.style.setProperty(intrinsic,(widths[0]??0)+'px','important');
   }
-  // Give every version the same grid area so percentage heights resolve against the panel.
+  // In block flow a percentage height follows the panel only when its height is definite.
   // A nested choice can change a version's height, so read the inner boxes first.
   for(const level of order.reverse()){
     for(const item of level)if(item.vertical)item.box.setAttribute(measuring,'h');

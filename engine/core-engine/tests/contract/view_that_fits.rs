@@ -749,6 +749,8 @@ fn vertical_measuring_three_versions_leaves_the_other_panel_its_share() {
   action grow:
     wide = 150
     limit = 100
+  action shrink:
+    limit = 40
   view:
     view:
       column height=200 width=wide:
@@ -760,6 +762,7 @@ fn vertical_measuring_three_versions_leaves_the_other_panel_its_share() {
           view height=120 testId="full"
           view height=20 testId="short"
       button "Grow" press=grow testId="grow"
+      button "Shrink" press=shrink testId="shrink"
 "#,
     );
     let ids = ["art", "small", "last", "full", "short"];
@@ -768,32 +771,68 @@ fn vertical_measuring_three_versions_leaves_the_other_panel_its_share() {
     let node = app.node("box");
     assert_eq!(app.scene.item(node).unwrap().node.height, 120.);
     assert_eq!(app.shown(&ids), ["art", "full"]);
+    // Only the limit changes on the second growth.
+    walk(
+        &mut app,
+        &ids,
+        &[("shrink", &["last", "full"]), ("grow", &["art", "full"])],
+    );
 }
 
 #[test]
 fn vertical_resolves_percentages_and_nested_boxes_at_the_offered_height() {
     let mut app = App::open(
         r#"component App:
-  state tall = 60
+  state tall = 120
+  action shrink:
+    tall = 60
   action grow:
     tall = 80
   view:
     column:
-      view -exact-view-that-fits="vertical" height=tall:
-        view height=100 testId="art"
-        scroll testId="port":
-          view height=500
-        view height=10 testId="last"
+      column height=tall:
+        view -exact-view-that-fits="vertical" flex=1 min-height=0:
+          view height=100 testId="art"
+          scroll testId="port":
+            view height=500
+          view height=10 testId="last"
       view -exact-view-that-fits="vertical" height=tall:
         view -exact-view-that-fits="vertical" height="100%":
           view height=80 testId="full"
           view height=20 testId="short"
         view height=20 testId="outer"
       button "Grow" press=grow testId="grow"
+      button "Shrink" press=shrink testId="shrink"
 "#,
     );
     let ids = ["art", "port", "last", "full", "short", "outer"];
+    assert_eq!(app.shown(&ids), ["art", "full"]);
+    app.press("shrink");
     assert_eq!(app.shown(&ids), ["port", "short"]);
     app.press("grow");
     assert_eq!(app.shown(&ids), ["port", "full"]);
+}
+
+#[test]
+fn vertical_maximum_contains_margins_and_leaves_percentage_height_to_content() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view:
+      view -exact-view-that-fits="vertical" max-height=100 testId="panel":
+        view height="100%" testId="percent":
+          view height=50
+        view height=60 testId="middle"
+        view height=20 testId="last"
+      view -exact-view-that-fits="vertical" max-height=100 testId="bare":
+        view height=80 margin-top=10 margin-bottom=10 testId="art"
+        view height=20 testId="small"
+"#,
+    );
+    let ids = ["percent", "middle", "last", "art", "small"];
+    assert_eq!(app.shown(&ids), ["percent", "art"]);
+    for (id, height) in [("panel", 50.), ("percent", 50.), ("bare", 100.)] {
+        let node = app.node(id);
+        assert_eq!(app.scene.item(node).unwrap().node.height, height, "{id}");
+    }
 }

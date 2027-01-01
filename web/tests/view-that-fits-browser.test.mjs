@@ -511,3 +511,29 @@ test('a resized inner box changes the vertical choice around it', () => open('ve
   await frames(page);
   expect(await shown(page, 'full', 'short')).toEqual(['short']);
 }), 60000);
+
+test('vertical maximum height keeps margins inside and lets percentages follow content', () => open('vertical-limit', `component App:
+  state limit = 100
+  action resize:
+    limit = (limit == 100 ? 99 : 100)
+  view:
+    view:
+      view -exact-view-that-fits="vertical" max-height=limit testId="box":
+        view height=80 margin-top=10 margin-bottom=10 testId="full"
+        view height=20 testId="short"
+      view -exact-view-that-fits="vertical" max-height=limit:
+        view height="100%" testId="percent":
+          view height=50
+        view height=60
+        view height=20
+      button "Resize" press=resize testId="to-resize"
+`, [], async page => {
+  await frames(page);
+  const height = id => page.getByTestId(id).evaluate(n => n.clientHeight);
+  const sizes = () => Promise.all([height('box'), height('full'), height('short'), height('percent')]);
+  const initial = await sizes();
+  await press(page, 'resize');
+  const smaller = await sizes();
+  await press(page, 'resize');
+  expect([initial, smaller, await sizes()]).toEqual([[100, 80, 0, 50], [20, 0, 20, 50], [100, 80, 0, 50]]);
+}), 60000);
