@@ -261,3 +261,167 @@ fn the_arrow_keys_of_a_menu_stop_at_a_box() {
         hand.0.close();
     });
 }
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_the_arrow_keys_of_each_group_stop_at_a_box() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state log = "Picked"
+  action pick(name: string):
+    log = `${log} ${name}`
+  view:
+    column width=300:
+      row role="radiogroup" aria-label="Size":
+        row role="radio" aria-checked=true height=30 press=pick("A"):
+          text "A"
+        button "B" role="radio" aria-checked=false press=pick("B")
+        row role="radio" aria-checked=false height=30 press=pick("C"):
+          text "C"
+      row role="toolbar" aria-label="Format":
+        button "Bold" press=pick("Bold")
+        row role="button" height=30 press=pick("Italic"):
+          text "Italic"
+      row role="tablist":
+        row role="tab" aria-selected=true height=30 press=pick("One"):
+          text "One"
+        row role="tab" aria-selected=false height=30 press=pick("Two"):
+          text "Two"
+      text log
+"#;
+    let name = "worker::tests::pressed_boxes::seeded_the_arrow_keys_of_each_group_stop_at_a_box";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("A").await;
+        hand.click("1", "A").await;
+        hand.shows("Picked A").await;
+        hand.focused("A").await;
+        // An arrow picks the next radio button and the next tab.
+        for (key, focus, log) in [
+            ("Right", "B", "Picked A B"),
+            ("Right", "C", "Picked A B C"),
+            ("Right", "A", "Picked A B C A"),
+            ("Tab", "Bold", "Picked A B C A"),
+            ("Right", "Italic", "Picked A B C A"),
+            ("Right", "Bold", "Picked A B C A"),
+            ("Tab", "One", "Picked A B C A"),
+            ("Right", "Two", "Picked A B C A Two"),
+        ] {
+            hand.key(key).await;
+            hand.focused(focus).await;
+            hand.shows(log).await;
+        }
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_key_released_elsewhere_presses_the_box_again() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action open:
+    n = n + 1
+    showModal("card")
+  action done:
+    close("card")
+  view:
+    column width=300:
+      row role="button" height=30 press=open:
+        text "Open"
+      text `${n} opened`
+      dialog id="card" aria-label="Card":
+        button "Done" press=done
+"#;
+    let name =
+        "worker::tests::pressed_boxes::seeded_a_key_released_elsewhere_presses_the_box_again";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Open").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.focused("Open").await;
+        for count in ["1 opened", "2 opened"] {
+            hand.run(&["keydown", "Return"]).await;
+            hand.shows(count).await;
+            hand.focused("Done").await;
+            hand.run(&["keyup", "Return"]).await;
+            hand.click("1", "Done").await;
+            hand.focused("Open").await;
+        }
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_box_follows_a_tabindex_that_changes() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=300:
+      button "First" press=press
+      row role="option" height=30 tabindex=(n % 2 == 0 ? -1 : 0) press=press:
+        text "Turning"
+      button "Last" press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::a_box_follows_a_tabindex_that_changes";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("First").await;
+        hand.click("1", "First").await;
+        hand.shows("1 presses").await;
+        hand.focused("First").await;
+        hand.key("Tab").await;
+        hand.focused("Turning").await;
+        // The box takes the focus of a click, also when its tabindex has changed.
+        hand.click("1", "Turning").await;
+        hand.shows("2 presses").await;
+        hand.focused("Turning").await;
+        hand.click("1", "First").await;
+        hand.shows("3 presses").await;
+        hand.click("1", "Last").await;
+        hand.shows("4 presses").await;
+        hand.key("shift+Tab").await;
+        hand.focused("First").await;
+        hand.0.close();
+    });
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_button_says_whether_it_is_on() {
+    use gtk4::{AccessibleRole as Ar, AccessibleState as As};
+    const APP: &str = r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    column width=240:
+      button "Wi-Fi" role="switch" testId="switch" aria-checked=on press=turn
+      button "Terms" role="checkbox" testId="checkbox" aria-checked=on press=turn
+"#;
+    let plan = contract::compile(APP).unwrap();
+    let host: Host<(), _> = Host::boot(plan, "/", (), (), (240, 400)).unwrap();
+    let targets = ["switch", "checkbox"].map(|id| target(&host, id));
+    let turn = [Action::Presented(1), Action::Press(targets[0])];
+    let frames = replies(
+        host,
+        turn.into_iter().chain([Action::Presented(2), Action::End]),
+    );
+    assert_eq!(frames.len(), 2);
+    let mut state = button_window(mpsc::channel().0);
+    for (on, frame) in [false, true].into_iter().zip(frames) {
+        state.present(frame).unwrap();
+        for (at, role) in targets.into_iter().zip([Ar::Switch, Ar::Checkbox]) {
+            let w = &state.widgets[&at].widget;
+            assert_eq!(w.accessible_role(), role);
+            assert!(says_state(w, As::Checked, on), "{role:?} is not {on}");
+        }
+    }
+    state.window.destroy();
+}

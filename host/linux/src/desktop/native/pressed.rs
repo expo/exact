@@ -134,16 +134,16 @@ pub(super) fn new(c: &Control, tx: &Sender<Action>) -> Widget {
     });
     widget.add_controller(gesture);
     if stops(c) {
-        widget.add_controller(keys(c.role != Role::Link));
+        press_by_key(&widget, c.role != Role::Link);
     }
     widget
 }
 
 /// Enter, and Space where it presses, while the box itself has the focus. A held key presses once.
-fn keys(space: bool) -> gtk4::EventControllerKey {
+fn press_by_key(widget: &Widget, space: bool) {
     let keys = gtk4::EventControllerKey::new();
     let down = Rc::new(Cell::new(None));
-    let held = down.clone();
+    let (held, left) = (down.clone(), down.clone());
     keys.connect_key_pressed(move |keys, key, code, mods| {
         let enter = matches!(
             key,
@@ -165,7 +165,11 @@ fn keys(space: bool) -> gtk4::EventControllerKey {
             down.set(None);
         }
     });
-    keys
+    widget.add_controller(keys);
+    // A press can move the focus, and then the box does not hear the key go up.
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_leave(move |_| left.set(None));
+    widget.add_controller(focus);
 }
 
 /// Press a button or such a box, as a click does.
