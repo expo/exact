@@ -88,6 +88,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
     let cases = [
         ("", ""),
         ("pager", ""),
+        ("tablist", ""),
         ("no-recycle", ""),
         ("field-pair", ""),
         ("", "press"),
@@ -121,7 +122,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
             "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        if mode == "pager" {
+        if ["pager", "tablist"].contains(&mode) {
             continue;
         }
         let reports = fs::read_to_string(scratch.join("row-recycle-probe/Reports.swift"))
@@ -1164,8 +1165,11 @@ fn tablist_reuse() -> Result<()> {
     for key in ["leaving", "entering", "pairedIn", "pairedOut"] {
         assert_eq!(report[key], 0, "{report}");
     }
-    for key in ["retainedIn", "retainedOut"] {
+    for key in ["retainedIn", "retainedOut", "textIn", "textOut"] {
         assert_eq!(report[key], false, "{report}");
+    }
+    for key in ["focused", "fieldOut", "fieldIn", "mounted"] {
+        assert_eq!(report[key], true, "{report}");
     }
     assert!(report["plain"].as_u64().unwrap() >= 3);
     assert_eq!(report["tabs"], report["plain"]);

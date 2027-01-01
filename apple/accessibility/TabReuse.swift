@@ -51,7 +51,15 @@ struct TabReuse {
     candidates = scene.subtree(roots)
   }
   let leaving = Set(removed).union(generations)
-  let moving = candidates.filter { host.views[$0] != nil && !leaving.contains($0) }
-  let members = leaving.union(moving).filter { host.views[$0] != nil && insideTabList(scene, $0) }
+  // UIKit remembers it only for accessibility elements. A container keeps its view, and with it the
+  // scroll position and the focus inside. An editor keeps its focus and selection.
+  let moving = candidates.filter {
+    guard !leaving.contains($0), let view = host.views[$0] else { return false }
+    // A label can answer false for itself while no assistive technology runs.
+    return view is UILabel
+      || view.isAccessibilityElement && !(view is UITextField) && !(view is UITextView)
+  }
+  // A whole revision names no removals, so every candidate is checked before it can be pooled.
+  let members = leaving.union(candidates).filter { host.views[$0] != nil && insideTabList(scene, $0) }
   return TabReuse(members: members, moving: moving)
 }

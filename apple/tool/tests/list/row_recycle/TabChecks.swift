@@ -11,6 +11,9 @@ import UIKit
       }
       return result
     }
+    func words() -> UIView? {
+      host.views.values.first { ($0 as? UILabel)?.text == "Words" }
+    }
     func wait(_ name: String) async throws -> [String: UIControl] {
       let until = CACurrentMediaTime() + 20
       repeat {
@@ -24,10 +27,21 @@ import UIKit
     var report: [String: Any] = [:]
     do {
       let tabs = try await wait("One")
+      let note = tabs["Note"]!
+      let inList = words()!
+      report["focused"] = note.becomeFirstResponder()
       tabs["One"]!.sendActions(for: .touchUpInside)
       let plain = try await wait("Rice")
+      report["fieldOut"] = plain["Note"]! === note && note.isFirstResponder
+      let outOfList = words()!
+      let mounted = plain["Fixed"]!.window != nil && outOfList.window != nil
       plain["Rice"]!.sendActions(for: .touchUpInside)
       let again = try await wait("Two")
+      report["fieldIn"] = again["Note"]! === note && note.isFirstResponder
+      report["textOut"] = inList === outOfList
+      report["textIn"] = outOfList === words()!
+      report["mounted"] =
+        mounted && again["Fixed"]!.window != nil && words()!.window != nil
       report["retainedOut"] = tabs["Fixed"]! === plain["Fixed"]!
       report["retainedIn"] = plain["Fixed"]! === again["Fixed"]!
       let middle = Set([plain["Rice"]!, plain["Tea"]!])

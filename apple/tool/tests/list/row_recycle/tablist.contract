@@ -1,5 +1,6 @@
 component App:
   state covered = false
+  state note = ""
   state rows: number[] = range(10000)
   action flip:
     covered = !covered
@@ -16,6 +17,8 @@ component App:
       row role=(covered ? "group" : "tablist"):
         column:
           button "Fixed" press=flip appearance="none"
+          text "Words"
+          input bind=note aria-label="Note"
       list virtualized=true height=96 estimated-item-height=32:
         for n in rows key=n:
           row height=32:
