@@ -15,6 +15,8 @@
 //! their seeds run in the blocking tier, with the build's selection of the app: Notebook signed
 //! in is an account product, its link takes the account-origin archive alone, and Hello, Notes
 //! and Notebook select none of it (P9).
+#[path = "account_simulator/actor_release.rs"]
+mod actor_release;
 #[path = "account_simulator/cover.rs"]
 mod cover;
 #[path = "account_origin/link.rs"]
@@ -25,8 +27,6 @@ mod links;
 mod password;
 #[path = "account_simulator/reply.rs"]
 mod reply;
-#[path = "account_simulator/actor_release.rs"]
-mod actor_release;
 #[path = "account_simulator/scenes.rs"]
 mod scenes;
 #[path = "account_simulator/scroller.rs"]
