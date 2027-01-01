@@ -169,7 +169,7 @@ exact-js-value = { path = "../../js/value" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
-bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer"] }
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer", "world-models"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -364,6 +364,8 @@ field-decorations = ["desktop", "exact-core-engine/field-decorations", "exact-co
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-source = ["exact-core-engine/typed-drag"]
+# What another application drops on an element of a window that paints itself (LLP 1263.003).
+drop-targets = ["places", "poses", "drag-source"]
 drag-trial = ["transfers"]
 glass-trial = ["desktop"]
 transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact-linux-api/transfers", "drag-source"]
@@ -381,10 +383,13 @@ sounds = ["desktop", "exact-linux-api/sounds", "sound-turns", "exact-sounds/play
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop", "motion-answer"]
+# The models that a page loads into the places of its game (LLP 1183.007 L6).
+world-models = ["dep:ureq"]
 # Tells a game that asks for a motion sensor that there is none. Other apps cannot ask.
 motion-answer = []
 canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
+preview-trial = ["world-trial", "world-models", "http-tls"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
@@ -563,6 +568,18 @@ test = false
 name = "exact-linux-account-commands"
 path = "src/account_commands_main.rs"
 required-features = ["account", "commands"]
+test = false
+
+[[bin]]
+name = "exact-linux-account-motion"
+path = "src/account_motion_main.rs"
+required-features = ["account", "commands"]
+test = false
+
+[[bin]]
+name = "exact-linux-account-script-motion"
+path = "src/account_script_motion_main.rs"
+required-features = ["account", "script"]
 test = false
 
 [[example]]

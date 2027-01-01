@@ -1,10 +1,15 @@
 mod actor;
 mod notebook;
+mod packages;
+mod presenter;
+mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
 mod sounds;
 mod videos;
+
+pub(super) use presenter::{drawing, open};
 
 use super::Path;
 
@@ -134,6 +139,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         World(Scene::ChronoBounce),
         World(Scene::VectorSwarm),
         World(Scene::PlantLife),
+        World(Scene::AnimatedPreview),
         Regions,
         Script,
         MotionWindow(Window::Script),
@@ -164,6 +170,8 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Providers,
         Documents,
         MotionWindow(Window::Documents),
+        MotionWindow(Window::Account),
+        MotionWindow(Window::AccountScript),
     ];
     let ordinary = [
         Plain,
@@ -690,138 +698,6 @@ component App:
     );
 }
 
-#[test]
-fn seeded_a_package_with_an_iframe_installs_its_library() {
-    let dir = tempfile::tempdir().unwrap();
-    for (view, page) in [
-        (r#"text "Hello""#, false),
-        (r#"iframe "data:text/html,Hello" sandbox="""#, true),
-    ] {
-        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
-        std::fs::write(dir.path().join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
-        let depends = super::debian_dependencies(&app, &plan, false);
-        for package in ["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"] {
-            assert_eq!(depends.contains(package), page, "{depends}");
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn seeded_a_package_holds_the_files_of_its_fonts() {
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let folder = tempfile::tempdir().unwrap();
-    let [root, made, open] = ["app", "made", "open"].map(|name| folder.path().join(name));
-    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
-    let file = "assets/fonts/Square.ttf";
-    fs::create_dir_all(root.join("assets/fonts")).unwrap();
-    fs::create_dir(&made).unwrap();
-    fs::write(root.join(file), font).unwrap();
-    let manifest = r#"{"app":{"id":"org.example.board","name":"Board"}}"#;
-    fs::write(root.join("app.json"), manifest).unwrap();
-    let source = format!(
-        "font \"Board\" = \"{file}\"\ncomponent App:\n  view:\n    text \"Hello\" font-family=\"Board, serif\"\n"
-    );
-    fs::write(root.join("app.contract"), source).unwrap();
-    let (app, plan, _) = super::compile(&root, false, None).unwrap();
-    super::copy_fonts(&root, &plan, &made).unwrap();
-    // The files that a build makes under a strict umask.
-    for name in ["app", "app.exact"] {
-        fs::write(made.join(name), name).unwrap();
-        fs::set_permissions(made.join(name), fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let package = super::debian(&made, &app, "1", "libc6", &plan).unwrap();
-    let mut unpack = Command::new("dpkg-deb");
-    let unpack = unpack.arg("--raw-extract").args([&package, &open]).status();
-    assert!(unpack.unwrap().success());
-    let lib = open.join("usr/lib/org.example.board");
-    assert_eq!(fs::read(lib.join(file)).unwrap(), font);
-    let mode = |name: &str| lib.join(name).metadata().unwrap().permissions().mode() & 0o777;
-    assert_eq!(["", "app", "assets/fonts"].map(mode), [0o755; 3]);
-    assert_eq!(["app.exact", file].map(mode), [0o644; 2]);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn seeded_only_a_package_with_an_iframe_lets_its_app_start_a_sandbox() {
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let made = tempfile::tempdir().unwrap();
-    let made = made.path();
-    let manifest = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
-    fs::write(made.join("app.json"), manifest).unwrap();
-    for file in ["app", "app.exact"] {
-        fs::write(made.join(file), file).unwrap();
-    }
-    for (name, view, page) in [
-        ("plain", r#"text "Hello""#, false),
-        ("page", r#"iframe "data:text/html,Hello" sandbox="""#, true),
-    ] {
-        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
-        fs::write(made.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(made, false, None).unwrap();
-        let package = super::debian(made, &app, "1", "libc6", &plan).unwrap();
-        let root = made.join(name);
-        let mut unpack = Command::new("dpkg-deb");
-        let unpack = unpack.arg("--raw-extract").args([&package, &root]).status();
-        assert!(unpack.unwrap().success());
-        let load = root.join("DEBIAN/postinst");
-        assert_eq!((root.join("etc").exists(), load.exists()), (page, page));
-        if !page {
-            continue;
-        }
-        let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
-        // The kernel applies the profile to this program alone, and it only allows the namespace.
-        let program = "/usr/lib/org.example.notes/app";
-        assert!(root.join(&program[1..]).is_file());
-        let file = "/etc/apparmor.d/org.example.notes";
-        let profile = read(&file[1..]);
-        let rules =
-            format!("\nprofile org.example.notes {program} flags=(unconfined) {{\n  userns,\n}}\n");
-        assert!(profile.ends_with(&rules), "{profile}");
-        assert_eq!(read("DEBIAN/conffiles"), format!("{file}\n"));
-        assert!(read("DEBIAN/postinst").contains(&format!("apparmor_parser -r -T -W {file} ")));
-        assert_eq!(load.metadata().unwrap().permissions().mode() & 0o777, 0o755);
-        // Compile the profile where the system has AppArmor, without loading it.
-        let parsed = Command::new("/usr/sbin/apparmor_parser")
-            .args(["--skip-kernel-load", "--skip-cache", "--names"])
-            .arg(root.join(&file[1..]))
-            .output();
-        if let Ok(parsed) = parsed {
-            assert_eq!(parsed.stdout, b"org.example.notes\n", "{parsed:?}");
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn seeded_a_package_holds_the_library_of_its_surfaces() {
-    use std::{fs, process::Command};
-    let made = tempfile::tempdir().unwrap();
-    let made = made.path();
-    let manifest = r#"{"app":{"id":"org.example.meter","name":"Meter"}}"#;
-    fs::write(made.join("app.json"), manifest).unwrap();
-    let source = "component App:\n  view:\n    text \"Hello\"\n";
-    fs::write(made.join("app.contract"), source).unwrap();
-    for file in ["app", "app.exact", super::api::surfaces::FILE] {
-        fs::write(made.join(file), file).unwrap();
-    }
-    let (mut app, plan, _) = super::compile(made, false, None).unwrap();
-    for surfaces in [false, true] {
-        app.surfaces = surfaces.then(|| super::api::surfaces::Surfaces {
-            names: ["meter".to_owned()].into(),
-            sha256: String::new(),
-        });
-        let depends = super::debian_dependencies(&app, &plan, false);
-        assert_eq!(depends.contains("libvulkan1"), surfaces);
-        let package = super::debian(made, &app, "1", &depends, &plan).unwrap();
-        let list = Command::new("dpkg-deb").arg("-c").arg(package).output();
-        let list = String::from_utf8(list.unwrap().stdout).unwrap();
-        let held = list.contains("./usr/lib/org.example.meter/surface.so\n");
-        assert_eq!(held, surfaces, "{list}");
-    }
-}
-
 /// Add what a presenter must support to the root container of an app's view.
 fn with(source: &str, extra: &str) -> String {
     let count = "  state probes = 0\n  action probe:\n    probes = probes + 1\n";
@@ -893,91 +769,15 @@ fn shown_with(source: &str, declared: &str, shown: &str) -> String {
     format!("{before}{declared}  view:\n{root}:\n{shown}{rest}")
 }
 
-/// Open a package as the program of its presenter does.
-pub(super) fn open(
-    app: &super::api::App,
-    plan: &exact_plan::Plan,
-    worker: &Path,
-) -> Result<(), String> {
-    use super::api::{self, DataWindow, MotionWindow as Window, Provider::*};
-    use sha2::{Digest, Sha256};
-    let bytes = api::encode(app, plan)?;
-    let provider = app.provider(plan);
-    match provider {
-        // Plain programs link no parser for gestures and none for a data provider.
-        Plain | Commands | Transfer => api::decode_desktop::<false, false>(&bytes).map(drop),
-        Motion | MotionWindow(Window::Commands) => {
-            api::decode_desktop::<true, false>(&bytes).map(drop)
-        }
-        ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
-            api::script::decode_sending::<false>(&bytes, provider).map(drop)
-        }
-        ScriptActor => api::script::decode_actor(&bytes).map(drop),
-        AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
-        ScriptAppCode => {
-            api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
-        }
-        ScriptAppCodeHttp => {
-            api::app_code::decode_script_window::<true>(&bytes, provider, true).map(drop)
-        }
-        DataTransfer(DataWindow::Script) => {
-            api::script::decode_window::<false>(&bytes, provider).map(drop)
-        }
-        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
-            api::decode_desktop::<false, true>(&bytes).map(drop)
-        }
-        MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
-            api::decode_desktop::<true, true>(&bytes).map(drop)
-        }
-        Script | Documents => api::script::decode_window::<false>(&bytes, provider).map(drop),
-        MotionWindow(Window::Script | Window::Documents) => {
-            api::script::decode_window::<true>(&bytes, provider).map(drop)
-        }
-        MotionWindow(Window::ScriptHttp) => {
-            api::script::decode_sending::<true>(&bytes, provider).map(drop)
-        }
-        MotionWindow(Window::Origin) => api::origin::decode_moving(&bytes).map(drop),
-        Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
-        OriginScript => api::origin::decode_script(&bytes).map(drop),
-        OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
-        OriginScriptActor => api::origin::decode_actor(&bytes).map(drop),
-        Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
-        Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
-            api::account::decode(&bytes).map(drop)
-        }
-        Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
-        Activities => api::activity::decode(&bytes).map(drop),
-        ActivityQueries => api::activity::decode_queries(&bytes, worker).map(drop),
-        DrawingActivities => {
-            let checksum = bytes.first_chunk().unwrap();
-            drawing().decode(&bytes, checksum, worker).map(drop)
-        }
-        Queries | TimedQueries | QueryCommands => {
-            api::live::decode(&bytes, worker, provider).map(drop)
-        }
-        Facts | TimedFacts | TimedCommands => api::delivery::decode_for(&bytes, provider).map(drop),
-        Live => api::delivery::decode_live(&bytes).map(drop),
-        Regions => api::regions::decode(&bytes).map(drop),
-        World(_) => api::decode(&bytes).map(drop),
-    }
-}
-
-fn drawing() -> super::api::activity::Drawing {
-    super::api::activity::Drawing {
-        drawers: vec![("chart".into(), 1)],
-        projector: None,
-        artwork: None,
-    }
-}
-
 /// The packager adds what an app needs to the protocol in its package. A presenter that compares
 /// the protocol in a way of its own refuses an app that the check accepts.
 #[test]
 fn seeded_every_presenter_opens_what_the_packager_accepts() {
     use super::api;
     /// The windows that draw an `aside` in the page.
-    const PAGED: [&str; 6] = [
+    const PAGED: [&str; 7] = [
         "account",
+        "animated-preview",
         "chronobounce",
         "drawing",
         "origin",
@@ -1114,6 +914,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "exact-linux-regions",
             read("apps/sdui-demo/app.contract"),
             "apps/sdui-demo",
+            "",
+        ),
+        (
+            "exact-linux-animated-preview",
+            read("game/trials/linux/preview/app.contract"),
+            "game/trials/linux/preview",
             "",
         ),
         (
@@ -1281,6 +1087,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
+            programs::check(app.provider(&plan).runner(), &parts);
             assert_eq!(
                 parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)),
                 kept,
@@ -1338,6 +1145,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let opened = opened.into_inner().unwrap();
     for wanted in [
         ("exact-linux-account", "translation"),
+        ("exact-linux-account-motion", "fade"),
+        ("exact-linux-account-script-motion", "fade"),
         ("exact-linux-activities", "sidebar"),
         ("exact-linux-activity-queries", "sidebar"),
         ("exact-linux-activities", "ranges"),
@@ -1470,31 +1279,4 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let mut lines = list.lines();
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
-}
-
-#[test]
-fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
-    let made = tempfile::tempdir().unwrap();
-    let root = made.path();
-    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    std::fs::write(root.join("app.json"), manifest).unwrap();
-    for (action, wanted) in [
-        ("openURL(\"https://help.example/\")", true),
-        ("asked = true", false),
-    ] {
-        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
-        std::fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        assert_eq!(
-            app.provider(&plan),
-            exact_linux_api::Provider::Commands,
-            "{action}"
-        );
-        let mut parts = super::parts(&app, &plan).into_iter();
-        assert_eq!(
-            parts.any(|(part, _)| part == exact_linux_api::LINKS),
-            wanted,
-            "{action}"
-        );
-    }
 }

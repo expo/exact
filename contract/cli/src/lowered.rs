@@ -554,8 +554,10 @@ fn compile_file_lowered_with_holes<'a>(
             cx.retention.clone_from(retention);
         }
         let designs = cx.retention.is_some();
+        // A result is several kilobytes, and an unoptimized build gives each move its own room on
+        // the stack.
         let mut once = |shared: &File| {
-            compile_file_as_shared(
+            Box::new(compile_file_as_shared(
                 cx,
                 (shared, file),
                 assets,
@@ -567,18 +569,22 @@ fn compile_file_lowered_with_holes<'a>(
                 targets,
                 declared_views.clone(),
                 costs.as_deref_mut(),
-            )
+            ))
         };
         // The design server keeps what one compile checked for the next, so its calls are apart.
         let shares = (!designs).then(|| once(shared));
-        let result = shares.filter(|result| !needs_calls_apart(result));
+        let result =
+            shares.filter(|result| shared.excess().is_some() || !needs_calls_apart(result));
         let result = result.unwrap_or_else(|| {
             let mut apart = shared.clone();
             apart.names.vnext_mut().expand_all_calls = true;
             once(&apart)
         });
+        if let Some(excess) = shared.excess() {
+            return Err(vec![crate::budget::refusal(excess)]);
+        }
         // No errors means that the build stopped where the design server asked.
-        match result {
+        match *result {
             Err(all) if !all.is_empty() => Err(all),
             done => Ok(done),
         }
@@ -674,6 +680,7 @@ fn compile_file_as_shared<'a>(
     // or finalize an account while lowering the collection port.
     let cache_key = (cx.cache.is_some()
         && costs.is_none()
+        && file.budget().is_none()
         && !verification
         && holes_out.is_none()
         && !port
@@ -741,6 +748,9 @@ fn compile_file_as_shared<'a>(
                 }
                 res
             };
+            if file.excess().is_some() {
+                return Err(Vec::new());
+            }
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
                 if reused.is_some() {
@@ -769,7 +779,8 @@ fn compile_file_as_shared<'a>(
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
             // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
-            if selected::fits_beside(&checked.expanded) {
+            // Under a budget the two would add their memory, and one could outlast a refusal.
+            if file.budget().is_none() && selected::fits_beside(&checked.expanded) {
                 let _ = ready.send(selected.clone());
             }
         }

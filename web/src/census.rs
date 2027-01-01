@@ -49,8 +49,8 @@ impl serde::Serialize for Classes {
 
 #[derive(Default)]
 pub(crate) struct Census {
-    /// The public sources of the request server to prepare, if any is.
-    pub(crate) prepare_requests: Option<std::collections::BTreeSet<String>>,
+    /// Settings for the optional request renderer.
+    pub(crate) prepare_requests: Option<Box<crate::request::Preparation>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) agent_manifest: bool,

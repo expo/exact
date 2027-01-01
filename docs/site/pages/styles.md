@@ -199,7 +199,7 @@ component App:
 
 On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
 
-Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. A native track can take a percentage or a pixel length. Only the web accepts their sum in a track, as in `calc(33.33% + 1px)`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
 
 ### Choose a style from state
 
@@ -1268,7 +1268,9 @@ row align-items="baseline" gap=6:
     text "km" font="-exact-body"
 ```
 
-On every host except Windows, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Windows, use `progress aria-label="Loading distance"` in the loading branch.
+Each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text.
+
+On Linux with the default renderer, some parts of an app rule out `visibility`, such as an action that calls `copyText`. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

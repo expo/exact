@@ -1,7 +1,24 @@
 {
+const root=/*root*/null/*mounts{*/,asks='[data-exact-af]'/*}else{*//*}mounts*/;
+/*invoker{*/
+// Keep the native command and its source. Suppress child focus only until the
+// browser sets open. A canceled beforetoggle makes no mutation to observe.
+root.addEventListener('beforetoggle',({target:d,source,newState})=>{
+  if(source?.command!=='show-modal'||newState!=='open'||!d.matches('dialog[autofocus]:not([inert])'))return;
+  d.inert=true;
+  const release=()=>{
+    observer.disconnect();
+    clearTimeout(cancel);
+    d.inert=false;
+    if(d.open)d.focus({preventScroll:true});
+  };
+  const observer=new MutationObserver(release),cancel=setTimeout(release);
+  observer.observe(d,{attributeFilter:['open']});
+},/*embed{*/{capture:true,signal:routeEmbedAc.signal}/*}else{*/true/*}embed*/);
+/*}else{*//*}invoker*/
+/*mounts{*/
 // The DOM writer marks new controls before insertion. Set autofocus once they are
 // connected so native autofocus cannot take the next key from another editor.
-const root=/*root*/null,asks='[data-exact-af]';
 const text='textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=range],[type=file])';
 let used/*dialog{*/,outside,turn=0/*}else{*//*}dialog*/;
 const settle=(fresh,used/*dialog{*/,box,opener,request/*}else{*//*}dialog*/)=>{
@@ -35,14 +52,15 @@ const mounts=new MutationObserver(records=>{
   if(fresh.length)settle(fresh,/*late-field{*/acting?used:null/*}else{*/used/*}late-field*//*dialog{*/,used?.closest('dialog'),outside,turn/*}else{*//*}dialog*/);
 });
 mounts.observe(root,{childList:true,subtree:true});
-for(const type of ['click','keydown'/*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
-  if(!event.isTrusted)return;
+for(const type of ['click','keydown'/*select{*/,'input','change'/*}else{*//*}select*//*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
+  if(!event.isTrusted/*select{*/||(type==='input'||type==='change')&&!event.target.matches('select')/*}else{*//*}select*/)return;
   /*dialog{*/
-  // Native cancel continues the Escape keydown that scheduled the retry.
-  if(type!=='cancel')turn++;
+  // Escape and cancel are one action, as are a select's input and change.
+  if(type!=='cancel'/*select{*/&&(type!=='change'||event.target!==used)/*}else{*//*}select*/)turn++;
   if(event.target.closest('dialog')!==used?.closest('dialog'))outside=used;
   /*}else{*//*}dialog*/used=event.target;
   /*late-field{*/root._pressEvent=event;/*}else{*//*}late-field*/
 },/*embed{*/{capture:true,signal:routeEmbedAc.signal}/*}else{*/true/*}embed*/);
 /*embed{*/routeEmbedAc.signal.addEventListener('abort',()=>mounts.disconnect(),{once:true});/*}else{*//*}embed*/
+/*}else{*//*}mounts*/
 }

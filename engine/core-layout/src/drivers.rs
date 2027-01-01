@@ -79,6 +79,39 @@ pub fn refresh_fonts(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
     Ok(())
 }
 
+/// Invalidate only the offers that depended on a changed platform trait.
+#[cfg(exact_native_measure)]
+pub fn refresh_native_views(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
+    let layout = (driver as &mut dyn core::any::Any)
+        .downcast_mut::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    let dirty: alloc::vec::Vec<_> = {
+        let source = layout.measurer.borrow();
+        let measure = source
+            .native_measure
+            .as_ref()
+            .ok_or(CoreFault::InvalidPlan)?;
+        let destination = measure.destination.borrow();
+        let host = destination.as_ref().ok_or(CoreFault::InvalidPlan)?;
+        layout
+            .nodes
+            .iter()
+            .filter_map(|(_, meta)| {
+                if meta.kind != LayoutKind::NativeView {
+                    return None;
+                }
+                let key = meta.key?;
+                let id = *layout.key_to_slot.find(&key)?;
+                host.changed(id).then_some((id, key))
+            })
+            .collect()
+    };
+    for (id, key) in dirty {
+        layout.refresh_leaf(id, key);
+    }
+    Ok(())
+}
+
 /// The full solver set as its concrete type for inspecting driver tables.
 pub fn inspectable_driver() -> CoreLayoutDriver {
     measured::<true>(FlexMode::Full.factory(false))
@@ -154,6 +187,27 @@ fn fixed_reader_layout_edits() {
         assert_eq!(aside, Err(missing));
     }
     driver.set_aside(id, false).unwrap();
+    if !cfg!(exact_pane_queries) {
+        use exact_core::style_ir::StyleValue;
+        for inset in [
+            StyleValue::ControllerPadding(64, 0),
+            StyleValue::ReadableInset(64),
+        ] {
+            let mut style = ComputedStyle::default();
+            style.padding[1] = inset;
+            assert_eq!(
+                driver.mount(
+                    SlotId::initial(2),
+                    Some(id),
+                    LayoutKind::Container,
+                    &style,
+                    "",
+                    None
+                ),
+                Err(CoreFault::MalformedStyle)
+            );
+        }
+    }
 }
 
 #[test]

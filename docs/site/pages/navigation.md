@@ -664,7 +664,7 @@ On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="t
 
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
-On Android, Back on the first screen of any tab leaves the app.
+On Android, Back on the first screen of any tab leaves the app, unless the control that `navigationBack` names is on that screen. A menu that opens over the first screen closes with Back when its closing button has that `id`.
 
 A screen that opens or closes on Android slides a short way in the reading direction while the old screen fades out and the new one fades in. On Android 14 and later, a Back gesture moves the screen with the finger instead, where the screen can follow it. If one of the two screens has a text field, a video, a frame or another native view, the new screen is in its place at once, and the old one slides away over it without that view. The change shows at once in these cases:
 
@@ -686,14 +686,18 @@ Back and Forward within the same document use the reader's saved position instea
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
-In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. Going back from the modal leaves the reader at the new position. A modal opened from its own address has no earlier visit to return to, so closing it shows the page from its start.
+In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
+
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox stays visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. In a split view, both the detail and the list beside it keep their places if they stayed visible.
+
+To put this inbox in a longer page, build it with `--embed --history document`. The list has a fixed height and the app has no `scroll document`, so the app does not reset the window position when you open or close Compose. Back restores the list and leaves the window position to the host page and the browser.
 
 A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
 
 ```contract
 routes nav:
-  inbox "/"
-  compose "/compose"
+  inbox "/":
+    compose "/compose"
 
 component App:
   state count = 400
@@ -709,7 +713,7 @@ component App:
         if e.name == "inbox":
           column navigationKey=`${e.id}`:
             button "Compose" press=open("/compose")
-            list virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
+            list aria-label="Messages" virtualized=true height=400 estimated-item-height=40 overflow-y="auto":
               for i in range(count) key=i:
                 row:
                   text `Message ${i}` height=50
