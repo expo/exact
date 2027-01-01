@@ -1100,6 +1100,40 @@ fn a_shared_action_has_one_carried_parameter() {
 }
 
 #[test]
+fn each_use_of_a_component_pairs_its_value_with_its_action() {
+    let source = r#"component App:
+  state secret = ""
+  state saved = ""
+  state page = "home"
+  action edit(value: string):
+    secret = value
+  action store(value: string):
+    saved = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Credential"
+      Link(value=secret, follow=store)
+      Link(value=page, follow=visit)
+component Link(value: string, follow: action(string)):
+  action submit:
+    follow(value)
+  view:
+    button "Go" press=submit
+"#;
+    publication(source, |built, _, _| {
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    });
+    refuses(
+        "paired value",
+        &replace_once(source, "value=page", "value=secret"),
+        &["openURL"],
+        "Credential",
+    );
+}
+
+#[test]
 fn seeded_declined_control_input_payload() {
     let source = include_str!("private-change-value-row.contract")
         .replace("column change=carry:", "column input=carry:")

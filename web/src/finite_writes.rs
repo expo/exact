@@ -3,7 +3,7 @@
 //! The runner checks every number inside an argument and a stored value. Only arithmetic
 //! makes such a number from finite inputs, so this follows its results to the values that
 //! an action receives and stores.
-use super::Graph;
+use super::{component_values::Way, Graph};
 use crate::plan::Plan;
 use exact_plan::{
     bytecode::Instruction, ActionsId, Code, DerivesRow, Opcode, ParamsId, Stdlib, TypesId,
@@ -102,24 +102,6 @@ impl Graph {
         }
     }
 
-    /// The graph links each arm to its parent. Only the children of a call read their caller's
-    /// rows instead, and so do the arms inside them.
-    pub(super) fn follow_fills(&mut self, plan: &Plan) {
-        if plan.component_use_frames.is_empty() {
-            return;
-        }
-        for arm in plan.component_use_frames.iter().filter_map(|f| f.slot_arm) {
-            let outer = plan.lexical_arm(Some(arm), 0);
-            self.scopes[arm.0 as usize] =
-                outer.map_or(self.clean, |(id, _)| self.arms + id.0 as usize);
-        }
-        for parent in &mut self.outer_arms {
-            if *parent != self.clean {
-                *parent = self.scopes[*parent - self.arms];
-            }
-        }
-    }
-
     /// End a value's way at the check of its site, which refuses what is not finite.
     pub(super) fn stop(&mut self, plan: &Plan, ty: TypesId, site: Site, value: usize) {
         let checks = holds_number(plan, ty) && !known(plan, ty, site);
@@ -134,12 +116,12 @@ impl Graph {
         plan: &Plan,
         (action, index): (ActionsId, usize),
         site: Site,
-        value: usize,
+        (value, way): (usize, Way),
     ) {
         let param = plan.action(action).params.iter().nth(index);
         match param.filter(|&param| self.numbers.is_some() && checks(plan, action, param)) {
             Some(param) => self.stop(plan, plan.param(param).ty, site, value),
-            None => self.edge(value, self.actions[action.0 as usize].params + index),
+            None => self.way(value, self.actions[action.0 as usize].params + index, way),
         }
     }
 }
@@ -154,7 +136,6 @@ fn checks(plan: &Plan, action: ActionsId, param: ParamsId) -> bool {
 
 fn reached(plan: &Plan) -> Result<HashSet<Site>, String> {
     let mut graph = Graph::new(plan)?;
-    graph.follow_fills(plan);
     graph.numbers = Some(Numbers {
         origin: graph.value([]),
         checks: Vec::new(),

@@ -384,3 +384,150 @@ component Secret:
     let stack = "      for e in stack(nav) key=e.id:\n        if e.name == \"edit\":\n          Editor()\n        else:\n          Secret()\n";
     assert_eq!(leaks(&[("      outlet\n", stack)]), [1, 1]);
 }
+
+/// The number of addresses that the password reaches, without and with shared bodies.
+fn leaks(source: &str) -> [usize; 2] {
+    let compiled = [
+        contract::ComponentTier::Defs,
+        contract::ComponentTier::Frames,
+    ]
+    .map(|tier| contract::compile_at_tier(source, tier).unwrap());
+    assert!(
+        !compiled[1].component_uses.is_empty(),
+        "the uses need a shared body"
+    );
+    compiled.map(|plan| addresses(&plan).unwrap().len())
+}
+
+#[test]
+fn seeded_each_use_of_a_shared_body_keeps_its_value_and_action() {
+    let app = |calls: &str, component: &str| {
+        format!(
+            r#"component App:
+  state secret = ""
+  state saved = ""
+  state page = "home"
+  action edit(value: string):
+    secret = value
+  action store(value: string):
+    saved = value
+  action visit(prefix: string, value: string):
+    openURL(prefix + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Password"
+{calls}{component}"#
+        )
+    };
+    let direct = r#"
+component Link(value: string, follow: action(string)):
+  action submit:
+    follow(value)
+  view:
+    button "Go" press=submit
+"#;
+    let argument = r#"
+component Link(value: string, follow: action(string)):
+  action submit(chosen: string):
+    follow(chosen)
+  view:
+    button "Go" press=submit(value)
+"#;
+    // The value waits in the state of its own use between two events.
+    let state = r#"
+component Link(value: string, follow: action(string)):
+  state kept = ""
+  action keep:
+    kept = value
+  action submit:
+    follow(kept)
+  view:
+    column:
+      button "Keep" press=keep
+      button "Go" press=submit
+"#;
+    let nested = r#"
+component Link(value: string, follow: action(string)):
+  view:
+    column:
+      Inner(value=value, follow=follow)
+      Inner(value="ordinary", follow=follow)
+component Inner(value: string, follow: action(string)):
+  action submit:
+    follow(value)
+  view:
+    button "Go" press=submit
+"#;
+    // The bodies cross the two values that each of them gets.
+    let crossed = r#"
+component Link(value: string, follow: action(string)):
+  view:
+    Inner(value="ordinary", other=value, follow=follow)
+component Inner(value: string, other: string, follow: action(string)):
+  action submit:
+    follow(value + other)
+  view:
+    button "Go" press=submit
+"#;
+    let secret_stays = [
+        "      Link(value=secret, follow=store)\n",
+        "      Link(value=page, follow=visit(\"https://a.example/\"))\n",
+    ];
+    let secret_leaves = [
+        "      Link(value=secret, follow=visit(\"https://a.example/\"))\n",
+        "      Link(value=page, follow=store)\n",
+    ];
+    // What one use stores, another one sends.
+    let secret_returns = [
+        secret_stays[0],
+        "      Link(value=saved, follow=visit(\"https://a.example/\"))\n",
+    ];
+    let secret_in_both = [secret_stays[0], secret_leaves[0]];
+    for component in [direct, argument, state, nested, crossed] {
+        for (calls, expected) in [
+            (secret_stays, [0, 0]),
+            (secret_leaves, [1, 1]),
+            (secret_returns, [1, 1]),
+            (secret_in_both, [1, 1]),
+        ] {
+            for calls in [calls.concat(), [calls[1], calls[0]].concat()] {
+                assert_eq!(
+                    leaks(&app(&calls, component)),
+                    expected,
+                    "{calls}{component}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_children_of_a_call_read_the_rows_around_it() {
+    let source = r#"
+component App:
+  state secrets = ["a"]
+  state pages = ["a"]
+  action edit(value: string):
+    secrets = [value]
+  view:
+    column:
+      input type="password" input=edit aria-label="Password"
+      for row in secrets key=row:
+        Card(title="One"):
+          link href="https://a.example/" + row:
+            text "Open"
+      Card(title="Two"):
+        text "Ready"
+component Card(title: string):
+  slot
+  view:
+    column:
+      text title
+      children
+"#;
+    assert_eq!(leaks(source), [1, 1]);
+    assert_eq!(
+        leaks(&source.replace("row in secrets", "row in pages")),
+        [0, 0]
+    );
+}

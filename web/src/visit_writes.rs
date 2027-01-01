@@ -82,8 +82,11 @@ fn autofill(value: &str, sensitive: bool) -> bool {
 
 #[path = "address_payloads.rs"]
 mod address_payloads;
+#[path = "component_values.rs"]
+mod component_values;
 #[path = "finite_writes.rs"]
 pub(crate) mod finite_writes;
+use component_values::Way;
 use finite_writes::Site;
 
 pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, String> {
@@ -131,7 +134,7 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
 // A vertex names a value. Sharing intermediate vertices keeps each operand,
 // including each reference to a derive or a local, to one edge per use.
 struct Graph {
-    edges: Vec<Vec<usize>>,
+    edges: Vec<Vec<(usize, Way)>>,
     clean: usize,
     sinks: Vec<(Sink, usize)>,
     url_args: BTreeMap<StrId, Vec<usize>>,
@@ -199,6 +202,7 @@ impl Graph {
                 graph.scope(owner.arm)
             })
             .collect();
+        graph.follow_fills(plan);
         Ok(graph)
     }
 
@@ -214,12 +218,12 @@ impl Graph {
             let params = self.actions[id].params;
             self.code(plan, action.body, params, self.clean, Some(id))?;
         }
-        for site in &plan.component_uses {
+        for (call, site) in plan.component_uses.iter().enumerate() {
             let def = plan.component_def(site.def);
             let scope = self.scope(plan.caller_arm(site));
             for (arg, prop) in site.args.iter().zip(def.props.iter()) {
                 let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
-                self.edge(value, self.derives + prop.0 as usize);
+                self.way(value, self.derives + prop.0 as usize, Way::Enter { call });
             }
         }
         for frame in &plan.component_use_frames {
@@ -234,14 +238,22 @@ impl Graph {
                 for (i, arg) in binding.curried.iter().enumerate().take(total) {
                     let code = plan.arg(arg).expr;
                     let value = self.code(plan, code, 0, scope, None)?;
-                    self.argument(plan, (binding.target, i), Site::Argument(code), value);
+                    self.argument(
+                        plan,
+                        (binding.target, i),
+                        Site::Argument(code),
+                        (value, Way::Direct),
+                    );
                 }
                 let first = self.actions[prop.0 as usize].params;
+                let way = Way::Leave {
+                    call: frame.use_id.0 as usize,
+                };
                 let passed = binding.curried.len as usize..total;
                 for (value, i) in (first..).zip(passed.take(plan.action(prop).params.len as usize))
                 {
                     let site = Site::Passed(id.0, i);
-                    self.argument(plan, (binding.target, i), site, value);
+                    self.argument(plan, (binding.target, i), site, (value, way));
                 }
             }
         }
@@ -258,8 +270,14 @@ impl Graph {
             for code in row.args.iter().map(|id| plan.arg(id).expr) {
                 let params = self.actions[action].params;
                 let value = self.code(plan, code, params, self.clean, Some(action))?;
+                // The receiver can belong to another visit of the same page.
                 for &receiver in &receivers {
-                    self.argument(plan, (receiver, 0), Site::Result(receiver.0), value);
+                    self.argument(
+                        plan,
+                        (receiver, 0),
+                        Site::Result(receiver.0),
+                        (value, Way::Any),
+                    );
                 }
             }
         }
@@ -283,7 +301,12 @@ impl Graph {
                 for (i, arg) in handler.args.iter().enumerate() {
                     let code = plan.arg(arg).expr;
                     let value = self.code(plan, code, 0, scope, None)?;
-                    self.argument(plan, (handler.action, i), Site::Argument(code), value);
+                    self.argument(
+                        plan,
+                        (handler.action, i),
+                        Site::Argument(code),
+                        (value, Way::Direct),
+                    );
                 }
                 for (depth, target) in self.actions[handler.action.0 as usize].captures.clone() {
                     self.edge(self.frame_at(scope, depth), target);
@@ -352,8 +375,12 @@ impl Graph {
     }
 
     fn edge(&mut self, read: usize, write: usize) {
+        self.way(read, write, Way::Direct);
+    }
+
+    fn way(&mut self, read: usize, write: usize, way: Way) {
         if read != self.clean {
-            self.edges[read].push(write);
+            self.edges[read].push((write, way));
         }
     }
 
@@ -364,17 +391,6 @@ impl Graph {
             self.edge(input, vertex);
         }
         vertex
-    }
-
-    fn close(&self, seeds: &[usize]) -> Vec<bool> {
-        let mut marked = vec![false; self.edges.len()];
-        let mut pending = seeds.to_vec();
-        while let Some(vertex) = pending.pop() {
-            if !std::mem::replace(&mut marked[vertex], true) {
-                pending.extend(&self.edges[vertex]);
-            }
-        }
-        marked
     }
 
     fn code(

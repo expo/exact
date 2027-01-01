@@ -309,8 +309,7 @@ component Inner:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = Plan::new(&compiled);
-    let mut graph = Graph::new(&plan).unwrap();
-    graph.follow_fills(&plan);
+    let graph = Graph::new(&plan).unwrap();
     let (mut fills, mut deepest) = (0, 0);
     for id in (0..plan.arms.len()).map(|id| exact_plan::ArmsId(id as u32)) {
         let path = plan.lexical_arms(Some(id));
