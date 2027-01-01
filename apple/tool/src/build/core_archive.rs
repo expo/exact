@@ -187,7 +187,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
-        (plan.uikit.delivery_check, "exact_delivery_check"),
+        (
+            plan.uikit.delivery_check || (plan.mac_updates && plan.mac_delivery_check),
+            "exact_delivery_check",
+        ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
@@ -264,6 +267,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         let fixed = !(plan.uikit.delivery_check || can_change || plan.appkit_host);
         flags.extend(cfgs([
             (product, SELECTS),
+            (
+                fixed && plan.uikit.image_events && !flags.contains(&"exact_native"),
+                "exact_image_events",
+            ),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.uikit.hatches, "exact_hatches"),
             (plan.field_decorations, "exact_field_decorations"),
@@ -430,6 +437,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_apple_hint_size"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
+        (true, "exact_platform_paint"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
@@ -499,6 +507,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
+        (true, "exact_mac_combobox"),
         (true, "exact_glass_unions"),
         (true, "exact_window_rotors"),
         (true, "exact_accessibility_actions"),
@@ -517,6 +526,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_select_wheel"),
         (true, "exact_slider_limits"),
         (true, "exact_control_focus"),
+        (true, "exact_choice_keys"),
         (true, "exact_keyboard_context"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
@@ -602,6 +612,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
+    pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
     pub(super) tab_customization: bool,
@@ -663,7 +674,6 @@ pub struct UIKitFeatures {
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
-    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -706,6 +716,8 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// Inspect a staged plan with the installed Mac product's links.
     pub mac_updates: bool,
+    /// A signed Mac product can request a check or read its progress.
+    pub mac_delivery_check: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
@@ -728,7 +740,9 @@ pub struct CoreArchivePlan {
     pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
-    /// A toolbar or a grid is one Tab stop and takes the arrow keys.
+    pub access_disabled: bool,
+    pub choice_keys: bool,
+    /// The app uses the Mac key-view loop for group navigation.
     pub mac_key_groups: bool,
     pub mac_alert_quit: bool,
     pub mac_first_click: bool,
@@ -760,6 +774,7 @@ pub struct CoreArchivePlan {
     pub hint_size: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub modal_panels: bool,
@@ -981,6 +996,7 @@ impl CoreArchivePlan {
     }
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
+        self.uikit.image_events = hooks.image_events.any();
         self.file_picker = hooks.file_picker;
         self.file_folders = hooks.file_folders;
         self.file_photos = hooks.file_photos;
@@ -1063,6 +1079,8 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.update_refusals
             && !self.bundle_version
+            // The no_std engine sends no optional field of an event.
+            && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
             && !self.uikit.watch_state
@@ -1138,7 +1156,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.focus_pairs, "exact_focus_pairs"),
-        (plan.uikit.access_disabled, "exact_access_disabled"),
+        (plan.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
@@ -1158,6 +1176,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.backdrop_colour, "exact_backdrop_colour"),
+        (plan.platform_paint, "exact_platform_paint"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),
@@ -1178,7 +1197,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),
         (mac && plan.mac_characters, "exact_mac_characters"),
-        (mac && plan.mac_combobox, "exact_mac_combobox"),
+        // UIKit and AppKit share the sparse ComboReference table.
+        (plan.mac_combobox, "exact_mac_combobox"),
         (mac && plan.mac_access_sets, "exact_access_sets"),
         (
             mac && plan.mac_sidebar_sections,
@@ -1194,6 +1214,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_alert_quit, "exact_mac_alert_quit"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (!mac && plan.uikit.control_focus, "exact_control_focus"),
+        (plan.choice_keys, "exact_choice_keys"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),

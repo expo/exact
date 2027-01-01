@@ -101,7 +101,7 @@ pub(crate) fn compile_mapped(
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && local::has_calls(plan) =>
+    reject_if!(origin && !local::runs_beside_collection(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
     let account_actor = origin
         && map

@@ -16,6 +16,7 @@ mod disclosure;
 mod press_haptic;
 mod press_keys;
 mod shortcuts;
+mod svg_refs;
 mod tooltip;
 pub use agent_manifest::{build_recorded_with_agent_manifest, build_with_agent_manifest};
 mod embed_build;
@@ -157,11 +158,14 @@ mod tx_opt;
 mod tx_patch;
 mod tx_wake;
 pub(crate) mod url_inputs;
+mod view_texts;
 mod view_that_fits;
 pub(crate) mod viewport_list;
 mod viewport_pointer;
 mod visit_inputs;
+mod visit_status;
 mod visit_writes;
+mod wakelock;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;
@@ -300,7 +304,7 @@ fn prepare_inner(
         let grouped = grouped::pointer_checks(&compiled);
         let templates =
             (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
-        census.pointer = viewport_pointer::lower(&mut compiled, templates);
+        census.pointer = viewport_pointer::lower(&mut compiled, templates, census.embed.is_some());
         if !options.development && census.embed.is_none() {
             census.pointer.lower_media_styles(&mut compiled, templates);
         }
@@ -915,13 +919,17 @@ fn prepare_inner(
         request_regions,
     ) && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell = cache_session && snapshot.is_none();
+    let split_shell = client_shell
+        && standalone
+        && snapshot.is_none()
+        && (!options.development || census.dev_split);
     census.data_regions = (full_documents || split_shell)
         && !uses_sdui
         && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
-        && !(options.development || census.split_regions || tx_split || census.edit_only)
+        && !(options.development && !split_shell)
+        && !(census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
     if cache_session && !census.data_regions && census.modules.app_sources {

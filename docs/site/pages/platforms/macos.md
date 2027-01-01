@@ -320,7 +320,7 @@ With `automatic`, minimized windows, tabs and document windows count as open. Pa
 
 ### Open at login
 
-On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a menu bar app without a helper. If macOS needs approval, offer a button to open Login Items in System Settings.
+On macOS 13 and later, run `exact module install login-item` in the app directory. Use the setting in a standalone menu bar app without a helper, or in an app with a [collection](../data.md) or an account. If macOS needs approval, offer a button to open Login Items in System Settings.
 
 ```contract
 use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
@@ -343,6 +343,8 @@ component App:
 ```
 
 When the app becomes active again, `login` reflects the person's choice in System Settings. Use `login.launchedAtLogin` to decide whether to show your usual startup content. A person can open the app by hand even when `login.enabled` is true.
+
+The setting belongs to the Mac. It works before a person signs in, and signing out leaves it alone.
 
 ### Let people arrange the window's toolbar
 
@@ -371,7 +373,7 @@ component App:
 - The default set in **Customize Toolbar** shows the toolbar that dragging it leaves on the current page, with its Back button, header actions and search. Those stay in place. A person can move or remove only the buttons of this row.
 - Windows that show this row share the arrangement. Each window supplies its own titles, disabled buttons and actions.
 
-The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
+Only macOS accepts `toolbarPlacement="window"`. The example uses `role="group"` on other hosts because iOS refuses a toolbar with an empty placement. For [one Tab stop and arrow keys](../controls.md#toolbars-and-grids) on iPad, use `role="toolbar"` and omit `toolbarPlacement`.
 
 To give a viewer more room in full screen, set `host.macos.window.autoHideToolbar` to `true` in `app.json`. Enter full screen with the green button or `requestFullscreen()`. Move the pointer to the menu bar to reveal the same commands in the order you chose. Leaving full screen restores the toolbar’s previous visibility. A toolbar you hid stays hidden.
 

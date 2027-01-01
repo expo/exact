@@ -153,6 +153,7 @@ impl StylePropId {
         match self {
             Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
             Self::TEXT_FIT => cfg!(exact_text_fit),
+            Self::TEXT_TRANSFORM => cfg!(exact_text_transform),
             Self::LANGUAGE => TEXT_LANGUAGE,
             #[cfg(exact_theme_modes)]
             Self::MODE => true,
@@ -451,6 +452,8 @@ impl StylePropId {
             }
             #[cfg(exact_theme_modes)]
             Self::COLOR if matches!(v, ModeColor(1.., _)) => true,
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            Self::COLOR if matches!(v, PlatformColor(..)) => true,
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),

@@ -286,12 +286,13 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.mac_combobox = selection::combobox(plan);
         self.config.glass_unions = exact_core_plan::glass_unions(plan);
         self.config.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
-        self.config.uikit.access_disabled = selection::access_disabled(plan);
+        self.config.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.url_results = exact_apple_stamp::classify::url_results(plan);
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.url_results =>
@@ -431,10 +432,13 @@ impl Selected {
         }
         self.config.uikit.control_focus =
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
+        self.config.choice_keys = self.links_every_reader(resident) || selection::choice_keys(plan);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
         self.config.backdrop_colour = self.links_every_reader(resident)
             || exact_core_plan::backdrops::names_colour(plan, "ios");
+        self.config.platform_paint =
+            self.links_every_reader(resident) || exact_core_plan::uses_platform_paint(plan, "ios");
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.modal_panels =
@@ -530,6 +534,10 @@ impl Selected {
         }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
+    }
+
+    pub(super) fn separate_image_events(&self, origin: bool) -> bool {
+        self.is_record() && !origin && !self.development && !self.config.uikit.delivery_check
     }
 
     pub(super) fn native_inputs(&self, native_hints: bool, worker: bool) -> bool {

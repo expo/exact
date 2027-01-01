@@ -16,7 +16,7 @@ nothing.
 | Built-in | Web | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| `exactDelivery` | Build fields | Yes | Build fields | Yes | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
@@ -29,11 +29,11 @@ nothing.
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| [`wakelock`](#keep-the-screen-on) attribute | Yes | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | No |
+| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | [Bundled MP4, remote MP4 and HLS](../docs/site/pages/platforms/windows.md#play-part-of-a-video) |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
@@ -501,7 +501,7 @@ including a preview installed on a phone, returns `false`. The flag works
 without `delivery.json` and stays the same across updates. Android, macOS
 and Linux refuse a shape that names `production`.
 
-On iOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
+On iOS and macOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
 `app.contract` to use `deliveryCheck()` or read `checkStatus`. The app
 checks automatically after its first frame. Check Now uses the same
 origin and joins any check in progress. A verified update runs on the
@@ -519,7 +519,7 @@ component App:
       button "Check Now" press=check
       text release.checkStatus
       if release.staged:
-        text "Update ready on next launch"
+        text "Restart to update"
 ```
 
 `checkStatus` starts at `"idle"`, becomes `"checking"`, then reports
@@ -530,7 +530,7 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
-Android and macOS refuse `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
+Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract
 type Delivery = {
@@ -619,9 +619,9 @@ release reaches the app.
 |---|---|---|---|
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
-| `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false`, including on the web | |
-| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `checkStatus` | `string` | Progress of automatic and manual checks on iOS and macOS, `"idle"` on Linux. Built Android apps refuse it at launch even though `exact check` accepts it | Web, and iOS or macOS without `delivery.json` |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS. Otherwise `false`, including on the web | |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS unless the app also reads `staged`, `checkStatus`, `refusedReason` or `refusedSeq`, or calls `deliveryCheck()` | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
@@ -1113,6 +1113,12 @@ component App:
       text "Recipe step 3"
 ```
 
+On the web, a visible page asks for one screen lock through the
+[Screen Wake Lock API](https://www.w3.org/TR/screen-wake-lock/). Serve the
+page over HTTPS. Hiding the page or its last requesting element releases
+the lock. When the page becomes visible again it asks again if needed.
+The app keeps working if the browser lacks the API or declines the request.
+
 On macOS, a visible window can keep the display awake even when another
 app has focus. Hiding, fully covering or minimizing the window withdraws
 its request.
@@ -1316,11 +1322,10 @@ component App:
 Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS or Mac app, on Android and in a Linux
-app, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
+On the web, in a standalone iOS or Mac app, on Android, Linux and
+Windows, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
 `timeupdate` and `durationchange`. They also fire when the viewer uses
-the playback controls, which [Linux does not
-draw](../docs/site/pages/platforms/linux.md#play-a-video):
+the playback controls. On Linux and Windows, supply your own buttons.
 
 ```contract
 component App:
@@ -1497,27 +1502,43 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-If you know the cuts before playback starts, use `-exact-video-cuts`
-on the web, on Android or Linux, or in a standalone iOS or macOS app.
-The player prepares picture and sound together, so it can skip a section
-without stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
+Use `-exact-video-cuts` to preview several parts of a local file on the web,
+on Android, Linux or Windows, or in a standalone iOS or macOS app. The player
+prepares picture and sound together so it can skip a section without stopping
+to seek.
 
-```contract
-component App:
-  view:
-    video "assets/character.mp4" -exact-video-cuts="1:5,7:10" autoplay=true width=320 height=180
-```
-
-Each pair gives a start and an exclusive end in seconds. Use increasing,
-non-overlapping parts within the file. You can bind the list to a string.
-On iOS, macOS and Linux, changing it starts a new preview at `currentTime`
-or at the first cut if you omit `currentTime`. On Android and the web the video
-keeps its place, or goes to the next cut if that place is now in a gap.
+Bind the list to a string to edit the preview. Each pair gives a start and an
+exclusive end in seconds. Use increasing, non-overlapping parts within the file.
 Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
 `-exact-video-start`.
 
+```contract
+component App:
+  state cuts = "0:1,2:4,5:6"
+  action trim:
+    cuts = "0:0.5,2:4,5:6"
+  action removeMiddle:
+    cuts = "0:0.5,5:6"
+  view:
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts autoplay=true width=320 height=180
+      button "Trim first cut" press=trim
+      button "Remove middle cut" press=removeMiddle
+```
+
+On the web, Android, iOS and macOS, editing the list keeps your place in the
+file. At 3 seconds, trimming the first cut leaves the picture at 3 seconds.
+Removing the middle cut moves it to the start of the next cut at 5 seconds.
+Changing `currentTime` in the same action chooses the new position.
+On [Linux](../docs/site/pages/platforms/linux.md#preview-a-list-of-cuts) and
+Windows, a new list starts at `currentTime` or at the first cut if you omit it.
+
+On [Windows](../docs/site/pages/platforms/windows.md#play-part-of-a-video),
+use an MP4 under `assets/`. The player keeps a temporary copy of that file
+while the preview is open.
+
 On Android, use a local MP4 without B-frames. Put a keyframe within
-one microsecond of each start, at 1 and 7 seconds in this example.
+one microsecond of each start, at 0, 2 and 5 seconds in this example.
 The player copies the selected samples before playback, so allow cache
 space for the preview. If an edit removes everything after the playhead,
 the player stops at the new end and reports it once the seek lands.
@@ -1650,7 +1671,7 @@ four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
 web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
 an `audio` or a `video` each time it runs and leaves a paused one paused.
-On Linux, `fastSeek` does the same for a `video`.
+On Linux and Windows, `fastSeek` does the same for a `video`.
 
 ```contract
 component App:

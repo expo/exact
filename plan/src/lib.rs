@@ -241,6 +241,8 @@ pub mod strings;
 pub mod surface_arguments;
 mod surface_colors;
 pub mod value;
+mod visit_status;
+pub use visit_status::VisitStatus;
 
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]
@@ -1115,8 +1117,8 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 }
 
 pub use sources::{
-    account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
+    account_field, account_source, authored_source, host_owned_source, is_account_source,
+    runner_owned_source, ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {

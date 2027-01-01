@@ -1,6 +1,7 @@
 import {publishedPages} from './support/published-pages.mjs';
 import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
+import {registerWindowedListbox} from './support/windowed-listbox.mjs';
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -13,7 +14,7 @@ import {
   registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 import {
-  modes, kinds, fieldKinds, activations, app, column, readLog, focusSource, withEvents, blurSource,
+  choices, formats, choiceKeys, modes, kinds, fieldKinds, activations, app, column, readLog, focusSource, withEvents, blurSource,
   editorSource, publisher, temp, publish, page, pointerAt, pointer, press, key, selectText, read, project,
   agreesWithCold, focusFailures, move, replaceOnce, patch, drop, blurFailures, activateToolbar,
   toolbarFailures, rewrite, rewriteFailures, compose, compositionFailures, commandWork, commandFailures,
@@ -1227,33 +1228,36 @@ for (const mode of modes) {
   });
 }
 
-const choices = `component App:
-  state selected = "Bold"
-  state opened = false
-  resource items = formats(selected) as shape string[]
-  action pick(name: string):
-    selected = name
-  action toggle:
-    opened = !opened
-  view:
-    column:
-      input aria-label="Before"
-      column role="listbox" aria-label="Formatting":
-        for name in items key=name:
-          text name role="option" aria-selected=(selected == name) aria-disabled=(name == "Italic") press=pick(name)
-      column role="tree" aria-label="Files":
-        text "Folder" role="treeitem" aria-expanded=opened press=toggle
-        if opened:
-          column role="group":
-            text "Notes" role="treeitem"
-        text "Readme" role="treeitem"
-      text selected testId="selection"
-`;
-const formats = `export function formats(selected: string) {
-  return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
-}`;
 const {published, publish: publishPage} = publishedPages();
 for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} Return activates each tab once and bare focus asks the window`, 'return-' + engine, `component App:
+  state calls = 0
+  action choose:
+    calls = calls + 1
+    focus()
+  view:
+    column -exact-return-presses="descendants":
+      row role="tablist":
+        button "Home" role="tab" rel="" press=choose
+        button "Find" role="tab" rel="search action" press=choose
+      text "Again" role="button" press=choose
+      text calls.toString() id="calls"
+`, '/', async page => {
+    await page.evaluate(() => {
+      const focus = window.focus.bind(window);
+      window.asked = [];
+      window.focus = () => {
+        asked.push(document.querySelector('#calls').textContent);
+        focus();
+      };
+    });
+    for (const [role, name] of [['tab', 'Home'], ['tab', 'Find'], ['button', 'Again']]) {
+      expect(await page.locator('button[rel],[returnpresses],[-exact-return-presses]').count()).toBe(0);
+      await page.getByRole(role, {name, exact:true}).press('Enter');
+    }
+    expect(await page.evaluate(() => asked)).toEqual(['1', '2', '3']);
+  }, [], {}, engine);
+
   published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
     const move = async (key, label) => {
       await page.keyboard.press(key);
@@ -1263,15 +1267,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await page.locator('[role=option]').first().waitFor();
     await page.locator('input').focus();
     await move('Tab', 'Bold');
-    await move('ArrowDown', 'Code');
-    await move('End', 'Color');
-    await move('Home', 'Bold');
-    await move('c', 'Code');
-    await move('o', 'Code');
-    await move('l', 'Color');
-    await move('Space', 'Color');
+    const walk = async steps => {
+      for (const [key, target, press] of steps) {
+        const before = await state();
+        await move(key, target);
+        expect((await state()) !== before, key).toBe(press);
+      }
+    };
+    const state = () => page.evaluate(() => document.querySelector('[data-testid=selection]').textContent +
+      document.querySelectorAll('[role=treeitem]').length);
+    await walk(choiceKeys.listbox);
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Color');
-    await move('ArrowUp', 'Code');
     await move('Enter', 'Color');
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Code');
     await move('ArrowDown', 'Underline');
@@ -1279,19 +1285,16 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       n.setAttribute('aria-orientation', 'horizontal');
       n.dir = 'rtl';
     });
-    await move('ArrowRight', 'Color');
-    await move('ArrowLeft', 'Underline');
+    await walk(choiceKeys.horizontalRTL);
     await move('Tab', 'Folder');
-    await move('ArrowRight', 'Folder');
-    await move('ArrowRight', 'Notes');
-    await move('ArrowLeft', 'Folder');
+    await walk(choiceKeys.tree);
     await page.locator('[role=tree]').evaluate(n => n.dir = 'rtl');
-    await move('ArrowRight', 'Folder');
-    expect(await page.locator('[role=treeitem]').count()).toBe(2);
-    await move('ArrowLeft', 'Folder');
-    await move('ArrowLeft', 'Notes');
-    await move('r', 'Readme');
-    await move('Home', 'Folder');
+    await walk(choiceKeys.treeRTL);
+    await page.locator('[role=tree]').evaluate(n => {
+      n.dir = 'ltr';
+      n.querySelector('[role=treeitem]').removeAttribute('aria-expanded');
+    });
+    await walk(choiceKeys.treeAdjacent);
   }, [], {'app.ts': formats}, engine);
 }
 
@@ -1460,50 +1463,4 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, [], {}, engine);
 }
 
-const windowedChoices = (row, list = 'height=96 ') => `component App:
-  state picked = 1
-  action pick(i: number):
-    picked = i
-  view:
-    column:
-      input aria-label="Before"
-      list virtualized=true role="listbox" aria-label="Options" ${list}estimated-item-height=24:
-        for i in range(200) key=i:
-          ${row}
-      input aria-label="After"
-`;
-const windowedLabel = '(i == 150 ? "Zoom" : i.toString())';
-const windowedCases = {
-  fixed: [windowedChoices(`text ${windowedLabel} height=24 role="option" aria-selected=(i == picked) aria-disabled=(i == 198) press=pick(i)`),
-    [['Tab', '1'], ['End', '199'], ['ArrowUp', '197'], ['Home', '0'], ['z', 'Zoom'], ['ArrowDown', '151']]],
-  // The heights are unknown until a row is mounted, and an empty label leaves the text as the name.
-  measured: [windowedChoices(`text ${windowedLabel} padding-block=\`\${(i % 5) * 8}px\` role="option" aria-label="" press=pick(i)`),
-    [['Tab', '0'], ['z', 'Zoom'], ['End', '199'], ['ArrowUp', '198'], ['5', '5'], ['Home', '0']]],
-  'on the page': [windowedChoices(`text ${windowedLabel} padding-block=\`\${(i % 5) * 8}px\` role="option" press=pick(i)`, 'display="block" max-height="none" '),
-    [['Tab', '0'], ['z', 'Zoom'], ['Home', '0'], ['End', '199']]],
-  // No enabled option starts with z, so the list stays where it is.
-  buttons: [windowedChoices(`button ${windowedLabel} height=24 role="option" disabled=(i == 150 || i == 199) press=pick(i)`),
-    [['Tab', '0'], ['z', '0'], ['End', '198']]],
-};
-for (const engine of ['chromium', 'firefox', 'webkit']) for (const [name, [source, steps]] of Object.entries(windowedCases)) {
-  published(`${engine} virtual listbox keys, ${name}`, `windowed-${name}-${engine}`.replaceAll(' ', '-'), source, '/', async page => {
-    // Two frames let the new rows be measured. The list then shows the option and has a row under its middle.
-    const shown = () => page.evaluate(async () => {
-      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-      const list = document.querySelector('[role=listbox]').getBoundingClientRect();
-      const item = document.activeElement.getBoundingClientRect();
-      const top = Math.max(list.top, 0), bottom = Math.min(list.bottom, innerHeight);
-      return [document.querySelector('[role=option]:focus')?.textContent,
-        item.top >= top - 1 && item.bottom <= bottom + 1,
-        !!document.elementFromPoint(list.left + 4, (top + bottom) / 2)?.closest('[role=option]')];
-    });
-    await page.locator('input').first().focus();
-    for (const [key, value] of steps) {
-      await page.keyboard.press(key);
-      expect(await shown(), key).toEqual([value, true, true]);
-    }
-    expect(await page.locator('[role=option]').count()).toBeLessThan(100);
-    await page.keyboard.press('Tab');
-    expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
-  }, [], {}, engine);
-}
+registerWindowedListbox(published);

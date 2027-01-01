@@ -438,7 +438,7 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-On macOS, put a `box-shadow` on a box instead. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS draws one `text-shadow` on a standalone label with visible overflow. Remove `-exact-content-transition` to keep the shadow when the digits change. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -446,6 +446,16 @@ iOS draws one of these shadows for each element:
 - To stack two shadows, put a `drop-shadow()` on an element around the one that has the first shadow.
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
+
+For a caption over video, give the letters a contrasting outline. On the web and on standalone iOS and macOS labels, `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
+
+```contract
+component App:
+  view:
+    text "On the air" font-size=36 color="light-dark(#ffffff, #101010)" -webkit-text-stroke="6px light-dark(#101010, #ffffff)" text-shadow="0 1px 3px #00000066"
+```
+
+Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS and macOS, use a single horizontal `text` with the platform renderer. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, Linux and Windows, omit the stroke. The web also accepts an explicit `paint-order`.
 
 ### Blur a picture
 
@@ -797,7 +807,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS and Android inputs |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS and Android |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -839,7 +849,20 @@ component App:
         font-size=16
 ```
 
-On iOS and macOS, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`. Android accepts the same range on single-line text inputs.
+On iOS and macOS, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
+
+On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    textarea value=query input=change height=96 placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
@@ -867,7 +890,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed input size | Colour |
+| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed size | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -1356,7 +1379,9 @@ component App:
       button "Buy a ticket"
 ```
 
-In a column, the distance depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
+Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
+
+On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
 | Above | Below | iPhone, default text size | Mac, Retina display |
 | --- | --- | --- | --- |
@@ -1374,7 +1399,6 @@ Exact has these numbers in a table, read from iOS 27.0 and macOS 27.2. They chan
 - A nested `column` or `row` shows its neighbors what it contains, as SwiftUI's stacks do. A `column` shows its first box above and its last box below. A `row` of only text counts as its largest text. A `row` with text beside another box stands from a box as its text does, and from text as a box does. A stack counts as a box too when it has a height, wraps, grows in its column or has nothing in it. With padding or a border it counts as one on that side.
 - The distance adds to the margins of the two boxes. A box with `display="none"` or `position="absolute"` takes none.
 - A flex row (`row` or `view display="flex"`) leaves 8 points between wrapped lines, and a flex column must stay on one line to use the system gap. Write it in the attribute or in a style. The compiler does not check it in a state or a `derive`.
-- On any other host, `exact check` refuses both values. Use the design tokens there: `gap="space.sm" padding="space.md"`.
 
 To give two buttons equal widths, reserve half the 8-point gap in each button's `flex-basis`. Set `min-width="max-content"` so that each button needs room for its whole title.
 

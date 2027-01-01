@@ -268,11 +268,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.admitted.links().columns,
             &string(row, StringProperty::Value).unwrap_or_default(),
             None,
+            false,
         ) {
             let spans = painted
                 .into_iter()
                 .map(
-                    |(range, [flags, light, dark, back, night])| FieldDecoration {
+                    |(range, [flags, light, dark, back, night, _])| FieldDecoration {
                         range: [range.start, range.end],
                         flags,
                         colour: [light, dark],
@@ -1116,8 +1117,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             }
                             #[cfg(feature = "contact-input")]
                             EventKind::Selectionchange => meta.hears_selection = true,
-                            #[cfg(feature = "shortcut-menu")]
-                            EventKind::Contextmenu => meta.has_context = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Contextmenu => meta.pointer.menu = true,
                             EventKind::Key => {
                                 meta.has_key = true;
                                 meta.supplies_keys = true;

@@ -14,6 +14,10 @@ pub struct Notebook {
 
 pub const NOTES: &str = include_str!("../../../../apps/notes/release/app.contract");
 
+/// A PNG of one pixel.
+const DOT: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0c\
+    IDATx\x9cc\xb8\xe0\xa0\x00\x00\x03\x14\x011\xf7\xbf\xccV\x00\x00\x00\x00IEND\xaeB`\x82";
+
 pub fn notebook(source: &str) -> Result<Notebook, String> {
     notebook_with(
         source,
@@ -31,9 +35,28 @@ pub fn notebook_with(
     notebook_at("", source, manifest, tables)
 }
 
+/// [`notebook`] with `manifest`, whose access tokens last `access_ttl`.
+pub fn notebook_lasting(
+    access_ttl: Duration,
+    source: &str,
+    manifest: &str,
+) -> Result<Notebook, String> {
+    open("", Some(access_ttl), source, manifest, &[])
+}
+
 /// The provider's endpoints and the addresses in the files begin with the path `mount`.
 pub fn notebook_at(
     mount: &'static str,
+    source: &str,
+    manifest: &str,
+    tables: &[(&str, &str)],
+) -> Result<Notebook, String> {
+    open(mount, None, source, manifest, tables)
+}
+
+fn open(
+    mount: &'static str,
+    access_ttl: Option<Duration>,
     source: &str,
     manifest: &str,
     tables: &[(&str, &str)],
@@ -43,6 +66,8 @@ pub fn notebook_at(
     let provider = TestIdp::spawn(IdpConfig {
         accounts: vec!["north".into(), "south".into()],
         mount,
+        access_ttl,
+        picture: Some(DOT),
         api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
         ..Default::default()

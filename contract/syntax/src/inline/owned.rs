@@ -136,6 +136,47 @@ impl Ctx<'_> {
         matches!(self.gates.as_slice(), [Gate::Panel])
     }
 
+    /// An authored stack has the same request owners as an outlet when
+    /// the route alone decides which visits mount this call. Each earlier
+    /// arm of an `elif` chain must leave all those visits available.
+    pub(super) fn stack_read(&self, span: crate::Span) -> Option<(Expr, String)> {
+        let [Gate::Local, earlier @ .., Gate::Shown(condition)] = self.gates.as_slice() else {
+            return None;
+        };
+        let row = &self.row.as_ref()?.each;
+        let routes = self.file.routes.as_ref()?;
+        if self.row_blocked
+            || !matches!(&row.list, Expr::Call(f, ..) if f == "stack")
+            || !routes::is_stack_list(&row.list, &routes.slot)
+            || !matches!(row.key.as_ref()?, Expr::Member(base, field, _)
+                if field == "id" && matches!(&**base, Expr::Ident(id, _) if id == &row.item))
+            || routes.rows.iter().any(|r| r.tab || r.guard.is_some())
+        {
+            return None;
+        }
+        let (names, entry) = routes::named_routes(condition)?;
+        if entry != row.item
+            || names
+                .iter()
+                .any(|name| !routes.rows.iter().any(|r| r.name == *name))
+        {
+            return None;
+        }
+        for gate in earlier {
+            let Gate::Shown(Expr::Unary(crate::ast::UnOp::Not, skipped, _)) = gate else {
+                return None;
+            };
+            let (excluded, var) = routes::named_routes(skipped)?;
+            if var != entry || excluded.iter().any(|name| names.contains(name)) {
+                return None;
+            }
+        }
+        Some((
+            routes::route_visits_expr(self.file, routes, &names, span),
+            entry,
+        ))
+    }
+
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
         self.row
             .as_deref_mut()
@@ -146,8 +187,18 @@ impl Ctx<'_> {
 impl Row {
     /// The key owns the request. The index only selects its answer from
     /// the family in current view order. Leave other loops unchanged.
-    pub(super) fn answer(&mut self, name: &str, fallback: Expr, span: crate::Span) -> Expr {
+    pub(super) fn answer(
+        &mut self,
+        name: &str,
+        shape: &crate::TypeExpr,
+        fallback: Expr,
+        span: crate::Span,
+    ) -> Expr {
         let index = self.index.get_or_insert_with(|| "@rowIndex".into());
+        if matches!(shape, crate::TypeExpr::Option(..)) {
+            let index = Expr::Ident(index.clone(), span);
+            return super::routes::optional_row_answer(name, index, shape, span);
+        }
         let at = Expr::Call(
             "at".into(),
             vec![
@@ -208,15 +259,28 @@ pub(super) fn expand_prepared(
     (expanded, errors)
 }
 
+/// What a compile returns when it refuses a file.
+pub trait Refusal {
+    /// Whether one of its errors is `id`.
+    fn names(&self, id: &str) -> bool;
+}
+
+impl<E: Refusal> Refusal for Vec<E> {
+    fn names(&self, id: &str) -> bool {
+        self.iter().any(|e| e.names(id))
+    }
+}
+
 /// Run `compile` on `file`. If that is refused, share every retained call and return what
 /// `compile` says then. So a file is never refused because [`expand_prepared`] inlined
-/// some of its calls.
-pub fn or_shared<T, E>(
+/// some of its calls. A page with too many copies has them in both, so it is compiled once.
+pub fn or_shared<T, E: Refusal>(
     file: &File,
     mut compile: impl FnMut(&File) -> Result<T, E>,
 ) -> Result<T, E> {
     let result = compile(file);
-    if result.is_ok() || !inlines_shared_calls(file) {
+    let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
+    if result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();
@@ -260,6 +324,10 @@ fn parts_fill(
     })
 }
 
+/// The refusal of a page that passes [`MAX_COPIES`]. No later pass can lift it, so a compile
+/// ends with it and the errors found before.
+pub const COPIES: &str = "syntax-inline-copies";
+
 /// The most copies an expansion makes of the content written at one place: six nested
 /// wrappers that each draw their `children` at four places.
 const MAX_COPIES: usize = 4_096;
@@ -278,6 +346,17 @@ impl Copies {
     /// Each copied fill with its copies so far, in no order.
     pub(super) fn copied(&self) -> impl Iterator<Item = (crate::Span, usize)> + '_ {
         self.copies.iter().map(|(&span, &copies)| (span, copies))
+    }
+
+    /// Count a draw, in the scope of `instance`, of the fill that begins at `span`. Whether
+    /// that is one copy too many.
+    pub(super) fn draw(&mut self, instance: u32, span: crate::Span) -> bool {
+        if self.drawn.insert((instance, span)) {
+            return false;
+        }
+        let copies = self.copies.entry(span).or_default();
+        *copies += 1;
+        *copies >= MAX_COPIES
     }
 }
 
@@ -307,14 +386,15 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        if self.copies.drawn.insert((instance, span)) {
-            return false;
+        let over = self.copies.draw(instance, span);
+        if over {
+            self.refuse_copies(span);
         }
-        let copies = self.copies.copies.entry(span).or_default();
-        *copies += 1;
-        if *copies < MAX_COPIES {
-            return false;
-        }
+        over
+    }
+
+    /// Refuse the copies of the fill that begins at `span`, and stop the expansion.
+    pub(super) fn refuse_copies(&mut self, span: crate::Span) {
         self.copies.over = true;
         let mut calls = Vec::new();
         let file = self.file;
@@ -335,11 +415,10 @@ impl Ctx<'_> {
             }
         }
         self.refuse(
-            "syntax-inline-copies",
+            COPIES,
             format!("The page holds more than {MAX_COPIES} copies of this, because the calls around it draw `children` at several places: {}. Draw `children` at one place in each and put the conditions on what surrounds it", names.join(", ")),
             span,
         );
-        true
     }
 
     /// How many requests, mutations and tasks are lifted so far.
@@ -352,9 +431,16 @@ impl Ctx<'_> {
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {
-        self.parted_slots
-            .get_or_init(|| parted_slots(self.file))
-            .contains(name)
+        self.parted().contains(name)
+    }
+
+    /// Whether any component does. Without one, no expansion copies a fill.
+    pub(super) fn parts_a_fill(&self) -> bool {
+        !self.parted().is_empty()
+    }
+
+    fn parted(&self) -> &BTreeSet<&str> {
+        self.parted_slots.get_or_init(|| parted_slots(self.file))
     }
 
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
@@ -511,6 +597,13 @@ pub(super) fn lift(
     } else {
         let message = if keyed_mount(ctx) {
             format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
+        } else if let Some(row) = ctx
+            .row
+            .as_ref()
+            .filter(|r| matches!(&r.each.list, Expr::Call(f, ..) if f == "stack"))
+        {
+            let item = row.each.item.split('#').next().unwrap();
+            format!("`{name}` cannot own a read here. In a stack without tabs or guards, use `key={item}.id` and mount `{name}` for the whole arm of `if {item}.name == \"route\"`. Otherwise use `outlet` or pass the result from the root.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
@@ -667,7 +760,8 @@ pub(super) fn lift(
 }
 
 fn row_refusal(r: &ResourceDecl) -> Option<String> {
-    let name = &r.name;
+    // `x@else` is the second source of `x`, which every row would ask again.
+    let name = r.name.split('@').next().unwrap_or(&r.name);
     if device_fact(r) {
         return Some(format!(
             "`{}` is shared by every row. Remove `when` from `{name}` and test the condition in the view.",
@@ -691,6 +785,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
     }
     if r.keep
         || r.pages.is_some()
+        || r.name != name
         || r.placeholder
             .as_ref()
             .is_some_and(|p| p.source != "empty" || !p.args.is_empty())

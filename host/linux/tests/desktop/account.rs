@@ -482,7 +482,7 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
             Provider::OriginCommands,
             "/origin-commands-v8",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v8"),
+        ("release", Provider::AccountCommands, "/account-commands-v9"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")

@@ -342,7 +342,7 @@ app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:ap
 for pair in $app_code_meta_vars; do
     eval "${pair#*:}=0"
 done
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ] || [ -f "$app_dir/app.aln" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
         app_code_pack=1
@@ -500,7 +500,7 @@ rustflags="--cfg exact_android_canvas --cfg exact_native"
 has_world=0
 if [ -n "$world_game" ]; then
     has_world=1
-    rustflags="$rustflags --cfg exact_android_world"
+    rustflags="$rustflags --cfg exact_android_world$world_model_cfg"
 fi
 if [ "$has_quiet_push" = 1 ]; then
     rustflags="--cfg exact_quiet_push $rustflags"
@@ -930,6 +930,7 @@ for option in \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_world_models:world_models:Java_exact_android_WorldModelNative_*;" \
     "$has_world:world:Java_exact_android_WorldMotionNative_*;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
@@ -1026,7 +1027,7 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
-    # A stream of compiled app code stays open as an iterator of `app.ts` does.
+    [ "$has_ibc" != 1 ] || [ "$(provider_flag module_streams)" = 0 ] || rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
     [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"
@@ -1393,7 +1394,7 @@ if [ "$has_tier2" = "1" ]; then
     set -- "$@" "$host_dir"/tier2/*.kt
 fi
 if [ -n "$world_game" ]; then
-    set -- "$@" "$host_dir/world/ExactWorldHost.kt"
+    set -- "$@" "$host_dir/world/ExactWorldHost.kt" "$host_dir/world/$world_model_host"
 elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi

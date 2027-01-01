@@ -234,6 +234,7 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.combobox, "exact_mac_combobox"),
             (shared || app.glass_unions, "exact_glass_unions"),
             (shared || app.window_rotors, "exact_window_rotors"),
             (
@@ -250,8 +251,10 @@ impl Recipe {
             (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.choice_keys, "exact_choice_keys"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
             (shared || app.backdrop_colour, "exact_backdrop_colour"),
+            (shared || app.platform_paint, "exact_platform_paint"),
             (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),

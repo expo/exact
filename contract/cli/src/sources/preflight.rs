@@ -29,6 +29,7 @@ pub(crate) fn load_admitted(
 ) -> Result<Loaded, Vec<PreflightDiagnostic>> {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
+    let _phase = contract_syntax::progress::phase("load", || []);
     let EntrySource { key, text } = source;
     if let Some(target) = target {
         cx.page_target = Some(target.to_owned());
@@ -1214,9 +1215,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked
-                        && (host == "linux"
-                            || host == "ios"
-                                && reader.name == local::calls::PACKAGE_ID)
+                        && (host == "linux" || local::runs_beside_collection(reader.name, host))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                     // The other hosts hear a click only in an app without a collection.
                     || (host, reader.name, name)

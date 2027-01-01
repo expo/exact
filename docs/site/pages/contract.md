@@ -255,7 +255,7 @@ component App:
 
 A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
 
-- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux` or `.windows`. The compiler also reads `.tvos` with `contract build --target tvos`, but no `exact` command builds for tvOS.
+- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux`, `.windows` or `.tvos`. Use `exact check tvos` for an [Apple TV game](platforms/index.md).
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
 - Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
@@ -449,7 +449,7 @@ component App:
       box width=80 height=40 border-color="gray" border-width=ring(score, 70, 120)
 ```
 
-The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives and component arguments. An app with a `collection` keeps every copy.
+The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives, component arguments and the rows that an action writes to a `collection`.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -1181,6 +1181,8 @@ component Recipe(name: string):
       text(name, role="heading", aria-level=2)
 ```
 
+To generate the routes separately, move the whole `routes nav:` block into `routes.contract` and put `use nav from "./routes.contract"` in its place in the app root. Keep only the table in that file. The rows keep their order and can still refer to the root's components and imports. The app has one router, so import the table by its declared name and only once.
+
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
@@ -1348,6 +1350,8 @@ component App:
         button("Load again", press=reload)
 ```
 
+For a list that refreshes, loop over the resource directly and give each row a stable key, as in `for i in items key=i.id`. If a reply changes one name and leaves the IDs in order, the native engine can use the position found while decoding the reply to update just that row. Keep values shared by all rows, such as a loading message, outside the loop.
+
 Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [seven codes of its own](#limit-how-long-a-request-may-take).
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until a new send, a successful answer or an explicit assignment clears it, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and check the server's state after `unknown` or `timeout` before offering to send the write again.
@@ -1475,6 +1479,8 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. `refresh items` there asks again for every open visit of the screen. Another resource of the screen cannot read them in its `when` or arguments. Pass the value as a prop to a component that declares that resource.
+
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 
 ```contract
@@ -1523,6 +1529,46 @@ component App:
 ```
 
 A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
+
+### Show another source until the first answer
+
+A resource can name a second source after `else`. Its answer shows until the first source answers, and stays if the first source fails. This works in the root, in a component and on a route’s screen, on all six platforms.
+
+```contract
+routes nav:
+  home "/" Home
+  about "/about" About
+
+source today() -> string:
+  url "https://menu.example/today"
+source standard() -> string:
+  url "https://menu.example/standard"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource menu = today() as shape string else standard()
+  action again:
+    refresh menu
+  view:
+    column:
+      text menu
+      if failed(menu):
+        button "Try again" press=again
+
+component About:
+  view:
+    text "Open every day"
+```
+
+- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
+- After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
+- Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
+- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
 
 ### Keep what loaded when a request fails
 
@@ -1644,12 +1690,12 @@ component App:
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
-- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux, except for a picture.
 - The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Show a picture that needs a header
 
-An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux. A Linux window that signs in with an [account](sign-in.md) shows no pictures from the network yet.
+An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux.
 
 ```contract
 source thumb(id: string, token: string) -> Image:
@@ -1678,14 +1724,14 @@ component App:
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
-- On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On iOS, macOS and Linux, an app with an [account partition](sign-in.md) can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
 - On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
-- On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
+- On Windows, and on Linux without an account partition, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These apps refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Reuse pictures after a restart or a token change.** In a Windows app, or in a Linux app with a single window and declared GET sources, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Reuse pictures after a restart or a token change.** In a Linux or Windows app, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
@@ -1701,7 +1747,8 @@ component App:
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
 - Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
-- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 
@@ -2508,6 +2555,35 @@ Call `setLocale("de")` in an action to choose German. A native app keeps the cho
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+
+In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
+
+```json app.json
+{
+  "app": { "id": "com.example.greeting", "name": "Greeting" },
+  "web_routes": { "client_shell": true }
+}
+```
+
+```contract
+routes nav:
+  home "/" render=client
+  hello "/hello" render=client
+
+component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      if top(nav).name == "home":
+        link "Say hello" href="/hello"
+      if top(nav).name == "hello":
+        h1 t("greeting", name="Exact")
+```
+
+With German first in the browser, the app asks for the German texts alone, and the second page appears once they are there. The files are in `exact-texts/<locale>/`. Each has the base text for a key that its language lacks. If a person changes the language, the open page keeps its texts until those of the new language arrive. A pre-rendered page shows its base text without script.
+
+A page that stays open while you publish shows a corrected text when it next loads that view. If the view now uses other keys, the browser opens the page again from the new version, and unsaved state is lost. Deploy the whole `exact-texts/` folder with the pages.
 
 `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 

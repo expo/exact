@@ -119,19 +119,15 @@ impl InlineState {
 }
 
 /// The box of a run. The room beside its text is its padding, before the text at the start side of
-/// the paragraph and after it at the end side (CSS 2.2 §8.6).
+/// its element and after it at the end side (CSS 2.2 §8.6).
 #[cfg(exact_run_room)]
-fn run_box(
-    plain: &Rc<BoxStyle>,
-    room: [f32; 2],
-    direction: exact_core::style_ir::Direction,
-) -> Rc<BoxStyle> {
-    if room == [0.; 2] {
+fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
+    if run.room == [0.; 2] {
         return plain.clone();
     }
     let mut style = BoxStyle::clone(plain);
-    let [mut left, mut right] = room.map(LengthValue::Px);
-    if direction == exact_core::style_ir::Direction::Rtl {
+    let [mut left, mut right] = run.room.map(LengthValue::Px);
+    if run.turned {
         style.writing.direction = Direction::Rtl;
         (left, right) = (right, left);
     }
@@ -725,24 +721,23 @@ pub(crate) fn encode_glyph_lines(
                 end += 1;
             }
             let (sz_bits, color_rgba, decorations) = style;
-            let mut glyphs = Vec::with_capacity(end - i);
-            for g in &visible[i..end] {
+            let glyphs = visible[i..end].iter().map(|g| {
                 let source_start = u32::try_from(g.source.start).unwrap_or(0);
-                glyphs.push(ExglGlyph {
+                ExglGlyph {
                     gid: u16::try_from(g.glyph.id).unwrap_or(0),
                     x: g.position.x.raw() as f32 / 64.0 + g.glyph.x_offset,
                     y: g.position.y.raw() as f32 / 64.0 - g.glyph.y_offset,
                     advance: g.glyph.advance,
                     source_start,
                     source_end: u32::try_from(g.source.end).unwrap_or(source_start),
-                });
-            }
+                }
+            });
             exgl_runs.push(ExglRun {
                 face_index: face,
                 size_bits: sz_bits,
                 color_rgba,
                 decorations,
-                glyphs,
+                glyphs: glyphs.collect(),
             });
             i = end;
         }
@@ -947,10 +942,6 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.leaf_stale = false;
             self.sync_slot_inline_text(id)?;
-            // The text can change back in the turn. Then no layout follows to report its lines.
-            let kept = self.job.accepted_fragment(key);
-            let lines = kept.and_then(|it| self.job.arena().borrow(it).lines);
-            self.record_inline_lines(id, lines);
         } else {
             self.clear_inline_on_kind(id, key, kind, style);
             self.refresh_leaf(id, key);
@@ -1039,12 +1030,6 @@ impl CoreLayoutDriver {
                 let lang = self.language(run.language);
                 self.job
                     .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
-                #[cfg(exact_run_room)]
-                if let Some(inline) = &self.inline {
-                    // The sides of its padding follow the direction of the paragraph.
-                    let shown = run_box(&inline.inline_box, run.room, style.direction);
-                    self.job.txn_set_shared_style(child, shown);
-                }
             }
         }
         self.job.txn_set_text_style(key, base_ts);
@@ -1106,10 +1091,8 @@ impl CoreLayoutDriver {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
             #[cfg(exact_run_room)]
-            self.job.txn_set_shared_style(
-                child,
-                run_box(&inline.inline_box, run.room, style.direction),
-            );
+            self.job
+                .txn_set_shared_style(child, run_box(&inline.inline_box, run));
             let divided = divided.as_mut().and_then(Iterator::next);
             if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
                 let wanted = divided.unwrap_or_else(|| run.text.clone());
@@ -1171,7 +1154,8 @@ impl CoreLayoutDriver {
             self.clear_text_runs(id);
         }
         if !self.is_tier2_text(kind, style) {
-            self.clear_inline_lines(id);
+            // The lines stay until the next layout. None may follow if the text changes back in the
+            // turn.
             self.clear_inline_run_children(id);
             if self.inline.is_some() {
                 self.job.txn_set_paragraph_limit(key, None);

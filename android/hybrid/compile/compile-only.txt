@@ -125,6 +125,7 @@ RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class
+RtlStripStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
 ScreenDumpStubKt.class
@@ -180,6 +181,7 @@ VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WidgetValuesStubKt.class
 WindowSchemeStubKt.class
+WorldModelsStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
 images/LoadSizesStubKt.class

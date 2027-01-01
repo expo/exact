@@ -360,7 +360,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             } else {
                 emit(reason);
             }
-            if controls_need_style && scan.literal(&code_at(b.expr)).is_err() {
+            if controls_need_style && scan.literal_at(p, b.expr, &code_at).is_err() {
                 site(AdmissionSite::Binding(id), "style-binding.computed");
                 refused_layout += 1;
                 c.refused_layout = true;
@@ -368,7 +368,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
-            match scan.literal(&code_at(b.expr)) {
+            match scan.literal_at(p, b.expr, &code_at) {
                 Ok(value) => {
                     literals::inspect::<SELECT>(p, links, b, key, rule, value, &mut c, &mut emit)
                 }
@@ -907,6 +907,33 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let rule = rules.by_index(checked.rule_idx).1;
             // A product without styles or host controls does not link these checks.
             if let Some(Lower::Paint(field)) = rule.filter(|_| styled || controls()) {
+                #[cfg(any(not(exact_core_product), exact_text_line_ink))]
+                if field == StyleId::TextStrokeWidth as u16
+                    || field == StyleId::TextStrokeColor as u16
+                {
+                    let standalone = text
+                        && is_leaf(i)
+                        && runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            host,
+                            &mut glyph_sites,
+                        )
+                        && !selectable_text::<SELECT>(p, node_id, host);
+                    let other_renderer = node_bindings(p, &n).any(|b| {
+                        b.is_prop(PropId::Markup)
+                            || b.is_style(StyleId::WritingMode)
+                                && b.direct_text(p) != Some("horizontal-tb")
+                            || b.is_style(StyleId::ContentTransition)
+                                && b.direct_text(p) != Some("none")
+                            || b.is_style(StyleId::TextOverflow) && b.direct_text(p) != Some("clip")
+                    });
+                    if !standalone || other_renderer {
+                        let key = "value.style.text_stroke";
+                        site(NodeBinding(node_id, id), key);
+                        a.count_str(key, 1, true);
+                    }
+                }
                 let linked = |id, b: &_| {
                     rules.by_index(binding(id).rule_idx).1?;
                     opt_out(b)
@@ -1281,16 +1308,21 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             // The check of drawings above has named a transition inside an SVG.
             #[cfg(not(exact_core_no_std))]
             let apple = apple && !sites::in_svg(&n);
-            if !desktop_motion && visibility::fade(p, &b).is_some() {
-                let projected = if host == AndroidCanvas {
-                    links.carries_visibility() && !sites::in_svg(&n)
-                } else {
-                    apple
-                        && links.columns.is_some_and(ColumnLink::projects_visibility)
-                        && apple_visibility(node_id)
-                };
-                if !projected || !visibility::owns_fade(p, &n) {
-                    mark(location, "value.style.animation", true);
+            #[cfg(not(exact_core_no_std))]
+            if !desktop_motion {
+                if let Some(track) = visibility::track(p, &b) {
+                    let projected = if host == AndroidCanvas {
+                        links.carries_visibility()
+                            && !sites::in_svg(&n)
+                            && visibility::android_track(&track)
+                    } else {
+                        apple
+                            && links.columns.is_some_and(ColumnLink::projects_visibility)
+                            && apple_visibility(node_id)
+                    };
+                    if !projected || !visibility::owns_fade(p, &n) {
+                        mark(location, "value.style.animation", true);
+                    }
                 }
             }
             if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {

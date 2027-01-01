@@ -111,6 +111,29 @@ component App:
         assert_eq!(header.contains("clock_origin("), !attr.is_empty());
         assert_eq!(swift.contains("resumeTimedAnimations"), !attr.is_empty());
     }
+    for (opacity, play, expected) in [
+        ("", "reverse both", false),
+        (" opacity=0", "reverse both", true),
+        (" opacity=0", "both", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes fadeAway:
+  from visibility="visible"
+  to visibility="hidden"{opacity}
+component App:
+  view:
+    box animation="fadeAway 600ms {play}"
+"#
+        ))
+        .unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(
+            header.contains("clock_origin("),
+            expected,
+            "{opacity} {play}"
+        );
+        assert_eq!(swift.contains("resumeTimedAnimations"), expected);
+    }
     let bad = contract::compile(
         &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
     )

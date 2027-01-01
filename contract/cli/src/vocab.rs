@@ -731,7 +731,7 @@ fn command_text(name: &str) -> String {
     let what = match name {
         "cancelClose" => ". On macOS, `cancelClose()` declines a quit held by `beforeunload`. Use `close()` to approve it.",
         "blur" => "; `blur()` or `blur(id)` removes focus. On the web, Android and Windows, `blur(id)` does nothing while another element has the focus",
-        "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
+        "focus" => "; `focus(id)` focuses an element. `focus()` asks to bring the window forward. On the web this calls `window.focus()`",
         "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
         "setSelectionRange" => r#"; `setSelectionRange(id, start, end[, direction])` selects a range in a field. Focus the field first on iOS, Android and Windows. iOS refuses the direction. For a textarea caret on iOS and macOS, use equal offsets and replace the direction with `affinity="upstream"` or `affinity="downstream"` to choose a line at a soft wrap"#,
         "removeAllRanges" => "; `removeAllRanges()` clears the document selection on the web, macOS and Linux",
@@ -854,7 +854,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         return Some(
             "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS, macOS and Android. Use `atoms=\"mention\"` with \
              `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
-             `atomFaces` entry and trailing whitespace. Omit `markup` for literal text in a `textarea`. Link atoms require `markup=\"markdown\"`. \
+             `atomFaces` entry. It can end at whitespace, before sentence punctuation or at the end of the text. Omit `markup` for literal text in a `textarea`. Link atoms require `markup=\"markdown\"`. \
              iOS, macOS and Android need a standalone app and `atomFaces`. \
              Other native targets refuse `atoms` and `atomFaces`.",
         );

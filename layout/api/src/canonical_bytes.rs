@@ -317,36 +317,35 @@ impl Encode for usize {
         (*self as u64).encode(out)
     }
 }
-record!(Geometry {
+record!(ShownBox {
+    layout,
     size,
-    overflow,
-    scroll,
-    padding,
-    border,
-    lines,
-    baselines
+    first_baseline,
+    has_edges,
+    scrolls_or_has_lines
 });
 record!(Placement {
     parent,
     offset,
     ordinal
 });
-record!(SceneRecord {
-    geometry,
-    placement
-});
 impl Encode for ReceiptOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
-            Self::Insert { key, record } => {
+            Self::Insert {
+                key,
+                shown,
+                placement,
+            } => {
                 out.push(0);
                 key.encode(out);
-                record.encode(out);
+                shown.encode(out);
+                placement.encode(out);
             }
-            Self::Update { key, geometry } => {
+            Self::Update { key, shown } => {
                 out.push(1);
                 key.encode(out);
-                geometry.encode(out);
+                shown.encode(out);
             }
             Self::Replace {
                 key,
@@ -378,18 +377,16 @@ record!(LayoutReceipt {
 impl LayoutReceipt {
     /// Encode both roots and every operation in delivery order.
     pub fn to_bytes(&self) -> Vec<u8> {
-        // Allow for both baselines and the lines id. Only scrollports need two more rects.
-        let geometry_bound = |g: &Geometry| 72 + 32 * usize::from(g.scroll.is_some());
         // The header includes an optional base root. Each tag and scene key take 13 bytes.
         let header = 13 + 4 * usize::from(self.base_root.is_some());
         let capacity = self.ops.iter().fold(header, |size, op| {
             size + 13
                 + match op {
                     ReceiptOp::Remove { .. } => 0,
-                    ReceiptOp::Reorder { .. } => 8,
+                    ReceiptOp::Reorder { .. } => 4,
                     ReceiptOp::Replace { parent, .. } => 9 + 12 * usize::from(parent.is_some()),
-                    ReceiptOp::Update { geometry, .. } => geometry_bound(geometry),
-                    ReceiptOp::Insert { record, .. } => 29 + geometry_bound(&record.geometry),
+                    ReceiptOp::Update { .. } => 18,
+                    ReceiptOp::Insert { .. } => 18 + 25,
                 }
         });
         let mut bytes = Vec::with_capacity(capacity);

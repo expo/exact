@@ -43,6 +43,8 @@ pub enum PaintValue {
     None,
     Current,
     Pair([u32; 2]),
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    Platform(u16, [u32; 2]),
     /// A role's pair where the platform draws that role in the accent.
     Accent([u32; 2]),
     Origin([u32; 2], u8),
@@ -248,7 +250,13 @@ pub struct ScaleOrigin {
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
     pub drop_shadows: &'a [ShadowLayer],
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_width: f32,
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_color: Option<[u32; 2]>,
     pub text_shadow: Option<&'a ShadowLayer>,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub platform_background: Option<u16>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -551,6 +559,11 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                    V::Platform(key, pair) => {
+                        detail[0] = key.into();
+                        pair
                     }
                     V::RolePair(role, pair) => {
                         detail[0] = role.into();
@@ -1026,6 +1039,18 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             #[cfg(exact_theme_modes)]
             Op::Moded { .. } => return None,
             Op::Empty => {}
+        }
+    }
+    #[cfg(exact_visibility_keyframes)]
+    {
+        const START: u16 = crate::vocab::StyleId::AnimationStartTime as u16;
+        // A start that the app chooses leaves the number of its choice there, not a time.
+        let chosen = |s: &Source| matches!(s, Source::Choice(START, _));
+        if !out.animations[0].is_empty()
+            && out.animation_start.is_none()
+            && !entries.iter().any(chosen)
+        {
+            out.animation_start = props.style_choice(START);
         }
     }
     Some(out)

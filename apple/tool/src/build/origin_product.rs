@@ -20,6 +20,7 @@ impl OriginArchive {
         self.code.paged |= updates;
         self.code.rereads |= updates;
         self.code.shared_answers |= updates;
+        self.code.code_shapes |= updates;
         self.bundle_version |= updates;
         self
     }
@@ -206,6 +207,9 @@ pub fn build_target_origin_archive_with_options(
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }
+        if plan.app_modules {
+            args.extend(strings(&["--features", "app-modules"]));
+        }
         if plan.app_module_views {
             args.extend(strings(&[
                 "--features",
@@ -298,6 +302,7 @@ pub(super) fn account_archive<'a>(
         pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        combobox: hooks.combobox,
         glass_unions: hooks.glass_unions,
         window_rotors: hooks.window_rotors,
         route_motion: hooks.route_motion,
@@ -307,6 +312,7 @@ pub(super) fn account_archive<'a>(
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
+        choice_keys: hooks.choice_keys,
         press_detail: hooks.press_detail,
         hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
@@ -315,6 +321,7 @@ pub(super) fn account_archive<'a>(
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         backdrop_colour: hooks.backdrop_colour,
+        platform_paint: hooks.platform_paint,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
@@ -350,6 +357,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.combobox
         || hooks.glass_unions
         || hooks.route_motion
         || selected.keyboard_context
@@ -401,6 +409,7 @@ pub(super) fn command(
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
+        (hooks.choice_keys, "-choices", "exact_choice_keys"),
         (
             hooks.apple_backdrop,
             "-apple-backdrop",
@@ -410,6 +419,11 @@ pub(super) fn command(
             hooks.backdrop_colour,
             "-backdrop-colour",
             "exact_backdrop_colour",
+        ),
+        (
+            hooks.platform_paint,
+            "-platform-paint",
+            "exact_platform_paint",
         ),
         (hooks.popover_side, "-popover-side", "exact_popover_side"),
         (
@@ -446,6 +460,7 @@ pub(super) fn command(
         (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.combobox, "-combobox", "exact_mac_combobox"),
         (hooks.glass_unions, "-glass-unions", "exact_glass_unions"),
         (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),

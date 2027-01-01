@@ -4,6 +4,15 @@ use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::StyleId;
 
+pub fn menu_picture_swift(selected: bool) -> &'static str {
+    if selected {
+        include_str!("../../../scene/MenuPicture.swift")
+    } else {
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
+    }
+}
+
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
     image_readers(data, cache_only, false)
@@ -202,6 +211,7 @@ impl swift_hooks::SwiftHooks {
                 config.modal_panels,
                 config.shared_labels,
                 config.backdrop_colour,
+                config.platform_paint,
             )?;
             if config.uniform {
                 // The renderer calls this from C, for which an untyped alias is a closure.
@@ -364,7 +374,7 @@ const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 /// The image consumer has the same C surface, selected by its generated host registry.
 #[cfg(test)]
 pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission, modal_panels, false, false)
+    image_api_from(SESSION_HEADER, admission, modal_panels, false, false, false)
 }
 fn image_api_from(
     source: &str,
@@ -372,6 +382,7 @@ fn image_api_from(
     modal_panels: bool,
     shared_labels: bool,
     backdrop: bool,
+    platform: bool,
 ) -> Result<(String, String)> {
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
@@ -412,6 +423,9 @@ fn image_api_from(
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !platform && name.ends_with("_platform_paint") {
+            continue;
+        }
         if !backdrop && name == "exact_snapshot_backdrop_colour" {
             continue;
         }

@@ -63,7 +63,7 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
                 "display: none",
                 "Standalone UIKit apps and Android keep the display awake",
                 "In standalone AppKit apps, a visible window counts",
-                "The web refuses this property",
+                "Screen Wake Lock API",
             ][..],
         ),
         (
@@ -180,7 +180,8 @@ component App:
         "`textarea` on the web, iOS, macOS and Android",
         "role=\"none\"",
         "Other native targets refuse",
-        "trailing whitespace",
+        "end of the text",
+        "punctuation",
     ] {
         assert!(help.contains(word), "{help}");
     }

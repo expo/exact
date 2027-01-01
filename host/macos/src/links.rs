@@ -349,7 +349,7 @@ class MacMenuView: SceneSelectView {
                 include_str!("../swift/CompositionStart.swift")
             ] else include_str!("../swift/CompositionStartStub.swift"));
         }
-        let (area, atom_base) = match (selected.field_atoms, selected.markdown_editor) {
+        let (mut area, atom_base) = match (selected.field_atoms, selected.markdown_editor) {
             (false, false) => ("SceneTextAreaView", None),
             (false, true) => ("MacTaskArea", None),
             (true, false) => ("MacAtomArea", Some("MacMarkdownArea")),
@@ -358,21 +358,22 @@ class MacMenuView: SceneSelectView {
         if let Some(base) = atom_base {
             writeln!(swift, "typealias MacAtomBase = {base}").unwrap();
         }
-        let area = if selected.textarea_input {
+        if selected.archive_plan.field_decorations {
+            writeln!(swift, "typealias MacPaintBase = {area}").unwrap();
+            area = "MacPaintedArea";
+        }
+        if selected.textarea_input {
             writeln!(swift, "typealias MacInputBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/MultilineInput.swift"));
-            "MacInputArea"
+            area = "MacInputArea";
         } else {
             swift.push_str("@inline(__always) func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }\n");
-            area
-        };
-        let area = if selected.growing_textarea {
+        }
+        if selected.growing_textarea {
             writeln!(swift, "typealias MacGrowingBase = {area}").unwrap();
-            "MacGrowingArea"
-        } else {
-            area
-        };
-        let area = if selected.archive_plan.field_length {
+            area = "MacGrowingArea";
+        }
+        if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
             swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
@@ -394,7 +395,7 @@ class MacMenuView: SceneSelectView {
             });
             swift.push_str(&asks_before_edits("SceneTextField"));
             swift.push_str(&asks_before_edits("SceneSecureTextField"));
-            "MacLimitedArea"
+            area = "MacLimitedArea";
         } else {
             swift.push_str(
                 "@inline(__always) func fittingText(_: any MacTextDraft, _ text: String, _: String, _: NSRange) -> String { text }\n\
@@ -402,15 +403,12 @@ class MacMenuView: SceneSelectView {
                  @inline(__always) func cutCommittedLine(_: any MacSingleLine) {}\n\
                  @MainActor @inline(__always) func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }\n",
             );
-            area
-        };
-        let area = if selected.archive_plan.vertical_input {
+        }
+        if selected.archive_plan.vertical_input {
             writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/VerticalInput.swift"));
-            "MacVerticalArea"
-        } else {
-            area
-        };
+            area = "MacVerticalArea";
+        }
         if selected.field_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
@@ -677,13 +675,8 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 native: selected.native_hints,
                 reports: selected.scroll,
                 development: selected.archive_plan.development,
-                inspect: false,
-                companion: false,
-                accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
-                restoration_lookup: false,
                 back_history: selected.video_picture,
-                live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 slot_owner: (selected.native_slots
                     || selected.archive_plan.mac_sidebar_content
@@ -692,6 +685,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
+                ..LinkSelection::default()
             },
         );
         if selected.test_identifiers {
@@ -1407,10 +1401,11 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
         @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
-  let ink = snapshot.textInk(id)
+  let ink = platformPair(host, snapshot, id, true) ?? snapshot.textInk(id)
   var inks: [ExglWire.Ink] = []
   snapshot.visitGlyphTexts(id) { child, bytes in
-    if let (light, dark) = snapshot.textInk(child) { inks.add(bytes, light, dark) }
+    let pair = platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
+    if let (light, dark) = pair { inks.add(bytes, light, dark) }
   }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
@@ -1419,7 +1414,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
-    paint: snapshot.row(id, .paint), inks: inks)
+    paint: platformFill(host, snapshot, id, snapshot.row(id, .paint)), inks: inks)
   let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   bindMacNumber(glyphView, glyphView.sourceText.isEmpty ? 0 : snapshotTextStyleExtra(style ?? .init()).numeric >> 6)
   headMacText(glyphView, snapshot, id)

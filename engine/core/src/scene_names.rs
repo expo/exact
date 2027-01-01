@@ -271,9 +271,14 @@ impl<T: Copy> NumberIndex<T> {
     }
 
     fn get(&self, key: u32) -> Option<T> {
+        Some(self.from(key)?[0].1)
+    }
+
+    /// The entry of a key and those after it in its page.
+    fn from(&self, key: u32) -> Option<&[(u32, T)]> {
         let entries = self.0.get(self.page(key))?;
         let i = Self::position(entries, key).ok()?;
-        Some(entries[i].1)
+        Some(&entries[i..])
     }
 
     fn insert(&mut self, key: u32, value: T) -> Option<T> {
@@ -492,6 +497,22 @@ impl NodeNumbers {
             return Some(SlotId::initial(number.checked_sub(1)?));
         }
         self.reused.as_ref()?.by_number.get(number)
+    }
+    /// [`Self::id`] for many numbers in turn. The rows of a mounted subtree have numbers
+    /// that follow each other, and such a number needs no search.
+    pub fn ids(&self) -> impl FnMut(u32) -> Option<SlotId> + '_ {
+        let mut next: &[(u32, SlotId)] = &[];
+        move |number| {
+            if number <= crate::slot::SLOT_LIMIT {
+                return self.id(number);
+            }
+            if next.first().is_none_or(|&(at, _)| at != number) {
+                next = self.reused.as_ref()?.by_number.from(number)?;
+            }
+            let (&(_, id), rest) = next.split_first()?;
+            next = rest;
+            Some(id)
+        }
     }
     /// The number [`Self::number`] records for `id` after the numbers already `staged`,
     /// without mutating `self`: [`Self::install`] records the staged numbers once their

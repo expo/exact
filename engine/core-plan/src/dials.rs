@@ -134,6 +134,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::Tint
         | F::AccentColor
         | F::CaretColor
+        | F::TextStrokeColor
         | F::GlassTint
         | F::PressBackgroundColor
         | F::SymbolPalette
@@ -161,6 +162,7 @@ pub(crate) fn has_colour(field: F) -> bool {
         | F::TransformOrigin
         | F::ColorScheme
         | F::FontSmoothing
+        | F::TextStrokeWidth
         | F::ScrollEdgeEffect
         | F::ScrollEdgeHidden
         | F::PressOpacity
@@ -190,6 +192,8 @@ pub(crate) fn has_colour(field: F) -> bool {
 pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
     match declaration {
         Declaration::Paint(op) if has_colour(op.field) => match &mut op.value {
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            V::Platform(..) => {}
             V::Pair(pair) | V::Accent(pair) => pair.iter_mut().for_each(visit),
             V::None
             | V::Current

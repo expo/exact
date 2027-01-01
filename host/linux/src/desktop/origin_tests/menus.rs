@@ -1,6 +1,8 @@
 //! Context menus of the rows of a collection.
 
 use super::*;
+#[cfg(feature = "context-menus")]
+use crate::host::shortcut::Ask;
 
 #[cfg(feature = "context-menus")]
 const ROW_MENUS: &str = r#"type Note = {
@@ -84,7 +86,11 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             assert_ne!(*row, first);
 
             input
-                .send(Action::Context(first, [9, 9, 0, 0], None))
+                .send(Action::Context(
+                    first,
+                    Box::new(Ask::at([9, 9, 0, 0])),
+                    None,
+                ))
                 .unwrap();
             frame = after(input, pages, Action::Size(539, 480), |f| f.size.0 == 539);
             assert!(!open(&frame) && target(&frame, "Asked none").is_some());
@@ -93,7 +99,7 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             frame = after(
                 input,
                 pages,
-                Action::Context(*row, [9, 200, 0, 0], None),
+                Action::Context(*row, Box::new(Ask::at([9, 200, 0, 0])), None),
                 open,
             );
             assert!(target(&frame, &asked).is_some());
@@ -118,7 +124,7 @@ fn seeded_collection_rows_have_context_menus_after_scrolling() {
             frame = after(
                 input,
                 pages,
-                Action::Context(row, [9, 200, 0, 0], None),
+                Action::Context(row, Box::new(Ask::at([9, 200, 0, 0])), None),
                 |f| target(f, &asked).is_some(),
             );
             assert!(!open(&frame), "`preventDefault()` keeps the menu closed");
@@ -146,7 +152,7 @@ fn seeded_a_collection_menu_opens_for_what_its_action_left() {
     assert!(shown.find("Options").is_some());
     assert_eq!(menus(&shown), 0);
 
-    let context = |t| Action::Context(t, [9, 9, 0, 0], None);
+    let context = |t| Action::Context(t, Box::new(Ask::at([9, 9, 0, 0])), None);
     let note = shown.find("Note").unwrap();
     shown.input(context(note));
     assert_eq!(menus(&shown), 1);
@@ -184,7 +190,11 @@ fn seeded_text_in_a_collection_window_can_open_its_own_menu() {
     let mut free = |text: &str, said: &str| {
         let (answer, mut free) = futures_channel::oneshot::channel();
         let text = shown.find(text).unwrap();
-        shown.input(Action::Context(text, [9, 9, 0, 0], Some(answer)));
+        shown.input(Action::Context(
+            text,
+            Box::new(Ask::at([9, 9, 0, 0])),
+            Some(answer),
+        ));
         assert!(shown.find(said).is_some());
         // A window that drops the question gives the text no menu.
         free.try_recv().unwrap_or(Some(false))

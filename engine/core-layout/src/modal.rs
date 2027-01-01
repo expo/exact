@@ -322,13 +322,17 @@ impl CoreLayoutDriver {
     ) -> (Option<SlotId>, bool) {
         // A boundary receipt changes its contents. Its placement belongs to the parent.
         let place = |key: SceneKey| layout_root || key.0 != root;
-        let (key, geometry, placement) = match op {
-            ReceiptOp::Insert { key, record } => (
+        let (key, shown, placement) = match op {
+            ReceiptOp::Insert {
+                key,
+                shown,
+                placement,
+            } => (
                 *key,
-                Some(&record.geometry),
-                place(*key).then_some((record.placement.parent, record.placement.offset)),
+                Some(shown),
+                place(*key).then_some((placement.parent, placement.offset)),
             ),
-            ReceiptOp::Update { key, geometry } => (*key, Some(geometry), None),
+            ReceiptOp::Update { key, shown } => (*key, Some(shown), None),
             ReceiptOp::Replace {
                 key,
                 parent,
@@ -342,19 +346,19 @@ impl CoreLayoutDriver {
         };
         self.save_meta(slot);
         if let Some(meta) = self.nodes.find_mut(&slot_key(slot)) {
-            if let Some(geometry) = geometry {
+            if let Some(shown) = shown {
                 meta.participates = true;
-                meta.size = geometry.size;
-                let first = geometry.baselines.first.unwrap_or(geometry.size.height);
+                meta.size = shown.size;
+                let first = shown.first_baseline;
                 let is_unread = Baselines::is_unread(first);
                 let is_leaf = Self::is_measured_leaf(meta.kind);
                 // The layout of a box of boxes can have an old baseline.
                 meta.baseline = if is_unread || !is_leaf {
                     LayoutUnit::from_raw(BASELINE_NOT_KNOWN)
                 } else {
-                    first.clamp(LayoutUnit::ZERO, geometry.size.height)
+                    first.clamp(LayoutUnit::ZERO, shown.size.height)
                 };
-                let next_interior = box_interior(geometry, meta.kind);
+                let next_interior = box_interior(shown, self.job.arena(), meta.kind);
                 if meta.interior.as_deref().copied() != next_interior {
                     meta.interior = next_interior.map(Rc::new);
                 }
@@ -376,35 +380,48 @@ impl CoreLayoutDriver {
                 self.set_abs(slot, dom.is_some_and(|p| self.key_of(p) != placed));
             }
         }
-        if let Some(geometry) = geometry {
-            self.record_inline_lines(slot, geometry.lines);
+        if let Some(shown) = shown {
+            let lines = shown.scrolls_or_has_lines && self.inline.is_some();
+            let lines = lines.then(|| self.job.arena().with(shown.layout, |f| f.lines));
+            self.record_inline_lines(slot, lines.flatten());
         }
         (Some(slot), placement.is_some())
     }
 }
 
-fn box_interior(geometry: &Geometry, kind: LayoutKind) -> Option<LayoutInterior> {
-    let p = geometry.padding;
+fn box_interior(
+    shown: &ShownBox,
+    arena: &FragmentArena,
+    kind: LayoutKind,
+) -> Option<LayoutInterior> {
     let field = cfg!(any(exact_native, feature = "field-insets"))
         && matches!(kind, LayoutKind::Field | LayoutKind::TextArea);
-    if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+    let has_insets = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
         || field
-        || cfg!(all(exact_native, exact_select_control)) && kind.is_select()
-    {
-        let b = geometry.border;
-        let edges = [
-            p.top + b.top,
-            p.right + b.right,
-            p.bottom + b.bottom,
-            p.left + b.left,
-        ]
-        .map(LayoutUnit::raw);
+        || cfg!(all(exact_native, exact_select_control)) && kind.is_select();
+    let reported = if has_insets {
         // Where fields have margins of their own, the engine tells a written zero from none.
-        let reported = field && FIELD_MARGINS || edges != [0; 4];
-        return reported.then_some(LayoutInterior::FieldInsets(edges));
+        field && FIELD_MARGINS || shown.has_edges
+    } else {
+        shown.scrolls_or_has_lines
+    };
+    if !reported {
+        return None;
     }
-    let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
-    scroll_bounds(geometry.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)
+    arena.with(shown.layout, |f| {
+        let (p, b) = (f.padding, f.border);
+        if has_insets {
+            let edges = [
+                p.top + b.top,
+                p.right + b.right,
+                p.bottom + b.bottom,
+                p.left + b.left,
+            ];
+            return Some(LayoutInterior::FieldInsets(edges.map(LayoutUnit::raw)));
+        }
+        let padding = [p.top.raw(), p.right.raw(), p.bottom.raw(), p.left.raw()];
+        scroll_bounds(f.scroll.as_deref().copied(), padding).map(LayoutInterior::Scroll)
+    })
 }
 
 fn scroll_bounds(scroll: Option<ScrollGeometry>, padding: [i32; 4]) -> Option<ScrollBounds> {

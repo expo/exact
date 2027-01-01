@@ -1358,12 +1358,14 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
-    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
+    let manifest = expected.manifest.as_ref();
+    native_views::backup::verify(&tree, &entries, manifest, options.app_dir.as_deref(), tools)?;
+    native_views::wear::verify(&tree, manifest)?;
     let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
         resource_inventory.is_some(),
-        expected.manifest.as_ref(),
+        manifest,
         || {
             Ok((
                 tools.resource_table()?,
@@ -1378,7 +1380,7 @@ fn verify_folder(
     } else {
         tree
     };
-    let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
+    let app_code_plain_http = match (options.app_dir.as_deref(), manifest) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
     };
@@ -1407,24 +1409,15 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    uniform::check(
-        expected.manifest.as_ref(),
-        &entries,
-        &android_exports,
-        tools,
-    )?;
+    uniform::check(manifest, &entries, &android_exports, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    let tree = television_tree(
-        &tree,
-        &badge,
-        expected.manifest.as_ref().map(|m| m.television()),
-    )?;
+    let tree = television_tree(&tree, &badge, manifest.map(|m| m.television()))?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
-    let playback = background(match &expected.manifest {
+    let playback = background(match manifest {
         Some(manifest) => manifest.json["audio_session"].as_str(),
         // Only the app's folder tells the session. Without it, a plan that works without a service may lack one.
         None => (service || background(None).is_err()).then_some("playback"),
@@ -1439,7 +1432,7 @@ fn verify_folder(
     let tree = app_code::check_services(
         tree,
         &dex_classes,
-        expected.manifest.as_ref().map(|manifest| &manifest.json),
+        manifest.map(|manifest| &manifest.json),
         options.app_dir.as_deref(),
     )?;
     let tree = if rtl_locale(&decoded_plan) {
@@ -1447,13 +1440,7 @@ fn verify_folder(
     } else {
         tree
     };
-    let tree = widgets::check(
-        &tree,
-        &entries,
-        &dex_classes,
-        expected.manifest.as_ref(),
-        tools,
-    )?;
+    let tree = widgets::check(&tree, &entries, &dex_classes, manifest, tools)?;
     let (components, host, aliases) = component_tree(&tree);
     reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
         "The private reminder tap entry must match notificationclick. Rebuild the APK.");

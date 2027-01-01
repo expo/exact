@@ -977,10 +977,21 @@ fn seeded_picked_photos_keep_to_the_limit_of_their_format() {
     }
 }
 
-#[cfg(all(feature = "account", feature = "commands"))]
+#[cfg(all(
+    feature = "account",
+    any(feature = "commands", feature = "picture-cache")
+))]
 impl Photo {
     pub(in crate::desktop) fn ready(&self) -> bool {
         self.asset.is_some()
+    }
+
+    #[cfg(feature = "picture-cache")]
+    pub(in crate::desktop) fn pixels(&self) -> Option<Weak<dyn std::any::Any + Send + Sync>> {
+        match &self.asset {
+            Some(Asset::Pixels(p)) => Some(Arc::downgrade(p) as _),
+            _ => None,
+        }
     }
 }
 

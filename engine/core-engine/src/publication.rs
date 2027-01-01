@@ -217,25 +217,28 @@ impl<const SELECT: u32> Sites<SELECT> {
         let accented = self.accent(core, row, paint.as_mut());
         #[cfg(exact_accent_roles)]
         let row = accented.as_ref().map_or(row, accents::Accented::row);
-        // Drawings keep their roles. A label keeps window selection ink until paint.
         #[cfg(exact_host_appkit)]
-        let selection_ink = row
-            .layout
-            .filter(|l| l.text.role_ink())
-            .map_or(0, |l| crate::border::selection_role(l.color as u8));
-        #[cfg(exact_host_appkit)]
-        let paired_text = row
-            .layout
-            .filter(|l| l.text.role_ink() && !matches!(kind, Kind::Svg | Kind::SvgPart))
-            .map(|mut l| {
-                let mut row = row.clone();
-                [l.color, l.dark] = crate::border::apple_pair(l.color as u8);
-                l.text = l.text.with_pair();
-                row.layout = Some(l);
-                row
-            });
+        let (selection_ink, paired_text) = helpers::appkit_text_colours(row, kind);
         #[cfg(exact_host_appkit)]
         let row = paired_text.as_ref().unwrap_or(row);
+        #[cfg(any(
+            exact_text_line_ink,
+            all(
+                not(exact_core_product),
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            )
+        ))]
+        if let Some(p) = paint.as_ref().filter(|p| p.text_stroke_width > 0.) {
+            let [light, dark] = p.text_stroke_color.unwrap_or_else(|| {
+                row.layout
+                    .filter(|l| l.text.colour() && !l.text.role_ink())
+                    .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark))
+            });
+            side(
+                sides,
+                exact_scene::TextStroke::new(node, p.text_stroke_width, light, dark),
+            );
+        }
         #[cfg(exact_host_appkit)]
         let run = kind == Kind::Text
             && (selection_ink != 0 || paint.as_ref().is_some_and(|p| p.roles[0] != 0))
@@ -359,6 +362,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             };
             let text_like =
                 crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            #[cfg(exact_platform_paint)]
+            helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
             #[cfg(exact_accent_roles)]
             let border = accented.as_ref().map_or(border, |row| row.border(border));
@@ -1199,7 +1204,25 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        #[cfg(exact_mac_combobox)]
+        #[cfg(exact_choice_keys)]
+        if matches!(
+            exact_scene::Role::of(role),
+            Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
+        ) {
+            // LAYOUTRTL on a scroller describes overflow. Key direction belongs to the group.
+            state.1 = u32::from(
+                row.layout
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
+            );
+            if role == exact_scene::Role::Listbox as u32
+                && carried_ref
+                    .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
+                    .is_some_and(|s| s.with_str(|word| word == "horizontal"))
+            {
+                state.0 |= exact_scene::state::HORIZONTALGROUP;
+            }
+        }
+        #[cfg(any(exact_mac_combobox, exact_choice_keys))]
         carried::publish_combo_reference(sides, node, kind, role, &row.properties)
             .map_err(fault)?;
         #[cfg(exact_mac_meter)]

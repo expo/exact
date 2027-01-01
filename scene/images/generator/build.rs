@@ -626,6 +626,7 @@ fn main() {
         "text_root",
         "android_canvas",
         "core_product",
+        "choice_keys",
         "popovers",
         "vectors",
         "vector_images",
@@ -634,6 +635,7 @@ fn main() {
         "inset_clip",
         "apple_backdrop",
         "backdrop_colour",
+        "platform_paint",
         "mac_meter",
         "shared_labels",
         "route_motion",
@@ -738,11 +740,14 @@ fn main() {
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }
-    if !optional::named("mac_combobox") {
+    if !optional::named("mac_combobox") && !optional::named("choice_keys") {
         omit(&mut table, &["tables"], "mac_combobox");
     }
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
+    }
+    if !optional::named("platform_paint") {
+        omit(&mut table, &["tables"], "platform_paint");
     }
     if !optional::named("backdrop_colour") {
         omit(&mut table, &["tables"], "backdrop_colour");
@@ -1060,8 +1065,26 @@ fn omit_images(table: &mut Value) {
 
 fn omit(table: &mut Value, keys: &[&str], feature: &str) {
     for key in keys {
-        table[key].as_array_mut().unwrap().retain(|r| r["feature"] != feature);
+        if *key == "tables" {
+            retain_tables(table, |r| r["feature"] != feature);
+        } else {
+            table[key].as_array_mut().unwrap().retain(|r| r["feature"] != feature);
+        }
     }
+}
+
+// The host can select fewer tables than the engine. Reserve a slot at each
+// selection step so both readers find replaces and positions at the same IDs.
+fn retain_tables(table: &mut Value, keep: impl Fn(&Value) -> bool) {
+    let mut reserved = table["reserved_arrays"].as_u64().unwrap_or(0);
+    table["tables"].as_array_mut().unwrap().retain(|row| {
+        let selected = keep(row);
+        if !selected && row["sparse_extension"] == true {
+            reserved += 1;
+        }
+        selected
+    });
+    table["reserved_arrays"] = reserved.into();
 }
 
 fn with_typography(table: &Value, version: &str) -> Value {
@@ -1095,10 +1118,7 @@ fn generate(table: &Value, suffix: &str) {
         }
     }
     let mut literal = table.clone();
-    let tables = literal["tables"].as_array_mut().unwrap();
-    let all = tables.len();
-    tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
-    literal["reserved_arrays"] = (all - tables.len()).into();
+    retain_tables(&mut literal, |r| r["sparse_extension"] != true || optional::keeps(r));
     // The two looks share a paint record. Only a hover needs its table.
     if optional::named("focus_look") && !optional::named("hover_look") {
         if let Some(row) = list(&table["tables"]).iter().find(|row| row["feature"] == "hover_look")
@@ -1205,6 +1225,11 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
     );
     if list(&table["tables"]).iter().any(|r| r["feature"] == "native") {
         native_build::generate(table, &mut rust, &mut swift);
+    } else if (optional::named("image_events")
+        || env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some())
+        && list(&table["tables"]).iter().any(|r| r["feature"] == "images")
+    {
+        native_build::events(table, &mut rust, &mut swift);
     }
     if env::var_os("CARGO_FEATURE_NATIVE_HEADERS").is_some() {
         let props: Vec<_> = list(&table["native_props"]).iter().map(s).collect();

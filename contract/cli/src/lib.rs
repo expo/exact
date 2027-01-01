@@ -291,6 +291,11 @@ pub struct CompileError {
     /// Other authored declarations or bindings involved in this rejection.
     pub related: Box<[RelatedLocation]>,
 }
+impl contract_syntax::inline::Refusal for CompileError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
 impl CompileError {
     /// A warning (LLP 1116 D6): lowering's non-fatal diagnostic, which fails
     /// no build and no test and is reported after the refusals.
@@ -396,7 +401,7 @@ macro_rules! from_pass {
                 CompileError {
                     pass: $pass,
                     id: e.id.to_string(),
-                    message: e.message,
+                    message: contract_syntax::authored_message(e.message),
                     span: e.span,
                     file: None,
                     related: Box::new([]),
@@ -412,7 +417,7 @@ impl From<contract_analyze::AnalyzeError> for CompileError {
         Self {
             pass: "analyze",
             id: error.id.into(),
-            message: error.message,
+            message: contract_syntax::authored_message(error.message),
             span: error.span,
             file: None,
             related: error
