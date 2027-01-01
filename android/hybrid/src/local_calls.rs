@@ -14,6 +14,7 @@ enum Kind {
     Module,
     AccountRead,
     AccountChange,
+    #[cfg(feature = "data-actor")]
     SignOut,
     #[cfg(feature = "ibex-carrier")]
     Reader(u64),
@@ -246,6 +247,7 @@ impl LocalCalls {
         let id = self.queue(package, name, args, activation);
         let kind = match (package, name) {
             ("exact/account", "exactAccount") => Kind::AccountRead,
+            #[cfg(feature = "data-actor")]
             ("exact/account", "exactSignOut") => Kind::SignOut,
             ("exact/account", _) => Kind::AccountChange,
             _ => Kind::Module,
@@ -472,7 +474,9 @@ impl Session {
                     continue;
                 };
                 #[cfg(exact_rust_sources)]
-                if exact_core_plan::app_source_names(plan).any(|name| name == call.source) {
+                if exact_core_plan::app_source_names(self.engine.plan())
+                    .any(|name| name == call.source)
+                {
                     self.source_calls.pending.push(call);
                     continue;
                 }
@@ -981,7 +985,9 @@ impl Session {
         let reply = Reply::Called(result);
         // Each reply can start a request in its own `then` action, even when
         // another sign-in or sign-out is already waiting.
-        let changed = matches!(kind, Kind::AccountChange | Kind::SignOut);
+        let changed = kind == Kind::AccountChange;
+        #[cfg(feature = "data-actor")]
+        let changed = changed || kind == Kind::SignOut;
         if changed && self.engine.account_seal().is_some() {
             self.engine.enable_accounts();
         }

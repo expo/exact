@@ -694,7 +694,13 @@ impl Actor {
         if !self.awaits(engine, ticket) {
             return false;
         }
-        self.sent_through = self.sent_through.max(ticket);
+        // A reader asks again with the ticket that opened it, which can be older.
+        #[cfg(any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        ))]
+        let ticket = self.sent_through.max(ticket);
+        self.sent_through = ticket;
         true
     }
 

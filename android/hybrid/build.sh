@@ -1002,7 +1002,10 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
-[ "$has_ibc" != 1 ] || [ "$(provider_flag module_streams)" = 0 ] || rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
+# An app.ts that arrives later, by an edit or a signed update, can read a stream that this one does not.
+if [ "$dev_host" = 1 ] || { [ "$app_ibc" = 1 ] && [ "$has_delivery$(provider_flag module_streams)" != 00 ]; }; then
+    rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
+fi
 
 # Published module previews read layout through the dynamic engine. So does an app with signed
 # updates, which bring another plan, or with a collection, whose engine adds records to the plan.

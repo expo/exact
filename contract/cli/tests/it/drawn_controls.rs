@@ -69,6 +69,23 @@ fn an_unstyled_button_is_a_box_with_the_one_look() {
 }
 
 #[test]
+fn a_command_without_a_box_takes_no_look() {
+    let source = r#"component App:
+  state note = ""
+  action clear:
+    note = ""
+  view:
+    column:
+      textarea id="note" bind=note aria-label="Note"
+      button "Clear" testId="at" aria-controls="note" -exact-menu="selection only" press=clear
+      button "Empty" aria-keyshortcuts="Meta+E" -exact-menu="shortcut only" press=clear
+"#;
+    let app = App::new("uniform", "");
+    std::fs::write(app.page(), source).unwrap();
+    assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
 fn what_the_author_says_wins() {
     let app = App::new("uniform", &button("class=Wide margin-top=3"));
     let style = app.at().1;
@@ -76,6 +93,25 @@ fn what_the_author_says_wins() {
     assert_eq!(style.padding_right, Dimension::Points(14.));
     let app = App::new("uniform", &button("appearance=\"none\""));
     assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
+fn a_caption_stands_at_the_side_that_text_align_names() {
+    use exact_kernel_style::{AlignItems, JustifyContent};
+    let sides = |attrs: &str| {
+        let style = App::new("uniform", &button(attrs)).at().1;
+        (style.justify_content, style.align_items)
+    };
+    let (across, down) = (JustifyContent::Center, AlignItems::Center);
+    assert_eq!(sides("width=90"), (across, down));
+    let start = "text-align=\"start\"";
+    assert_eq!(sides(start), (JustifyContent::Start, down));
+    let end = "text-align=(1 < 2 ? \"right\" : \"center\")";
+    assert_eq!(sides(end), (JustifyContent::End, down));
+    for column in ["\"column\"", "(1 < 2 ? \"column\" : \"row\")"] {
+        let both = format!("{start} flex-direction={column}");
+        assert_eq!(sides(&both), (across, AlignItems::Start));
+    }
 }
 
 #[test]
