@@ -478,9 +478,10 @@ fn admit_manifest(
     plan: &Plan,
     standalone: bool,
     account: bool,
+    use_pack: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone || account, true)?;
+    manifest.admit_data_actor(!use_pack, true)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -678,6 +679,7 @@ fn build_compiled(
         plan,
         standalone,
         !use_pack && compiled.account.is_some(),
+        use_pack,
         options.release,
     )?;
     local::check_apple_client(plan, &manifest.json, &config.bundle_id)

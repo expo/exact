@@ -523,18 +523,14 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
         s.modules.pending.append(&mut inbox);
     });
     let plan = s.started.engine.0.engine().shared_plan();
+    let before = s.started.engine.0.next_turn_index();
     let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
         &plan,
         s,
-        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
-        |s, answers| {
-            let engine = &mut s.started.engine.0;
-            let before = engine.next_turn_index();
-            for (cap, reply) in answers {
-                let _ = engine.engine_mut().deliver(&cap, reply);
-            }
-            engine.settle(before);
+        |s| s.started.engine.0.engine_mut(),
+        |s| {
+            s.started.engine.0.settle(before);
             s.post_released();
             s.prune();
             #[cfg(feature = "app-modules")]

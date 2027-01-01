@@ -668,6 +668,36 @@ impl Worker {
         self.waiting == live
     }
 
+    fn deliver(&mut self, engine: &mut Interim, ticket: Ticket, reply: Reply) {
+        #[cfg(feature = "data-actor")]
+        let retry = self
+            .issued
+            .stale(ticket.info().ticket, engine.navigation_epoch())
+            && engine.retry_actor_read(&ticket);
+        #[cfg(feature = "data-actor")]
+        let reply = self
+            .issued
+            .settle(ticket.info().ticket, engine.navigation_epoch(), reply);
+        #[cfg(not(feature = "data-actor"))]
+        let retry = false;
+        if !retry {
+            let _ = engine.deliver(&ticket, reply);
+        }
+    }
+
+    #[cfg(feature = "data-actor")]
+    fn sync_actor(&mut self, engine: &Interim) -> Result<(), String> {
+        self.issued.cancel_left(engine, &self.requests)?;
+        let epoch = engine.navigation_epoch();
+        if epoch != self.scope.epoch {
+            self.scope.advance(epoch);
+            self.requests
+                .send(Request::Reset(self.scope.clone()))
+                .map_err(|_| "actor worker closed")?;
+        }
+        Ok(())
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
@@ -811,22 +841,7 @@ impl Worker {
                 let settle = session.settler();
                 let loaded = session.engine()?;
                 let before = loaded.engine.next_turn_index();
-                #[cfg(feature = "data-actor")]
-                let retry = _worker
-                    .issued
-                    .stale(ticket.info().ticket, loaded.engine.navigation_epoch())
-                    && loaded.engine.retry_actor_read(&ticket);
-                #[cfg(feature = "data-actor")]
-                let reply = _worker.issued.settle(
-                    ticket.info().ticket,
-                    loaded.engine.navigation_epoch(),
-                    reply,
-                );
-                #[cfg(not(feature = "data-actor"))]
-                let retry = false;
-                if !retry {
-                    let _ = loaded.engine.deliver(&ticket, reply);
-                }
+                _worker.deliver(&mut loaded.engine, ticket, reply);
                 if before != loaded.engine.next_turn_index() {
                     settle(loaded);
                 }
@@ -846,15 +861,7 @@ impl Worker {
                 // A reply handler can itself reset navigation before issuing the next call.
                 let engine = &mut session.engine()?.engine;
                 engine.sync_auth_fence();
-                _worker.issued.cancel_left(engine, &_worker.requests)?;
-                let epoch = engine.navigation_epoch();
-                if epoch != _worker.scope.epoch {
-                    _worker.scope.advance(epoch);
-                    _worker
-                        .requests
-                        .send(Request::Reset(_worker.scope.clone()))
-                        .map_err(|_| "actor worker closed")?;
-                }
+                _worker.sync_actor(engine)?;
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -1087,21 +1094,46 @@ pub unsafe fn exchange_origin_calls<T>(
     raw: *mut c_void,
     plan: &exact_plan::Plan,
     state: &mut T,
-    live: impl Fn(&T, &Ticket) -> bool,
-    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    next: impl FnOnce(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    #[cfg(any(
+        exact_app_library,
+        all(feature = "ibex-carrier", any(exact_app_http, test))
+    ))]
+    let live = {
+        let core = &*engine(state);
+        move |cap: &Ticket| core.accepts_reply(cap)
+    };
     #[cfg(exact_app_library)]
     {
         if !worker.libraries.has_plan() {
             worker.libraries.set_plan(plan);
         }
-        worker.libraries.retain(|cap| live(state, cap));
+        worker.libraries.retain(live);
     }
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-    worker.http.retain(|cap| live(state, cap));
-    let _ = (plan, live);
-    worker.exchange(|_, answers| next(state, answers))
+    worker.http.retain(live);
+    let _ = plan;
+    #[cfg(feature = "data-actor")]
+    for update in worker.issued.reads.try_iter().collect::<Vec<_>>() {
+        if worker
+            .issued
+            .publish(engine(state), update, &worker.requests)?
+        {
+            worker.waiting -= 1;
+        }
+    }
+    worker.exchange(|worker, answers| {
+        for (ticket, reply) in answers {
+            worker.deliver(engine(state), ticket, reply);
+        }
+        let calls = next(state)?;
+        #[cfg(feature = "data-actor")]
+        worker.sync_actor(engine(state))?;
+        Ok(calls)
+    })
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.

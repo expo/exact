@@ -225,6 +225,7 @@ pub fn record_signing_plan(
         &plan,
         standalone,
         !use_pack && account.is_some(),
+        use_pack,
         options.release,
     )
     .map_err(BuildError::Admission)?;

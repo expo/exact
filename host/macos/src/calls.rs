@@ -103,10 +103,6 @@ pub(crate) fn compile_mapped(
         "Use Browser in a standalone app without collections.");
     reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
         "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
-    let account_actor = origin
-        && map
-            .and_then(|map| map.admitted_manifest())
-            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
     reject_if!(origin && config.store =>
         "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
     let signatures = widgets
@@ -296,7 +292,7 @@ pub(crate) fn compile_mapped(
         exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
-    if account_actor {
+    if origin && !actor.is_empty() && reserved.auth.is_some() {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
         reject_if!(uses_direct =>
             "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");

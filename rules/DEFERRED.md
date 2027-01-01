@@ -272,6 +272,8 @@ than the beta still needs that reason answered.
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP in standalone Android APKs built from source.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,

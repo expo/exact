@@ -159,7 +159,7 @@ pub(super) fn compile_loaded_once(
     // An untargeted check validates the common plan before checking each named host.
     let common = requested_host.is_none() && checking;
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
-    let device_actor = common || requested_host == Some("linux");
+    let device_actor = common || matches!(requested_host, Some("linux" | "macos"));
     let streams = manifest.json.get("event_streams").is_some();
     let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(

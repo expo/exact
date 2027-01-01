@@ -462,22 +462,29 @@ export function ordinary(step) { return step * 10 + (++count); }
             });
         }
     };
-    let save = |s: &mut Session, w: &mut Worker, rx: &mpsc::Receiver<bool>, reset: bool| {
+    let save_with = |s: &mut Session,
+                     w: &mut Worker,
+                     rx: &mpsc::Receiver<bool>,
+                     reset: bool,
+                     turn: &dyn Fn(&mut Session, &mut Worker)| {
         press(s, "save");
-        pump(s, w);
+        turn(s, w);
         assert_eq!(w.waiting, 2);
         // Force a successful batch into the channel before retirement, without delivering it.
         assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
         if reset {
             press(s, "reset");
         }
-        pump(s, w);
+        turn(s, w);
         // A reset can wake the host before the batch completes.
         while w.waiting != 0 {
             assert!(!rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
-            pump(s, w);
+            turn(s, w);
         }
         (read(s, "actor"), read(s, "ordinary"))
+    };
+    let save = |s: &mut Session, w: &mut Worker, rx: &mpsc::Receiver<bool>, reset| {
+        save_with(s, w, rx, reset, &pump)
     };
     let ((mut s, mut w, rx), (mut other, mut sibling, other_rx), app) = windows(source);
     pump(&mut s, &mut w);
@@ -500,6 +507,27 @@ export function ordinary(step) { return step * 10 + (++count); }
         save(&mut s, &mut w, &rx, false),
         ("idle 1".into(), "idle 51".into())
     );
+
+    // Queue the same answers at the collection boundary, then reset before delivery.
+    let plan = s.engine().unwrap().engine.shared_plan();
+    let exchange = |s: &mut Session, w: &mut Worker| unsafe {
+        exchange_origin_calls(
+            std::ptr::from_mut(w).cast(),
+            &plan,
+            s,
+            |s| &mut s.engine().unwrap().engine,
+            |s| {
+                s.settler()(s.engine()?);
+                s.ordinary_calls()
+            },
+        )
+        .unwrap();
+    };
+    let (actor, ordinary) = save_with(&mut s, &mut w, &rx, true, &exchange);
+    assert!(actor.starts_with("failed "), "{actor} / {ordinary}");
+    assert_eq!(ordinary, "idle 61");
+    assert_eq!(w.scope.epoch, 2);
+    assert_eq!(save_with(&mut s, &mut w, &rx, false, &exchange).0, "idle 1");
 
     // With a guard, both windows depend on the shared authentication fence.
     let guarded = source
