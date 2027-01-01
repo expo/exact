@@ -109,9 +109,14 @@ async fn drag(hand: &Hand, to: &str) {
         }
     }
     hand.shows("lifted").await;
+    // The target answers before a release can drop. GTK can lose a motion while the drag starts.
     let to = labelled(hand.0.upcast_ref(), to).unwrap();
-    hand.over(&to, 0.5, &[]).await;
-    // The target answers before a release can drop.
+    for at in [0.4, 0.6].into_iter().cycle().take(40) {
+        hand.over(&to, at, &[]).await;
+        if labelled(hand.0.upcast_ref(), "over").is_some() {
+            break;
+        }
+    }
     hand.shows("over").await;
     hand.run(&["mouseup", "1"]).await;
 }

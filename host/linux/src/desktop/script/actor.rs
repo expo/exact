@@ -93,7 +93,7 @@ impl Client {
     }
 
     /// Run app.ts beside the document store `native`, whose calls the worker ends before it stops.
-    #[cfg(feature = "documents-host")]
+    #[cfg(feature = "documents")]
     pub fn store(
         self,
         plan: &Plan,
