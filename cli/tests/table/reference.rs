@@ -375,7 +375,6 @@ component playSound:
         ("hit", "unchanged"),
         ("hit", "declares no `sound`"),
         ("pads", "ready"),
-        ("pads", "refuses its sounds on Windows"),
         ("capture", "@exact/media-capture"),
         ("stream", "pcmTap"),
         ("copy", "unchanged"),

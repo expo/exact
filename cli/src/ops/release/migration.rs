@@ -162,14 +162,12 @@ fn sound_steps(file: &str, plan: &exact_plan::Plan) -> Vec<String> {
     steps
 }
 
-/// The native hosts whose engine links lack a sound that `plan` uses.
-/// Windows also has a list of commands of its own, which it checks first.
+/// The native hosts whose engine links lack a sound that `plan` uses. Windows plays each.
 fn hosts_refusing_sounds(plan: &exact_plan::Plan) -> Vec<&'static str> {
-    use exact_core_plan::{AdmissionHost, StyleColumn};
+    use exact_core_plan::AdmissionHost;
     if !exact_core_plan::sounds_required(plan) {
         return Vec::new();
     }
-    let windows = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
     [
         ("iOS", contract::target_links("ios", plan)),
         ("macOS", contract::target_links("macos", plan)),
@@ -178,7 +176,6 @@ fn hosts_refusing_sounds(plan: &exact_plan::Plan) -> Vec<&'static str> {
             "Linux",
             (exact_linux_api::providers::links(plan), AdmissionHost::Gtk),
         ),
-        ("Windows", (windows, AdmissionHost::Portable)),
     ]
     .into_iter()
     .filter(|(_, (links, host))| {

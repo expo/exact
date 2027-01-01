@@ -5248,6 +5248,7 @@ dependencies = [
  "exact-plan",
  "exact-scene",
  "exact-schema",
+ "exact-sounds",
  "exact-toolchain-api",
  "exact-uniform",
  "exact-uniform-windows",
