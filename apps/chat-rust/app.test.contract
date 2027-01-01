@@ -43,6 +43,9 @@ test "fills a gap between history and repeated live delivery, searches and trans
   type "search" ""
 
   tap "more"
+  tap "bg-enable"
+  tap "bg-run"
+  expect text "bg-run-out" == "Received 0 messages"
   tap "alerts"
   expect text "notification" == "Notifications granted"
   tap "recv-picture"
