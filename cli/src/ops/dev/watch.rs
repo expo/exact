@@ -775,13 +775,20 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
         }
     }
     if let Some(output) = contract::build_command::costs_path() {
-        entries.retain(|(path, _)| *path != output);
+        drop_output(entries, &output);
     }
     // Every build writes to stderr. To watch a file that receives it would build without end.
     #[cfg(unix)]
     if let Some(own) = stderr_id() {
         entries.retain(|(_, (_, _, id))| *id != own);
     }
+}
+
+/// Remove the file that each build writes. The walk can reach it through a linked module.
+fn drop_output(entries: &mut Vec<(PathBuf, Stamp)>, output: &Path) {
+    entries.retain(|(path, _)| {
+        path.file_name() != output.file_name() || contract::build_command::cost_path(path) != output
+    });
 }
 
 #[cfg(unix)]

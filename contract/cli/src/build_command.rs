@@ -401,7 +401,8 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
 
 const COSTS: &str = "EXACT_COMPONENT_COSTS";
 
-fn cost_path(path: impl AsRef<Path>) -> std::path::PathBuf {
+/// `path` with the links of its folder followed.
+pub fn cost_path(path: impl AsRef<Path>) -> std::path::PathBuf {
     let path = path.as_ref();
     match (parent(path).canonicalize(), path.file_name()) {
         (Ok(dir), Some(name)) => dir.join(name),
@@ -409,14 +410,19 @@ fn cost_path(path: impl AsRef<Path>) -> std::path::PathBuf {
     }
 }
 
-/// Select the cost file before the command starts compiler threads or child builds.
+/// Select the cost file before the command starts compiler threads or child builds, which can
+/// run in another folder.
 pub fn request_costs(path: &str) {
-    std::env::set_var(COSTS, cost_path(path));
+    std::env::set_var(
+        COSTS,
+        std::path::absolute(path).unwrap_or_else(|_| path.into()),
+    );
 }
 
-/// The command's output, which a development server excludes from its inputs.
+/// The command's output, which a development server excludes from its inputs. Its folder can
+/// appear after the command starts, so each call resolves it again.
 pub fn costs_path() -> Option<std::path::PathBuf> {
-    std::env::var_os(COSTS).map(Into::into)
+    std::env::var_os(COSTS).map(cost_path)
 }
 
 /// Runs `contract build` with the arguments after its name.
@@ -773,7 +779,11 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
 // A reader observes either complete output. Only a temporary file this
 // invocation successfully created is removed on failure.
 pub(crate) fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::CompileError> {
-    let temporary = format!("{path}.{}.tmp", std::process::id());
+    // A development server lists the folder while another thread writes: it skips hidden files.
+    let thread = std::thread::current().id();
+    let name = Path::new(path).file_name().unwrap_or_default();
+    let temporary = format!(".{}.{}.{thread:?}.tmp", name.display(), std::process::id());
+    let temporary = Path::new(path).with_file_name(temporary);
     let refusal =
         |cause: std::io::Error| error("contract-output-write", cause.to_string(), Some(path));
     let mut file = std::fs::OpenOptions::new()
@@ -793,6 +803,31 @@ pub(crate) fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::Compil
 #[cfg(test)]
 mod options_tests {
     use super::options;
+
+    /// `exact dev` compiles a preview on a second thread, and lists the app's folder meanwhile.
+    #[test]
+    fn two_threads_replace_one_output_without_a_visible_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("costs.jsonl");
+        let write = || {
+            for _ in 0..300 {
+                super::write_output(path.to_str().unwrap(), b"{}").unwrap();
+            }
+        };
+        let list = || {
+            for _ in 0..300 {
+                for entry in std::fs::read_dir(dir.path()).unwrap() {
+                    let name = entry.unwrap().file_name().into_string().unwrap();
+                    assert!(name == "costs.jsonl" || name.starts_with('.'), "{name}");
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(write);
+            scope.spawn(write);
+            scope.spawn(list);
+        });
+    }
 
     #[test]
     fn an_entry_takes_an_output_and_no_map() {

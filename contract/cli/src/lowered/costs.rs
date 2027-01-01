@@ -1,7 +1,7 @@
 //! A build replaces the provisional decisions with those of the selected plan
 //! and its encoded size. The last complete file survives an interrupted write.
 use crate::{build_command::write_output, sources::Sources, CompileError};
-use contract_lower::{CostOutput, Sites};
+use contract_lower::{CostOutput, LoweredPlan, Sites};
 use contract_syntax::File;
 use exact_plan::*;
 use serde_json::json;
@@ -42,9 +42,13 @@ impl Report {
     pub(super) fn finish(
         mut self,
         file: &File,
-        plan: &Plan,
+        lowered: &LoweredPlan,
         sites: &Sites,
     ) -> Result<(), Vec<CompileError>> {
+        let plan = match lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
         let bytes = plan.encode().len();
         let mut sizes = sizes(plan, sites);
         // A copied wrapper can forward a child without contributing a single row.
@@ -128,6 +132,18 @@ struct Cost {
 }
 
 type Owner<'a> = (&'a str, &'static str);
+type Claims<'a> = BTreeMap<ArgsId, BTreeMap<Owner<'a>, bool>>;
+
+/// Note who uses each of these argument rows, and whether its first use is in a call.
+fn claim<'a>(
+    args: &mut Claims<'a>,
+    rows: impl Iterator<Item = ArgsId>,
+    (owner, call): (Owner<'a>, bool),
+) {
+    for row in rows {
+        args.entry(row).or_default().entry(owner).or_insert(call);
+    }
+}
 
 fn sizes<'a>(plan: &'a Plan, sites: &'a Sites) -> BTreeMap<Owner<'a>, Cost> {
     let owner = |index: u32| {
@@ -149,6 +165,9 @@ fn sizes<'a>(plan: &'a Plan, sites: &'a Sites) -> BTreeMap<Owner<'a>, Cost> {
     // Interned instructions used by more than one owner belong to the common pool.
     // Shape compression also stores its operands separately from their instructions.
     let mut code = BTreeMap::new();
+    // Equal argument lists share one run of rows, which can serve calls and handlers of several
+    // owners. The flag marks the arguments of a call.
+    let mut args = BTreeMap::new();
     let mut add = |key, body: Code| {
         if body.len != 0 && !plan.shares_code_shapes() {
             let entry = code.entry((body.offset, body.len)).or_insert(Some(key));
@@ -173,11 +192,8 @@ fn sizes<'a>(plan: &'a Plan, sites: &'a Sites) -> BTreeMap<Owner<'a>, Cost> {
             }
         }
         for h in node.handlers.iter() {
-            let args = plan.handler(h).args;
-            cost.rows += HandlersRow::WIRE_BYTES + args.len as usize * ArgsRow::WIRE_BYTES;
-            for a in args.iter() {
-                add(key, plan.arg(a).expr);
-            }
+            cost.rows += HandlersRow::WIRE_BYTES;
+            claim(&mut args, plan.handler(h).args.iter(), (key, false));
         }
     }
     for look in &plan.looks {
@@ -207,16 +223,9 @@ fn sizes<'a>(plan: &'a Plan, sites: &'a Sites) -> BTreeMap<Owner<'a>, Cost> {
     }
     for (resource, at) in plan.resources.iter().zip(&sites.resources) {
         let key = owner(at.instance);
-        let cost = costs.entry(key).or_default();
-        cost.rows += ResourcesRow::WIRE_BYTES;
-        for a in resource
-            .args
-            .iter()
-            .chain(resource.each.iter())
-            .chain(resource.gate.iter())
-        {
-            cost.rows += ArgsRow::WIRE_BYTES;
-            add(key, plan.arg(a).expr);
+        costs.entry(key).or_default().rows += ResourcesRow::WIRE_BYTES;
+        for run in [resource.args, resource.each, resource.gate] {
+            claim(&mut args, run.iter(), (key, false));
         }
     }
     for (action, at) in plan.actions.iter().zip(&sites.actions) {
@@ -238,16 +247,32 @@ fn sizes<'a>(plan: &'a Plan, sites: &'a Sites) -> BTreeMap<Owner<'a>, Cost> {
     }
     for call in &plan.component_uses {
         let key = shared(call.def);
-        costs.entry(key).or_default().calls +=
-            ComponentUsesRow::WIRE_BYTES + call.args.len as usize * ArgsRow::WIRE_BYTES;
-        for a in call.args.iter() {
-            add(key, plan.arg(a).expr);
-        }
+        costs.entry(key).or_default().calls += ComponentUsesRow::WIRE_BYTES;
+        claim(&mut args, call.args.iter(), (key, true));
     }
     for frame in &plan.component_use_frames {
         let key = shared(plan.component_use(frame.use_id).def);
         costs.entry(key).or_default().calls += ComponentUseFramesRow::WIRE_BYTES
             + frame.action_args.len as usize * ComponentUseActionsRow::WIRE_BYTES;
+        for action in frame.action_args.iter() {
+            let curried = plan.component_use_action(action).curried;
+            claim(&mut args, curried.iter(), (key, true));
+        }
+    }
+    for (id, claims) in args {
+        let expr = plan.arg(id).expr;
+        for &key in claims.keys() {
+            add(key, expr);
+        }
+        let mut claims = claims.into_iter();
+        if let (Some((key, call)), None) = (claims.next(), claims.next()) {
+            let cost = costs.entry(key).or_default();
+            *(if call {
+                &mut cost.calls
+            } else {
+                &mut cost.rows
+            }) += ArgsRow::WIRE_BYTES;
+        }
     }
     for ((_, len), key) in code {
         if let Some(key) = key {

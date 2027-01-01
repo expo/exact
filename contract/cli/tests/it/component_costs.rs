@@ -260,3 +260,102 @@ component Card:
         assert_eq!(size["nodes"], 1);
     }
 }
+
+/// The target build, and the number of calls its plan stores.
+fn built(app: &App, source: &str) -> (Vec<Value>, exact_plan::Plan) {
+    app.write("app.contract", source);
+    let args = ["app.contract", "--target", "web", "--json", "-o", "a.plan"];
+    let out = app.run(&[&args[..], &["--costs", "costs.jsonl"]].concat());
+    assert!(diagnostics(&out, 0).is_empty());
+    let plan = exact_plan::Plan::decode(&fs::read(app.0.join("a.plan")).unwrap()).unwrap();
+    (rows(app), plan)
+}
+
+#[test]
+fn equal_arguments_of_many_calls_count_once() {
+    let app = App::new();
+    let call = "      Card(a=\"one\", b=\"two\", c=\"three\", d=\"four\")\n";
+    let card = "component Card(a: string, b: string, c: string, d: string):\n  view:\n    column:\n      text a\n      text b\n      text c\n      text d\n";
+    let source = |calls| {
+        format!(
+            "component App:\n  view:\n    column:\n{}{card}",
+            call.repeat(calls)
+        )
+    };
+    let call_bytes = |calls| {
+        let (rows, plan) = built(&app, &source(calls));
+        assert_eq!(plan.component_uses.len(), calls);
+        assert_eq!(plan.args.len(), 4);
+        row(&rows, "size", "Card")["call_bytes"].as_u64().unwrap()
+    };
+    let (some, more) = (call_bytes(10), call_bytes(200));
+    // Each further call stores its own record and no arguments.
+    let record = exact_plan::ComponentUsesRow::WIRE_BYTES as u64;
+    assert_eq!(more - some, 190 * record);
+}
+
+#[test]
+fn a_body_compiled_for_two_placements_counts_its_calls_as_stored() {
+    let app = App::new();
+    let (rows, plan) = built(
+        &app,
+        r#"component App:
+  view:
+    column:
+      Card(a="1")
+      Card(a="2")
+      Card(a="3")
+      column id="test" popover="manual":
+        Card(a="4")
+        Card(a="5")
+        Card(a="6")
+component Card(a: string):
+  view:
+    column:
+      Leaf(a=a)
+      Leaf(a="x")
+component Leaf(a: string):
+  view:
+    column:
+      text a
+      text a
+"#,
+    );
+    // `Card` has a body for each placement, and both call `Leaf` twice.
+    assert_eq!(plan.component_defs.len(), 3);
+    assert_eq!(row(&rows, "component", "Leaf")["shared"], 4);
+    let shared: u64 = ["Card", "Leaf"]
+        .iter()
+        .map(|name| row(&rows, "component", name)["shared"].as_u64().unwrap())
+        .sum();
+    assert_eq!(shared, plan.component_uses.len() as u64);
+}
+
+#[test]
+fn a_call_pays_for_the_arguments_of_the_action_it_passes() {
+    let app = App::new();
+    let (rows, plan) = built(
+        &app,
+        r#"component App:
+  state taps = 0
+  action add(step: number):
+    taps = taps + step
+  view:
+    column:
+      text `${taps}`
+      Retry(label="A", retry=add(2))
+      Retry(label="B", retry=add(5))
+component Retry(label: string, retry: action):
+  view:
+    button press=retry appearance="none":
+      text label
+"#,
+    );
+    // Each call passes a label and a step, and no other use has the same ones.
+    let call = exact_plan::ComponentUsesRow::WIRE_BYTES
+        + exact_plan::ComponentUseFramesRow::WIRE_BYTES
+        + exact_plan::ComponentUseActionsRow::WIRE_BYTES
+        + 2 * exact_plan::ArgsRow::WIRE_BYTES;
+    assert_eq!(plan.component_use_actions.len(), 2);
+    assert_eq!(row(&rows, "size", "Retry")["call_bytes"], 2 * call);
+}

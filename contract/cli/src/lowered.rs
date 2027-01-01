@@ -314,7 +314,8 @@ pub(crate) fn compile_publication_in(
             tier,
             target,
         );
-        compile_loaded_lowered(
+        cx.publishing = true;
+        let compiled = compile_loaded_lowered(
             cx,
             path,
             &root,
@@ -323,27 +324,14 @@ pub(crate) fn compile_publication_in(
             options,
             collect,
             &mut refused,
-        )
+        );
+        cx.publishing = false;
+        compiled
     });
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
         warned.extend(own);
     }
-    let mut published = refused.join(compiled)?;
-    // A web build turns the bodies into script, where this storage saves nothing.
-    if target.is_some_and(|target| target != "web") {
-        published.0 = match published.0 {
-            LoweredPlan::Ordinary(mut plan) => {
-                plan.share_code_shapes();
-                LoweredPlan::Ordinary(plan)
-            }
-            LoweredPlan::Collection(plan, envelope) => {
-                let shared = plan.share_code_shapes(envelope);
-                let (plan, envelope) = shared.map_err(|e| vec![loaded::envelope_error(path, e)])?;
-                LoweredPlan::Collection(plan, envelope)
-            }
-        };
-    }
-    Ok(published)
+    refused.join(compiled)
 }
 
 #[allow(clippy::too_many_arguments)]

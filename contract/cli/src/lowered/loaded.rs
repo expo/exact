@@ -293,11 +293,12 @@ pub(super) fn compile_loaded_once(
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
+        let lowered = stored(cx, host, path, LoweredPlan::Ordinary(plan))?;
         if let (Some(report), Some(sites)) = (costs, &sites) {
-            report.finish(&file, &plan, sites)?;
+            report.finish(&file, &lowered, sites)?;
         }
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
-        return Ok((LoweredPlan::Ordinary(plan), map));
+        return Ok((lowered, map));
     }
     let app_root = app_root.to_path_buf();
     debug_assert!(refused.data_words.is_empty());
@@ -674,12 +675,9 @@ pub(super) fn compile_loaded_once(
         }
         account => account,
     };
+    let lowered = stored(cx, host, path, lowered)?;
     if let (Some(report), Some(sites)) = (costs, &sites) {
-        let plan = match &lowered {
-            LoweredPlan::Ordinary(plan) => plan,
-            LoweredPlan::Collection(plan, _) => plan.plan(),
-        };
-        report.finish(&file, plan, sites)?;
+        report.finish(&file, &lowered, sites)?;
     }
     // A web build counts the warnings that `exact check web` shows.
     let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
@@ -698,8 +696,32 @@ pub(super) fn compile_loaded_once(
     ))
 }
 
+/// `lowered` with the shapes of its bodies stored once, if it is published for a native host.
+/// A web build turns the bodies into script, where this storage saves nothing.
+fn stored(
+    cx: &CompileCx<'_>,
+    host: Option<&str>,
+    path: &Path,
+    lowered: LoweredPlan,
+) -> Result<LoweredPlan, Vec<CompileError>> {
+    if !cx.publishing || host.is_none_or(|host| host == "web") {
+        return Ok(lowered);
+    }
+    Ok(match lowered {
+        LoweredPlan::Ordinary(mut plan) => {
+            plan.share_code_shapes();
+            LoweredPlan::Ordinary(plan)
+        }
+        LoweredPlan::Collection(plan, envelope) => {
+            let shared = plan.share_code_shapes(envelope);
+            let (plan, envelope) = shared.map_err(|e| vec![envelope_error(path, e)])?;
+            LoweredPlan::Collection(plan, envelope)
+        }
+    })
+}
+
 /// A plan that a compile changed and its collection envelope no longer holds.
-pub(super) fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
+fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
     CompileError {
         pass: "lower",
         id: "lower-collection-envelope".into(),
