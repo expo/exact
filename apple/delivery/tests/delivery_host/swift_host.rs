@@ -499,9 +499,9 @@ public func exactSwiftVerifyDelivery(
     (try? started.markFirstPixel(nowMs: 100)) != nil, (try? started.markCleanExit()) != nil
   else { return -10 }
   let loader = mounted.imageLoader
-  guard let read = releasePictureReader(loader, "./assets/mark.png"),
+  guard let read = releasePictureReader(loader, "./assets/./mark.png"),
     (try? read()?.0) == Data("swift-v2".utf8) else { return -90 }
-  guard let big = try? releasePictureReader(loader, "./assets/star.svg")?(),
+  guard let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
     big.0 == Data("three".utf8), big.1 == 3,
     let small = try? releasePictureReader(loader, "assets/moon.svg")?(),
     small.0 == Data("one".utf8), small.1 == 1 else { return -91 }
