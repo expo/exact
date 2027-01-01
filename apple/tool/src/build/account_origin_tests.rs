@@ -1123,7 +1123,7 @@ fn check_account_update(
             loaded.unwrap();
         } else {
             let why = loaded.expect_err("an actor without net.fetch accepted the HTTP grant");
-            assert!(why.contains("exact:http"), "{why}");
+            assert!(why.contains("[fetch]"), "{why}");
         }
         assert_eq!(has("-update-http"), sends);
     }
