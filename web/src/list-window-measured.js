@@ -203,10 +203,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     /*window-element{*/
     /*end-keys{*//*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
       if(moved()||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
-      else{
-        if(node.scrollTop!==travel.from)travel.late=1/0;
-        travel.y=actual;
-      }
+      else if(node.scrollTop!==travel.from)travel.late=1/0;
     }
     /*}else{*//*}end-keys*/
     // Measuring the tail of a list at its estimated end shows a jump. Rows can arrive before that
@@ -300,13 +297,13 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   const aim=(rows,i)=>{target=i;chosen=rows[i]?.key;};
   const moved=()=>state.keys.get(chosen)!==target;
   const bottom=()=>Math.max(0,Math.ceil(state.offsetAt(target+1)+foot()-state.height));
-  /*}else{*//*}window-element*/state.restore=(offset,d,placing)=>{
+  /*}else{*//*}window-element*/state.restore=(offset,d,placing/*window-element{*/,actual/*}else{*//*}window-element*/)=>{
     /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
-    /*holds-end{*//*end-keys{*/if(travel?.done&&state.hold&2)aim(rows,rows.length-1);
+    /*holds-end{*//*end-keys{*/if(travel?.done&&travel.event.key==='End'&&state.hold&2)aim(rows,rows.length-1);
     /*}else{*//*}end-keys*//*}else{*//*}holds-end*//*window-element{*/
     /*end-keys{*/if(travel){
       // A correction during the browser's animation can stop it mid-list.
-      if(placing||!travel.done)return travel.y;
+      if(placing||!travel.done)return actual;
       const end=travel.event.key==='End';
       travel=null;
       if(!end)return /*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
@@ -316,14 +313,15 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     /*}else{*//*}end-keys*/
     if(state.jump){
-      // Placement moves the slots. Only the frame can extend the rail.
-      if(placing)return state.jump;
-      // The browser clamps the offset to a shorter rail, unless rows follow the chosen one.
-      const y=bottom(),clamps=y<state.jump&&target===rows.length-1;
-      // A correction can bring in rows that are not measured yet.
-      if(y!==state.jump&&!clamps){state.jump=y;queue();}
-      else if([...state.slots.keys()].every(i=>state.measured(rows[i]?.key)))state.jump=0;
-      if(!clamps)return y;
+      // Only the frame can extend the rail.
+      if(placing)return actual;
+      const y=bottom();
+      // The rail can shrink before a late image extends it again. Track both changes.
+      if(y!==state.jump)return state.jump=y;
+      if([...state.slots.keys()].every(i=>state.measured(rows[i]?.key)))state.jump=0;
+      /*loose{*/// A shift of the content still has to reach the scroller. Otherwise keep its snap position.
+      if(state.slip)return y;
+      /*}else{*//*}loose*/return actual;
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;

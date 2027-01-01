@@ -419,3 +419,111 @@ published('End goes to the last row before the list has drawn its rows', 'window
   await settle(page);
   expect(await landing(page, 'taller')).toEqual(['110', '110']);
 });
+
+const tail = (attributes, rows) => `component App:
+  state count = 100
+  view:
+    column:
+${list('tail', attributes, rows)}
+`;
+const pressEnd = async page => {
+  await page.getByTestId('tail').evaluate(list => {
+    list.tabIndex = 0;
+    list.focus();
+    window.ended = new Promise(resolve => list.addEventListener('scrollend', () => resolve(), {once: true}));
+  });
+  await page.keyboard.press('End');
+  await page.evaluate(() => window.ended);
+  await settle(page);
+};
+
+const loading = tail('estimated-item-height=60', `column:
+            if n == 99:
+              image "/row.svg" width=60 alt=""
+            else:
+              text n.toString() height=60`);
+published('End follows the last image when the preceding row shrinks', 'window-image-end', loading, '/', async page => {
+  await page.route('**/row.svg', () => {});
+  await settle(page);
+  await pressEnd(page);
+  await page.getByTestId('tail').evaluate(list => {
+    // Give the image its size in the same frame that the browser clamps the scroll offset.
+    const height = list.scrollHeight;
+    new MutationObserver((_, observer) => {
+      if (list.scrollHeight >= height) return;
+      observer.disconnect();
+      list.querySelector('img').style.height = '144px';
+    }).observe(list, {attributes: true, attributeFilter: ['style'], subtree: true});
+    list.querySelector('[aria-posinset="99"]').firstElementChild.style.height = '24px';
+  });
+  await page.locator('img').waitFor();
+  await settle(page);
+  expect(await landing(page, 'tail')).toEqual(['100', '100']);
+});
+
+const snapping = tail('estimated-item-height=30 scroll-snap-type="y mandatory" padding-bottom=20',
+  `column scroll-snap-align="start" padding-bottom=(n % 2 * 4):
+            text n.toString() min-height=120`);
+published('End accepts the snap point of a measured last row', 'window-snap-end', snapping, '/', async page => {
+  const list = page.getByTestId('tail');
+  await settle(page);
+  await list.evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await list.locator('[aria-posinset="100"]').waitFor();
+  await settle(page);
+  await scroll('tail', 0)(page);
+  await settle(page);
+  await list.evaluate(list => {
+    const move = list.scrollTo.bind(list);
+    window.ends = [];
+    list.scrollTo = options => {
+      if (options.behavior === 'instant' && options.top === list.scrollHeight - list.clientHeight) {
+        window.ends.push(options.top);
+      }
+      move(options);
+    };
+  });
+  await pressEnd(page);
+  await list.locator('[aria-posinset="100"]').waitFor();
+  await settle(page);
+  const ends = await page.evaluate(() => window.ends);
+  expect(ends.length).toBeGreaterThan(0);
+  expect(ends.length).toBe(new Set(ends).size);
+});
+
+const following = `component App:
+  state count = 100
+  action trim:
+    count = 90
+  view:
+    column:
+      button "Trim" press=trim
+${list('tail', 'estimated-item-height=30 scrollFollowEnd=true', uneven)}
+`;
+published('Home keeps its destination when the tail changes after scrollend', 'window-home', following, '/', async page => {
+  const list = page.getByTestId('tail');
+  await settle(page);
+  await scroll('tail', 1234)(page);
+  await settle(page);
+  await list.evaluate(list => {
+    list.tabIndex = 0;
+    list.focus();
+    const frame = requestAnimationFrame, held = [];
+    let hold = false;
+    window.requestAnimationFrame = run => frame(time => hold ? held.push(run) : run(time));
+    list.addEventListener('scrollend', async () => {
+      // Leave one pixel for Home to correct. Deliver the resize before the frame that corrects it.
+      hold = true;
+      list.scrollTop = 1;
+      list.querySelector('[aria-posinset="1"]').firstElementChild.style.height = '75px';
+      await new Promise(frame);
+      await new Promise(frame);
+      document.querySelector('button').click();
+      window.requestAnimationFrame = frame;
+      held.forEach(run => frame(run));
+    }, {once: true});
+  });
+  await page.keyboard.press('Home');
+  await list.locator('[aria-setsize="90"]').first().waitFor();
+  await settle(page);
+  expect(await list.evaluate(list => list.scrollTop)).toBe(0);
+});
