@@ -43,45 +43,9 @@ pub(super) fn app_code_host(
     let provider = bound.provider(plan);
     let http = bound.app_code.as_ref().is_some_and(|code| code.http);
     let push_window_parts = |f: &mut Vec<&'static str>| {
-        if api::iframe(plan) {
-            f.push("reader");
-        }
-        if api::opens_browser(plan) {
-            f.push("web-links");
-        }
-        if api::status_item(plan) {
-            f.push("tray");
-        }
-        if bound.surfaces.is_some() {
-            f.push("surfaces");
-        }
-        if api::videos::used(plan) {
-            f.push("videos");
-        }
-        if api::sounds::used(plan) {
-            f.push("sounds");
-        }
-        if api::clock(bound, plan) {
-            f.push("wall-clock");
-        }
+        f.extend(super::parts(bound, plan).iter().map(super::feature));
         if api::context_presenter(plan) {
             f.push("context-menus");
-        }
-        if exact_core_link::plan_uses_refresh(plan) {
-            f.push("gtk-refresh");
-        }
-        if api::popover_actions(plan) {
-            f.push("popover-commands");
-        }
-        if bound.draws_ranges(plan) {
-            f.push("field-decorations");
-        }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
-                "socket-streams"
-            } else {
-                "event-streams"
-            });
         }
         if let Some(code) = &bound.app_code {
             for svc in &code.services {
@@ -184,9 +148,6 @@ pub(super) fn app_code_host(
                     (false, true) => f.push("app-code-http"),
                     (false, false) => f.push("app-code"),
                 }
-                if !bound.data_actor.is_empty() {
-                    f.push("script-actor");
-                }
                 push_window_parts(&mut f);
                 (
                     f,
@@ -254,12 +215,6 @@ pub(super) fn app_code_host(
                     }
                     _ => unreachable!(),
                 };
-                if api::live::keeps_secrets(bound) {
-                    f.push("query-secrets");
-                }
-                if api::live::keeps_files(bound) {
-                    f.push("query-files");
-                }
                 f.push(if http { "app-code-http" } else { "app-code" });
                 push_window_parts(&mut f);
                 (

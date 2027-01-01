@@ -83,13 +83,26 @@ impl LaunchUrl {
         _dev: bool,
     ) -> Result<Option<Self>, String> {
         #[cfg(feature = "tray")]
-        if !_dev && api::status_item(_plan) {
-            let Some(launches) = super::tray::Launches::first(&self)? else {
-                return Ok(None);
-            };
-            *self.launches.lock().unwrap() = launches;
+        if _dev || !api::status_item(_plan) {
+            // An update can leave out the item of the installed app.
+            drop(self.launches());
+        } else if !self.claim()? {
+            return Ok(None);
         }
         Ok(Some(self))
+    }
+
+    /// Be the one copy that runs from now on, or return false if another copy took this launch.
+    #[cfg(feature = "tray")]
+    pub(super) fn claim(&self) -> Result<bool, String> {
+        let mut held = self.launches.lock().unwrap();
+        if held.is_none() {
+            let Some(launches) = super::tray::Launches::first(self)? else {
+                return Ok(false);
+            };
+            *held = launches;
+        }
+        Ok(true)
     }
 
     #[cfg(feature = "tray")]

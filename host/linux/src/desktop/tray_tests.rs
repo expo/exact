@@ -708,6 +708,18 @@ fn with_panel(operate: impl FnOnce(&glib::MainContext) + Send + 'static, run: im
         .is_some());
 }
 
+/// The installed app took the name before the plan of its update could be read.
+#[test]
+#[ignore = "requires a session bus"]
+fn an_update_without_a_status_item_gives_the_name_back() {
+    let entry = LaunchUrl::default();
+    assert!(entry.claim().unwrap());
+    let plan = contract::compile("component App:\n  view:\n    text \"Plain\"\n").unwrap();
+    let _opened = entry.first(&plan, false).unwrap().unwrap();
+    let next = Launches::first(&LaunchUrl::default()).unwrap();
+    assert!(next.unwrap().is_some());
+}
+
 #[test]
 #[ignore = "requires a GTK display and a session bus"]
 fn seeded_a_status_item_keeps_the_app_without_its_window() {

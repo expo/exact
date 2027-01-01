@@ -85,7 +85,10 @@ impl Notes {
 fn greeted(contract: &str) -> String {
     let resource = "  resource hello = greeting() as shape string else empty()\n  mutation saved";
     let contract = contract.replace("  mutation saved", resource);
-    contract.replace("    column:\n", "    column:\n      text hello\n")
+    contract.replace(
+        "      button \"Add\"",
+        "      text hello\n      button \"Add\"",
+    )
 }
 
 /// The features and the entry of the program that a build links for `app`.
@@ -173,6 +176,72 @@ fn the_client_keeps_its_window_beside_a_collection() {
     assert!(features.contains(&"script-actor") && features.contains(&"origin"));
     let run = "exact_linux::desktop::app_code::run_origin::<false, true>(true)";
     assert_eq!(entry, run);
+}
+
+/// Build `contract` with an app.rs that uses two services, and with one that uses none.
+fn links_services(contract: &str) {
+    let used = r#"{
+        exact_app::sleep(std::time::Duration::from_millis(1)).await;
+        Ok(format!("{:?}", exact_app::life::state()))
+    }"#;
+    let code = GREETER.replace(r#"{ Ok("Hi".into()) }"#, used);
+    let linked = ["app-code-life", "app-code-timers"];
+    for (code, services, needs) in [
+        (GREETER, &[][..], &[][..]),
+        (&code, &["timers", "life"], &linked),
+    ] {
+        let dir = app(contract, NOTES, json!({}));
+        std::fs::write(dir.path().join("app.rs"), code).unwrap();
+        let (app, plan) = built(dir.path(), true).unwrap();
+        assert_eq!(app.app_code.as_ref().unwrap().services, services);
+        let (features, _) = program(&app, &plan);
+        let found: Vec<_> = features
+            .into_iter()
+            .filter(|f| linked.contains(f))
+            .collect();
+        assert_eq!(found, needs);
+    }
+}
+
+#[test]
+fn the_host_of_the_client_links_the_services_of_app_rs() {
+    links_services(&greeted(APP));
+}
+
+#[test]
+fn the_host_of_the_client_beside_a_collection_links_the_services_of_app_rs() {
+    links_services(&greeted(&collected(APP)));
+}
+
+/// A build links what an installed presenter must have.
+#[test]
+fn the_host_of_app_rs_beside_the_client_has_the_parts_of_the_window() {
+    let pane = APP.replace(
+        "    column:\n",
+        "    row:\n      aside toolbarPlacement=\"sidebar\" aria-label=\"Places\":\n        text \"Places\"\n",
+    );
+    let turned = collected(APP)
+        .replace("component App:", "type Screen = { orientationAngle: number }\ncomponent App:\n  resource screen = exactViewport() as shape Screen")
+        .replace("    column:\n", "    column:\n      text `${screen.orientationAngle}`\n");
+    for (contract, parts) in [
+        (APP.to_owned(), &[][..]),
+        (pane, &["custom-sidebar"]),
+        (turned, &["orientation"]),
+    ] {
+        let plain = app(&contract, NOTES, json!({}));
+        let (installed, plan) = built(plain.path(), true).unwrap();
+        let needs = super::super::parts(&installed, &plan);
+        let needs: Vec<_> = needs.iter().map(super::super::feature).collect();
+        assert_eq!(needs, parts);
+
+        let dir = app(&greeted(&contract), NOTES, json!({}));
+        std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+        let (linked, plan) = built(dir.path(), true).unwrap();
+        let (features, _) = program(&linked, &plan);
+        let named = ["custom-sidebar", "orientation"];
+        let found: Vec<_> = features.into_iter().filter(|f| named.contains(f)).collect();
+        assert_eq!(found, parts);
+    }
 }
 
 /// `contract` with `names` of `package`, which `state` reads.
@@ -394,7 +463,7 @@ fn updated(source: &str, next: bool, more: Value) -> Result<(), String> {
     let dir = app(source, NOTES, rows);
     let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
     write("delivery.json", &delivery(ID));
-    if !next {
+    if !source.contains("addNote") {
         std::fs::remove_file(dir.path().join("app.ts")).unwrap();
     }
     if source.contains("greeting()") {
@@ -474,9 +543,23 @@ fn signed_updates_refuse_a_canvas_that_rust_draws() {
         "    column:\n      canvas surface=meter width=100 height=40\n",
     );
     let surfaces = json!({ "surfaces": { "meter": "meter::Meter" } });
-    let refused = updated(&canvas, true, surfaces).expect_err("the update has no surface.so");
-    assert!(refused.contains("signed updates"), "{refused}");
-    assert!(refused.contains("canvas"), "{refused}");
+    let plain = json!({ "surfaces": { "meter": "meter::Meter" }, "dataActor": null });
+    let page =
+        "component App:\n  view:\n    column:\n      canvas surface=meter width=100 height=40\n";
+    for (source, rows) in [(canvas.as_str(), surfaces), (page, plain)] {
+        let refused = updated(source, true, rows).expect_err("the update has no surface.so");
+        assert!(refused.contains("signed updates"), "{refused}");
+        assert!(refused.contains("canvas"), "{refused}");
+    }
+    // An installed app also refuses an update that names one.
+    let named = json!({ "surfaces": { "meter": "meter::Meter" }, "dataActor": null });
+    let dir = app(page, NOTES, named);
+    std::fs::remove_file(dir.path().join("app.ts")).unwrap();
+    let (drawn, plan) = built(dir.path(), false).unwrap();
+    assert!(drawn.surfaces.is_some());
+    let update = api::encode_update(&drawn, &plan).unwrap();
+    let opened = api::delivery::package::decode(&update, api::Provider::Plain, ID);
+    assert_eq!(opened.map(drop).unwrap_err(), api::surfaces::REFUSAL);
 }
 
 #[test]

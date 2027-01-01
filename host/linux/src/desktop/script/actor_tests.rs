@@ -340,15 +340,68 @@ fn a_client_signs_in_and_out_beside_a_document_store_and_app_rs() {
     });
 }
 
-/// The folder of an installed app that runs already, in the process that launches it again.
+/// The folder of an installed app, in the process that launches it again.
 #[cfg(all(feature = "signed-updates", feature = "tray"))]
 const AGAIN: &str = "EXACT_TEST_INSTALLED";
+
+/// Launch the app that is installed in `folder` from a process of its own, which runs the test
+/// `name`.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn again(name: &str, folder: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "--include-ignored", "--nocapture"])
+        .arg(format!("desktop::{name}"))
+        .env(AGAIN, folder);
+    command
+}
+
+/// Install an app with the button "Log in", and its update for the next launch with "Sign in".
+/// The folder is there as long as the first value.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn updated(source: &str) -> Result<(impl Sized, PathBuf, updates::Installation), String> {
+    use updates::tests::{app, keep, renew};
+    let release = |source: &str| {
+        let (app, plan) = described("test.app", "Basket", source, "wss://127.0.0.1:9", false);
+        api::encode_update(&app, &plan)
+    };
+    let installed = release(&source.replace("Sign in", "Log in"))?;
+    let (files, install) = app(api::Provider::ScriptActor, installed);
+    renew(&files, &install, &release(source)?);
+    let folder = keep(&files);
+    Ok((files, folder, install))
+}
+
+/// `DRAGS` with a status item.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn with_status_item() -> String {
+    DRAGS.replace("press=rest", "press=rest -exact-menu=\"status\"")
+}
+
+/// Launch the app again while this process starts it. This process answers, but opens no window
+/// before the second launch has ended.
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn gives_way_to_a_start(name: &str, folder: &std::path::Path) {
+    let context = glib::MainContext::default();
+    let start = std::time::Instant::now();
+    let mut second = again(name, folder).spawn().unwrap();
+    let mut ended = None;
+    while ended.is_none() && start.elapsed().as_secs() < 20 {
+        context.iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        ended = second.try_wait().unwrap();
+    }
+    let _ = second.kill();
+    assert!(Window::list_toplevels().is_empty());
+    let ended = ended.expect("the second launch goes on while the first one starts");
+    assert!(ended.success());
+}
 
 #[test]
 #[cfg(all(feature = "signed-updates", feature = "tray"))]
 #[ignore = "requires Xvfb with xdotool, no window manager and a session bus"]
 fn a_second_launch_shows_the_window_of_an_update() {
-    use updates::tests::{app, keep, renew, reopened};
+    use updates::tests::reopened;
     if let Some(folder) = std::env::var_os(AGAIN) {
         return reopened(folder.as_ref()).run().unwrap();
     }
@@ -358,36 +411,145 @@ fn a_second_launch_shows_the_window_of_an_update() {
     let hand = async move {
         let hand = Hand::opened("Sign in").await;
         hand.0.set_visible(false);
-        let mut again = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "--ignored", "--nocapture"])
-            .arg(format!("desktop::{name}"))
-            .env(AGAIN, &*installed.borrow())
-            .spawn()
-            .unwrap();
+        let mut third = again(name, &installed.borrow()).spawn().unwrap();
         let mut ended = None;
         for _ in 0..500 {
-            ended = again.try_wait().unwrap();
+            ended = third.try_wait().unwrap();
             if ended.is_some() {
                 break;
             }
             glib::timeout_future(std::time::Duration::from_millis(20)).await;
         }
-        let _ = again.kill();
-        assert!(ended.expect("the second launch goes on").success());
+        let _ = third.kill();
+        assert!(ended.expect("the third launch goes on").success());
         hand.eventually(|window| window.is_visible()).await;
         hand.0.close();
     };
     alone(name, hand, |_| {
-        let status = DRAGS.replace("press=rest", "press=rest -exact-menu=\"status\"");
-        let release = |source: &str| {
-            let origin = "wss://127.0.0.1:9";
-            let (app, plan) = described("test.app", "Basket", source, origin, false);
-            api::encode_update(&app, &plan)
-        };
-        let installed = release(&status.replace("Sign in", "Log in"))?;
-        let (files, install) = app(api::Provider::ScriptActor, installed);
-        renew(&files, &install, &release(&status)?);
-        folder.replace(keep(&files));
+        let (_files, path, install) = updated(&with_status_item())?;
+        folder.replace(path.clone());
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            gives_way_to_a_start(name, &path);
+            glib::ControlFlow::Break
+        });
         install.run()
+    });
+}
+
+/// Without a display, a launch ends before it opens a window.
+#[test]
+#[cfg(all(feature = "signed-updates", feature = "tray"))]
+fn only_an_app_with_a_status_item_connects_to_the_session_bus() {
+    use updates::tests::reopened;
+    if let Some(folder) = std::env::var_os(AGAIN) {
+        reopened(folder.as_ref()).run().unwrap_err();
+        return;
+    }
+    let name = "script::actor::tests::only_an_app_with_a_status_item_connects_to_the_session_bus";
+    let connections = |source: &str| {
+        let (_files, folder, _) = updated(source).unwrap();
+        let socket = folder.join("bus");
+        let bus = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        bus.set_nonblocking(true).unwrap();
+        let address = format!("unix:path={}", socket.display());
+        let mut launch = again(name, &folder);
+        launch
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env("DBUS_SESSION_BUS_ADDRESS", address);
+        let mut launch = launch.spawn().unwrap();
+        let mut count = 0;
+        loop {
+            // Ended at once, so the app goes on without a bus.
+            while bus.accept().is_ok() {
+                count += 1;
+            }
+            if let Some(status) = launch.try_wait().unwrap() {
+                assert!(status.success());
+                return count;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    assert_eq!(connections(DRAGS), 0);
+    assert_eq!(connections(&with_status_item()), 1);
+}
+
+const WATCHER: &str = r#"use exact_app::{life, sleep, Error};
+use std::time::Duration;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: greeting);
+impl App {
+    async fn greeting(&self, state: String) -> Result<String, Error> {
+        while format!("{:?}", life::state()) != state {
+            sleep(Duration::from_millis(10)).await;
+        }
+        Ok(format!("{state} now"))
+    }
+}
+"#;
+
+const WATCHED: &str = r#"routes nav:
+  home "/"
+component App:
+  resource line = live() as shape string else empty()
+  mutation told as shape string
+  mutation more as shape string
+  mutation held as shape string
+  mutation seen as shape string
+  action rest:
+    send told = reply()
+    send more = more()
+    send held = hold()
+  action leave:
+    send seen = greeting("Background")
+  action come:
+    send seen = greeting("Foreground")
+  view:
+    column width="100%" gap=12:
+      button "Leave" press=leave
+      button "Come" press=come
+      button "Rest" press=rest
+      text (seen ?? "Waiting")
+      text `Live ${line}.`
+"#;
+
+/// app.rs waits for the window to lose the focus and to get it back.
+#[test]
+#[cfg(all(
+    feature = "desktop-script-app-code",
+    feature = "app-code-life",
+    feature = "app-code-timers"
+))]
+#[ignore = "requires Xvfb with xdotool and no window manager"]
+fn app_rs_beside_a_client_knows_whether_its_window_is_active() {
+    let name = "script::actor::tests::app_rs_beside_a_client_knows_whether_its_window_is_active";
+    let hand = async {
+        let hand = Hand::opened("Waiting").await;
+        hand.click("1", "Leave").await;
+        let other = Window::builder().title("Other window").build();
+        let place = gtk4::Label::new(Some("Elsewhere"));
+        other.set_child(Some(&place));
+        other.present();
+        let other = Hand::opened("Elsewhere").await;
+        hand.shows("Background now").await;
+        other.0.close();
+        hand.run(&["windowfocus", "--sync", "%1"]).await;
+        hand.click("1", "Come").await;
+        hand.shows("Foreground now").await;
+        hand.0.close();
+    };
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        std::fs::write(root.join("app.rs"), WATCHER).unwrap();
+        let plan = written(root, ("org.example.watched", &name), None, WATCHED);
+        let (code, library) = app_code::tests::built(root, &plan)?;
+        let module = client("ws://127.0.0.1:9");
+        let app = api::app_code::describe_script(root, &plan, true, code, module)?;
+        let (app, plan) = api::script::decode_actor(&api::encode(&app, &plan)?)?;
+        let entry = LaunchUrl::default();
+        present_beside(app, plan, entry, false, library, Default::default())
     });
 }

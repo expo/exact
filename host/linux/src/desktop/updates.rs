@@ -45,6 +45,9 @@ pub struct Installation {
     config: HostConfig,
     presenter: api::Provider,
     installed: DeliveryFacts,
+    /// The installed app has a status item, so that one copy of it runs.
+    #[cfg(feature = "tray")]
+    status_item: bool,
     #[cfg(feature = "app-code")]
     installed_app_code: Option<[u8; 32]>,
     #[cfg(feature = "signed-live")]
@@ -139,6 +142,8 @@ impl Installation {
             config,
             presenter,
             installed: embedded.facts,
+            #[cfg(feature = "tray")]
+            status_item: api::status_item(&embedded.plan),
             #[cfg(feature = "app-code")]
             installed_app_code,
             #[cfg(feature = "signed-live")]

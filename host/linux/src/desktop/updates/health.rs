@@ -257,9 +257,9 @@ impl Installation {
         if self.presenter == api::Provider::Live {
             return self.run_live();
         }
-        // Before this launch takes a boot of the release that the running copy shows or has staged.
+        // Before this launch takes the boot of a release that another copy shows or is starting.
         #[cfg(feature = "tray")]
-        if self.presenter.status_items() && tray::Launches::taken(&self.entry)? {
+        if self.status_item && !self.entry.claim()? {
             return Ok(());
         }
         let entry = self.entry.clone();

@@ -2,6 +2,27 @@
 use super::*;
 use std::path::PathBuf;
 
+#[cfg(all(
+    test,
+    feature = "app-code",
+    feature = "script-actor",
+    not(feature = "app-code-direct")
+))]
+#[test]
+fn a_presenter_without_app_code_direct_refuses_a_client() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Notes\"\n").unwrap();
+    let mut app = api::describe(root.path(), &plan, true).unwrap();
+    app.data_actor = vec!["live".into()];
+    let (entry, library) = (LaunchUrl::default(), root.path().join("library"));
+    let code = ([0; 32], root.path().join(api::app_code::FILE));
+    let shown = present_app_code::<false, false>(app, plan, entry, true, library, code);
+    let error = shown.unwrap_err();
+    assert!(error.contains("`dataActor`"), "{error}");
+}
+
 #[cfg(all(test, feature = "documents"))]
 #[path = "../../tests/desktop/stores.rs"]
 mod tests;
@@ -132,6 +153,10 @@ pub(super) fn present_app_code<const MOTION: bool, const HTTP: bool>(
     let code_http = HTTP && app.app_code.as_ref().is_some_and(|code| code.http);
     #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
     let client = client(&mut app)?;
+    #[cfg(all(feature = "script-actor", not(feature = "app-code-direct")))]
+    if !app.data_actor.is_empty() {
+        return Err("This Linux document presenter cannot keep the client of `dataActor` beside compiled code. Build it with the Cargo feature `app-code-direct`.".into());
+    }
     #[cfg_attr(not(feature = "app-code-direct"), allow(unused_variables))]
     let Some(api::Payload::Documents(binding, module)) = app.payload.take() else {
         return Err("Missing document binding".into());

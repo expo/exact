@@ -268,16 +268,6 @@ impl Launches {
         Ok(Some(None))
     }
 
-    /// Whether a copy that runs took this launch. It leaves the name free, so an app without a
-    /// status item can ask too.
-    #[cfg(feature = "signed-updates")]
-    pub fn taken(entry: &LaunchUrl) -> Result<bool, String> {
-        match (Self::listen(), Self::name()) {
-            (Ok(launches), Some(name)) => launches.ask(&name, entry),
-            _ => Ok(false),
-        }
-    }
-
     /// Whether the copy with this name answered. It shows its window, unless the login started
     /// this one. Otherwise that copy has just ended, and the name is free.
     fn ask(&self, name: &str, entry: &LaunchUrl) -> Result<bool, String> {
