@@ -514,7 +514,7 @@ fn dev_watch_wakes_for_a_save_among_two_thousand_files() {
         .unwrap();
     }
     let mut inputs = InputWatch::new(&app);
-    let wait = input(&app, false);
+    let wait = input(&app, false, None);
     let interval = super::super::poll_interval(true, false, Duration::from_millis(2));
     let source = app.join("src/m0.ts");
     let start = Instant::now();
@@ -541,7 +541,7 @@ fn dev_watch_builds_without_a_stream() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().canonicalize().unwrap().join("app");
     // The root is absent when the watcher tries to open its stream.
-    let wait = input(&app, false);
+    let wait = input(&app, false, None);
     fs::create_dir_all(app.join("src")).unwrap();
     fs::write(app.join("src/old.ts"), "old").unwrap();
     let mut inputs = InputWatch::new(&app);

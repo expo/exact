@@ -237,7 +237,7 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
-    let wait = watch::input(&app, interactive);
+    let wait = watch::input(&app, interactive, macos.data_dir.as_deref());
     loop {
         let mut manual = false;
         let input = if interactive {

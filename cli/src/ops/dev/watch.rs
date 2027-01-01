@@ -35,13 +35,17 @@ impl Input {
 }
 
 pub fn idle(app: &Path) -> impl Fn(Duration) -> bool {
-    let wait = input(app, false);
+    let wait = input(app, false, None);
     move |delay| wait(delay) == Input::Saved
 }
 
 /// A save only wakes the next metadata scan. The timer still covers external
 /// inputs, deletions, unavailable watches and dropped events.
-pub(super) fn input(_app: &Path, interactive: bool) -> impl Fn(Duration) -> Input {
+pub(super) fn input(
+    _app: &Path,
+    interactive: bool,
+    _data_dir: Option<&Path>,
+) -> impl Fn(Duration) -> Input {
     #[cfg(target_os = "linux")]
     let (root, events) = {
         use rustix::fs::inotify::{init, CreateFlags};
@@ -52,7 +56,7 @@ pub(super) fn input(_app: &Path, interactive: bool) -> impl Fn(Duration) -> Inpu
         (_app.to_owned(), events.ok())
     };
     #[cfg(target_os = "macos")]
-    let events = fsevents::Events::start(_app);
+    let events = fsevents::Events::start(_app, _data_dir);
     move |delay: Duration| {
         #[cfg(target_os = "macos")]
         if let Some(events) = &events {
@@ -772,11 +776,17 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
     }
     // Every build writes to stderr. To watch a file that receives it would build without end.
     #[cfg(unix)]
-    if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
-        let meta = fs::File::from(fd).metadata().ok();
-        let own = meta.map(|meta| stamp(root, meta, false).2);
-        entries.retain(|(_, (_, _, id))| Some(*id) != own);
+    if let Some(own) = stderr_id() {
+        entries.retain(|(_, (_, _, id))| *id != own);
     }
+}
+
+#[cfg(unix)]
+fn stderr_id() -> Option<(u64, u64)> {
+    use std::os::{fd::AsFd, unix::fs::MetadataExt};
+    let fd = io::stderr().as_fd().try_clone_to_owned().ok()?;
+    let meta = fs::File::from(fd).metadata().ok()?;
+    Some((meta.dev(), meta.ino()))
 }
 
 fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
