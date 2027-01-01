@@ -479,15 +479,20 @@ fn blocked(r: &mut Runner<Items>) -> bool {
 
 #[test]
 fn mounted_reports() {
-    let source = collecting(VISITS).replace(
-        "component App:",
-        r#"  cover "/cover" modal Cover
+    let source = collecting(VISITS)
+        .replace(
+            "saving = pending(saved)",
+            "saving = id == \"same\" && pending(saved)",
+        )
+        .replace(
+            "component App:",
+            r#"  cover "/cover" modal Cover
 component App:
   action middle:
     nav = push(nav, path("home"))
   action cover:
     nav = push(nav, path("cover"))"#,
-    );
+        );
     let source = source + "component Cover:\n  view:\n    text \"Cover\"\n";
     let mut r = boot(&source);
     assert!(!blocked(&mut r));
