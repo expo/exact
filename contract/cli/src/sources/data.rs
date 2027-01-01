@@ -495,15 +495,14 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
-        // Without a target the build of each host decides; compiled app code can subscribe to
-        // package streams on every host that implements the package.
+        // Compiled bindings have a typed entry for both resource reads and streams.
         let compiled = imported.is_some_and(|b| b.compiled);
         let reads = matches!(
             target,
             None | Some("ios" | "macos" | "android" | "linux" | "windows" | "web")
         );
         let contract_only = |m: &contract_syntax::ModuleDecl| {
-            contract_only(m).filter(|_| !((compiled && m.live) || (reads && streams(m))))
+            contract_only(m).filter(|_| !compiled && !(reads && streams(m)))
         };
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
         if let Some(member) = names.iter().chain(members).find(|n| {
