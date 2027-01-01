@@ -114,13 +114,19 @@ fn the_registered_preview_answers_once_on_each_picture() {
                 } else {
                     pictures.receipt(clock.began, &Presentation::NotReported);
                     assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
-                    let next = FrameClock {
-                        began: HostTime(time),
-                        target: HostTime(time + period),
-                        period,
-                    };
-                    assert!(world.frame(next, &mut frame).unwrap().picture.is_some());
-                    pictures.receipt(next.began, &Presentation::NotReported);
+                    for later in 1..=3 {
+                        let next = FrameClock {
+                            began: HostTime(time),
+                            target: HostTime(time + period),
+                            period,
+                        };
+                        time += period;
+                        assert!(world.frame(next, &mut frame).unwrap().picture.is_some());
+                        pictures.receipt(next.began, &Presentation::NotReported);
+                        if later < 3 {
+                            assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+                        }
+                    }
                 }
             }
             match reply.try_recv() {

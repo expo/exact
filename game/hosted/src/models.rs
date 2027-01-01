@@ -141,25 +141,41 @@ impl Models {
     }
 }
 
-/// A frame host that receives presentation receipts shares this queue with one world.
-/// The clock is the start of the frame, also carried by the mount's picture reading.
+struct PendingPicture {
+    began: HostTime,
+    queued: u8,
+    replies: [Option<Answer>; 2],
+}
+
+fn finish(replies: [Option<Answer>; 2]) {
+    for (reply, shown) in replies.into_iter().zip([true, false]) {
+        if let Some(answer) = reply {
+            let _ = answer.reply.send(Ok(shown));
+        }
+    }
+}
+
+/// The frame host and one world share the replies for the picture being drawn.
 #[derive(Clone, Default)]
-pub struct ModelPictures(Rc<RefCell<VecDeque<(HostTime, Answer, bool)>>>);
+pub struct ModelPictures(Rc<RefCell<Option<PendingPicture>>>);
 
 impl ModelPictures {
     /// A skipped picture leaves its changes for the next picture the display takes.
     pub fn receipt(&self, began: HostTime, outcome: &Presentation) {
-        if *outcome == Presentation::PresentSkipped {
+        let mut pending = self.0.borrow_mut();
+        let Some(change) = pending.as_mut() else {
+            return;
+        };
+        if began.0 < change.began.0 || *outcome == Presentation::PresentSkipped {
             return;
         }
-        // Without a presentation timestamp the first receipt only queues the change.
-        // Keep drawing until the display queue has advanced past that frame.
-        let taken =
-            |at: HostTime| at.0 < began.0 || (at == began && *outcome != Presentation::NotReported);
-        let mut waiting = self.0.borrow_mut();
-        while let Some((_, answer, shown)) = waiting.pop_front_if(|(at, ..)| taken(*at)) {
-            let _ = answer.reply.send(Ok(shown));
+        // Vulkan allows three submissions in flight (LLP 1187.001). Without display
+        // times, the fourth accepted picture proves the first has left that queue.
+        if *outcome == Presentation::NotReported && change.queued < 3 {
+            change.queued += 1;
+            return;
         }
+        finish(pending.take().unwrap().replies);
     }
 }
 
@@ -179,7 +195,7 @@ impl HostedWorld {
         self.reserve_model_pictures(places, wake, None)
     }
 
-    /// With a receipt queue, hold successful replies until the display takes the picture.
+    /// With a receipt handle, hold successful replies until the display takes the picture.
     pub fn reserve_model_pictures(
         &mut self,
         places: impl FnOnce(&mut Session) -> Result<Uploads, exact_game_session::Refusal>,
@@ -233,7 +249,7 @@ impl Drop for Driver {
     fn drop(&mut self) {
         self.status.closed.store(true, Ordering::Release);
         if let Some(pictures) = &self.pictures {
-            pictures.0.borrow_mut().clear();
+            pictures.0.borrow_mut().take();
         }
     }
 }
@@ -292,14 +308,17 @@ impl ModelFrames for Driver {
     }
 
     fn drawn(&mut self, began: HostTime) -> bool {
-        for (answer, shown) in [(self.loaded.take(), true), (self.emptied.take(), false)] {
-            if let Some(answer) = answer {
-                if let Some(pictures) = &self.pictures {
-                    pictures.0.borrow_mut().push_back((began, answer, shown));
-                } else {
-                    let _ = answer.reply.send(Ok(shown));
-                }
+        let replies = [self.loaded.take(), self.emptied.take()];
+        if let Some(pictures) = &self.pictures {
+            if replies.iter().any(Option::is_some) {
+                *pictures.0.borrow_mut() = Some(PendingPicture {
+                    began,
+                    queued: 0,
+                    replies,
+                });
             }
+        } else {
+            finish(replies);
         }
         self.uploads.loading() || self.waiting_for_picture()
     }
@@ -309,6 +328,6 @@ impl Driver {
     fn waiting_for_picture(&self) -> bool {
         self.pictures
             .as_ref()
-            .is_some_and(|pictures| !pictures.0.borrow().is_empty())
+            .is_some_and(|pictures| pictures.0.borrow().is_some())
     }
 }
