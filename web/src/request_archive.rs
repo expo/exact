@@ -26,7 +26,7 @@ pub fn build_public(
         );
     }
     let mut census = Census::default();
-    census.prepare_requests = Some(names(sources));
+    census.prepare_requests = Some(Preparation::for_export(sources));
     crate::build_for(
         options,
         recording,
@@ -184,7 +184,12 @@ impl Server {
             version: VERSION.into(),
             files: BTreeMap::new(),
             plan: STANDARD.encode(plan),
-            public: census.prepare_requests.clone().unwrap_or_default(),
+            public: census
+                .prepare_requests
+                .as_ref()
+                .expect("request preparation selected")
+                .public
+                .clone(),
             pages: self.pages,
             options: self.options,
             app_module: facts.app_module,
@@ -291,6 +296,29 @@ pub fn load_public(
     sha256: &str,
     sources: &[&str],
 ) -> Result<Server, String> {
+    load(directory, private, sha256, sources, None)
+}
+
+/// Like [load_public], with the serving origin from trusted deployment configuration.
+/// Never derive the origin from request headers.
+pub fn load_public_at(
+    directory: &Path,
+    private: &Path,
+    sha256: &str,
+    sources: &[&str],
+    origin: &str,
+) -> Result<Server, String> {
+    let origin = serving_origin(origin).ok_or(ORIGIN_USAGE)?;
+    load(directory, private, sha256, sources, Some(origin))
+}
+
+fn load(
+    directory: &Path,
+    private: &Path,
+    sha256: &str,
+    sources: &[&str],
+    origin: Option<String>,
+) -> Result<Server, String> {
     let bytes =
         fs::read(private).map_err(|e| format!("Cannot read the private request server: {e}"))?;
     if digest(&bytes) != sha256 {
@@ -321,7 +349,11 @@ pub fn load_public(
     let mut plan = Plan::new(&raw);
     plan.router_cache = Some(&cache);
     let mut census = Census::default();
-    census.prepare_requests = Some(public);
+    census.prepare_requests = Some(Box::new(Preparation {
+        public,
+        origin,
+        export: false,
+    }));
     census.title = archive.pages.title.clone();
     census.lang = archive.lang;
     census.edit_scheme = match archive.scheme.as_str() {

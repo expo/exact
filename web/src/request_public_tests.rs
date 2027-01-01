@@ -1103,7 +1103,7 @@ fn request_export_rollback_leaves_a_completed_sibling_loadable() {
     // Pause the first build after staging its private file, before the directory rename.
     let mut census = Census::default();
     census.offline = true;
-    census.prepare_requests = Some(archive::names(&["lookup"]));
+    census.prepare_requests = Some(Preparation::for_export(&["lookup"]));
     let prepared = crate::prepare_recorded(&first, &mut census).unwrap();
     let digests = prepared
         .files

@@ -28,7 +28,7 @@ mod archive;
 mod public;
 pub(crate) use archive::Archive;
 use archive::Pages;
-pub use archive::{build_public, load_public};
+pub use archive::{build_public, load_public, load_public_at};
 use public::Asked;
 pub use public::{Ask, Resolve};
 pub use transport::{Get, Limits, Upstream};
@@ -122,6 +122,67 @@ pub fn prepare(app: &Path) -> Result<Server, Vec<Diagnostic>> {
 /// [`render_public`]. Name only sources whose answer any visitor may read. To deploy without
 /// the app directory, use [`build_public`] at build time and [`load_public`] at startup.
 pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagnostic>> {
+    compile(app, sources, None)
+}
+
+/// Prepare a renderer for the public origin of this deployment. Read the origin from
+/// configuration. Request headers must never choose the destination of a server GET.
+pub fn prepare_at(app: &Path, origin: &str) -> Result<Server, Vec<Diagnostic>> {
+    prepare_public_at(app, &[], origin)
+}
+
+/// Like [`prepare_at`], with the public sources described by [`prepare_public`].
+pub fn prepare_public_at(
+    app: &Path,
+    sources: &[&str],
+    origin: &str,
+) -> Result<Server, Vec<Diagnostic>> {
+    let origin = serving_origin(origin)
+        .ok_or_else(|| vec![Diagnostic::new(crate::diagnostic::USAGE, ORIGIN_USAGE)])?;
+    compile(app, sources, Some(origin))
+}
+
+const ORIGIN_USAGE: &str =
+    "Supply https://host[:port] without a path. HTTP is allowed only on loopback.";
+
+fn serving_origin(input: &str) -> Option<String> {
+    let (_, authority) = input.split_once("://")?;
+    if authority.contains(['/', '?', '#']) {
+        return None;
+    }
+    let origin = contract_types::normalize_http_origin(input).ok()?;
+    let url = url::Url::parse(input).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Domain(name) => name == "localhost",
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    (url.origin().ascii_serialization() == origin && (url.scheme() == "https" || loopback))
+        .then_some(origin)
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Preparation {
+    public: BTreeSet<String>,
+    origin: Option<String>,
+    export: bool,
+}
+
+impl Preparation {
+    fn for_export(sources: &[&str]) -> Box<Self> {
+        Box::new(Self {
+            public: archive::names(sources),
+            origin: None,
+            export: true,
+        })
+    }
+}
+
+fn compile(
+    app: &Path,
+    sources: &[&str],
+    origin: Option<String>,
+) -> Result<Server, Vec<Diagnostic>> {
     let build = crate::Build {
         app: app.into(),
         out: Default::default(),
@@ -129,7 +190,11 @@ pub fn prepare_public(app: &Path, sources: &[&str]) -> Result<Server, Vec<Diagno
         fragment: None,
     };
     let mut census = Census::default();
-    census.prepare_requests = Some(archive::names(sources));
+    census.prepare_requests = Some(Box::new(Preparation {
+        public: archive::names(sources),
+        origin,
+        export: false,
+    }));
     let prepared = crate::prepare_recorded(&build, &mut census)?;
     Ok(*prepared.server.expect("request preparation selected"))
 }
@@ -178,6 +243,47 @@ pub fn render_public<R: Read>(
     server.respond(url, limits, fetch, Some(&resolve), Instant::now, true)
 }
 
+// Only the request engine gets absolute URLs. The published script still resolves
+// the same paths against the browser's origin, including on later refreshes.
+fn request_index(
+    plan: &exact_plan::Plan,
+    index: Arc<exact_core_engine::IndexTables>,
+    origin: Option<&str>,
+) -> Result<Arc<exact_core_engine::IndexTables>, Box<Diagnostic>> {
+    let mut bound = None;
+    for (i, fetch) in plan.fetches.iter().enumerate() {
+        if plan.str(fetch.origin) != exact_plan::Plan::SERVING_ORIGIN {
+            continue;
+        }
+        let source = plan.str(plan.sources[fetch.source.0 as usize].name);
+        if !plan
+            .resources
+            .iter()
+            .any(|resource| plan.str(resource.source) == source)
+        {
+            continue;
+        }
+        let Some(origin) = origin else {
+            let name = exact_plan::authored_source(source);
+            let message = format!(
+                "Source `{name}` needs the serving origin. Call request::prepare_at or \
+                 request::prepare_public_at, or load a release with request::load_public_at."
+            );
+            return Err(Box::new(Diagnostic::new(crate::diagnostic::USAGE, message)));
+        };
+        let bound = bound.get_or_insert_with(|| plan.clone());
+        let url = format!("{origin}{}", plan.str(fetch.url));
+        bound.fetches[i].origin = crate::admission::auth::intern(bound, origin);
+        bound.fetches[i].url = crate::admission::auth::intern(bound, &url);
+    }
+    Ok(match bound {
+        Some(plan) => exact_core_engine::PlanIndex::new(Arc::new(plan))
+            .tables()
+            .clone(),
+        None => index,
+    })
+}
+
 impl Server {
     pub(crate) fn from_publication(
         plan: &Plan,
@@ -212,9 +318,13 @@ impl Server {
         } else {
             String::new()
         };
-        let public = census.prepare_requests.clone().unwrap_or_default();
-        public::check(plan, &public).map_err(projection::unsupported)?;
-        let recipe = Recipe::new(plan, census, &shared, files, &public);
+        let config = census
+            .prepare_requests
+            .as_ref()
+            .expect("request preparation selected");
+        let public = &config.public;
+        public::check(plan, public).map_err(projection::unsupported)?;
+        let recipe = Recipe::new(plan, census, &shared, files, public);
         let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
@@ -243,7 +353,7 @@ impl Server {
                             },
                         )
                     };
-                    let row = match policy(plan, &routes, &sample, Some(&public)) {
+                    let row = match policy(plan, &routes, &sample, Some(public)) {
                         policy @ Policy::Render(..) => {
                             match public::required_package(plan, &packages, i) {
                                 Some(why) => Some((Policy::Refuse(why), None)),
@@ -264,9 +374,17 @@ impl Server {
         let opened = rendered.iter().copied().filter(opened).collect();
         let serves = interactive.values().any(|(_, shell)| shell.is_some());
         let request = (serves || !rendered.is_empty())
-            .then(|| RequestPlan::new(routing.index, snapshot::host().column))
-            .transpose()
-            .map_err(projection::unsupported)?;
+            .then(|| {
+                // Export validates the unbound plan. Only the host knows its serving origin.
+                let index = if config.export {
+                    routing.index
+                } else {
+                    request_index(plan, routing.index, config.origin.as_deref())?
+                };
+                RequestPlan::new(index, snapshot::host().column)
+                    .map_err(|e| Box::new(projection::unsupported(e)))
+            })
+            .transpose()?;
         Ok(Self {
             request,
             policies,
