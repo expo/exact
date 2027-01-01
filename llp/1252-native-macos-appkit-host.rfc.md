@@ -481,6 +481,12 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection drains committed clipboard writes from the engine of
+its window. Text and picture commands share their order. A picture
+identifies the mounted node and generation so the AppKit writer can
+discard a stale capture. The builder checks `clipboard.write` before
+linking the writer. Account windows refuse both commands.
+
 The Origin session has no field submit entry. Both `exact check macos` and
 `exact build macos` report each field's `submit` handler and suggest moving
 the action to a button's `press` handler.
@@ -2639,7 +2645,9 @@ object or a live session on the worker.
 
 Each standalone window can put one `beforeunload` listener on a
 permanent root view. Close consults only that window's session. Quit reviews
-live sessions in creation order, including hidden windows. Approval advances
+the sessions live at the start of review in creation order, including hidden
+windows. Skip retired sessions and leave windows opened during a deferred
+review out of that attempt. Approval advances
 to the next session without closing a window. Cancellation ends the review.
 A second Quit cannot restart a pending review. While a window decides,
 ignore Close and `close()` in other windows. Dismiss sheets on all windows
