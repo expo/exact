@@ -430,7 +430,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("keep_table", "zig", "\"kept:{d}\"", "\"bad:{d}\""),
         ("keep_table", "laser", "\"kept:\"", "\"bad:\""),
         ("keep_table", "blood", "\"kept:${n}\"", "\"bad:${n}\""),
-        ("keep_table", "\"kept:\"", "\"bad:\""),
         (
             "large_table",
             "rust",
@@ -442,7 +441,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("large_table", "zig", ":ok", ":no"),
         ("large_table", "laser", ":ok", ":no"),
         ("large_table", "blood", ":ok", ":no"),
-        ("large_table", ":ok", ":no"),
         ("collections", "rust", "note:{clean}", "bad:{clean}"),
         ("collections", "rust", "E_REFUSED", "E_OTHER"),
         ("collections", "c", "\"note:\"", "\"bad:\""),
@@ -452,7 +450,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("collections", "blood", "\"note:${clean}\"", "\"bad:${clean}\""),
         ("collections", "swift", "\"note:\\(clean)\"", "\"bad:\\(clean)\""),
         ("collections", "kotlin", "\"note:$clean\"", "\"bad:$clean\""),
-        ("collections", "\"note:\"", "\"bad:\""),
         (
             "large_table",
             "ts",
