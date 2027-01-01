@@ -27,6 +27,8 @@ const OUTSIDE: &str = r##"component App:
           text "Between"
         button press=hear("boxed") position="relative" width=100 height=60:
           text "Boxed"
+          box position="absolute" left=120 top=0 width=100 height=60 visibility="hidden"
+          box position="absolute" left=120 top=0 width=100 height=60 pointer-events="none"
           box position="absolute" left=0 top=0 width=40 height=60 background-color="#dddddd":
             box position="absolute" left=250 top=0 width=60 height=60:
               text "Far"
@@ -75,6 +77,9 @@ async fn use_outside() {
         log += heard;
         logs(&hand, &log).await;
     }
+    // A box without paint takes the press in all of its area, here beside its words.
+    at(&hand, 0., [300., 55.], &["click", "1"]).await;
+    logs(&hand, &(log + "plain; ")).await;
     hand.0.close();
 }
 
@@ -430,8 +435,6 @@ async fn use_texts() {
     let shifted = shifted.downcast::<Label>().unwrap();
     let settings = gtk4::Settings::default().unwrap();
     settings.set_gtk_double_click_time(5000);
-    // GTK counts from one again when the text moves further than this during a press.
-    settings.set_gtk_double_click_distance(20);
     at(&hand, 0., [corner.x() + 5., corner.y() + 16.], &[]).await;
     for _ in 0..2 {
         for (edge, moved) in [("mousedown", true), ("mouseup", false)] {
@@ -468,4 +471,172 @@ fn seeded_a_gesture_and_a_scroller_take_a_drag_that_begins_on_text_in_a_real_win
     in_app(name, plan, use_texts(), |app, plan| {
         start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
     });
+}
+
+const HELD: &str = r##"component App:
+  state n = 0
+  action count:
+    n = n + 1
+  view:
+    column width=400 height=400:
+      view width=200 height=60:
+        :active:
+          background-color="#000000"
+        text "Owner"
+        box position="fixed" left=250 top=100 width=60 height=40 pointerdown=count
+        box position="fixed" left=250 top=200 width=60 height=40 pointerdown=count
+        row height=30:
+          box width=60 height=30 pointerdown=count
+          box width=60 height=30 pointerdown=count
+      text `Count ${n}`
+"##;
+
+async fn use_held() {
+    use gdk::EventType::{TouchBegin, TouchEnd};
+    let hand = Hand::opened("Owner").await;
+    let words = labelled(hand.0.upcast_ref(), "Owner").unwrap();
+    let below = native::aim::bounds(&words).unwrap();
+    let below = below.y() + below.height() + 15.;
+    let owner = words.parent().unwrap();
+    let held = || owner.state_flags().contains(gtk4::StateFlags::ACTIVE);
+    let fixed = [[270., 110.], [270., 210.]];
+    let flowing = [[30., below], [90., below]];
+    for (places, [first, last]) in [(fixed, [0, 1]), (fixed, [1, 0]), (flowing, [0, 1])] {
+        let turn = format!("{places:?}, finger {first} leaves first");
+        for finger in [0, 1] {
+            touch(&hand, TouchBegin, FINGER + finger, places[finger]).await;
+            assert!(held(), "{turn}: finger {finger} is down");
+        }
+        touch(&hand, TouchEnd, FINGER + first, places[first]).await;
+        assert!(held(), "{turn}: finger {last} is still down");
+        touch(&hand, TouchEnd, FINGER + last, places[last]).await;
+        assert!(!held(), "{turn}: no finger is down");
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_element_looks_pressed_until_the_last_finger_leaves_its_fixed_children_in_a_real_window(
+) {
+    let name = "contacts::tests::rest::seeded_an_element_looks_pressed_until_the_last_finger_leaves_its_fixed_children_in_a_real_window";
+    in_window(name, contract::compile(HELD).unwrap(), use_held());
+}
+
+const PASSED: &str = r##"component App:
+  state log = ""
+  action over(id: string, inside: bool):
+    log = `${log}${id} ${inside}; `
+  view:
+    column width=400 height=400:
+      text "Page"
+      box width=200 height=60 pointer-events="none" hover=over("box"):
+        box width=100 height=30 pointer-events="auto" background-color="#dddddd"
+      button "Open" commandfor="card" command="show-modal" width=100 height=30
+      text `Log ${log}.`
+      dialog id="card" aria-label="Card" pointer-events="none" hover=over("dialog"):
+        box width=200 height=60 background-color="#dddddd"
+        button "Close" pointer-events="auto" commandfor="card" command="close" width=100 height=40
+"##;
+
+async fn use_passed() {
+    let hand = Hand::opened("Page").await;
+    let top = native::aim::bounds(&labelled(hand.0.upcast_ref(), "Page").unwrap()).unwrap();
+    let top = top.y() + top.height();
+    // The box itself lets the pointer through, and its child does not.
+    at(&hand, top, [150., 45.], &[]).await;
+    at(&hand, top, [50., 15.], &[]).await;
+    logs(&hand, "box true; ").await;
+    at(&hand, top, [150., 45.], &[]).await;
+    let log = "box true; box false; ";
+    logs(&hand, log).await;
+    let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
+    assert!(open.parent().unwrap().activate());
+    hand.shows("Close").await;
+    let close = labelled(hand.0.upcast_ref(), "Close").unwrap();
+    let close = close.ancestor(Button::static_type()).unwrap();
+    while close.width() == 0 {
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
+    let corner = native::aim::bounds(&close).unwrap();
+    let over = |y| [corner.x() + 20., corner.y() + y];
+    at(&hand, 0., over(-30.), &[]).await;
+    at(&hand, 0., over(20.), &[]).await;
+    logs(&hand, &format!("{log}dialog true; ")).await;
+    at(&hand, 0., over(-30.), &[]).await;
+    logs(&hand, &format!("{log}dialog true; dialog false; ")).await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_element_that_ignores_the_pointer_hears_it_over_its_child_in_a_real_window() {
+    let name = "contacts::tests::rest::seeded_an_element_that_ignores_the_pointer_hears_it_over_its_child_in_a_real_window";
+    in_window(name, contract::compile(PASSED).unwrap(), use_passed());
+}
+
+const MOVED: &str = r##"component App:
+  state log = ""
+  state room = 8
+  action push:
+    room = room + 8
+  action tap(e: MouseEvent):
+    log = `${log}${e.detail}; `
+  view:
+    column width=400 height=400:
+      box width=300 height=room
+      box width=300 height=60 pointerdown=push:
+        text "Plain words" font-size=32
+      button "Tap" press=tap pointerdown=push width=200 height=100
+      text `Log ${log}.`
+"##;
+
+async fn use_moved() {
+    let hand = Hand::opened("Plain words").await;
+    let settings = gtk4::Settings::default().unwrap();
+    settings.set_gtk_double_click_time(5000);
+    // Each press at the same place moves what is under it, by more than the distance of a double click.
+    assert!(settings.gtk_double_click_distance() < 8);
+    let click = async |widget: &Widget| {
+        let before = native::aim::bounds(widget).unwrap();
+        hand.run(&["mousedown", "1"]).await;
+        hand.eventually(|_| native::aim::bounds(widget).unwrap().y() == before.y() + 8.)
+            .await;
+        hand.run(&["mouseup", "1"]).await;
+    };
+    let words = labelled(hand.0.upcast_ref(), "Plain words").unwrap();
+    let corner = native::aim::bounds(&words).unwrap();
+    let label = words.clone().downcast::<Label>().unwrap();
+    at(&hand, 0., [corner.x() + 5., corner.y() + 35.], &[]).await;
+    click(&words).await;
+    click(&words).await;
+    hand.eventually(|_| label.selection_bounds() == Some((0, 5)))
+        .await;
+    click(&words).await;
+    hand.eventually(|_| label.selection_bounds() == Some((0, 11)))
+        .await;
+    fn button(widget: &Widget) -> Option<Widget> {
+        let mut children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+        let own = widget.is::<Button>().then(|| widget.clone());
+        own.or_else(|| children.find_map(|child| button(&child)))
+    }
+    let tap = button(&native::aim::viewport(&hand.0).unwrap()).unwrap();
+    let corner = native::aim::bounds(&tap).unwrap();
+    let place = [corner.x() + 20., corner.y() + 80.];
+    at(&hand, 0., place, &[]).await;
+    click(&tap).await;
+    click(&tap).await;
+    logs(&hand, "1; 2; ").await;
+    // Another place counts from one.
+    at(&hand, 0., [place[0] + 40., place[1]], &[]).await;
+    click(&tap).await;
+    logs(&hand, "1; 2; 1; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_press_that_moves_its_target_counts_toward_a_double_click_in_a_real_window() {
+    let name = "contacts::tests::rest::seeded_a_press_that_moves_its_target_counts_toward_a_double_click_in_a_real_window";
+    in_window(name, contract::compile(MOVED).unwrap(), use_moved());
 }

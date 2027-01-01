@@ -276,6 +276,29 @@ fn a_list_that_keeps_the_edited_row_uses_the_field_runner() {
 }
 
 #[test]
+fn seeded_a_refusal_names_what_the_author_wrote() {
+    for (element, message) in [
+        (
+            "text \"Saved\" aria-live=\"polite\"",
+            "Windows does not support the property `aria-live` yet.",
+        ),
+        (
+            "button \"Save\" press=save:\n      :active:\n        background-color=\"#000000\"",
+            "Windows does not draw the style `background-color` in `:active` yet.",
+        ),
+    ] {
+        let app = format!(
+            "component App:\n  state n = 0\n  action save:\n    n = n + 1\n  view:\n    {element}\n"
+        );
+        assert!(
+            refused(&plan(&app)).contains(message),
+            "{element}: {}",
+            refused(&plan(&app))
+        );
+    }
+}
+
+#[test]
 fn only_a_slider_takes_suggestions() {
     let input = |attributes: &str| {
         view(&format!(
@@ -283,7 +306,7 @@ fn only_a_slider_takes_suggestions() {
         ))
     };
     assert_eq!(refused(&input("type=\"range\"")), "");
-    let field = "Windows does not support the property List yet.";
+    let field = "Windows does not support the property `list` yet.";
     assert_eq!(refused(&input("")), field);
 }
 
@@ -336,7 +359,7 @@ fn a_dialog_backdrop_does_not_admit_other_data() {
         ))
     };
     assert_eq!(refused(&dialog("")), "");
-    assert!(refused(&dialog(r#" data-kind="edit""#)).contains("Dataset"));
+    assert!(refused(&dialog(r#" data-kind="edit""#)).contains("`data-*`"));
 
     // A saved plan may supply a second dataset after a literal backdrop.
     let mixed = dialog(r#" id="edit" data-kind="edit""#);
@@ -352,7 +375,7 @@ fn a_dialog_backdrop_does_not_admit_other_data() {
     first.id = PropId::Dataset as u16;
     first.expr = veil;
     let saved = Plan::decode(&saved.encode()).unwrap();
-    assert!(refused(&saved).contains("Dataset"));
+    assert!(refused(&saved).contains("`data-*`"));
 }
 
 /// An app for a Mac too asks for its sidebar only there. Windows draws the row.
@@ -369,7 +392,7 @@ fn a_sidebar_for_another_host_is_admitted() {
         ))
     };
     assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
-    assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+    assert!(refused(&row("toolbar", "bottom")).contains("`toolbarPlacement`"));
 
     // The compiler shares the literal between the two bindings.
     let aside = r#"aside toolbarPlacement="sidebar""#;
@@ -381,7 +404,7 @@ fn a_sidebar_for_another_host_is_admitted() {
     let linux = |p: &Plan| exact_linux_api::describe(root.path(), p, false).map(drop);
     assert_eq!(refused(&one), "");
     linux(&one).unwrap();
-    assert!(refused(&mixed).contains("ToolbarPlacement"));
+    assert!(refused(&mixed).contains("`toolbarPlacement`"));
     assert!(linux(&mixed).unwrap_err().contains("toolbarPlacement"));
 }
 
@@ -395,7 +418,7 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         (
             "column border-top-style=\"dashed\" border-top-width=1",
-            "`border-style-top` only as a literal `solid`, `none`",
+            "`border-top-style` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
         (
@@ -582,10 +605,7 @@ fn a_drag_of_a_list_is_refused_with_what_windows_has() {
         let why = refused(&plan(&format!(
             "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    list height=80 {event}=drag:\n      text \"Hello\"\n"
         )));
-        assert!(
-            why.contains("Scrolldrag") && why.contains("`scrollend`"),
-            "{why}"
-        );
+        assert!(why.contains(event) && why.contains("`scrollend`"), "{why}");
     }
 }
 
@@ -1052,7 +1072,7 @@ fn a_select_takes_headings_and_second_lines() {
     // Any other text with rows is no plan of the compiler's.
     let tag = plan.strings.iter().position(|s| s == "option").unwrap();
     plan.strings.set(tag, "p");
-    assert!(refused(&plan).contains("Rows"), "{}", refused(&plan));
+    assert!(refused(&plan).contains("`rows`"), "{}", refused(&plan));
 }
 
 #[test]

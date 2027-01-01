@@ -53,10 +53,10 @@ pub(super) fn label_click(row: &Widget) {
     click.set_button(1);
     let pressed = Rc::new(Cell::new(None));
     let start = pressed.clone();
-    click.connect_pressed(move |click, n, x, y| {
+    click.connect_pressed(move |click, _, x, y| {
         let input = label_target(click, x, y);
         if let Some(state) = input.as_ref().and_then(label_press) {
-            state.clicks.pressed(click, n);
+            state.clicks.pressed(click);
         }
         start.set(input.map(|w| w.downgrade()));
     });
