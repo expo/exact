@@ -1428,6 +1428,30 @@ component Press(fg: string, press: action()):
         4,
         "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
     );
+    let wrapped = source.replace("      Press(", "      Wrap(")
+        + r#"component Wrap(fg: string, press: action()):
+  derive ink = fg
+  view:
+    Press(fg=ink, press=press)
+"#;
+    let js = extract_scripts(&component_page(CALLS, &wrapped));
+    assert_eq!(js.matches("function _c").count(), 2, "Wrap and Press");
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+function check(colors) {
+  const styles = buttons(root).map(b => b.getAttribute('style').split(';'));
+  for (const name of ['color', 'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color']) {
+    assert.deepEqual(styles.map(s => s.findLast(v => v.startsWith(name + ':'))),
+      colors.map(c => name + ':#' + c + 'ff'));
+  }
+}
+check(['112233', '334455', '556677', '778899']);
+buttons(root)[0].onclick(ev());
+check(['aabbcc', 'aabbcc', '556677', '778899']);
+"#,
+    );
     for property in ["color", "border-color", "background-color"] {
         let invalid = source
             .replace("color=fg border-color=fg", &format!("{property}=fg"))
