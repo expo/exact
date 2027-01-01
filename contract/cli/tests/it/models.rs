@@ -110,11 +110,8 @@ fn a_host_without_uploads_refuses_each_send_that_can_run_there() {
         assert!(errors[0].message.contains(host) && errors[0].message.contains("`platform`"));
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
-    // Android answers without the model's animations.
     let listed = |app: &str| app.replace("shape bool", "shape LoadedModel");
-    let errors = refused(&listed(APP), "android");
-    let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
-    assert_eq!(lines, [6, 8], "{errors:?}");
-    assert!(errors[0].message.contains("shape bool"), "{errors:?}");
+    assert!(refused(&listed(APP), "android").is_empty());
     assert!(refused(&listed(&guarded), "android").is_empty());
+    assert_eq!(refused(&listed(APP), "ios").len(), 2);
 }

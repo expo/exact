@@ -421,6 +421,7 @@ export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut =
   ...(models ? { models } : {}),
 });
 export function assertContentExports(game, exports, development) {
+  assert(!game.embed || !exports.includes('bridge_new') || exports.includes('messages_attach'), 'the embedded page exports bridge_new without messages_attach; fix: add exact_game_web::export_messages!() beside exact_game_web::export_bridge!()');
   assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
@@ -546,8 +547,7 @@ export function serve(port, root, seen = () => {}) {
 }
 /** Refuses protected output directories; all paths must already be canonical, and any .git entry counts. */
 export function assertOutputDirectory(dist, tree, home, hasGit) {
-  const containsTree = localName(dist, tree) !== null;
-  assert(!containsTree && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
+  assert(localName(dist, tree) === null && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
 }
 
 // LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
