@@ -280,8 +280,20 @@ impl CoreLeaf {
         typography: Option<&TypographyRows>,
         runs: Option<&[OwnedTextRun]>,
     ) -> Result<LeafMetrics, LeafFailure> {
+        let size = self.font;
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let size = self
+            .extras
+            .as_ref()
+            .and_then(|e| e.hint)
+            .map_or(size, |(points, start)| {
+                size.resized(i32::from(points) * 64, start)
+            });
         let font = MeasureFont {
-            size: self.font,
+            size,
             typography,
             runs,
         };
@@ -835,7 +847,13 @@ impl super::CoreLayoutDriver {
                 ));
             }
         }
-        let reservation = self.reservations.get(&id).cloned();
+        let reserved = self.reservations.get(&id);
+        let reservation = reserved.map(|r| r.text.clone());
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let mut hint_size = None;
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
         #[cfg(all(exact_button_metrics, exact_select_control))]
@@ -898,6 +916,19 @@ impl super::CoreLayoutDriver {
                 } else {
                     &text
                 };
+                #[cfg(all(
+                    exact_native,
+                    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+                ))]
+                if let Some(size) = reserved.and_then(|r| r.hint_size) {
+                    // A vertical input wraps both its hint and its value in a multiline editor.
+                    if kind == LayoutKind::Field {
+                        font = font_size(LayoutKind::TextArea, style);
+                    }
+                    if text.is_empty() && !value.is_empty() {
+                        hint_size = Some(size);
+                    }
+                }
                 // Keep a caret line in an empty editor and after a final hard break.
                 let measured = if value.is_empty() || value.ends_with('\n') {
                     DriverText::from_owned(format!("{value}\u{200b}"))
@@ -932,6 +963,14 @@ impl super::CoreLayoutDriver {
         #[cfg(all(exact_button_metrics, exact_select_control))]
         if popup {
             leaf.fit_popup(style);
+        }
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        if let Some(points) = hint_size {
+            leaf.extras.get_or_insert_with(Default::default).hint =
+                Some((points, style.text.start));
         }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]
@@ -1061,6 +1100,11 @@ impl super::CoreLayoutDriver {
             Some(runs) => self.text_runs.insert(id, runs),
             None => self.text_runs.remove(&id),
         };
+        // One that has left the text has no box on its lines any more.
+        #[cfg(exact_run_room)]
+        for run in old.iter().flat_map(|runs| runs.iter()) {
+            self.releafed.extend(run.image.map(|(image, _)| image));
+        }
         if self.txn_active {
             self.undo.push(super::DriverUndo::TextRuns(id, old));
         }

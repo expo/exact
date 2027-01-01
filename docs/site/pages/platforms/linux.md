@@ -46,7 +46,7 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
 
-An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, or `app.aln`) uses an installed presenter unless it uses host services (timers, life, secrets, files, or background work), native modules or packages that run Rust on Linux (such as `local/<slug>`, `@exact/clipboard`, or `@exact/notifications`), `host.linux.drawing`, signed updates, `dataActor`, collections, accounts, documents, live activities, Rust query crates, optional window parts, or `"renderer": "uniform"` (in which case `exact build linux` compiles its window directly). Install the compiled-code presenters from the clone:
+An app with [compiled app code](../compiled-app-code.md) uses an installed presenter unless it uses host services (timers, life, secrets, files, or background work), native modules or packages that run Rust on Linux (such as `local/<slug>`, `@exact/clipboard`, or `@exact/notifications`), `host.linux.drawing`, signed updates, `dataActor`, collections, accounts, documents, live activities, Rust query crates, optional window parts, or `"renderer": "uniform"` (in which case `exact build linux` compiles its window directly). Install the compiled-code presenters from the clone:
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features desktop-app-code,desktop-app-code-http,desktop-script-app-code,desktop-script-app-code-http --bin exact-linux-app-code --bin exact-linux-app-code-http --bin exact-linux-script-app-code --bin exact-linux-script-app-code-http
@@ -390,9 +390,10 @@ component App:
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
 - `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
-- An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
+- A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
+- `sourceRect` and the text offsets do not work on Linux.
 
-Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. For one with a collection, add `origin` to the features. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 

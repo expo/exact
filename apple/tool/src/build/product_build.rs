@@ -39,11 +39,7 @@ pub(super) fn link(
         reference,
     } = options;
     let (platform, sdk_name, _) = catalogue::names(simulator);
-    let flavor = if development {
-        "development"
-    } else {
-        "release"
-    };
+    let flavor = swift(development, "development", "release");
     let admission::Admitted {
         compiled,
         origin,
@@ -490,6 +486,8 @@ pub(super) fn link(
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
+            // `controls/SegmentWarnings` reads the row that carries the requirement.
+            || (development && hooks.radio_segments)
             || own.config.uikit.hatches
             || (dedicated
                 && !own.is_core()
@@ -1126,8 +1124,12 @@ pub(super) fn link(
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
+        hooks.linked_live = simulator && own.module_host
+            || saves
+                && resident::Resident::live_server(map.preview_launch().is_some(), canvas)
+                    .is_some();
         own.select_plan_updates(
-            own.config.uikit.delivery_check || is_resident,
+            own.config.uikit.delivery_check || is_resident || hooks.linked_live,
             app_bytecode.as_deref(),
             &mut registry,
         );
@@ -1218,15 +1220,9 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        own.config.uikit.simulator_saves = saves;
+        hooks.link_saves(&mut own, saves, &mut sources, &mut header);
         if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
-            sources.swift(true, "phone/SessionSaves");
-            sources.swift(
-                true,
-                swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves"),
-            );
-            header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
