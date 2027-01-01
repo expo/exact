@@ -36,6 +36,14 @@ component Home(visitId: string):
   state start = 0
   state firstWeek = true
   state stage = 0
+  state visits = "Visits"
+  action enter(e: FocusEvent):
+    visits = visits + " +" + e.target + "<" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action exitPane(e: FocusEvent):
+    visits = visits + " -" + e.target + ">" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action outer(e: FocusEvent):
+    if e.target == "c" || e.target == "edit" || e.relatedTarget == some("pad"):
+      visits = visits + (e.within ? " inside" : " outside")
   action lose:
     missing = true
     focus("next")
@@ -80,28 +88,31 @@ component Home(visitId: string):
           input type="checkbox" switch bind=sound aria-label="Sound"
         if start < 3:
           link "Help" href="https://example.com"
-        button "Next" press=next
+        button "Next" id="before" press=next
       row role=(missing ? "group" : "toolbar") aria-label="Actions":
         if !missing:
           button "Lose" press=lose
         button "Skip" id="next" disabled=missing press=next
         button "Remain" press=next
-      row gap=10:
-        row role="toolbar" aria-label="History" direction="rtl":
+      text visits
+      row gap=10 focusout=outer:
+        row role="toolbar" aria-label="History" direction="rtl" focusin=enter focusout=exitPane:
           column inert=(start >= 1):
             button "Inert" press=next
           column opacity=(start >= 2 ? 0 : 1):
             button "Transparent" press=next
           button "Blocked" pointer-events=(start >= 3 ? "none" : "auto") press=next
           button "Hidden" display="none" press=next
-          button "First" press=next
+          button "First" id="a" press=next
           button "Unavailable" disabled=true press=next
-          button "Second" press=next
-          button "Third" press=next
+          button "Second" id="b" appearance="none" press=next
+          button "Third" id="c" press=next
         column role="toolbar" aria-label="Align" aria-orientation="vertical":
-          button "Top" press=next
+          button "Top" id="d" press=next
           button "Middle" press=next
           button "Bottom" press=next
+        input id="edit" aria-label="Search" width=60 focusin=enter focusout=exitPane
+        view id="pad" focusin=enter focusout=exitPane role="group" aria-label="Keys" width=28 height=30 tabindex=0 keydown=hear
       column role="grid" aria-label="Files" direction="rtl":
         row role="row":
           row role="gridcell":
@@ -163,10 +174,13 @@ component Home(visitId: string):
           :focus-visible:
             outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
-        row padding=40 gap=16 color="#00ffff":
-          button "Cancel" press=leave
+        row padding=40 gap=16 color="#00ffff" focusout=exitPane:
+          column role="listbox" aria-label="Paper":
+            button "Letter" role="option" press=leave
+            button "Legal" role="option" appearance="none" class=Tool press=leave
+          button "Cancel" id="cancel" press=leave
           if !hide:
-            button "Remove" appearance="none" width=96 height=44 press=hideButton:
+            button "Remove" id="remove" appearance="none" width=96 height=44 press=hideButton:
               :focus-visible:
                 background-color="light-dark(#00ff00, #0000ff)"
                 outline="4px solid light-dark(#ff00ff, #ffff00)"
@@ -176,6 +190,18 @@ component Home(visitId: string):
               outline="4px solid"
 
 component Deck(visitId: string):
+  state expanded = false
+  state chosen = "Coffee"
+  state claimed = true
+  action release:
+    claimed = false
+  state unavailable = false
+  action lock:
+    unavailable = true
+  action choose(name: string):
+    chosen = name
+  action expand:
+    expanded = !expanded
   state hidden = false
   state next = false
   state mark = false
@@ -216,6 +242,43 @@ component Deck(visitId: string):
         row role="toolbar" aria-label="Interaction":
           button "Enabled" press=add
       text `Mark ${mark} Mute ${mute}`
+      column role="listbox" id="drinks" aria-label="Drinks":
+        for name in ["Tea", "Water", "Coffee", "Cola"] key=name:
+          text name role="option" aria-disabled=(name == "Water") aria-selected=(name == chosen) press=choose(name)
+      column role="tree" aria-label="Files" direction="rtl":
+        button "Folder" role="treeitem" aria-expanded=expanded press=expand
+        if expanded:
+          column role="group":
+            button "Notes" role="treeitem" press=choose("Notes")
+        button "Readme" role="treeitem" appearance="none" width=128 height=44 press=choose("Readme"):
+          :focus-visible:
+            background-color="#00ff00"
+      row role="listbox" aria-orientation="horizontal" direction="rtl":
+        button "East" role="option" aria-disabled=unavailable press=lock
+        column aria-disabled=unavailable:
+          button "Middle" role="option" press=lock
+        button "West" role="option" press=lock
+      row:
+        button "Show" aria-controls=(unavailable ? "drinks" : "items") press=add
+        column id="items" role="tree":
+          button "Child" role="treeitem" press=add
+        column role="listbox" aria-activedescendant="other":
+          button "Other" id="other" role="option" press=add
+      row:
+        input role="combobox" placeholder="Find fruit" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
+        column role="listbox" id="results" aria-label="Results":
+          button "Apple" role="option" id="apple" press=add
+      row:
+        button "Claim" aria-controls=(claimed ? "claimed" : "results") press=release
+        row role="tree" id="claimed":
+          column role="group" aria-disabled=true:
+            button "Stale" role="treeitem" press=release
+          button "Ready" role="treeitem" press=add
+        row role="tree":
+          column role="treeitem" aria-selected=true:
+            column role="group":
+              button "Nested" role="treeitem" press=add
+          button "Peer" role="treeitem" aria-selected=true press=add
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

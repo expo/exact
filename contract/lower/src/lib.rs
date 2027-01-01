@@ -54,6 +54,7 @@ mod components_frames;
 mod components_frames_exprs;
 mod components_inputs;
 mod components_signatures;
+pub use components_signatures::action_annotations;
 mod components_slots;
 mod components_styles;
 mod components_svg_tint;
@@ -77,7 +78,7 @@ pub use entry::{
     lower, lower_admitted, lower_admitted_with_options, lower_all, lower_all_inline,
     lower_all_with_options, lower_at_tier, lower_inline, lower_with_collection_port,
     lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, ComponentTier, LoweredPlan,
+    lower_with_collection_port_mapped, ComponentTier, LoweredPlan, Program,
 };
 mod error;
 pub mod expr;

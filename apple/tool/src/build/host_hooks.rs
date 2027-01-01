@@ -9,15 +9,28 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.control_events = reloadable || selection::control_events(plan);
+        self.choice_keys = reloadable || selection::choice_keys(plan);
         self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
-            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
+            self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);
         self.press_caps = reads("MouseEvent", caps);
+    }
+
+    pub(in crate::build) fn link_focus_pairs(
+        &self,
+        files: &mut Vec<std::path::PathBuf>,
+        key_surface: bool,
+    ) {
+        // UIKit can announce a field's gain before the old control's loss.
+        let mixed = self.control_events && self.field;
+        let pairs = self.focus_pairs && (self.field || self.control_events && key_surface);
+        files.swift(mixed || pairs, "focus/FocusPairs");
     }
 
     pub(in crate::build) fn link_control_focus(
@@ -52,6 +65,22 @@ extension FocusGroup {
 "#,
             );
         }
+        if self.choice_keys {
+            if self.image_companion {
+                *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
+                for suffix in ["key", "controlled", "references_changed"] {
+                    writeln!(
+                        swift,
+                        "let exact_apple_choice_{suffix} = exact_images_apple_choice_{suffix}"
+                    )
+                    .unwrap();
+                }
+            } else {
+                *header += selection::CHOICE_HEADER;
+            }
+            files.swift(true, "scene/ChoiceKeys");
+            files.swift(true, "keyboard/ChoiceCommands");
+        }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }
@@ -73,6 +102,17 @@ extension FocusGroup {
 }
 "#,
             );
+            if self.choice_keys {
+                swift.push_str(
+                    r#"extension SceneContent {
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = host?.choicePresses(presses) ?? presses
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+}
+"#,
+                );
+            }
             if self.grid_keys || self.toolbar_keys {
                 swift.push_str(
                     r#"extension SceneContent {
