@@ -406,7 +406,9 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         r.unbind(mark);
     }
     r.place(dials::Place::Root);
-    r.enter_stores(components.first());
+    // A guard reads the root's stores.
+    let root = r.enter_stores(components.first().map(|c| c.name.as_str()));
+    let root = r.bind(root);
     if let Some(routes) = routes {
         for row in &mut routes.rows {
             if let Some(comp) = &mut row.component {
@@ -446,12 +448,13 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
     for prop in properties {
         r.property(prop)?;
     }
+    r.unbind(root);
     for (i, c) in components.iter_mut().enumerate() {
         let orig_name = c.name.clone();
         if let Some(words) = r.dials.as_deref_mut() {
             words.enter(&orig_name, i == 0);
         }
-        r.enter_stores(Some(c));
+        r.enter_stores(Some(&c.name));
         r.component(c, true, names.vnext.as_deref_mut(), &orig_name)?;
     }
     // A members block's name is the component's that lists it, not a
@@ -593,7 +596,7 @@ impl<'a> Rewriter<'a> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for used in stores.owned.iter_mut().chain(&mut stores.lifted) {
+        for used in stores.lines_mut() {
             self.scope
                 .rename(Kind::Component, &mut used.store, used.span)?;
             self.exprs(&mut used.args)?;
@@ -816,12 +819,17 @@ impl<'a> Rewriter<'a> {
         for sc in &mut vn.assert_scenarios {
             self.scope
                 .rename(Kind::Component, &mut sc.component, sc.span)?;
+            let stores = self.enter_stores(Some(&sc.component));
+            let stores = self.bind(stores);
             for arg in &mut sc.args {
                 self.expr(&mut arg.value)?;
             }
             for step in &mut sc.steps {
                 match step {
-                    crate::ast::vnext::AssertStep::Do { args, .. } => {
+                    crate::ast::vnext::AssertStep::Do { action, args, span } => {
+                        if self.stores.is_some() {
+                            self.store_command(action, *span)?;
+                        }
                         for arg in args {
                             self.expr(arg)?;
                         }
@@ -834,7 +842,9 @@ impl<'a> Rewriter<'a> {
                     }
                 }
             }
+            self.unbind(stores);
         }
+        self.enter_stores(None);
         self.place(dials::Place::Root);
         for p in &mut vn.previews {
             for opt in &mut p.options {

@@ -1082,7 +1082,7 @@ impl Loader<'_, '_> {
                     || local.members_bound.contains(alias)
                     || (file.members.as_ref()).is_some_and(|block| block.members.binds(alias))
                     || (file.components.iter()).any(|c| {
-                        c.members.binds(alias) || c.stores.owned.iter().any(|s| s.alias == *alias)
+                        c.members.binds(alias) || c.stores.lines().any(|s| s.alias == *alias)
                     })
                     || file.routes.as_ref().is_some_and(|r| r.slot == *alias)
                     || file.collections().iter().any(|c| c.name == *alias)

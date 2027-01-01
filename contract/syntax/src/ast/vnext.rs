@@ -291,6 +291,8 @@ pub struct VNextSyntax {
     pub media_viewport: Option<String>,
     /// A call `alias.name(…)` stands where `alias` can be a store.
     pub(crate) store_calls: bool,
+    /// The members of the stores are in their owners.
+    pub(crate) stores_lifted: bool,
     /// The `store` declarations, which no component is made of once their members are lifted.
     pub stores: Vec<crate::Component>,
     /// Props and injects share a namespace and a file-scoped default per name.

@@ -74,9 +74,11 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
-    normalize_syntax(file, whole, split)?;
+    root_first(file)?;
+    crate::stores::lift(file)?;
+    // While each request still has its own `when`.
     crate::inline::visit_visible::declare(file);
-    Ok(())
+    normalize_syntax(file, whole, split)
 }
 
 /// A default shows the child's view without creating a visit. Resolve it
@@ -151,7 +153,7 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 /// Move the component that `app Root uses [...]` names to index 0.
-fn root_first(file: &mut File) -> Result<(), SyntaxError> {
+pub(crate) fn root_first(file: &mut File) -> Result<(), SyntaxError> {
     let Some(app) = file.names.vnext().and_then(|v| v.app.clone()) else {
         return Ok(());
     };
@@ -171,12 +173,7 @@ fn root_first(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
-    // 1. Only the root and the screens of routes can own a store.
-    root_first(file)?;
-    let stores = crate::stores::any(file);
-    if stores {
-        crate::stores::lift(file)?;
-    }
+    let stores = file.components.iter().any(|c| c.stores.declared);
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);

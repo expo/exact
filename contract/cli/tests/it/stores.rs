@@ -694,39 +694,147 @@ fn a_store_reads_the_apps_text() {
     assert_eq!(refused.unwrap_err().id, "type-strings-unknown-key");
 }
 
-/// A store and a type of another file can have one name. Each file reads its own.
+/// `inject: desk: Desk` would mean either, whichever file declares them.
 #[test]
-fn a_store_can_have_the_name_of_a_type_in_another_file() {
-    let other = "type Desk = { title: string }\n\ncomponent Chip:\n  state desk = Desk(title=\"c\")\n  provide:\n    desk\n  view:\n    Inner()\n\ncomponent Inner:\n  inject:\n    desk: Desk\n  view:\n    text desk.title\n";
-    let app = SMALL.replace("      Reader()\n", "      Reader()\n      Chip()\n");
-    for (uses, app, files) in [
-        ("use Chip from \"./other.contract\"\n", app.clone(), vec![]),
-        (
-            "use Chip, Desk as Title from \"./other.contract\"\n",
-            app.clone(),
-            vec![],
-        ),
-        {
-            let (store, rest) = app.split_once("component App:").unwrap();
-            (
-                "use Chip from \"./other.contract\"\nuse Desk from \"./desk.contract\"\n",
-                format!("component App:{rest}"),
-                vec![("desk.contract", store.to_owned())],
-            )
-        },
+fn a_store_and_a_type_cannot_have_one_name() {
+    let (store, rest) = SMALL.split_once("component App:").unwrap();
+    let rest = format!("component App:{rest}");
+    let chip = "component Chip:\n  view:\n    text \"c\"\n";
+    for ty in [
+        "type Desk = { title: string }\n\n",
+        "enum Desk = *\"oak\" | \"pine\"\n\n",
     ] {
-        let source = format!("{uses}\n{app}");
-        let mut all = vec![("app.contract", source.as_str()), ("other.contract", other)];
-        all.extend(files.iter().map(|(name, text)| (*name, text.as_str())));
-        contract::compile_path(&Folder::app(&all)).unwrap_or_else(|e| panic!("{e}\n{source}"));
-        let wrong = source.replace("desk.edit(\"x\")", "desk.edt(\"x\")");
-        all[0].1 = &wrong;
-        let refused = contract::compile_path(&Folder::app(&all)).unwrap_err();
+        let alone = contract::compile(&format!("{ty}{SMALL}")).unwrap_err();
+        // The store's file reads the type's, and the reverse.
+        let other = format!("{ty}{chip}");
+        let with_type = [
+            (
+                "app.contract",
+                format!("use Chip from \"./other.contract\"\n\n{SMALL}"),
+            ),
+            ("other.contract", other),
+        ];
+        let with_store = [
+            (
+                "app.contract",
+                format!("use Desk as Bench from \"./other.contract\"\n\n{ty}{rest}")
+                    .replace("= Desk(", "= Bench(")
+                    .replace("desk: Desk", "desk: Bench"),
+            ),
+            ("other.contract", store.to_owned()),
+        ];
+        let folder = |files: [(&'static str, String); 2]| {
+            let files = files.each_ref().map(|(name, text)| (*name, text.as_str()));
+            contract::compile_path(&Folder::app(&files)).unwrap_err()
+        };
+        for refused in [alone, folder(with_type), folder(with_store)] {
+            assert_eq!(refused.id, "syntax-store-name", "{refused}");
+            assert!(
+                refused
+                    .message
+                    .contains("the name of a store and of a type"),
+                "{refused}"
+            );
+        }
+    }
+}
+
+/// An alias is one name among those of its component, also where the store is injected.
+#[test]
+fn an_injected_store_shares_the_names_of_its_component() {
+    let inject = "  inject:\n    desk: Desk\n";
+    let id = "syntax-store-name";
+    let says = "`Reader` already has a `desk`";
+    refused(&[
+        (
+            inject,
+            "  inject:\n    desk: Desk\n  state desk = \"local\"\n",
+            id,
+            says,
+        ),
+        (
+            inject,
+            "  inject:\n    desk: Desk\n  derive desk = 1\n",
+            id,
+            says,
+        ),
+        (
+            inject,
+            "  props:\n    desk: string\n  inject:\n    desk: Desk\n",
+            id,
+            says,
+        ),
+        (
+            inject,
+            "  inject:\n    desk: Desk\n  action desk:\n    desk.edit(\"\")\n",
+            id,
+            says,
+        ),
+        (
+            inject,
+            "  inject:\n    desk: Desk\n    desk: Desk\n",
+            id,
+            says,
+        ),
+    ]);
+}
+
+/// A screen that owns a store is shown by its route, and by a preview, and by nothing else.
+#[test]
+fn a_screen_with_a_store_is_not_shown_by_another_component() {
+    let app = |home: &str, more: &str| {
+        format!("store Desk():\n  state draft = \"\"\n\nroutes nav:\n  home \"/\" Home\n  order \"/order\" Order\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  view:\n    column:\n{home}\ncomponent Order:\n  store desk = Desk()\n  view:\n    text desk.draft\n\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n{more}")
+    };
+    let empty = "      text \"Home\"\n";
+    contract::compile(&app(empty, "")).unwrap();
+    let row = "      for n in [1, 2] key=n:\n        Order()\n";
+    for source in [
+        app(row, ""),
+        app("      Order()\n", ""),
+        app("      Frame():\n        Order()\n", ""),
+        app("      part()\n\n  fragment part:\n    Order()\n", ""),
+        app(
+            empty,
+            "\npreview \"Rows\":\n  for n in [1, 2] key=n:\n    Order()\n",
+        ),
+    ] {
+        let refused = contract::compile(&source).unwrap_err();
+        assert_eq!(refused.id, "syntax-store-place", "{refused}\n{source}");
         assert!(
-            refused.message.contains("Did you mean `desk.edit`?"),
+            refused.message.contains("`Order` owns the store `desk`"),
             "{refused}"
         );
     }
+}
+
+/// A call in a store's argument is in the file that writes it.
+#[test]
+fn an_argument_calls_the_function_of_its_own_file() {
+    let app = SMALL
+        .replace("Desk(\"7\")", "Desk(path(\"home\"))")
+        .replace(
+            "      Reader()\n",
+            "      Reader()\n      Chip()\n      outlet\n",
+        );
+    let app = format!("use Chip from \"./chip.contract\"\n\nroutes nav:\n  home \"/\" Home\n\n{app}\ncomponent Home:\n  view:\n    text \"Home\"\n");
+    let chip = "fn path(name: string) -> string = `chip ${name}`\n\ncomponent Chip:\n  view:\n    text path(\"c\")\n";
+    let plan = contract::compile_path(&Folder::app(&[
+        ("app.contract", &app),
+        ("chip.contract", chip),
+    ]));
+    let plan = format!("{:#?}", plan.unwrap());
+    let by_hand = app.replace(
+        "store desk = Desk(path(\"home\"))",
+        "store desk = Desk(\"/\")",
+    );
+    let same = contract::compile_path(&Folder::app(&[
+        ("app.contract", &by_hand),
+        ("chip.contract", chip),
+    ]));
+    assert_eq!(
+        plan.matches("chip ").count(),
+        format!("{:#?}", same.unwrap()).matches("chip ").count()
+    );
 }
 
 /// An argument of the wrong type hides what follows from it in the store, and nothing else.
@@ -858,6 +966,26 @@ fn the_default_of_a_parameter_has_its_type() {
     let error = contract::compile(&used).unwrap_err();
     assert!(error.message.contains(says), "{error}");
     contract::compile(&used.replace("= 7", "= \"7\"")).unwrap();
+}
+
+/// A parameter's `where` holds for the arguments and for its default.
+#[test]
+fn an_argument_stays_inside_the_where_of_its_parameter() {
+    let store = |param: &str, arg: &str| {
+        contract::compile(&format!("store Desk(n: {param}):\n  state count = n\n\ncomponent App:\n  store desk = Desk({arg})\n  view:\n    text `${{desk.count}}`\n"))
+    };
+    store("number where 0..10", "4").unwrap();
+    for (param, arg, id) in [
+        ("number where 0..10", "11", "type-refinement-violated"),
+        ("number where 0..10 = 11", "4", "type-refinement-violated"),
+        ("string where 0..10", "\"a\"", "type-refinement-type"),
+    ] {
+        assert_eq!(store(param, arg).unwrap_err().id, id, "{param}, {arg}");
+    }
+    // What the owner knows of its own names counts, and a parameter of an action keeps its bound
+    // where an argument has its name.
+    let source = "store Desk(n: number where 0..10):\n  state count: number where 0..10 = 0\n  action put(size: number where 0..10):\n    count = size\n\ncomponent App:\n  state size: number where 0..10 = 3\n  store desk = Desk(size)\n  view:\n    button `${desk.count}` press=desk.put(size)\n";
+    contract::compile(source).unwrap();
 }
 
 /// A screen's store can wait until the visit is on screen, as the screen can. The root has no visit.

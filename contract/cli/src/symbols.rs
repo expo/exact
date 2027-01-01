@@ -436,7 +436,9 @@ pub(crate) fn symbols_in(
     };
     r.declarations();
     for (span, owner) in &sources.member_owners {
-        r.refer("component", owner, *span, None, None);
+        for kind in ["component", "store"] {
+            r.refer(kind, owner, *span, None, None);
+        }
     }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {

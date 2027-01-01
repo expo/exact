@@ -153,6 +153,10 @@ fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty
             .and_then(|fs| fs.iter().find(|(n, _)| n == field))
             .map(|(_, ty)| ty.clone()),
         RefinementTarget::Prop { component, prop } => {
+            if let Some(store) = file.stores().iter().find(|s| s.name == *component) {
+                let param = store.props.iter().find(|p| p.name == *prop)?;
+                return types.shapes.resolve(param.ty.as_ref()?).ok();
+            }
             let ci = file.components.iter().position(|c| c.name == *component)?;
             let pi = file.components[ci]
                 .props
@@ -462,6 +466,20 @@ impl<'a> Checker<'a, '_> {
         }
         for d in &c.derives {
             self.check_expr(&d.expr, &env, scope, Some(c));
+        }
+
+        for used in &c.stores.lifted {
+            let store = self.file.stores().iter().find(|s| s.name == used.store);
+            let params = store.into_iter().flat_map(|s| &s.props);
+            for (arg, param) in used.args.iter().zip(params) {
+                let target = RefinementTarget::Prop {
+                    component: used.store.clone(),
+                    prop: param.name.clone(),
+                };
+                if let Some(r) = self.by_target.get(&target).copied() {
+                    self.verify_expr(arg, r, &env, scope);
+                }
+            }
         }
 
         // Check actions with action parameter refinement seeds.

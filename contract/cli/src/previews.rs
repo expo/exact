@@ -685,7 +685,9 @@ fn build_preview_file(
             }
         }
     }
-    synth.components.retain(|c| needed.contains(&c.name));
+    synth
+        .components
+        .retain(|c| needed.contains(&c.name) || c.stores.declared);
     let routes = synth.routes.take();
     synth.tests.clear();
     synth.properties.clear();

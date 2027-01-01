@@ -701,8 +701,9 @@ A `store` holds the state, derived values, resources, mutations and actions of o
 - A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
 - The compiler checks every member, also one that no component reads.
 - A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, and its state takes no `persist` or `restore` (`syntax-store-member`). Keep a task in the component that owns the store, and have it call an action of the store. Pass a value that outlives a launch as an argument.
-- No other component can own a store, and nor can a row of a list (`syntax-store-place`).
-- The alias shares one set of names with the other members of its component and with the file's `api` names (`syntax-store-name`).
+- No other component can own a store, and nor can a row of a list. A screen that owns one is shown by its route or a preview, and by no other component (`syntax-store-place`).
+- The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
+- A `where` on a parameter holds for each argument.
 - `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
 
 ### app

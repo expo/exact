@@ -390,6 +390,8 @@ impl Loader<'_, '_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope(crate::dials::runtime(design.as_ref().map(|d| &*d.text))) {
             Ok((mut file, mut scopes)) => {
+                contract_syntax::stores::lift(&mut file)
+                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 if let Some(tokens) = &self.vars {
                     let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
                     if !inputs.refused.is_empty() {
@@ -1148,6 +1150,7 @@ impl Loader<'_, '_> {
         }
         let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
         contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
+        contract_syntax::stores::check_type_names(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,

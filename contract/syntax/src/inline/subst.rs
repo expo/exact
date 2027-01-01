@@ -291,7 +291,8 @@ pub(super) fn subst_action(
     fn calls(stmts: &mut [Stmt], names: &BTreeMap<String, String>) {
         for stmt in stmts {
             match stmt {
-                Stmt::Command { name, .. } => {
+                // A host command stays one. `calls::ambiguous` refuses an action of its name.
+                Stmt::Command { name, .. } if !crate::HOST_COMMANDS.contains(&name.as_str()) => {
                     if let Some(to) = names.get(name) {
                         name.clone_from(to);
                     }

@@ -104,6 +104,7 @@ impl Parser<'_> {
             store,
             args,
             at: crate::members::Splice::after(c),
+            below: c.members.lines.len(),
             named,
             span,
         })

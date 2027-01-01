@@ -20,9 +20,7 @@ pub(crate) fn declare(file: &mut File) {
     }
     // A store is checked alone, where it cannot know whether the root owns it. The root's copy of
     // its members keeps the call.
-    let stores = file.names.vnext.as_deref_mut().map(|v| &mut v.stores);
-    let stores = stores.into_iter().flatten();
-    for c in file.components.iter_mut().skip(1).chain(stores) {
+    for c in file.components.iter_mut().skip(1) {
         let tasks = c.tasks.iter_mut().filter_map(|t| t.gate.as_mut());
         let resources = c.resources.iter_mut().filter(|r| !reads_device(r));
         let resources = resources.filter_map(|r| r.gate.as_mut());

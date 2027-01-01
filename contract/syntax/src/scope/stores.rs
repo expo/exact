@@ -18,19 +18,18 @@ pub(crate) fn collect_store_reads(file: &mut File, index: usize, reads: &mut Rea
     r.stores = Some(reads);
     let c = &mut file.components[index];
     let name = c.name.clone();
-    r.enter_stores(Some(c));
+    r.enter_stores(Some(&name));
     r.component(c, true, file.names.vnext.as_deref_mut(), &name)
 }
 
 impl Rewriter<'_> {
-    pub(super) fn enter_stores(&mut self, component: Option<&Component>) {
-        if let Some(reads) = self.stores.as_deref_mut() {
-            reads.enter(component.map(|c| c.name.as_str()));
-        }
+    /// Read the stores of `component`, and return their aliases, to be bound outside a component.
+    pub(super) fn enter_stores(&mut self, component: Option<&str>) -> Vec<String> {
+        let reads = self.stores.as_deref_mut();
+        reads.map_or_else(Vec::new, |reads| reads.enter(component))
     }
 
-    /// An inject's type is a store that this file names before it is a shape of that name in
-    /// another file.
+    /// An inject's type can be a store that this file names.
     pub(super) fn store_type(&self, p: &mut Param) -> R {
         if let Some(TypeExpr::Named(name, span)) = &mut p.ty {
             if self.scope.get(Kind::Call, name).is_none()
