@@ -37,8 +37,7 @@ globalThis.Worker = class {
   terminate() {}
 };
 
-const open = () => start({expected: ['ticks','count']}, {send() {}, stop() {}});
-let session = open();
+const session = start({ expected: ['ticks', 'count'] }, { send() {}, stop() {} });
 if (process.argv[2] === 'slow') {
   onTurn = () => { for (let i = 0; i < 61; ++i) tick?.(); };
   assert.equal(new Reader(await ask('count')).readValue(), 1);
@@ -64,7 +63,11 @@ if (process.argv[2] === 'slow') {
     session.close();
     work.push([WORK_STREAM_EMIT, kept.id, 301]);
   };
-  await Promise.all([ask('count').catch(() => {}), pending.catch(() => {})]);
+  const closed = { kind: 'unavailable', message: 'the session closed' };
+  await Promise.all([
+    assert.rejects(ask('count'), closed),
+    assert.rejects(pending, closed),
+  ]);
 }
 session.close();
 console.log("done");
