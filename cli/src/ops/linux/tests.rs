@@ -260,7 +260,7 @@ fn an_action_that_awaits_a_motion_requires_presenter_verification() {
 fn a_link_to_another_window_requires_presenter_verification() {
     let verified = |target| {
         let plan = contract::compile(&format!(
-            "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    outlet\ncomponent Home:\n  view:\n    link \"Again\" href=\"/\" {target}\n"
+            "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    column:\n      outlet\ncomponent Home:\n  view:\n    link \"Again\" href=\"/\" {target}\n"
         ))
         .unwrap();
         super::plan_needs_verification(&plan)
