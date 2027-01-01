@@ -3,7 +3,7 @@
 import {expect} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {prose, publishedPages} from './support/published-pages.mjs';
+import {press, prose, publishedPages} from './support/published-pages.mjs';
 
 const {published, holdScripts} = publishedPages();
 const guide = readFileSync(join(import.meta.dir, '../../docs/site/pages/navigation.md'), 'utf8');
@@ -241,7 +241,33 @@ for (const [name, program] of [['a stale visit', stale], ['an unknown route', un
     expect(await state()).toEqual(before);
   });
 
-const router = page => page.evaluate(() => navigation.currentEntry.getState().router);
+const router = page => page.evaluate(() =>
+  (globalThis.navigation ? navigation.currentEntry.getState() : history.state).router);
+async function jump(page, delta, name) {
+  await page.evaluate(n => history.go(n), delta);
+  await shows(page, name);
+  expect(path(page)).toBe(name === 'inbox' ? '/' : '/' + name);
+  return router(page);
+}
+async function openMail(page) {
+  await press(page, 'Mail');
+  await press(page, 'Draft');
+  await press(page, 'Contact');
+}
+async function backDuringReload(page, steps) {
+  const from = path(page);
+  const release = holdScripts();
+  try {
+    await page.reload({waitUntil: 'commit'});
+    // The browser can change processes during reload, before the driver can read its history.
+    await Promise.all([
+      page.waitForURL(url => url.pathname !== from, {waitUntil: 'commit'}),
+      page.evaluate(n => history.go(-n), steps),
+    ]);
+  } finally {
+    release();
+  }
+}
 const fragment = replace(source, 'path("document", reply.id)', '"/draft#saved"');
 const restored = replace(replace(again('replaceCovered(nav, draftVisit, url)', '/draft'),
   'path("document", reply.id)', '"/draft#saved"'),
@@ -283,6 +309,34 @@ component Draft:
   state note = ""
   view:
     input bind=note aria-label="Note"
+`;
+const tabSave = `routes nav:
+  tab inbox "/"
+  tab mail "/mail":
+    draft "/draft"
+    contact "/contact"
+    preview "/preview"
+    saved "/saved"
+
+component App:
+  state draftVisit = -1
+  action mail:
+    nav = select(nav, "mail")
+  action contact:
+    draftVisit = top(nav).id
+    nav = push(nav, "/contact")
+  action save:
+    nav = replaceCovered(nav, draftVisit, "/saved")
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString():
+      h1 top(nav).name
+      button "Mail" press=mail
+      button "Draft" press=visit("/draft")
+      button "Contact" press=contact
+      button "Preview" press=visit("/preview")
+      button "Save" press=save
 `;
 const verbs = ['replaceCovered', 'replace', 'go', 'open', 'push', 'reset'];
 const refused = `routes nav:
@@ -371,29 +425,20 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     await page.getByRole('link', {name: 'Contact'}).click();
     await shows(page, 'contact');
     const recorded = await router(page);
-    await page.getByRole('button', {name: 'Settings'}).click();
+    await press(page, 'Settings');
     await shows(page, 'settings');
     return [draft.stack, recorded.stack];
   }
   check('tab-jump', tabs(false), async page => {
     const [draft] = await openSettings(page);
-    await page.evaluate(() => history.go(-2));
-    await shows(page, 'draft');
-    expect((await router(page)).tab).toBe('inbox');
-    expect((await router(page)).stack).toEqual(draft);
+    const back = await jump(page, -2, 'draft');
+    expect(back.tab).toBe('inbox');
+    expect(back.stack).toEqual(draft);
     await page.reload();
-    await page.evaluate(() => history.go(2));
-    await shows(page, 'settings');
-    expect((await router(page)).tab).toBe('settings');
+    expect((await jump(page, 2, 'settings')).tab).toBe('settings');
   });
   if (mode === 'shell') for (const guarded of [false, true])
     check(guarded ? 'tab-stack-guard' : 'tab-stack', tabs(guarded), async page => {
-      const jump = async (delta, name) => {
-        await page.evaluate(n => history.go(n), delta);
-        await shows(page, name);
-        expect(path(page)).toBe(name === 'inbox' ? '/' : '/' + name);
-        return router(page);
-      };
       const [draft, contact] = await openSettings(page);
       await page.getByRole('link', {name: 'Profile'}).click();
       await shows(page, 'profile');
@@ -402,28 +447,85 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
       const alerts = await router(page);
 
       // Shorten both stacks to their roots before jumping over the intermediate entries.
-      await jump(-2, 'settings');
-      const inbox = await jump(-3, 'inbox');
+      await jump(page, -2, 'settings');
+      const inbox = await jump(page, -3, 'inbox');
       await page.reload();
       await shows(page, 'inbox');
-      const forward = await jump(5, 'alerts');
+      const forward = await jump(page, 5, 'alerts');
       expect(forward.tab).toBe('settings');
       expect(forward.stack).toEqual(alerts.stack);
       expect(forward.tabs.find(([tab]) => tab === 'inbox')[1]).toEqual(inbox.stack);
       if (guarded) {
-        await page.getByRole('button', {name: 'Lock'}).click();
-        await jump(-3, 'verify');
+        await press(page, 'Lock');
+        const refused = await jump(page, -3, 'verify');
+        expect(refused.tabs.find(([tab]) => tab === 'settings')[1]).toEqual(alerts.stack);
+        expect(refused.tab).toBe('inbox');
+        expect(refused.stack.slice(0, -1)).toEqual(draft);
+        expect(refused.stack.at(-1)[1]).toBe('verify');
         expect(new URL(page.url()).searchParams.get('next')).toBe('/contact');
       } else {
-        const back = await jump(-3, 'contact');
+        const back = await jump(page, -3, 'contact');
         expect(back.tab).toBe('inbox');
         expect(back.stack).toEqual(contact);
         expect(back.tabs.find(([tab]) => tab === 'settings')[1]).toEqual(alerts.stack);
-        expect((await jump(-1, 'draft')).stack).toEqual(draft);
+        expect((await jump(page, -1, 'draft')).stack).toEqual(draft);
         expect(await page.getByLabel('Note').inputValue()).toBe('Call at six');
-        expect((await jump(1, 'contact')).stack).toEqual(contact);
+        expect((await jump(page, 1, 'contact')).stack).toEqual(contact);
       }
     });
+  if (mode === 'shell') {
+    check('tab-stack-covered', tabSave, async page => {
+      await openMail(page);
+      // Save from Preview to leave Contact's entry pointing at Draft.
+      await press(page, 'Preview');
+      await press(page, 'Save');
+      const saved = await router(page);
+      expect(saved.stack[1][2]).toBe('/saved');
+      await jump(page, -3, 'mail');
+      await jump(page, -1, 'inbox');
+      await page.reload();
+      await shows(page, 'inbox');
+      expect((await jump(page, 3, 'contact')).stack).toEqual(saved.stack.slice(0, 3));
+      expect((await jump(page, -1, 'saved')).stack).toEqual(saved.stack.slice(0, 2));
+    });
+    check('tab-stack-classic', tabSave, async page => {
+      await page.addInitScript(() => Object.defineProperty(window, 'navigation', {value: undefined}));
+      await page.reload();
+      const root = await router(page);
+      await openMail(page);
+      await press(page, 'Save');
+      const saved = await router(page);
+      expect(saved.stack[1][2]).toBe('/saved');
+      // Back during startup leaves the root's original counter in history.state.
+      await backDuringReload(page, 3);
+      await shows(page, 'inbox');
+      expect((await router(page)).next).toBe(root.next);
+      const contact = await jump(page, 3, 'contact');
+      expect(contact.stack).toEqual(saved.stack);
+      expect(contact.next).toBe(saved.next);
+    });
+    check('tab-stack-fallback', tabSave, async page => {
+      await openMail(page);
+      const original = await router(page);
+      // Only jumps between tabs fill in missing visits.
+      await jump(page, -2, 'mail');
+      const direct = await jump(page, 2, 'contact');
+      expect(direct.stack.map(e => e[1])).toEqual(['mail', 'contact']);
+
+      for (const [field, value] of [[0, original.stack[0][0]], [3, 'inbox'], [1, null], [2, null]]) {
+        await page.evaluate(({original, field, value}) => {
+          const state = navigation.currentEntry.getState();
+          original.stack[1][field] = value;
+          state.router = original;
+          navigation.updateCurrentEntry({state});
+        }, {original, field, value});
+        await jump(page, -2, 'mail');
+        await jump(page, -1, 'inbox');
+        const restored = await jump(page, 3, 'contact');
+        expect(restored.stack.map(e => e[1])).toEqual(['mail', 'contact']);
+      }
+    });
+  }
   check('unmatched-replace', refused, async page => {
     await page.getByRole('link', {name: 'New draft'}).click();
     await page.getByRole('button', {name: 'Save'}).click();
@@ -469,18 +571,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
         await page.goBack();
       }
     } else {
-      const release = holdScripts();
-      try {
-        await page.reload({waitUntil: 'commit'});
-        // The page goes back itself: `goBack` asks the browser for its history,
-        // which fails while the reload still replaces the page's process.
-        await Promise.all([
-          page.waitForURL(url => url.pathname !== '/contact', {waitUntil: 'commit'}),
-          page.evaluate(() => history.back()),
-        ]);
-      } finally {
-        release();
-      }
+      await backDuringReload(page, 1);
     }
     await shows(page, 'Document 7');
     expect(path(page)).toBe('/documents/7');

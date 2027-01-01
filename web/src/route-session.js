@@ -94,14 +94,17 @@ function routeNext(op,live,raw,d,arrival,capture){
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
     {
       /*tab-jump{*/if(jump){
-        const ids=new Set([id]),missing=[];
+        if(!Number.isSafeInteger(arrival.next)||arrival.next>=2**53-1)break redo;
+        const next=Math.max(out.next,arrival.next),ids=new Set([id]),missing=[];
         for(const [,rows] of out.tabs)for(const [key] of rows)ids.add(key);
         for(let i=stack.length;i<saved.length-1;i++){
           const e=/*cover{*/routeSuccessor(live,saved[i])||/*}else{*//*}cover*/saved[i];
-          if(!Array.isArray(e)||e[3]!==out.tab||!Number.isSafeInteger(e[0])||e[0]<0||e[0]>=out.next||ids.has(e[0]))break redo;
+          if(!Array.isArray(e)||typeof e[1]!=='string'||typeof e[2]!=='string'||e[3]!==out.tab
+            ||!Number.isSafeInteger(e[0])||e[0]<0||e[0]>=next||ids.has(e[0]))break redo;
           ids.add(e[0]);
           missing.push(e);
         }
+        out.next=next;
         /*owner-kept{*/for(const [key] of missing)keptLoad(key);
         /*}else{*//*}owner-kept*/out.stack=stack.concat(missing);
       }
