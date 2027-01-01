@@ -989,3 +989,65 @@ fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
         host.frame().unwrap();
     }
 }
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
+    use exact_core_engine::{Reach, RowPlace, Stop};
+    let source = r#"component App:
+  state count = 300
+  action fewer:
+    count = 100
+  view:
+    column:
+      button "Fewer" id="fewer" height=24 press=fewer
+      column role="listbox" id="towns" aria-label="Towns":
+        list virtualized=true height=100 estimated-item-height=24:
+          for n in range(count) key=n:
+            button `Town ${n}` id=`town-${n}` role="option" height=24
+        button "Other" id="other" role="option" height=24
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 300), links).unwrap();
+    host.frame().unwrap();
+    let show = |host: &mut Host| {
+        host.settle().unwrap();
+        host.frame().unwrap();
+    };
+    let stop = |host: &Host, id: &str, place| Stop {
+        node: host.find(id).unwrap(),
+        place,
+        named: false,
+    };
+    let towns = host.find("towns").unwrap();
+    let other = stop(&host, "other", RowPlace::After);
+    let (last, _) = host
+        .engine
+        .reach_item(towns, other.node, &[other], &Reach::Previous)
+        .unwrap();
+    show(&mut host);
+    assert_eq!(host.find("town-299"), Some(last));
+    // The window still has the frame with the last of the 300 rows.
+    let stops = [
+        stop(&host, "town-298", RowPlace::Row(298)),
+        stop(&host, "town-299", RowPlace::Row(299)),
+        other,
+    ];
+    let fewer = host.find("fewer").unwrap();
+    host.press(fewer).unwrap();
+    show(&mut host);
+    assert!(host.find("town-299").is_none());
+    for (stops, from, reach, to) in [
+        (&stops[..2], last, Reach::Last, "town-99"),
+        (&stops[..2], last, Reach::Previous, "town-99"),
+        (&stops[..], last, Reach::Next, "other"),
+        (&stops[..], other.node, Reach::Previous, "town-99"),
+    ] {
+        let reached = host.engine.reach_item(towns, from, stops, &reach);
+        show(&mut host);
+        let reached = reached.map(|(node, _)| node);
+        assert_eq!(reached, host.find(to), "{reach:?}");
+        assert!(reached.is_some(), "{reach:?}");
+    }
+}

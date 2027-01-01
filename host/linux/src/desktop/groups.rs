@@ -105,6 +105,9 @@ pub(super) struct Groups {
     pub heard: Cell<bool>,
     typed: RefCell<Typed>,
     input: Option<Sender<Action>>,
+    /// What takes the focus to another row once an action of the app has heard the key. The row of
+    /// the focused item can leave then.
+    pub reach: RefCell<Option<Action>>,
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
@@ -256,8 +259,11 @@ impl Groups {
         let next = match choice {
             Move::Ignore => return None,
             Move::Reach(stops, reach) => {
-                if let Some(tx) = &self.input {
-                    let _ = tx.send(Action::Reach(group.owner, stop, stops, reach));
+                let reach = Action::Reach(group.owner, stop, stops, reach);
+                if !by.presses {
+                    self.reach.replace(Some(reach));
+                } else if let Some(tx) = &self.input {
+                    let _ = tx.send(reach);
                 }
                 window.set_focus_visible(true);
                 return Some(true);
@@ -719,6 +725,37 @@ mod tests {
                 if let Some(text) = step.get(2) {
                     hand.shows(text).await;
                 }
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn an_app_hears_the_keys_that_reach_other_rows_on_gtk() {
+        let source = r#"component App:
+  state heard = ""
+  action hear(key: string):
+    heard = `${heard} ${key}`
+  view:
+    column keydown=hear:
+      button "Before"
+      list role="listbox" aria-label="Towns" virtualized=true height=100 estimated-item-height=24:
+        for n in range(300) key=n:
+          button (n == 200 ? "Edge" : `Town ${n}`) role="option" height=24
+      text `Heard${heard}`
+"#;
+        let name = "groups::tests::an_app_hears_the_keys_that_reach_other_rows_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Town 0").await;
+            hand.focused("Town 0").await;
+            let mut heard = String::from("Heard");
+            for (key, name) in [("End", "Town 299"), ("e", "Edge"), ("Home", "Town 0")] {
+                hand.key(key).await;
+                hand.focused(name).await;
+                heard = format!("{heard} {key}");
+                hand.shows(&heard).await;
             }
             hand.0.close();
         });

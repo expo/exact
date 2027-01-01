@@ -24,7 +24,7 @@ pub const OFF: [PropId; 4] = [
     PropId::Inert,
 ];
 
-/// What ends a group, as the hosts have it.
+/// The roles that end a group, as the hosts have it. A `dialog` element does too.
 pub const BOUNDARIES: [&str; 8] = [
     "toolbar",
     "grid",
@@ -76,18 +76,36 @@ fn visibility(node: &Node<Value>) -> Option<bool> {
     word(value?.as_str()?)
 }
 
-fn label(node: &Node<Value>, out: &mut String) {
-    if let Some(label) = string(node, Field::String(StringProperty::Label)) {
-        out.push_str(label);
-        return;
-    }
-    out.push_str(node.row.text.as_ref().and_then(Value::as_str).unwrap_or(""));
-    for child in node.children.iter().filter(|child| !hidden(child)) {
-        label(child, out);
-    }
+/// The name that the host reads from the mounted item.
+#[derive(Default)]
+struct Name {
+    text: String,
+    /// The last part is of the paragraph that the walk is in.
+    paragraph: bool,
 }
 
 impl Reader<'_> {
+    /// A space parts the paragraphs, and none parts the runs of one.
+    fn name(&self, node: &Node<Value>, in_text: bool, name: &mut Name) {
+        let row = self.plan.nodes.get(node.declaration as usize);
+        let text = row.is_some_and(|row| row.node_type == NodeType::Text as u8);
+        name.paragraph &= text && in_text;
+        let label = string(node, Field::String(StringProperty::Label));
+        let part = label.or_else(|| node.row.text.as_ref()?.as_str());
+        if let Some(part) = part.filter(|part| !part.is_empty()) {
+            if !name.text.is_empty() && !name.paragraph {
+                name.text.push(' ');
+            }
+            name.text.push_str(part);
+            name.paragraph = text;
+        }
+        if label.is_none() {
+            for child in node.children.iter().filter(|child| !hidden(child)) {
+                self.name(child, text, name);
+            }
+        }
+    }
+
     /// Fields, selects and sliders keep their own keys, so they are no items.
     fn focusable(&self, node: &Node<Value>) -> bool {
         let Some(row) = self.plan.nodes.get(node.declaration as usize) else {
@@ -111,18 +129,19 @@ impl Reader<'_> {
 
     fn read(&mut self, node: &Node<Value>, off: bool, visible: bool) {
         let role = string(node, Field::Role).unwrap_or("");
-        if BOUNDARIES.iter().any(|word| has_role_token(role, word)) {
+        let dialog = string(node, Field::String(StringProperty::SemanticTag)) == Some("dialog");
+        if dialog || BOUNDARIES.iter().any(|word| has_role_token(role, word)) {
             return;
         }
         let off = off || undisplayed(node) || on(node, &OFF);
         let visible = visibility(node).unwrap_or(visible);
         if has_role_token(role, self.role) {
             if !off && visible && self.focusable(node) {
-                let mut name = String::new();
-                label(node, &mut name);
+                let mut name = Name::default();
+                self.name(node, false, &mut name);
                 self.found.push(RowItem {
                     at: self.count,
-                    label: name,
+                    label: name.text,
                 });
             }
             self.count += 1;

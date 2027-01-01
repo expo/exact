@@ -110,7 +110,11 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
     let hidden = choices::ROWS.replace(r#"visibility="hidden""#, "disabled=true");
     let slider = r#"input type="range" role="treeitem" aria-label="Item size" value=1 min=0 max=9"#;
     let button = r#"button "Item size" role="treeitem" height=24 disabled=true"#;
-    let source = hidden.replace(slider, button);
+    // It leaves a `dialog` to GTK too. An element with that role ends the group as well.
+    let notes = r#"column role="dialog" aria-label="Notes":"#;
+    let source = hidden
+        .replace(slider, button)
+        .replace(r#"dialog aria-label="Notes":"#, notes);
     let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     window.host.focus(window.find("Before"));

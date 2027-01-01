@@ -1,7 +1,8 @@
 //! Listbox and tree keys that reach the rows that a virtualized list has not mounted
 //! (LLP 1172.011 E6).
 use super::*;
-use exact_core::{scene_delta::ReaderProjection, style_ir::Display};
+use exact_core::scene_delta::{Properties, ReaderProjection, StringProperty};
+use exact_core::style_ir::Display;
 use exact_core_plan::{BOUNDARIES, OFF};
 use exact_scene::choices::starts;
 use std::collections::HashMap;
@@ -54,6 +55,12 @@ enum Spot {
     Item(usize, usize),
 }
 
+fn boundary(row: &Properties) -> bool {
+    row.string(StringProperty::SemanticTag)
+        .is_some_and(|tag| tag == "dialog")
+        || BOUNDARIES.iter().any(|word| row.has_role_token(word))
+}
+
 /// The item of a mounted row at a place that `exact_core_plan::RowItem` gives.
 fn item_at(
     reader: &ReaderProjection,
@@ -62,7 +69,7 @@ fn item_at(
     left: &mut usize,
 ) -> Option<SlotId> {
     let row = reader.get(node)?.properties;
-    if BOUNDARIES.iter().any(|word| row.has_role_token(word)) {
+    if boundary(&row) {
         return None;
     }
     if row.has_role_token(role) {
@@ -97,8 +104,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     .iter()
                     .any(|&flag| row.properties.flag(flag as u16) == Some(true))
                     || row.layout.is_some_and(|l| l.display == Display::None);
-                let boundary = |word: &&str| row.properties.has_role_token(word);
-                id == group || BOUNDARIES.iter().any(boundary)
+                id == group || boundary(&row.properties)
             });
             around == Some(group) && !off
         };
@@ -201,7 +207,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         };
         let find = |spot: Spot| match spot {
-            Spot::Stop(i) => (typed.is_empty() || stops[i].named).then_some((spot, 0)),
+            Spot::Stop(i) => {
+                // The list can have lost the last rows of that frame.
+                let lost = matches!(stops[i].place, RowPlace::Row(row) if row >= count);
+                (!lost && (typed.is_empty() || stops[i].named)).then_some((spot, 0))
+            }
             Spot::Row(row) => {
                 let items = session.row_items(list, row, role)?;
                 let mut items = items.iter().filter(|item| starts(&item.label, typed));

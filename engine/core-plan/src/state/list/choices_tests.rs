@@ -33,6 +33,15 @@ component Two(n: number, press: action()):
         button "Hidden" role="option" aria-hidden=true
         button "Gone" role="option" display="none"
         input type="range" role="option" aria-label="Size" value=1 min=0 max=9
+        input role="option" aria-label="Search" value=""
+        select role="option" aria-label="Country" value="a":
+          option "A" value="a"
+      if n == 203:
+        dialog aria-label="Rename":
+          button "Apply" role="option"
+        row role="option" press=press:
+          text "New"
+          text "York"
       text role="option" press=press:
         text "One "
         text `two ${n}`
@@ -87,8 +96,18 @@ component Two(n: number, press: action()):
             vec![
                 item(0, "Town 202"),
                 item(2, "Named 202"),
-                item(6, "One two 202"),
-                item(7, "Last"),
+                item(8, "One two 202"),
+                item(9, "Last"),
+            ],
+        ),
+        (
+            203,
+            vec![
+                item(0, "Town 203"),
+                item(2, "Named 203"),
+                item(3, "New York"),
+                item(4, "One two 203"),
+                item(5, "Last"),
             ],
         ),
     ] {
