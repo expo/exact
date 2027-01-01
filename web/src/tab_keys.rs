@@ -942,7 +942,20 @@ pub(crate) fn idempotent_inline_install(script: Script) -> String {
     )
 }
 
-pub(crate) const REL_ERROR: &str = r#"On a tab button, omit `rel`, leave it empty or use "search" with optional "action" in any order. Repeated words count once."#;
+const REL_ERROR: &str = r#"On a tab button, omit `rel`, leave it empty or use "search" with optional "action" in any order. Repeated words count once."#;
+
+pub(crate) fn live_relation(
+    plan: &Plan,
+    code: exact_plan::Code,
+    scope: &expr::Scope,
+    value: &str,
+) -> Result<String, String> {
+    if let Ok(rel) = serde_json::from_str::<String>(value) {
+        return relation(Some(&rel));
+    }
+    expr::finite(plan, code, scope, &mut |v| relation(v.as_str())).map_err(|_| REL_ERROR)?;
+    Ok(String::new())
+}
 
 /// HTML buttons have no link types. Only a button with role="tab" can carry `rel` in Contract.
 pub(crate) fn relation(rel: Option<&str>) -> Result<String, String> {

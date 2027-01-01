@@ -933,14 +933,7 @@ pub(crate) fn expression_scoped(
     keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
     if id == PropId::Rel && tag == "button" {
-        if let Ok(rel) = serde_json::from_str::<String>(value) {
-            return crate::tab_keys::relation(Some(&rel));
-        }
-        crate::expr::finite(plan, code, scope, &mut |v| {
-            crate::tab_keys::relation(v.as_str())
-        })
-        .map_err(|_| crate::tab_keys::REL_ERROR)?;
-        return Ok(String::new());
+        return crate::tab_keys::live_relation(plan, code, scope, value);
     }
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
