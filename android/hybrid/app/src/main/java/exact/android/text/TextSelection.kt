@@ -809,7 +809,11 @@ internal class TextSelection(
     override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
         menu.add(0, android.R.id.copy, 0, android.R.string.copy).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, android.R.id.selectAll, 1, android.R.string.selectAll).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        if (PILL_TRANSFER) menu.add(0, android.R.id.shareText, 2, "Share").setIcon(android.R.drawable.ic_menu_share)
+        if (PILL_TRANSFER) {
+            val id = canvas.resources.getIdentifier("share", "string", "android")
+            val title = canvas.resources.getText(id, "Share")
+            menu.add(0, android.R.id.shareText, 2, title).setIcon(android.R.drawable.ic_menu_share)
+        }
         return true
     }
 

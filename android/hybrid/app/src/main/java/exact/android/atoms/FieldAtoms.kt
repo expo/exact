@@ -1,6 +1,7 @@
 package exact.android
 
 import android.annotation.TargetApi
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
@@ -17,6 +18,7 @@ import android.text.Spanned
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.method.PasswordTransformationMethod
+import android.view.DragEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -181,6 +183,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
 
     /** Undo and Redo write back what was there, which can be part of a token that is a pill now. */
     private var restoring = false
+    private var acceptsAtoms = false
     private var before: IntRange? = null
     /** The text, the looks and the style that the pills were last read for. */
     private var pillsFor: List<Any?>? = null
@@ -201,7 +204,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
         }
     }
 
-    private fun transfersPills() = pillsFor != null && isEnabled &&
+    private fun transfersPills() = acceptsAtoms && isEnabled &&
         transformationMethod !is PasswordTransformationMethod &&
         imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
 
@@ -225,12 +228,54 @@ internal open class PillEditText(context: Context) : EditText(context) {
         if (!transfersPills() || !hasSelection()) return false
         val start = minOf(selectionStart, selectionEnd)
         val end = maxOf(selectionStart, selectionEnd)
-        if (getOffsetForPosition(x, y) !in start..end) return false
+        val lines = layout ?: return false
+        val dx = x + scrollX - totalPaddingLeft
+        val dy = y + scrollY - totalPaddingTop
+        if (dy < 0 || dy >= lines.height) return false
+        val line = lines.getLineForVertical(dy.toInt())
+        if (dx < lines.getLineLeft(line) || dx >= lines.getLineRight(line)) return false
+        val gap = lines.getOffsetForHorizontal(line, dx)
+        // The nearest caret can be the far edge of the pill under the finger.
+        val before = gap > lines.getLineStart(line) && (gap >= lines.getLineVisibleEnd(line) ||
+            dx < lines.getPrimaryHorizontal(gap) != lines.isRtlCharAt(gap - 1))
+        val character = if (before) gap - 1 else gap
+        if (character !in start until end) return false
         val label = labels(start, end) ?: return false
-        return dragLabels(label, text!!.substring(start, end))
+        return dragLabels(label, text!!.substring(start, end), Drag(text!!, start, end))
     }
 
     override fun performLongClick(x: Float, y: Float) = dragSelection(x, y) || super.performLongClick(x, y)
+
+    private class Drag(val from: Editable, val start: Int, val end: Int)
+
+    private fun ClipData.source(): String? =
+        if (itemCount == 1 && description.hasMimeType(ATOM_SOURCE)) description.extras?.getString(ATOM_SOURCE) else null
+
+    override fun onDragEvent(event: DragEvent): Boolean {
+        if (event.action != DragEvent.ACTION_DROP || !transfersPills() || keyListener == null) {
+            return super.onDragEvent(event)
+        }
+        val source = event.clipData?.source() ?: return super.onDragEvent(event)
+        val text = text ?: return false
+        val gap = getOffsetForPosition(event.x, event.y)
+        if (gap < 0) return false
+        val at = text.pillEditRange(gap, gap)?.first ?: gap
+        val drag = event.localState as? Drag
+        // Replace the intervening text once so Undo reverses the entire move.
+        if (drag != null && drag.from === text && drag.end <= text.length &&
+            text.substring(drag.start, drag.end) == source) {
+            when {
+                at < drag.start -> text.replace(at, drag.end, source + text.substring(at, drag.start))
+                at > drag.end -> text.replace(drag.start, at, text.substring(drag.end, at) + source)
+                else -> return true
+            }
+            setSelection(if (at < drag.start) at + source.length else at)
+        } else {
+            setSelection(at)
+            text.insert(at, source)
+        }
+        return true
+    }
 
     private fun transfer(id: Int): Boolean {
         val text = text ?: return false
@@ -239,9 +284,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
         if (start < 0) return false
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (id == android.R.id.paste) {
-            val clip = clipboard.primaryClip ?: return false
-            if (clip.itemCount != 1 || !clip.description.hasMimeType(ATOM_SOURCE)) return false
-            val source = clip.description.extras?.getString(ATOM_SOURCE) ?: return false
+            val source = clipboard.primaryClip?.source() ?: return false
             setSelection(end)
             text.replace(start, end, source)
             return true
@@ -257,7 +300,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
-        if (pillsFor != null) {
+        if (acceptsAtoms) {
             when (id) {
                 android.R.id.cut, android.R.id.copy, android.R.id.shareText -> {
                     if (!transfersPills() || id == android.R.id.cut && keyListener == null) return false
@@ -403,6 +446,7 @@ internal open class PillEditText(context: Context) : EditText(context) {
 
     internal fun setPills(atoms: FieldAtoms?, plain: Boolean, width: Int, size: Float, density: Float, icons: AtomIcons?) {
         val text = text ?: return
+        acceptsAtoms = atoms != null
         if (atoms == null && pillsFor == null || BaseInputConnection.getComposingSpanStart(text) >= 0) return
         val limit = (width - compoundPaddingLeft - compoundPaddingRight).coerceAtLeast(1)
         val source = text.toString()

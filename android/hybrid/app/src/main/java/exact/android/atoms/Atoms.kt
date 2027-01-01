@@ -37,17 +37,21 @@ internal fun atomClip(label: String, source: String): ClipData {
 internal fun View.shareLabels(label: String) {
     val send = Intent(Intent.ACTION_SEND).setType(ClipDescription.MIMETYPE_TEXT_PLAIN)
         .putExtra(Intent.EXTRA_TEXT, label)
-    context.startActivity(Intent.createChooser(send, null))
+    try {
+        context.startActivity(Intent.createChooser(send, null))
+    } catch (_: RuntimeException) {
+        android.util.Log.w("Exact", "Android refused the share sheet. Try sharing less text.")
+    }
 }
 
-internal fun View.dragLabels(label: String, source: String): Boolean {
+internal fun View.dragLabels(label: String, source: String, state: Any? = null): Boolean {
     val shadow = TextView(context).apply {
         text = label
         maxLines = 1
         measure(View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels, View.MeasureSpec.AT_MOST), 0)
         layout(0, 0, measuredWidth, measuredHeight)
     }
-    return startDragAndDrop(atomClip(label, source), View.DragShadowBuilder(shadow), null, View.DRAG_FLAG_GLOBAL)
+    return startDragAndDrop(atomClip(label, source), View.DragShadowBuilder(shadow), state, View.DRAG_FLAG_GLOBAL)
 }
 
 internal const val ATOM_PRESS = 62
