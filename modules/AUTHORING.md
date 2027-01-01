@@ -207,6 +207,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
+| [`files`](#keep-files-between-launches) | macOS | `storage.files`, `fs.read app:/tmp` | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | `process-speech` | macOS 14.2+ | `device.system-audio-recording`, `speech.recognize` | `NSAudioCaptureUsageDescription`, `NSSpeechRecognitionUsageDescription` |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
@@ -2639,6 +2640,39 @@ A name has 1 to 191 ASCII letters, digits, hyphens, underscores or dots.
 Start with a character other than a dot. Ordinary apps share one directory
 across logins. Keep credentials in the account host.
 
+On macOS, use `exact module install files` for the paths that
+[`exact:http` uploads](https://exact.expo.dev/docs/learn/typescript#send-an-app-file).
+This works with a local collection too. Add `"storage.files"` and
+`"fs.read app:/tmp"` to `grants` in `app.json`. Pass the `path` of a picked
+file to this named source in `app.ts`.
+
+```ts
+import { copyFile, fileSize, readFile } from "local/files";
+
+export async function saveClip(path: string): Promise<number> {
+  const destination = "app:/data/clip";
+  await copyFile({ path, destination });
+  const size = await fileSize({ path: destination });
+  if (size === 0) return 0;
+  const header = await readFile({ path: destination, start: 0, end: 1 });
+  return header[0];
+}
+```
+
+- `readFile` returns a `Uint8Array`. Give whole byte offsets from zero up to
+  the file size. The end is exclusive. Offsets and the result of `fileSize`
+  must fit in a JavaScript safe integer. Read or write at most 1 MiB per call.
+- `await atomicWriteFile({ path, data })` replaces a file with a
+  `Uint8Array`. Both writes and copies publish the new file in one rename.
+  A copy streams the contents and can exceed 1 MiB.
+- Write under `app:/data/` or `app:/cache/`. Use `await mkdir({ path })`
+  for each subfolder, parent first. It returns `true` when it creates the
+  folder and `false` when the folder already exists. A file or link at
+  that path raises an error. All operations refuse links.
+- `await rm({ path })` removes a file or empty folder and returns false
+  for a missing entry in an existing folder. For a pick it releases the
+  session copy. The original stays where the person chose it.
+
 ### Share files between iOS apps
 
 In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
@@ -4665,7 +4699,9 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On iOS and macOS, use a standalone app without collections.
+Contract cannot hold. On macOS you can use a device collection alongside the
+stream. On iOS use an app without collections. Apple account collections
+cannot read module streams in `app.ts`.
 On Android use an app without `dataActor`.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
@@ -4830,7 +4866,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-In a standalone macOS or iOS app without collections, the
+In a macOS app with or without a device collection or an iOS app without collections, the
 reader can share TypeScript state with other calls. For the example above,
 add `dataActor` to `app.json` and list the functions that share the state.
 
