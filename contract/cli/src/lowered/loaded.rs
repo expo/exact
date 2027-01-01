@@ -616,6 +616,7 @@ pub(super) fn compile_loaded_once(
         }
         finish(plan, false)
     };
+    let _phase = progress::phase("finish", || []);
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
         finish_without_account(plan)?;

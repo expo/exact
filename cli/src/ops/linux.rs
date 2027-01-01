@@ -71,6 +71,10 @@ fn player(plan: &exact_plan::Plan) -> Option<Part> {
     api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR))
 }
 
+fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
+    api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
+}
+
 /// The program that an app is copied from, its protocol, and the optional parts that the app
 /// needs. An app with signed updates opens in the update presenter.
 fn presenter(
@@ -116,6 +120,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(links)
         .chain(turns)
         .chain(player(plan))
+        .chain(sounds(plan))
         .chain(streams)
         .chain(sockets)
         .chain(clock)
@@ -431,7 +436,8 @@ fn described(
     let package = rust_snapshot::package(root).map_err(|e| e.detail)?;
     if let Some(drawing) = drawing {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = drawing.prepare_app_code(root, plan, meta, release)?;
             return Ok((app, None));
         }
@@ -443,7 +449,8 @@ fn described(
     }
     if api::services::sends(plan) {
         if let Some(code) = used_code {
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = api::activity::product_with_app_code(root, plan, dev, meta, release)?;
             return Ok((app, None));
         }
@@ -485,7 +492,8 @@ fn described(
         return Ok((app, None));
     }
     if let Some(code) = used_code {
-        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+            .with_services(code.service_names());
         if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
             live::selection(root, package)?;
             return Ok((
@@ -712,26 +720,11 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
         || api::videos::used(plan)
+        || api::sounds::used(plan)
         || api::reads_with_headers(plan)
         || api::reads_formats(plan)
         || plan.takes_event_record(exact_plan::EventKind::Contextmenu, 0)
         || exact_core_plan::uses_motion_results(plan)
-}
-
-/// Whether the build links a program for the compiled code, because no installed presenter has what
-/// the window needs.
-fn links_app_code(app: &api::App, plan: &exact_plan::Plan, signed: bool) -> bool {
-    use api::Provider::*;
-    let provider = app.provider(plan);
-    app.app_code.is_some()
-        && !matches!(provider, DrawingActivities | Providers)
-        && (signed
-            || provider == ScriptActor
-            || matches!(
-                provider.base(),
-                Activities | Documents | Origin | Account | Queries | TimedQueries
-            )
-            || !parts(app, plan).is_empty())
 }
 
 /// Whether the running copy holds what the next one opens.
@@ -765,7 +758,7 @@ fn stamp(
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
     let signed = updates.is_some();
-    let app_code_linked = links_app_code(app, plan, signed);
+    let app_code_linked = app_code::links(app, plan, signed);
     let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
     let own = drawing || provider == api::Provider::Providers || app_code_linked;
@@ -888,7 +881,7 @@ fn stamp(
     })()
     .map_err(|e| format!("{}: {e}", output.display()))?;
     copy_fonts(root, plan, dir.path()).map_err(|e| format!("bundled font: {e}"))?;
-    copy_videos(root, plan, dir.path())?;
+    copy_media(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = keeps(app, plan);
@@ -910,8 +903,8 @@ fn stamp(
             ));
         }
     }
-    // An installed presenter links these libraries whether or not this app keeps a secret or has a
-    // video.
+    // An installed presenter links these libraries whether or not this app keeps a secret, has a
+    // video or plays a sound.
     let links = |part| {
         let parts = installed.then(|| stage::installed(runner).1).flatten();
         parts.is_some_and(|parts| parts.contains(part))
@@ -921,7 +914,8 @@ fn stamp(
     if queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
-    if release.is_some() && !api::videos::used(plan) && links(api::videos::PART) {
+    let plays = api::videos::used(plan) || api::sounds::used(plan);
+    if release.is_some() && !plays && (links(api::videos::PART) || links(api::sounds::PART)) {
         library.push_str(", libgstreamer-plugins-base1.0-0");
     }
     let package = release
@@ -951,13 +945,14 @@ fn copy_fonts(from: &Path, plan: &exact_plan::Plan, to: &Path) -> std::io::Resul
     Ok(())
 }
 
-/// Copies the files that the plan's videos play below another folder.
-fn copy_videos(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
-    for name in api::videos::files(plan) {
+/// Copies the files of the plan's videos and sounds below another folder.
+fn copy_media(from: &Path, plan: &exact_plan::Plan, to: &Path) -> Result<(), String> {
+    let sounds = api::sounds::files(plan).map(String::from);
+    for name in api::videos::files(plan).into_iter().chain(sounds) {
         let file = to.join(&name);
         fs::create_dir_all(file.parent().unwrap_or(to))
             .and_then(|()| fs::copy(from.join(&name), &file))
-            .map_err(|e| format!("bundled video {name}: {e}"))?;
+            .map_err(|e| format!("bundled file {name}: {e}"))?;
     }
     Ok(())
 }
@@ -978,13 +973,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
             "gstreamer1.0-plugins-bad",
         ]);
     }
-    if api::videos::used(plan) {
+    if api::videos::used(plan) || api::sounds::used(plan) {
         packages.extend([
             "libgstreamer-plugins-base1.0-0",
             "gstreamer1.0-plugins-base",
             "gstreamer1.0-plugins-good",
-            "gstreamer1.0-libav",
         ]);
+    }
+    if api::videos::used(plan) {
+        packages.push("gstreamer1.0-libav");
         // It reads the segments of an HLS stream. The camera names it too.
         if api::videos::remote(plan) && !camera {
             packages.push("gstreamer1.0-plugins-bad");
@@ -1010,8 +1007,16 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if api::live::keeps_secrets(app) || !app.data_actor.is_empty() {
-        packages.push("libsecret-1-0");
+    if api::live::keeps_secrets(app)
+        || !app.data_actor.is_empty()
+        || app
+            .app_code
+            .as_ref()
+            .is_some_and(|code| code.services.iter().any(|s| s == "secrets"))
+    {
+        if !packages.contains(&"libsecret-1-0") {
+            packages.push("libsecret-1-0");
+        }
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
@@ -1082,7 +1087,7 @@ fn debian(
         fs::copy(dir.join(file), lib.join(file))?;
     }
     copy_fonts(dir, plan, &lib)?;
-    copy_videos(dir, plan, &lib).map_err(std::io::Error::other)?;
+    copy_media(dir, plan, &lib).map_err(std::io::Error::other)?;
     for file in fs::read_dir(dir)? {
         let name = file?.file_name();
         if name.to_string_lossy().starts_with(MODULE) {
@@ -1127,6 +1132,13 @@ fn debian(
     if api::iframe(plan) {
         app_armor(root, id)?;
     }
+    let has_bg_timers = app
+        .app_code
+        .as_ref()
+        .is_some_and(|c| c.services.iter().any(|s| s == "background"));
+    if has_bg_timers {
+        app_code::systemd_timer_cleanup_scripts(root, &app.id)?;
+    }
     #[cfg(unix)]
     share(
         root,
@@ -1134,6 +1146,7 @@ fn debian(
             lib.join("app"),
             lib.join(api::live::FILE),
             control.join("postinst"),
+            control.join("prerm"),
         ],
     )?;
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));

@@ -298,6 +298,12 @@ export const sections: NavSection[] = [
         description: 'Write app logic in Kotlin on Android and the web: suspend sources, Android SDK, kotlinx.coroutines, Maven packages, zero-copy tables and direct functions.',
       },
       {
+        route: 'alien',
+        path: '/docs/learn/alien',
+        source: 'site/pages/alien.md',
+        description: 'Write app logic in Alien 0.1.1: immutable data, cooperative Task continuations, zero-copy tables, strict JSON, host services and direct functions.',
+      },
+      {
         route: 'forma',
         path: '/docs/learn/forma',
         source: 'site/pages/forma.md',
@@ -720,6 +726,7 @@ export const sections: NavSection[] = [
           input: 'Fix a dialog that stays open after Save, Enter that does nothing, late field values and keys that never reach a phone.',
           'drag-handles': 'Fix a photo that does not move, springs back on release, moves with its neighbours or works on only some hosts.',
           'access-hatches': 'Change the UIKit view behind an element from Swift, and fix a hatch that does nothing or that another host refuses.',
+          'building': 'Find the phase and the components that make a build slow or use up the memory.',
           websites: 'Fix static web builds that refuse an if in an action, buttons in a loop, a disabled button or a route with no page.',
           'driving-and-testing': 'Know what a test without a host cannot see, and why a browser case is unknown or a resource stays pending.',
         },

@@ -73,6 +73,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "arena",
             "tree",
+            "txn_edited",
             "refused",
             "widths_asked_alone",
             "with_lines",
