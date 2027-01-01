@@ -171,7 +171,7 @@ In an [account app](sign-in.md#keep-records-per-account), each window has its ow
 
 The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a development build. Release support awaits a run on a physical iPhone. For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos --release` for a Mac release. On either Apple host, omit `delivery.json`. The app binary fixes which sources share state and whether it includes WebSocket support. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-On Android, build a standalone APK from a source checkout with `exact build android`. Omit `delivery.json`. The APK fixes the source list. An Android actor can keep a client and await `exact:http` for a resource. Keep WebSockets, secret storage and calls to native modules out of that actor.
+For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. The APK fixes the source list. An Android actor can keep a client and await `exact:http` for a resource. Keep WebSockets, secret storage and calls to native modules out of that actor.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
@@ -1069,7 +1069,7 @@ Any script on the page can read the refresh token in `localStorage`. An app that
 
 ### Read a reply as it arrives
 
-On Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
+On Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a source that `dataActor` names can import `fetch` from `exact:fetch`. Its promise settles when the headers of the final response arrive, and the source then reads the body in parts. Use it for a chat reply that a server sends word by word.
 
 Name `answer` in `dataActor.sources`. This source sends the question once and returns the text so far after each read. Each conversation has its own reader.
 
@@ -1333,7 +1333,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
 | `crypto.getRandomValues()`, `crypto.subtle.digest()` | No | With the `crypto.random` grant |
 | `Math.random()` | No | No |
-| `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout` and `WebSocket` |
+| `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout`. It also has `WebSocket` except on Android. |
 | `window`, `document`, `navigator`, `self` | No | No |
 
 Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`. Test for the browser before reading `window` or `document`. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, both app code and packages can test for global `fetch` with `typeof fetch` or `typeof (fetch)`. Both return `"undefined"`. The build rejects reads of global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.

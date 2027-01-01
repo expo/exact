@@ -323,7 +323,7 @@ impl Session {
             >(ibc)
             .map_err(|error| format!("Cannot load the update's app.ts: {error}"))?;
         }
-        #[cfg(all(feature = "data-actor", exact_local_calls, target_os = "android"))]
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
         let wake = {
             let callback = std::sync::Arc::new(wake);
             if let Some(names) = option_env!("EXACT_ANDROID_ACTOR") {
@@ -493,7 +493,11 @@ impl Session {
             return true;
         }
         #[cfg(all(feature = "data-actor", exact_local_calls))]
-        if self.data_actor.is_some() {
+        if self
+            .data_actor
+            .as_mut()
+            .is_some_and(|actor| actor.drain(&mut self.engine))
+        {
             self.pump_loader(now_ms);
             return true;
         }

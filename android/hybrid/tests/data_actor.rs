@@ -78,27 +78,47 @@ fn open_bytes(
     sources: &[&str],
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
-    let mut session = Session::boot_with_inputs(
-        &plan.encode(),
-        1,
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        },
-        SafeAreaInsets::default(),
-        FixedMeasure,
-        BootInputs {
-            ibc: Some(bytes),
-            data_actor: Some((
-                sources.iter().map(|s| s.to_string()).collect(),
-                Arc::new(move || {
-                    let _ = tx.send(());
-                }),
-            )),
-            ..Default::default()
-        },
-    )
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let wake = move || {
+        let _ = tx.send(());
+    };
+    let mut session = if option_env!("EXACT_ANDROID_ACTOR").is_some() && sources == ["notes"] {
+        let app = exact_android::window::AndroidApp::from_bytes(&plan.encode()).unwrap();
+        Session::new_in_app_with_kept_and_ibc(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            None,
+            Some(bytes),
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            wake,
+        )
+    } else {
+        Session::boot_with_inputs(
+            &plan.encode(),
+            1,
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            BootInputs {
+                ibc: Some(bytes),
+                data_actor: Some((
+                    sources.iter().map(|s| s.to_string()).collect(),
+                    Arc::new(wake),
+                )),
+                ..Default::default()
+            },
+        )
+    }
     .unwrap();
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
@@ -347,6 +367,17 @@ fn with_timers(source: &str) -> String {
 #[cfg(exact_app_http)]
 #[test]
 fn retained_http_reads_obey_grants_and_reset() {
+    retained_http("reset");
+}
+
+#[cfg(exact_app_http)]
+#[test]
+fn actor_timeout_closes_outstanding_reads() {
+    retained_http("timeout");
+}
+
+#[cfg(exact_app_http)]
+fn retained_http(end: &str) {
     use exact_android::{app_http::Step, encode_http_headers};
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let plan = contract::compile(
@@ -354,6 +385,9 @@ fn retained_http_reads_obey_grants_and_reset() {
 routes nav:
   home "/"
 component App:
+  mutation result as shape string
+  action hang:
+    send result = notes("spin")
   resource first = notes("https://127.0.0.1/a") as shape string else empty()
   resource second = notes("https://127.0.0.1/b") as shape string else empty()
   resource denied = notes("https://127.0.0.1:444/c") as shape string else empty()
@@ -364,6 +398,7 @@ component App:
       text first
       text second
       text denied
+      button("Hang", press=hang, testId="timeout")
       button("Reset", press=again, testId="reset")
 "#,
     )
@@ -371,6 +406,7 @@ component App:
     let source = r#"import {fetch} from "exact:http";
 let count = 0;
 async function notes(url) {
+  if (url === "spin") { while (true) {} }
   try {
     const reply = await fetch(url, {method:"GET"});
     return reply.status + ":" + ++count;
@@ -418,15 +454,29 @@ export {notes};"#;
             .recv_timeout(Duration::from_secs(10))
             .expect("actor must dispatch both reads");
     }
-    press(&mut session, &mut mirror, "reset", 1);
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(session.wake_window(1));
+    if let Some(delta) = session.take_and_acknowledge_delta() {
+        mirror.apply(&delta);
+    }
+    if end == "reset" {
+        assert!(!session.wake_window(1));
+    }
+    press(&mut session, &mut mirror, end, 2);
+    if end == "timeout" {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
     let mut cancelled = closed.try_iter().collect::<Vec<_>>();
     cancelled.sort_unstable();
     assert_eq!(cancelled, [1, 2]);
     release.send(()).unwrap();
     release.send(()).unwrap();
-    for now in 2..12 {
+    if end == "timeout" {
+        return;
+    }
+    for now in 3..13 {
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        session.wake_data_actor(now);
+        session.wake_window(now);
         if let Some(delta) = session.take_and_acknowledge_delta() {
             mirror.apply(&delta);
         }

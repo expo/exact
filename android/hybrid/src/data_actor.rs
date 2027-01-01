@@ -252,19 +252,19 @@ impl Actor {
         disconnected
     }
 
-    pub fn drain(&mut self, engine: &mut CoreEngine) {
+    pub fn drain(&mut self, engine: &mut CoreEngine) -> bool {
         if self.reconcile(engine) {
-            return;
+            return true;
         }
         let Some(worker) = &mut self.worker else {
-            return;
+            return false;
         };
         let batch = match worker.events.try_recv() {
             Ok(batch) => batch,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.close(engine);
-                return;
+                return true;
             }
         };
         // Collect only what was waiting on entry. A pull can immediately post another value.
@@ -286,7 +286,7 @@ impl Actor {
                             && worker.jobs.send(Job::Pull(ticket, true)).is_err()
                         {
                             self.close(engine);
-                            return;
+                            return true;
                         }
                         continue;
                     };
@@ -323,7 +323,7 @@ impl Actor {
                         && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
                     {
                         self.close(engine);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -332,6 +332,7 @@ impl Actor {
             }
         }
         self.reset(engine);
+        true
     }
 }
 
@@ -405,6 +406,8 @@ impl Worker {
                             Err(_) => break,
                         },
                     };
+                    #[cfg(exact_app_http)]
+                    let instance = vm.instance();
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
@@ -454,6 +457,10 @@ impl Worker {
                     }
                     if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
                         vm.retire();
+                    }
+                    #[cfg(exact_app_http)]
+                    if instance != vm.instance() {
+                        owners.cancel();
                     }
                     #[cfg(exact_app_http)]
                     if let Some(sender) = &sender {
