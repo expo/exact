@@ -265,7 +265,7 @@ impl Rooms {
 
 Use `EveryStream<T>` if the reader needs every update in order. The [Mac collection example](../../@main/host/macos/tests/app_code_combine.rs) pairs this Rust source with an ordered counter in `app.swift`.
 
-With an account collection, return a single value from each compiled source and call it from Contract. For a live feed, return an async iterator from the window’s TypeScript actor. The actor cannot import `exact:app` or `exact:table`.
+In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. Call single-value compiled sources from Contract and return an async iterator from the window’s TypeScript actor for a live feed. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 
