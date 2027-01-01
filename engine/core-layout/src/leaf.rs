@@ -274,8 +274,18 @@ impl CoreLeaf {
         typography: Option<&TypographyRows>,
         runs: Option<&[OwnedTextRun]>,
     ) -> Result<LeafMetrics, LeafFailure> {
+        let size = self.font;
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let size = self
+            .extras
+            .as_ref()
+            .and_then(|e| e.hint_size)
+            .map_or(size, |points| size.at_hint_size(points));
         let font = MeasureFont {
-            size: self.font,
+            size,
             typography,
             runs,
         };
@@ -829,7 +839,12 @@ impl super::CoreLayoutDriver {
                 ));
             }
         }
-        let reservation = self.reservations.get(&id).cloned();
+        let reservation = self.reservations.get(&id).map(|r| r.text.clone());
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let mut hint_size = None;
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);
         #[cfg(all(exact_button_metrics, exact_select_control))]
@@ -892,6 +907,13 @@ impl super::CoreLayoutDriver {
                 } else {
                     &text
                 };
+                #[cfg(all(
+                    exact_native,
+                    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+                ))]
+                if text.is_empty() && !value.is_empty() {
+                    hint_size = self.reservations.get(&id).and_then(|r| r.hint_size);
+                }
                 // Keep a caret line in an empty editor and after a final hard break.
                 let measured = if value.is_empty() || value.ends_with('\n') {
                     DriverText::from_owned(format!("{value}\u{200b}"))
@@ -926,6 +948,13 @@ impl super::CoreLayoutDriver {
         #[cfg(all(exact_button_metrics, exact_select_control))]
         if popup {
             leaf.fit_popup(style);
+        }
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        if hint_size.is_some() {
+            leaf.extras.get_or_insert_with(Default::default).hint_size = hint_size;
         }
         leaf.set_authored_ratio(style);
         #[cfg(exact_host_appkit)]

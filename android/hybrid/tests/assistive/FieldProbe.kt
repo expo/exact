@@ -291,6 +291,37 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         expected.recycle()
         actual.recycle()
     }
+    for (editor in listOf(20f, 30f)) for (size in listOf(12, 28)) {
+        val growing = plain.copy(traits = CONTENT_SIZING_BIT)
+        val sized = growing.copy(traits = growing.traits or (size shl 25))
+        for (pitch in listOf(0f, 10f, 40f, 0f)) {
+            node.lineHeight = pitch
+            compare(frame(size.toFloat(), growing), frame(editor, sized), "Growing hint $size at $editor with pitch $pitch")
+        }
+    }
+    node.placeholder = "A\nB\nC"
+    for (editor in listOf(20f, 30f)) for (hint in listOf(12, 28)) {
+        node.fontSize = editor
+        val growing = plain.copy(traits = CONTENT_SIZING_BIT)
+        val sized = growing.copy(traits = growing.traits or (hint shl 25))
+        fun measured(value: String, font: Float): Float {
+            measurer.measure(value, font, 400, 0, false, 0f, 0f, false, node.width, Int.MAX_VALUE, size)
+            return size[1]
+        }
+        val height = maxOf(measured(node.placeholder, hint.toFloat()), measured("x", editor))
+        val edit = layout(sized, height)
+        check(edit.requestFocus())
+        edit.isCursorVisible = false
+        val before = frame(editor, sized, height)
+        val ime = checkNotNull(edit.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        check(ime.commitText("x", 1))
+        check(layout(sized, measured("x", editor)).text.toString() == "x")
+        check(ime.deleteSurroundingText(1, 0))
+        compare(before, frame(editor, sized, height), "Clear hint $hint at $editor")
+        edit.clearFocus()
+        edit.isCursorVisible = true
+    }
+    node.placeholder = "Search by title or author"
     val expected = frame(28f, plain)
     layout(plain.copy(traits = CONTENT_SIZING_BIT), 240f)
     compare(expected, frame(14f, large), "Wrapped hint after content sizing")

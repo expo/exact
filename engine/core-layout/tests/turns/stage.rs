@@ -241,6 +241,11 @@ fn text_and_environment_edits_roll_back_together() {
         .set_root_font(style_ir::BodyFont::from_points(19.).unwrap())
         .unwrap();
     driver.set_text_reservation(text, Some("0000")).unwrap();
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    driver.set_hint_size(text, Some(12)).unwrap();
     for page in [1, 2] {
         driver.set_aside(stage.rows[page], true).unwrap();
     }

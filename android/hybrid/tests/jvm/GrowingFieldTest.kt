@@ -28,6 +28,15 @@ internal fun testGrowingFieldSizing() {
 
     requireHybridEquals(true, EXACT_FIELD_SIZING_ENABLED, "full build enables growing fields")
 
+    for (font in listOf(20f, 30f)) {
+        editor.fontSize = font
+        for (size in listOf(12, 28, 127, 0)) {
+            editor.fieldHints = FieldHints(CONTENT_SIZING_BIT or (size shl 25), 0)
+            requireHybridEquals(size, editor.hintSize, "hint size at editor size $font")
+            requireHybridEquals(true, editor.growsWithContent, "hint size preserves content sizing")
+        }
+    }
+
     // 1. Scroll enablement: single line and 1px rounding fit without scroll; overflow above 1px enables scroll;
     //    shrink clamps scrollY while capped and clears scrollY to 0 when back within bounds.
     requireHybridEquals(

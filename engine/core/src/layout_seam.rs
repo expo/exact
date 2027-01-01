@@ -76,6 +76,28 @@ impl crate::Turn<'_> {
     }
 }
 
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+))]
+impl crate::Turn<'_> {
+    pub fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s.layout.rows.get(id).is_some_and(|row| {
+                matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                    && row.style.get().content_sized_field()
+            }) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_hint_size(id, size)?;
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
 mod session;
 mod shift;
 #[cfg(exact_text_limit)]
@@ -187,6 +209,12 @@ impl FontSize {
         self.units = units;
         self.point_bits = points.to_bits();
         self.leading_bits = start.line_height(points).map_or(u32::MAX, f32::to_bits);
+        self
+    }
+    /// A hint uses the line spacing already resolved for the editor.
+    pub fn at_hint_size(mut self, points: u8) -> Self {
+        self.units = i32::from(points) * 64;
+        self.point_bits = f32::from(points).to_bits();
         self
     }
     pub fn field(self) -> bool {
