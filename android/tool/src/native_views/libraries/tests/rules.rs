@@ -339,6 +339,15 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "unsupported consumer rule -keeppackagenames",
         ),
         ("-verbose @more.pro", "unsupported consumer rule -verbose"),
+        // R8 reads the end of an option's name as the start of the next option.
+        (
+            "-keeppackagenames-dontshrink",
+            "unsupported consumer rule -keeppackagenames-dontshrink",
+        ),
+        (
+            "-adaptresourcefilenames-include more.pro",
+            "unsupported consumer rule -adaptresourcefilenames-include",
+        ),
         (
             "-repackageclasses '' @more.pro",
             "unsupported consumer rule -repackageclasses",
@@ -506,7 +515,7 @@ fn seeded_rules_of_published_libraries_are_accepted() {
 
 /// Rules of firebase-auth 25.0.0, play-services-basement 18.12.1, appcenter 5.0.0, af-android-sdk
 /// 6.15.2, posthog 7.7.2, ARCore 1.6.0, Plaid 5.4.0, userexperior 7.4.5 and cronet-embedded 143.
-/// The last three are written for this test. Desugaring gives default methods such names, and
+/// The lines without a class from `-adaptclassstrings` on and the last three are written for this test. Desugaring gives default methods such names, and
 /// Kotlin adds a hyphen and a hash, which can start with one, to functions with value classes.
 const OPTIONAL: &str =
     "-keepclassmembers class * extends com.google.android.gms.internal.firebase-auth-api.zzaot {
@@ -531,6 +540,12 @@ const OPTIONAL: &str =
    <methods>;
 }
 -repackageclasses ''
+-adaptclassstrings
+-flattenpackagehierarchy
+-overloadaggressively
+-mergeinterfacesaggressively
+-dontskipnonpubliclibraryclassmembers
+-maximumremovedandroidloglevel 4
 -keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }
 -keep class sdk.Feed { void copy--Abc123(int); }";
 
@@ -580,6 +595,12 @@ fn seeded_options_that_an_app_can_do_without_are_left_out() {
             "16 -alwaysinline",
             "19 -maximumremovedandroidloglevel",
             "22 -repackageclasses",
+            "23 -adaptclassstrings",
+            "24 -flattenpackagehierarchy",
+            "25 -overloadaggressively",
+            "26 -mergeinterfacesaggressively",
+            "27 -dontskipnonpubliclibraryclassmembers",
+            "28 -maximumremovedandroidloglevel",
         ]
     );
 }
@@ -599,6 +620,11 @@ fn seeded_a_filter_for_every_warning_covers_only_the_library_that_brings_it() {
             ),
             ("io", library(&[("io/Sink", "")], ""), &[]),
             ("empty", library(&[], "-dontwarn"), &[]),
+            (
+                "okio",
+                library(&[("-dontshrink", ""), ("okio/-Util", "")], "-dontwarn"),
+                &[],
+            ),
         ],
         &library(&[("exact/local/one/Read", "")], ""),
     );
@@ -609,6 +635,7 @@ fn seeded_a_filter_for_every_warning_covers_only_the_library_that_brings_it() {
 -dontwarn sdk.A,sdk.B
 -dontnote sdk.A,sdk.B
 -dontwarn com.acme-sdk.**,**.Gone
+-dontwarn okio.-Util
 "
     );
     // Without names, R8 would read the option as a filter for the whole app.

@@ -984,7 +984,7 @@ class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec
 specific = r'-(?:assume[a-z]+|identifiernamestring|alwaysinline|maximumremovedandroidloglevel)\s'
 spare = re.compile(rf'{specific}(?:\s*\d+\s)?\s*{kind}{names}(?:\{{[^{{}}]*\}})?|-(?:' + '|'.join((
     r'maximumremovedandroidloglevel\s+\d+',
-    r'(?:keeppackagenames|adaptresourcefilenames|adaptresourcefilecontents|adaptclassstrings)\b[\w\s$.,*?!/<>-]*',
+    r'(?:keeppackagenames|adaptresourcefilenames|adaptresourcefilecontents|adaptclassstrings)(?![\w-])[\w\s$.,*?!/<>-]*',
     r'optimizations\s[\w\s,*!/]+', r'optimizationpasses\s+\d+', r'renamesourcefileattribute(?:\s+\w+)?',
     r'(?:repackageclasses|flattenpackagehierarchy)(?:\s+(?:[\w$.-]+|\'[\w$.-]*\'|"[\w$.-]*"))?',
     'allowaccessmodification|overloadaggressively|mergeinterfacesaggressively|keepparameternames|verbose',
@@ -1459,7 +1459,8 @@ for user, used in uses.items():
 owners = {id(a['jars']): a['module'] for a in artifacts}
 for rule in rules:
     # R8 also takes the class that refers to a missing one. The rest of the app still reports its own.
-    own = ','.join(sorted({name for digest in rule['scope'].values() for name in classes[digest]}))
+    # It reads a hyphen right after the option as the next option, so no such class can be named here.
+    own = ','.join(sorted({name for digest in rule['scope'].values() for name in classes[digest] if name[0] != '-'}))
     for i, (head, *_, line) in reversed(list(enumerate(rule['directives']))):
         if head in ('-dontwarn', '-dontnote'):
             if own:
