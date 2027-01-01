@@ -1,18 +1,8 @@
 //! Linux and Windows desktop C-shim compilation and shared-library linking helpers for
 //! Kotlin/Native 2.5.0 (`linux_arm64`, `linux_x64`, `mingw_x64`) (LLP 1279 D6).
 
-use crate::{
-    c::find_unix_cc,
-    codegen_kotlin_native, env_value, kotlin, kotlin_maven,
-    kotlin_native::{
-        ensure_exact_app_native_klib, ensure_generated_native_klib, find_kotlin_native_tools,
-        kn_target_for, prepare_native_cinterop_and_klibs, render_kotlin_native_generated,
-        KotlinNativeTools,
-    },
-    run, write_changed, Language, Package,
-};
+use crate::{c::find_unix_cc, env_value, kotlin_native::KotlinNativeTools, run, write_changed};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -74,35 +64,73 @@ pub(crate) fn desktop_kn_cc(
     if let Some(cc) = env_value(env_pairs, &format!("CC_{lower}")) {
         return Ok(Command::new(cc));
     }
-    if target.contains("linux") && !cfg!(target_os = "linux") {
-        let arch = if target.starts_with("aarch64") {
-            "aarch64"
-        } else {
-            "x86_64"
-        };
-        let deps = tools.konan_data_dir.join("dependencies");
-        if let Ok(entries) = fs::read_dir(&deps) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let s = name.to_string_lossy();
-                if s.starts_with(&format!("{arch}-unknown-linux-gnu-gcc")) {
-                    let cand = entry.path().join(format!(
-                        "{arch}-unknown-linux-gnu/bin/{arch}-unknown-linux-gnu-gcc"
-                    ));
-                    if cand.is_file() {
-                        return Ok(Command::new(cand));
-                    }
-                    let cand2 = entry
-                        .path()
-                        .join(format!("bin/{arch}-unknown-linux-gnu-gcc"));
-                    if cand2.is_file() {
-                        return Ok(Command::new(cand2));
-                    }
-                }
-            }
-        }
+    if let Some((bin, gcc)) = cross_linux_tools(target, tools)? {
+        // The GCC distribution supplies headers and libraries. Its executables are Linux ELF.
+        let mut cmd = Command::new(bin.join("clang"));
+        cmd.arg(format!("--target={target}"))
+            .arg(format!("--gcc-toolchain={}", gcc.display()))
+            .arg(format!(
+                "--sysroot={}",
+                gcc.join(target).join("sysroot").display()
+            ))
+            .arg("-fuse-ld=lld");
+        return Ok(cmd);
     }
     Ok(Command::new(find_unix_cc(target, env_pairs)))
+}
+
+fn cross_linux_tools(
+    target: &str,
+    tools: &KotlinNativeTools,
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    if !target.contains("linux") || !cfg!(target_os = "macos") {
+        return Ok(None);
+    }
+    let deps = tools.konan_data_dir.join("dependencies");
+    let mut dirs: Vec<_> = fs::read_dir(&deps)
+        .map_err(|e| format!("{}: {e}", deps.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    dirs.sort();
+    let llvm = dirs
+        .iter()
+        .rev()
+        .find(|p| p.join("bin/clang").is_file() && p.join("bin/ld.lld").is_file());
+    let gcc = dirs
+        .iter()
+        .rev()
+        .find(|p| p.join(target).join("sysroot/usr/include").is_dir());
+    match (llvm,gcc) {
+        (Some(llvm), Some(gcc)) => Ok(Some((llvm.join("bin"), gcc.clone()))),
+        _ => Err(format!("Missing Kotlin/Native LLVM or {target} sysroot in {}. Compile the Kotlin target with konanc first.", deps.display())),
+    }
+}
+
+pub(crate) fn archive(
+    target: &str,
+    tools: &KotlinNativeTools,
+    env: &[(&str, &str)],
+    library: &Path,
+    kn_archive: &Path,
+    entry: &Path,
+    objects: &[PathBuf],
+) -> Result<(), String> {
+    let key = format!("AR_{}", target.replace('-', "_"));
+    let ar = if let Some(path) = env_value(env, &key) {
+        PathBuf::from(path)
+    } else if target.contains("windows") {
+        find_kn_mingw_gcc(tools)?.with_file_name("ar.exe")
+    } else if let Some((bin, _)) = cross_linux_tools(target, tools)? {
+        bin.join("llvm-ar")
+    } else {
+        PathBuf::from("ar")
+    };
+    // Extracting and repacking loses members with the same name.
+    fs::copy(kn_archive, library).map_err(|e| format!("{}: {e}", library.display()))?;
+    let mut cmd = Command::new(ar);
+    cmd.arg("rcs").arg(library).arg(entry).args(objects);
+    run(cmd, "archive app.kt (Kotlin/Native)")
 }
 
 /// Links a standalone Kotlin/Native shared library (`Cdylib`) on Linux or Windows.
@@ -114,7 +142,7 @@ pub(crate) fn link_desktop_kn_cdylib(
     out_dir: &Path,
     release: bool,
     entry_o: &Path,
-    kn_archive: &Path,
+    archives: &[PathBuf],
     extra_objects: &[PathBuf],
     extra_link_flags: &[String],
     export_symbol: &str,
@@ -134,7 +162,7 @@ pub(crate) fn link_desktop_kn_cdylib(
         .args(release.then_some("-Wl,-s"))
         .arg(&def)
         .arg(entry_o)
-        .arg(kn_archive)
+        .args(archives)
         .args(extra_objects)
         .args(extra_link_flags)
         .args([
@@ -169,187 +197,11 @@ pub(crate) fn link_desktop_kn_cdylib(
         ])
         .args(release.then_some("-Wl,--strip-all"))
         .arg(entry_o)
-        .arg(kn_archive)
+        .args(archives)
         .args(extra_objects)
         .args(extra_link_flags)
         .args(["-lstdc++", "-lpthread", "-ldl", "-lm", "-o"])
         .arg(out_lib);
         run(link, "link app.kt (Kotlin/Native Linux SO)")
-    }
-}
-
-impl Package<'_> {
-    /// Builds `exact_app_code.dll` on Windows when `app.kt` (Kotlin/Native `mingw_x64`) is
-    /// present, linking the `exact_app_libraries` entry shim with Kotlin/Native's bundled MinGW
-    /// toolchain so the resulting PE DLL exports standard x64 C ABI `exact_app_libraries` with
-    /// zero MSVC/MinGW CRT conflict.
-    pub(crate) fn build_kotlin_windows_dll(
-        &self,
-        release: bool,
-        entry_c: &Path,
-        other_archives: &[PathBuf],
-        other_link_flags: &[String],
-        out_lib: &Path,
-    ) -> Result<Vec<PathBuf>, String> {
-        let plans = self
-            .plans
-            .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
-        let tools = find_kotlin_native_tools(self.env)?;
-        let kn_target = kn_target_for(self.target)?;
-        let mode = if release { "release" } else { "debug" };
-        let use_caches = !release;
-        let out_dir = self.work.join("kotlin-native").join(self.target).join(mode);
-        fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-
-        let source = self.app.join(Language::Kotlin.file_name());
-        let cfg = kotlin_maven::load_kotlin_config(self.app, self.target)?;
-        let all_sources = kotlin::collect_kotlin_sources(self.app, &source, &cfg)?;
-        let (sdk_klib, sdk_cache, sdk_stamp) =
-            ensure_exact_app_native_klib(self.root, self.work, &tools, kn_target, use_caches)?;
-        let (types_src, entry_kt_src, app_ir) =
-            render_kotlin_native_generated(self.app, plans, self.target)?;
-        let (types_klib, types_cache) = ensure_generated_native_klib(
-            &out_dir.join("types"),
-            "exact-types",
-            "ExactTypes.kt",
-            &types_src,
-            &sdk_klib,
-            sdk_cache.as_deref(),
-            &sdk_stamp,
-            &tools,
-            kn_target,
-            use_caches,
-        )?;
-        let pkg_built =
-            if let Some(pkg_src) = kotlin::render_used_kotlin_packages(self.app, Some(plans))? {
-                Some(ensure_generated_native_klib(
-                    &out_dir.join("packages"),
-                    "exact-packages",
-                    "ExactPackages.kt",
-                    &pkg_src,
-                    &sdk_klib,
-                    sdk_cache.as_deref(),
-                    &sdk_stamp,
-                    &tools,
-                    kn_target,
-                    use_caches,
-                )?)
-            } else {
-                None
-            };
-        let deps = prepare_native_cinterop_and_klibs(
-            self.app,
-            self.work,
-            self.target,
-            kn_target,
-            &cfg,
-            &tools,
-            self.env,
-            use_caches,
-            release,
-        )?;
-
-        let entry_kt = crate::c::msvc_path(&out_dir.join("ExactNativeEntry.kt"));
-        write_changed(&entry_kt, &entry_kt_src)?;
-        let kt_entry_c_src = codegen_kotlin_native::render_kotlin_native_entry_c(&app_ir);
-        let kt_entry_c = out_dir.join("exact_kotlin_native_entry.c");
-        write_changed(&kt_entry_c, &kt_entry_c_src)?;
-
-        let kn_base = out_dir.join("exact_kn");
-        let kn_archive = out_dir.join("libexact_kn.a");
-        let mut cmd = Command::new(&tools.konanc);
-        tools.configure_cmd(&mut cmd);
-        cmd.args(["-target", kn_target, "-p", "static"]);
-        if release {
-            cmd.arg("-opt");
-        } else {
-            cmd.arg("-g");
-            if let Some(stdlib_cache) = tools.prebuilt_cache_dir(kn_target, false) {
-                cmd.arg(format!("-Xcache-directory={}", stdlib_cache.display()));
-            }
-            if let Some(ref sc) = sdk_cache {
-                cmd.arg(format!("-Xcache-directory={}", sc.display()));
-            }
-            if let Some(ref tc) = types_cache {
-                cmd.arg(format!("-Xcache-directory={}", tc.display()));
-            }
-            if let Some((_, Some(ref pc))) = pkg_built {
-                cmd.arg(format!("-Xcache-directory={}", pc.display()));
-            }
-            for cd in &deps.cache_dirs {
-                cmd.arg(format!("-Xcache-directory={}", cd.display()));
-            }
-        }
-        cmd.arg("-l").arg(&sdk_klib).arg("-l").arg(&types_klib);
-        if let Some((ref pk, _)) = pkg_built {
-            cmd.arg("-l").arg(pk);
-        }
-        for k in &deps.klibs {
-            cmd.arg("-l").arg(k);
-        }
-        cmd.args(&cfg.flags)
-            .arg("-o")
-            .arg(&kn_base)
-            .args(&all_sources)
-            .arg(&entry_kt);
-        run(cmd, "compile app.kt (Kotlin/Native Windows)")?;
-
-        let kt_entry_o = out_dir.join("exact_kotlin_native_entry.o");
-        let mut cc = desktop_kn_cc(self.target, &tools, self.env)?;
-        cc.args(["-std=c11", if release { "-Os" } else { "-O1" }])
-            .arg("-I")
-            .arg(self.root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(self.root.join("app-library/kotlin/shim"))
-            .arg("-c")
-            .arg(&kt_entry_c)
-            .arg("-o")
-            .arg(&kt_entry_o);
-        run(cc, "compile Kotlin/Native Windows ABI shim")?;
-
-        let desktop_entry_o = out_dir.join("desktop_entry.o");
-        let mut cc2 = desktop_kn_cc(self.target, &tools, self.env)?;
-        cc2.args(["-std=c11", if release { "-Os" } else { "-O1" }])
-            .arg("-c")
-            .arg(entry_c)
-            .arg("-o")
-            .arg(&desktop_entry_o);
-        run(cc2, "compile Windows desktop entry")?;
-
-        let mut extra_objs = vec![desktop_entry_o];
-        extra_objs.extend(deps.extra_objects);
-        extra_objs.extend_from_slice(other_archives);
-
-        let mut extra_flags = deps.link_flags;
-        extra_flags.extend_from_slice(other_link_flags);
-
-        link_desktop_kn_cdylib(
-            self.target,
-            &tools,
-            self.env,
-            &out_dir,
-            release,
-            &kt_entry_o,
-            &kn_archive,
-            &extra_objs,
-            &extra_flags,
-            crate::desktop::EXPORT,
-            out_lib,
-        )?;
-
-        let mut watch_set = BTreeSet::new();
-        for s in all_sources {
-            watch_set.insert(s);
-        }
-        for w in cfg.watch {
-            watch_set.insert(w);
-        }
-        for w in deps.watch_files {
-            watch_set.insert(w);
-        }
-        for cf in &plans.contract_files {
-            watch_set.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
-        }
-        Ok(watch_set.into_iter().collect())
     }
 }

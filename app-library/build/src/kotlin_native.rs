@@ -5,7 +5,7 @@
 //! cached `exact-app-native.klib` / `exact-types-native.klib` / `exact-packages-native.klib` /
 //! `cinterop` static caches, incremental compilation (`-Xenable-incremental-compilation`), and an
 //! optional session-owned warm JVM worker (`KotlinNativeDevCompiler`, P12) running `K2Native`
-//! in-process to bring single-file edit latency under 1 s.
+//! in-process for repeated edits.
 
 use crate::{
     apple_target, apple_triple, cached, codegen_kotlin, codegen_kotlin_native, collect_ext,
@@ -738,6 +738,15 @@ impl Package<'_> {
         release: bool,
         source: &Path,
     ) -> Result<Built, String> {
+        self.compile_native(release, source, None)
+    }
+
+    fn compile_native(
+        &self,
+        release: bool,
+        source: &Path,
+        worker: Option<&mut KotlinNativeDevCompiler>,
+    ) -> Result<Built, String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -826,10 +835,12 @@ impl Package<'_> {
             for cd in &deps.cache_dirs {
                 cmd.arg(format!("-Xcache-directory={}", cd.display()));
             }
-            let ic_dir = out_dir.join("ic-cache");
-            fs::create_dir_all(&ic_dir).map_err(|e| format!("{}: {e}", ic_dir.display()))?;
-            cmd.arg("-Xenable-incremental-compilation")
-                .arg(format!("-Xic-cache-dir={}", ic_dir.display()));
+            if tools.prebuilt_cache_dir(kn_target, false).is_some() {
+                let ic_dir = out_dir.join("ic-cache");
+                fs::create_dir_all(&ic_dir).map_err(|e| format!("{}: {e}", ic_dir.display()))?;
+                cmd.arg("-Xenable-incremental-compilation")
+                    .arg(format!("-Xic-cache-dir={}", ic_dir.display()));
+            }
         }
         cmd.arg("-l").arg(&sdk_klib).arg("-l").arg(&types_klib);
         if let Some((ref pk, _)) = pkg_built {
@@ -843,7 +854,15 @@ impl Package<'_> {
             .arg(&kn_base)
             .args(&all_sources)
             .arg(&entry_kt);
-        run(cmd, "compile app.kt (Kotlin/Native)")?;
+        if let Some(worker) = worker {
+            let args: Vec<_> = cmd
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            worker.exec_in_worker(&args, &tools)?;
+        } else {
+            run(cmd, "compile app.kt (Kotlin/Native)")?;
+        }
 
         // 2. Compile generated C11 ABI wrapper (`exact_kotlin_native_entry.o`).
         let entry_o = out_dir.join("exact_kotlin_native_entry.o");
@@ -914,7 +933,7 @@ impl Package<'_> {
                     &out_dir,
                     release,
                     &entry_o,
-                    &kn_archive,
+                    std::slice::from_ref(&kn_archive),
                     &deps.extra_objects,
                     &link_flags,
                     "exact_library_kotlin",
@@ -930,27 +949,15 @@ impl Package<'_> {
                 .args(&deps.extra_objects);
             run(lt, "archive app.kt (Kotlin/Native)")?;
         } else {
-            // Non-Apple static library: unpack `libexact_kn.a` objects or merge via `ar`.
-            let unpack = out_dir.join("kn-objs");
-            let _ = fs::remove_dir_all(&unpack);
-            fs::create_dir_all(&unpack).map_err(|e| format!("{}: {e}", unpack.display()))?;
-            let lower = self.target.replace('-', "_");
-            let ar_bin = env_value(self.env, &format!("AR_{lower}")).unwrap_or("ar");
-            let mut x = Command::new(ar_bin);
-            x.current_dir(&unpack).arg("x").arg(&kn_archive);
-            run(x, "extract Kotlin/Native objects")?;
-            let mut objs = vec![entry_o];
-            objs.extend(deps.extra_objects);
-            if let Ok(rd) = fs::read_dir(&unpack) {
-                for e in rd.flatten() {
-                    if e.path().extension().and_then(|s| s.to_str()) == Some("o") {
-                        objs.push(e.path());
-                    }
-                }
-            }
-            let mut ar = Command::new(ar_bin);
-            ar.arg("rcs").arg(&library).args(&objs);
-            run(ar, "archive app.kt (Kotlin/Native)")?;
+            crate::kotlin_native_desktop::archive(
+                self.target,
+                &tools,
+                self.env,
+                &library,
+                &kn_archive,
+                &entry_o,
+                &deps.extra_objects,
+            )?;
         }
 
         let mut watch_set = BTreeSet::new();
@@ -1016,7 +1023,7 @@ public final class ExactKotlinNativeDevWorker {
 "#;
 
 /// Session-owned warm JVM worker that runs `K2Native` in-process with prebuilt stdlib/SDK static
-/// caches and incremental compilation for sub-second `app.kt` edits on macOS and iOS (P12).
+/// caches and incremental compilation for repeated `app.kt` edits on macOS and iOS (P12).
 pub struct KotlinNativeDevCompiler {
     child: Child,
     stdin: ChildStdin,
@@ -1024,7 +1031,6 @@ pub struct KotlinNativeDevCompiler {
     root: PathBuf,
     work: PathBuf,
     target: String,
-    kn_target: String,
 }
 
 impl KotlinNativeDevCompiler {
@@ -1041,7 +1047,6 @@ impl KotlinNativeDevCompiler {
             root: root.to_owned(),
             work: work.to_owned(),
             target: target.to_owned(),
-            kn_target,
         })
     }
 
@@ -1153,187 +1158,17 @@ impl KotlinNativeDevCompiler {
         crate_type: CrateType,
     ) -> Result<Built, String> {
         let _lock = lock_work(&self.work)?;
-        let tools = find_kotlin_native_tools(&[])?;
-        let source = app.join(Language::Kotlin.file_name());
-        let out_dir = self
-            .work
-            .join("kotlin-native")
-            .join(&self.target)
-            .join("debug");
-        fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-
-        let cfg = kotlin_maven::load_kotlin_config(app, &self.target)?;
-        let all_sources = kotlin::collect_kotlin_sources(app, &source, &cfg)?;
-        let (sdk_klib, sdk_cache, sdk_stamp) =
-            ensure_exact_app_native_klib(&self.root, &self.work, &tools, &self.kn_target, true)?;
-        let (types_src, entry_kt_src, app_ir) =
-            render_kotlin_native_generated(app, plans, &self.target)?;
-        let (types_klib, types_cache) = ensure_generated_native_klib(
-            &out_dir.join("types"),
-            "exact-types",
-            "ExactTypes.kt",
-            &types_src,
-            &sdk_klib,
-            sdk_cache.as_deref(),
-            &sdk_stamp,
-            &tools,
-            &self.kn_target,
-            true,
-        )?;
-        let pkg_built =
-            if let Some(pkg_src) = kotlin::render_used_kotlin_packages(app, Some(plans))? {
-                Some(ensure_generated_native_klib(
-                    &out_dir.join("packages"),
-                    "exact-packages",
-                    "ExactPackages.kt",
-                    &pkg_src,
-                    &sdk_klib,
-                    sdk_cache.as_deref(),
-                    &sdk_stamp,
-                    &tools,
-                    &self.kn_target,
-                    true,
-                )?)
-            } else {
-                None
-            };
-        let deps = prepare_native_cinterop_and_klibs(
+        let (root, work, target) = (self.root.clone(), self.work.clone(), self.target.clone());
+        Package {
             app,
-            &self.work,
-            &self.target,
-            &self.kn_target,
-            &cfg,
-            &tools,
-            &[],
-            true,
-            false,
-        )?;
-
-        let entry_kt = crate::c::msvc_path(&out_dir.join("ExactNativeEntry.kt"));
-        write_changed(&entry_kt, &entry_kt_src)?;
-        let entry_c_src = codegen_kotlin_native::render_kotlin_native_entry_c(&app_ir);
-        let entry_c = out_dir.join("exact_kotlin_native_entry.c");
-        write_changed(&entry_c, &entry_c_src)?;
-
-        let kn_base = out_dir.join("exact_kn");
-        let kn_archive = out_dir.join("libexact_kn.a");
-        let ic_dir = out_dir.join("ic-cache");
-        fs::create_dir_all(&ic_dir).map_err(|e| format!("{}: {e}", ic_dir.display()))?;
-
-        let mut kargs = vec![
-            "-target".into(),
-            self.kn_target.clone(),
-            "-g".into(),
-            "-p".into(),
-            "static".into(),
-        ];
-        if let Some(stdlib_cache) = tools.prebuilt_cache_dir(&self.kn_target, false) {
-            kargs.push(format!("-Xcache-directory={}", stdlib_cache.display()));
+            root: &root,
+            work: &work,
+            target: &target,
+            crate_type,
+            env: &[],
+            plans: Some(plans),
         }
-        if let Some(ref sc) = sdk_cache {
-            kargs.push(format!("-Xcache-directory={}", sc.display()));
-        }
-        if let Some(ref tc) = types_cache {
-            kargs.push(format!("-Xcache-directory={}", tc.display()));
-        }
-        if let Some((_, Some(ref pc))) = pkg_built {
-            kargs.push(format!("-Xcache-directory={}", pc.display()));
-        }
-        for cd in &deps.cache_dirs {
-            kargs.push(format!("-Xcache-directory={}", cd.display()));
-        }
-        kargs.push("-Xenable-incremental-compilation".into());
-        kargs.push(format!("-Xic-cache-dir={}", ic_dir.display()));
-        kargs.push("-l".into());
-        kargs.push(sdk_klib.display().to_string());
-        kargs.push("-l".into());
-        kargs.push(types_klib.display().to_string());
-        if let Some((ref pk, _)) = pkg_built {
-            kargs.push("-l".into());
-            kargs.push(pk.display().to_string());
-        }
-        for k in &deps.klibs {
-            kargs.push("-l".into());
-            kargs.push(k.display().to_string());
-        }
-        kargs.extend(cfg.flags.clone());
-        kargs.push("-o".into());
-        kargs.push(kn_base.display().to_string());
-        for s in &all_sources {
-            kargs.push(s.display().to_string());
-        }
-        kargs.push(entry_kt.display().to_string());
-
-        self.exec_in_worker(&kargs, &tools)?;
-
-        // Recompile `exact_kotlin_native_entry.o` only when `exact_kotlin_native_entry.c` changed.
-        let entry_o = out_dir.join("exact_kotlin_native_entry.o");
-        let entry_stamp = fingerprint(&["kn-entry-o-v1", &self.target, &entry_c_src], &[], &[])?;
-        cached(
-            &out_dir.join("entry_c.stamp"),
-            &entry_stamp,
-            entry_o.is_file(),
-            || {
-                let mut cc = native_cc(&self.target, &[])?;
-                cc.args(["-std=c11", "-fPIC", "-O1"])
-                    .arg("-I")
-                    .arg(self.root.join("app-library/abi/include"))
-                    .arg("-I")
-                    .arg(self.root.join("app-library/kotlin/shim"))
-                    .arg("-c")
-                    .arg(&entry_c)
-                    .arg("-o")
-                    .arg(&entry_o);
-                run(cc, "compile Kotlin/Native ABI shim")
-            },
-        )?;
-
-        let mut link_flags = if apple_target(&self.target).is_ok() {
-            apple_kn_link_flags(&self.target)
-        } else {
-            Vec::new()
-        };
-        link_flags.extend(deps.link_flags);
-
-        let library = out_dir.join(crate_type.artifact(&self.target));
-        let _ = fs::remove_file(&library);
-        if crate_type == CrateType::Cdylib {
-            let mut link = native_cc(&self.target, &[])?;
-            link.args([
-                "-dynamiclib",
-                "-O1",
-                "-Wl,-adhoc_codesign",
-                "-Wl,-dead_strip",
-                "-Wl,-u,_exact_library_kotlin",
-                "-Wl,-exported_symbol,_exact_library_kotlin",
-            ])
-            .arg(&entry_o)
-            .arg(&kn_archive)
-            .args(&deps.extra_objects)
-            .args(&link_flags)
-            .arg("-o")
-            .arg(&library);
-            run(link, "link app.kt (Kotlin/Native)")?;
-        } else {
-            let mut lt = Command::new("xcrun");
-            lt.args(["libtool", "-static", "-o"])
-                .arg(&library)
-                .arg(&entry_o)
-                .arg(&kn_archive)
-                .args(&deps.extra_objects);
-            run(lt, "archive app.kt (Kotlin/Native)")?;
-        }
-
-        let mut files = all_sources;
-        files.extend(cfg.watch);
-        files.extend(deps.watch_files);
-        Ok(Built {
-            library,
-            files,
-            link_flags,
-            resource_bundles: Vec::new(),
-            frameworks: Vec::new(),
-        })
+        .compile_native(false, &app.join(Language::Kotlin.file_name()), Some(self))
     }
 }
 
@@ -1354,8 +1189,7 @@ pub fn build_kotlin_native_cdylib(
     plans: &ContractPlans,
     release: bool,
 ) -> Result<Built, String> {
-    let lock = lock_work(work)?;
-    let _ = lock;
+    let _lock = lock_work(work)?;
     let source = app.join(Language::Kotlin.file_name());
     let pkg = Package {
         app,
