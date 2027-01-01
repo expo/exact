@@ -221,23 +221,31 @@ published('Back passes a history entry that records no page', 'covered-bare', cl
   await shows(page, 'Inbox');
 });
 
-const idle = replace(replace(replace(source, '  action leave:\n', '  action again:\n    nav = replaceCovered(nav, 99, path("document", "8"))\n  action leave:\n'),
+const again = (move, url) => replace(replace(replace(source, '  action leave:\n',
+  `  action again(url: string):\n    nav = ${move}\n  action leave:\n`),
   '    leave = leave\n', '    leave = leave\n    again = again\n'),
-'  inject:\n    leave: action()\n', '  inject:\n    leave: action()\n    again: action()\n')
-  .replace('      button "Leave" press=leave\n', '      button "Leave" press=leave\n      button "Again" press=again\n');
-published('a call that changes nothing leaves the history entry as it is', 'covered-idle', idle, '/', async page => {
-  await page.getByRole('link', {name: 'New draft'}).click();
-  await contact(page);
-  const state = () => page.evaluate(() => JSON.stringify(navigation.currentEntry.getState()));
-  await page.evaluate(() => scrollTo(0, 400));
-  const before = await state();
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent === 'Again').click());
-  await settled(page);
-  expect(await state()).toBe(before);
-});
+'  inject:\n    leave: action()\n', '  inject:\n    leave: action()\n    again: action(string)\n')
+  .replace('      button "Leave" press=leave\n', `      button "Leave" press=leave\n      button "Again" press=again("${url}")\n`);
+const stale = again('replaceCovered(nav, 99, url)', '/documents/8');
+const unknown = again('replace(nav, url)', '/absent');
+for (const [name, program] of [['a stale visit', stale], ['an unknown route', unknown]])
+  published(`a call with ${name} leaves the history entry as it is`, name.replaceAll(' ', '-'), program, '/', async page => {
+    await page.getByRole('link', {name: 'New draft'}).click();
+    await contact(page);
+    await settled(page);
+    await page.evaluate(() => scrollTo(0, 400));
+    const state = () => page.evaluate(() => navigation.currentEntry.getState());
+    const before = await state();
+    await page.getByRole('button', {name: 'Again'}).evaluate(button => button.click());
+    await settled(page);
+    expect(await state()).toEqual(before);
+  });
 
 const router = page => page.evaluate(() => navigation.currentEntry.getState().router);
 const fragment = replace(source, 'path("document", reply.id)', '"/draft#saved"');
+const restored = replace(replace(again('replaceCovered(nav, draftVisit, url)', '/draft'),
+  'path("document", reply.id)', '"/draft#saved"'),
+  '      h1 "Draft"', '      h1 "Draft"\n      link "Details" href="#details"');
 const onward = replace(source, '      button "Leave" press=leave',
   '      link "More" href=path("document", "8")\n      button "Leave" press=leave');
 const tabs = `routes nav:
@@ -324,6 +332,19 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     await page.goBack();
     await shows(page, 'Document 7');
   });
+  check('covered-restored', restored, async (page, build) => {
+    const answer = await drafted(page, '/draft#saved');
+    await contact(page);
+    await answer();
+    await page.getByRole('button', {name: 'Again'}).click();
+    expect((await router(page)).stack.at(-2)[5]).toBe('');
+    if (build === 'development') await page.reload();
+    await page.goBack();
+    await shows(page, 'Draft');
+    await page.getByRole('link', {name: 'Details'}).click();
+    expect(new URL(page.url()).hash).toBe('#details');
+    expect((await router(page)).stack.at(-1)[5]).toBe('details');
+  });
   check('tab-jump', tabs, async page => {
     await page.getByRole('link', {name: 'Draft'}).click();
     await shows(page, 'draft');
@@ -372,15 +393,20 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     await shows(page, 'Contact');
     expect((await router(page)).stack).toEqual(saved);
   });
-  for (const way of ['outside', 'early']) check('covered-' + way, source, async page => {
+  for (const way of ['outside', 'return', 'early']) check('covered-' + way, source, async page => {
     const answer = await drafted(page);
     await contact(page);
     await answer();
-    const below = (await router(page)).stack.slice(0, -1);
-    if (way === 'outside') {
+    const saved = (await router(page)).stack;
+    if (way !== 'early') {
       await page.route('https://away.example/', route => route.fulfill({contentType: 'text/html', body: 'Away'}));
       await page.goto('https://away.example/');
-      await page.evaluate(() => history.go(-2));
+      if (way === 'outside') await page.evaluate(() => history.go(-2));
+      else {
+        await page.goBack();
+        await shows(page, 'Contact');
+        await page.goBack();
+      }
     } else {
       const release = holdScripts();
       try {
@@ -392,7 +418,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     }
     await shows(page, 'Document 7');
     expect(path(page)).toBe('/documents/7');
-    expect((await router(page)).stack).toEqual(below);
+    expect((await router(page)).stack).toEqual(saved.slice(0, -1));
+    await page.goForward();
+    await shows(page, 'Contact');
+    expect((await router(page)).stack).toEqual(saved);
     await page.goto(new URL('/draft', page.url()).href);
     await shows(page, 'Draft');
     expect(path(page)).toBe('/draft');

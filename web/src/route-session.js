@@ -46,7 +46,8 @@ function routeNext(op,live,raw,d,arrival,capture){
     [cover,raw]=raw;op='replace';
     if(!live.stack.slice(0,-1).some(e=>e[0]===cover)){routeURL(raw);return live;}
   }
-  /* The screen on top stays, so nothing leaves it. */
+  /*}else{*//*}cover*//*fallback{*//*}else{*/const decoded=!d&&!arrival/*back{*/&&op!=='back'/*}else{*//*}back*//*select{*/&&op!=='select'/*}else{*//*}select*//*modal{*/&&op!=='dismiss'/*}else{*//*}modal*/&&routeURL(raw);
+  /*}fallback*//*cover{*//* The screen on top stays, so nothing leaves it. */
   if(cover===undefined){
 /*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
@@ -83,7 +84,7 @@ function routeNext(op,live,raw,d,arrival,capture){
   /*tabs{*/
   /*select{*/if(op==='select'){const tab=routeTab(out.tabs,raw);if(!tab)throw Error('select needs a declared tab');if(out.tab===raw)tab[1]=tab[1].slice(0,1);out.tab=raw;return out;}/*}else{*//*}select*/
   /*}else{*//*}tabs*//*back{*/if(op==='back'){out.stack=out.stack.slice(0,Math.max(1,out.stack.length-1));return out;}/*}else{*//*}back*/
-  /*modal{*/if(op==='dismiss'){let cut=Math.max(1,out.stack.length-1);for(let i=out.stack.length-1;i>0;i--){const pr=routeRows.find(r=>r.name===out.stack[i][1])?.presentation;if(pr==='sheet'||pr==='fullscreen'||(pr==='modalOnCompact'&&(typeof routeSplitWidth==='function'?routeSplitWidth():(typeof r!=='undefined'&&r.clientWidth>0?r.clientWidth:(typeof matchMedia==='function'&&matchMedia('(max-width:599px)').matches?0:1024)))<600)){cut=i;break;}}out.stack=out.stack.slice(0,cut);return out;}/*}else{*//*}modal*/d??=routeURL(raw);
+  /*modal{*/if(op==='dismiss'){let cut=Math.max(1,out.stack.length-1);for(let i=out.stack.length-1;i>0;i--){const pr=routeRows.find(r=>r.name===out.stack[i][1])?.presentation;if(pr==='sheet'||pr==='fullscreen'||(pr==='modalOnCompact'&&(typeof routeSplitWidth==='function'?routeSplitWidth():(typeof r!=='undefined'&&r.clientWidth>0?r.clientWidth:(typeof matchMedia==='function'&&matchMedia('(max-width:599px)').matches?0:1024)))<600)){cut=i;break;}}out.stack=out.stack.slice(0,cut);return out;}/*}else{*//*}modal*/d??=/*fallback{*//*}else{*/decoded||/*}fallback*/routeURL(raw);
   /*tabs{*//*reset{*/if(op==='reset'){out.tabs=[];/*reset-rows{*/$didReset=true;/*}else{*//*}reset-rows*//*local-fence{*/routeFenceBump();/*}else{*//*}local-fence*//*answers{*/$dropAnswers();/*}else{*//*}answers*/}/*}else{*//*}reset*//*}else{*//*reset{*/if(op==='reset'){out.stack=[];/*reset-rows{*/$didReset=true;/*}else{*//*}reset-rows*//*local-fence{*/routeFenceBump();/*}else{*//*}local-fence*//*answers{*/$dropAnswers();/*}else{*//*}answers*/}/*}else{*//*}reset*//*}tabs*/
   /*guard-reset{*/if(op==='preview'){out.tabs=[];op='reset';}/*}else{*//*}guard-reset*/
   /*tabs{*/if(!out.tabs.length)for(const row of routeRows.filter(r=>!r.notfound&&r.parent===null)){/*visit-params{*/const selected=d.row===row;/*}else{*/const url=d.row===row?d.url:routePathname(row);/*}visit-params*/out.tabs.push([row.name,[mint(row,/*visit-params{*/selected?d.url:routePathname(row),selected?d.params:null/*}else{*/url/*}visit-params*/,row.name,d.row===row?d.fragment||'':'')]]);}/*}else{*//*}tabs*/
@@ -109,8 +110,8 @@ function routeNext(op,live,raw,d,arrival,capture){
 /*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
 /*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
 /*cover{*/    if(cover!==undefined){
-      const was=out.was||[],ids=new Set(routeVisits(out).map(e=>e[0]));
-      out.was=was.filter(w=>!routeWas(w,old)&&(w[2][0]===old[0]||ids.has(w[2][0])))
+      const was=out.was||[],ids=new Set((out.tabs?out.tabs.flatMap(t=>t[1]):out.stack).map(e=>e[0]));
+      out.was=was.filter(w=>!routeWas(w,old)&&!routeWas(w,next)&&(w[2][0]===old[0]||ids.has(w[2][0])))
         .map(w=>w[2][0]===old[0]?[w[0],w[1],next,w[3],w[4]]:w);
       out.was.push([old[0],old[2],next,old[5],routeVersion(was)+1]);
     }
@@ -136,10 +137,10 @@ function routeNext(op,live,raw,d,arrival,capture){
 /*tabs{*/let nav=routeShape({tabs:[],tab:'',next:0});/*}else{*/let nav={stack:[],next:0};/*}tabs*/
 let published,traversing,publishing=0/*timed-commit{*/,routeRevision=0/*}else{*//*}timed-commit*//*native-pop{*/,entry,pending;const requests=new Map(),opener=Symbol()/*}else{*//*}native-pop*/;
 let record,writing/*route-scroll{*/,foreign/*}else{*//*}route-scroll*//*continuation{*//*}else{*//*route-scroll{*/,fresh={}/*}else{*//*}route-scroll*//*}continuation*/;
-const navigation=/*embed{*/routeNavApi/*}else{*/globalThis.navigation||{currentEntry:{key:'0',index:0,getState:()=>history.state},entries(){return[this.currentEntry]},updateCurrentEntry(o){history.replaceState(o.state,'')},addEventListener(t,f){t=='currententrychange'&&addEventListener('popstate',()=>f({navigationType:'traverse'}))},removeEventListener(){}}/*}embed*/;const historyEntry=()=>navigation.currentEntry,current=()=>record??=readRecord();
+const navigation=/*embed{*/routeNavApi/*}else{*/globalThis.navigation||{currentEntry:{key:'0',index:0,getState:()=>history.state},entries(){return[this.currentEntry]},updateCurrentEntry(o){history.replaceState(o.state,'')},addEventListener(t,f){t=='currententrychange'&&addEventListener('popstate',()=>f({navigationType:'traverse'}))},removeEventListener(){}}/*}embed*/;const historyEntry=()=>navigation.currentEntry/*cover{*/||{getState:()=>null}/*}else{*//*}cover*/,current=()=>record??=readRecord();
 function readRecord(){
   /*cover{*/let/*}else{*/const/*}cover*/ state=/*continuation{*/!published&&regionState.depart?regionState.depart.record:historyEntry().getState()/*}else{*/historyEntry().getState()/*}continuation*/;
-  /*cover{*/if(!state&&!published&&globalThis.navigation)try{
+  /*cover{*/if(!state&&globalThis.navigation)try{
     const key=routeBackup(historyEntry());
     state=JSON.parse(sessionStorage.getItem(key))||state;
     if(state)sessionStorage.removeItem(key);
@@ -242,19 +243,19 @@ number. A change to the query or fragment can leave the visit counter unchanged.
 const routeVersion=was=>Array.isArray(was)&&was.at(-1)?.[4]||0;
 const routeWas=(w,old)=>w[0]===old[0]&&w[1]===old[2]&&w[3]===(old[5]||'');
 const routeSuccessor=(router,old)=>old&&router.was?.find(w=>routeWas(w,old))?.[2];
-const routeVisits=router=>router.tabs?router.tabs.flatMap(t=>t[1]):router.stack;
 const routeTook=(router,old,e)=>routeSuccessor(router,old)?.[0]===e[0];
 const routeEntryVisit=()=>current().scope===routeScope&&current().router?.stack?.at(-1);
 const routeHeir=()=>routeSuccessor(nav,routeEntryVisit());
-/* WebKit can discard entry state on a cross-origin jump but keeps the entry key.
-Save the affected routers in this tab without their controls or slot values. */
+/* After a cross-site jump WebKit can send popstate without a current entry.
+A reload recovers its key. Keep only the router for each key in this tab. */
+addEventListener('popstate',()=>{if(!navigation.currentEntry)location.reload();});
 function routeBackup(entry){return 'exact:covered:'+entry.key;}
 addEventListener('pagehide',()=>{
   if(published?.was)try{
     const {was,next}=published;
     for(const entry of navigation.entries()){
       const {scope,authGen,router}=entry.getState()||{};
-      if(scope===routeScope&&authGen===current().authGen&&router&&routeVisits(router).some(e=>routeSuccessor(published,e)))
+      if(scope===routeScope&&authGen===current().authGen&&router)
         sessionStorage.setItem(routeBackup(entry),JSON.stringify({scope,authGen,router:{...router,next,was}}));
     }
   }catch{}
