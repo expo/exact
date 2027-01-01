@@ -9,6 +9,7 @@ paths = [
     "engine/core-engine/src/data/events.rs",
     "js/ibex",
     "js/ts-build/src/exact-actor.mjs",
+    "js/ts-build/src/exact-fetch.mjs",
     "services/authority",
     "services/http",
 ]

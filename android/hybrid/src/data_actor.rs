@@ -418,7 +418,12 @@ impl Worker {
                             continue;
                         }
                         #[cfg(exact_app_http)]
-                        Some(Job::Install(client)) => sender = Some(client),
+                        Some(Job::Install(client)) => {
+                            sender = Some(client);
+                            if active.load(Ordering::Acquire) != epoch {
+                                continue;
+                            }
+                        }
                         _ if active.load(Ordering::Acquire) != epoch => continue,
                         #[cfg(exact_app_http)]
                         Some(Job::Fetched(reply)) => vm.complete_fetch(reply),

@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Build a release ARM Android APK for any Exact Contract app using the hybrid HWUI host.
 # Usage: ./android/hybrid/build.sh <app-dir> [--abis <list>] [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
 # `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
@@ -1055,7 +1054,7 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
-compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" ${EXACT_ANDROID_ACTOR:+"$EXACT_ANDROID_ACTOR"} | cksum | tr ' ' -)"
 # A flag can carry another name than the property or element that asks for it, so both are listed.
 # shellcheck disable=SC2086
 {

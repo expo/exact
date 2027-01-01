@@ -81,22 +81,14 @@ impl Loader<'_, '_> {
     ) -> Result<(), Vec<crate::CompileError>> {
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
-        let names = imported(
-            module,
-            directory,
-            &mut grants,
-            target,
-            self,
-            manifest.or(self.sources.manifest.as_ref()),
-        );
+        let manifest = manifest.or(self.sources.manifest.as_ref());
+        let names = imported(module, directory, &mut grants, target, self, manifest);
         self.sources.fetch_grants = grants;
         let mut names = names?;
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        let actor = manifest
-            .or(self.sources.manifest.as_ref())
-            .is_some_and(|m| !m.data_actor().is_empty());
+        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         if (target == Some("android") && actor)
             || (matches!(target, Some("ios" | "macos"))
                 && (actor || self.units.iter().any(|u| !u.file.collections().is_empty())))
@@ -824,6 +816,7 @@ fn imported(
             .collect(),
     });
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
+    let android_actor = actor && target == Some("android");
     let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
@@ -842,10 +835,7 @@ fn imported(
                 if let Ok(Some(mut export)) =
                     exact_js_admit::app_grant_export(program, &mut Default::default())
                 {
-                    if actor
-                        && target == Some("android")
-                        && (!export.sockets.is_empty() || !export.secrets.is_empty())
-                    {
+                    if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
                         let at =
                             oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
                         refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
@@ -864,6 +854,14 @@ fn imported(
         });
         if let Some(grants) = grants.as_mut().filter(|_| file == module) {
             grants.exports.clone_from(&own.names);
+        }
+        if android_actor {
+            if let Some((spec, _, at)) = imports
+                .iter()
+                .find(|(s, _, _)| matches!(s.as_str(), "exact:app" | "exact:table"))
+            {
+                refusal = Some((format!("Android dataActor cannot import {spec}. Remove the import from the TypeScript module or remove dataActor from app.json."), *at));
+            }
         }
         if let Some((message, at)) = refusal {
             let mut error = super::name_error(

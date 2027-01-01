@@ -367,17 +367,23 @@ fn with_timers(source: &str) -> String {
 #[cfg(exact_app_http)]
 #[test]
 fn retained_http_reads_obey_grants_and_reset() {
-    retained_http("reset");
+    retained_http("reset", false);
+}
+
+#[cfg(exact_app_http)]
+#[test]
+fn retained_fetch_reads_a_chunk_and_cancels() {
+    retained_http("reset", true);
 }
 
 #[cfg(exact_app_http)]
 #[test]
 fn actor_timeout_closes_outstanding_reads() {
-    retained_http("timeout");
+    retained_http("timeout", false);
 }
 
 #[cfg(exact_app_http)]
-fn retained_http(end: &str) {
+fn retained_http(end: &str, stream: bool) {
     use exact_android::{app_http::Step, encode_http_headers};
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let plan = contract::compile(
@@ -403,19 +409,31 @@ component App:
 "#,
     )
     .unwrap();
-    let source = r#"import {fetch} from "exact:http";
+    let fetch = if stream {
+        include_str!("../../../js/ts-build/src/exact-fetch.mjs").replace("export async", "async")
+    } else {
+        r#"import {fetch} from "exact:http";"#.to_owned()
+    };
+    let source = fetch
+        + r#"
 let count = 0;
 async function notes(url) {
   if (url === "spin") { while (true) {} }
   try {
     const reply = await fetch(url, {method:"GET"});
+    if (reply.body && reply.body.getReader) {
+      const reader = reply.body.getReader();
+      const part = await reader.read();
+      await reader.cancel();
+      if (part.done || part.value[0] !== 42) return "missing chunk";
+    }
     return reply.status + ":" + ++count;
   } catch (e) { return "denied"; }
 }
 export {notes};"#;
     let range = source.rfind("export").unwrap()..source.len();
     let bindings = [("notes".into(), "notes".into())];
-    let input = BundleInput::admit(source, range.clone(), &bindings)
+    let input = BundleInput::admit(&source, range.clone(), &bindings)
         .unwrap()
         .with_http();
     let code = compile_bundle("app.bundle.mjs", &input, Some(range))
@@ -423,13 +441,13 @@ export {notes};"#;
         .with_fetch_grants(&["net.fetch https://127.0.0.1".into()])
         .confined_actor();
     let (mut session, mut mirror, rx) = open_bytes(&plan, code.bytes, &["notes"]);
-    let (send, heads) = mpsc::channel();
+    let (send, started) = mpsc::channel();
     let (close, closed) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let wait = std::sync::Mutex::new(wait);
     session.install_app_http(
-        Arc::new(move |step, id, _| match step {
-            Step::Head => {
+        Arc::new(move |step, id, _| {
+            if matches!((step, stream), (Step::Head, false) | (Step::Read, true)) {
                 send.send(id).unwrap();
                 if id <= 2 {
                     wait.lock()
@@ -437,20 +455,25 @@ export {notes};"#;
                         .recv_timeout(Duration::from_secs(10))
                         .unwrap();
                 }
-                let status = if id <= 2 { "201" } else { "200" };
-                Some(encode_http_headers(&[(":status".into(), status.into())]).unwrap())
             }
-            Step::Read => Some(vec![]),
-            Step::Close if id <= 2 => {
-                let _ = close.send(id);
-                None
+            match step {
+                Step::Head => {
+                    let status = if id <= 2 { "201" } else { "200" };
+                    Some(encode_http_headers(&[(":status".into(), status.into())]).unwrap())
+                }
+                Step::Read if stream => Some(vec![42]),
+                Step::Read => Some(vec![]),
+                Step::Close => {
+                    let _ = close.send(id);
+                    None
+                }
+                _ => None,
             }
-            _ => None,
         }),
         Arc::new(|| {}),
     );
     for _ in 0..2 {
-        heads
+        started
             .recv_timeout(Duration::from_secs(10))
             .expect("actor must dispatch both reads");
     }
@@ -486,7 +509,15 @@ export {notes};"#;
             .iter()
             .all(|s| labels.iter().any(|v| v == *s))
         {
-            assert_eq!(heads.try_iter().count(), 2);
+            assert_eq!(started.try_iter().count(), 2);
+            if stream {
+                let mut ids = [0; 2];
+                for id in &mut ids {
+                    *id = closed.recv_timeout(Duration::from_secs(10)).unwrap();
+                }
+                ids.sort_unstable();
+                assert_eq!(ids, [3, 4]);
+            }
             return;
         }
     }

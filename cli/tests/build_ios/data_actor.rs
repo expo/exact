@@ -804,3 +804,50 @@ fn seeded_data_actor_socket() {
         }
     }
 }
+
+#[cfg(not(windows))]
+#[test]
+fn android_actor_refuses_direct_imports() {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"name":"Counter","id":"dev.exact.counter"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#,
+    );
+    write(
+        "app.contract",
+        &APP.replace(
+            "component App:",
+            "component App:\n  resource b = banner() as shape string else empty()",
+        ),
+    );
+    write(
+        "app.rs",
+        r#"#[derive(Default)]
+struct Mixed;
+exact_app::export!(Mixed: banner; scale);
+impl Mixed {
+    async fn banner(&self) -> Result<String, exact_app::Error> { Ok("hello".into()) }
+}
+fn scale(x: f64) -> f64 { x * 10.0 }
+"#,
+    );
+    for (module, name, value) in [
+        ("exact:app", "scale", "scale(1)"),
+        ("exact:table", "table", "table ? 1 : 0"),
+    ] {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ {name} }} from "{module}";
+export function count() {{ return {value} }}"#
+            ),
+        );
+        refused(
+            dir,
+            "android",
+            &format!("Android dataActor cannot import {module}"),
+        );
+    }
+}
