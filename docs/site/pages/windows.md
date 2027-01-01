@@ -85,7 +85,7 @@ component Note(id: string):
     close()
   view:
     column gap=12 padding=24:
-      head title=`Note ${id}`
+      h1 `Note ${id}`
       input value=words input=edit aria-label=`Words of note ${id}`
       button "Done" press=done
 ```
