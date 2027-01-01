@@ -1257,7 +1257,7 @@ For a [macOS provider that writes its own files](../../modules/AUTHORING.md#read
 
 To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Mac, Linux or Windows app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
 
-To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit Canvas drawers in `data/`, `surfaces` and `worlds`.
+To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit `worlds` and Canvas drawers in `data/`.
 
 The other hosts refuse a module that requires `app.spotlight`. In an app that also runs there, call the module under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../modules/BUILTINS.md). The grant can stay in `app.json`.
 
@@ -1785,6 +1785,12 @@ Use `host.web.head` in `app.json` for tags shared by all web pages, including th
 ```
 
 Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put one import map before all module scripts. Use `imports` and `scopes` for site modules. Exact supplies module integrity and reserves names starting with `regions/` for page navigation. On split pages the build combines both sets of imports in the same tag.
+
+The scripts that fit text, scroll a box or play an animation keep their helpers off `window`. Your script can still call the browser’s own functions. For example, to select the first “Details” on load in browsers that support `find`, add `{"script":{"src":"assets/setup.js"}}` to `host.web.head` and put this in `assets/setup.js`.
+
+```js
+addEventListener("load", () => window.find?.("Details"))
+```
 
 Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
 
