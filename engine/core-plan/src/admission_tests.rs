@@ -67,7 +67,7 @@ fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     let menu = r#"column id="m" popover="auto" role="menu" toggle=changed:
         button "Item" role="menuitem" press=go"#;
     let alert = r#"dialog id="alert" role="alertdialog" aria-label="Question" popover="auto" toggle=changed:
-        text "Question""#;
+        button "OK" press=go commandfor="alert" command="close""#;
     for (view, host, refused) in [
         (menu, UIKit, Some("handlers.toggle-target")),
         (menu, AndroidCanvas, None),
