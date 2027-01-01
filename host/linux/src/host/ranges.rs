@@ -361,6 +361,13 @@ impl<
         if std::mem::replace(&mut ranges.read, now) == now {
             return;
         }
+        // An editor at its start says nothing. Know its text, so that a later write is seen as one.
+        if let Some(field) = self.focused_field() {
+            if let Some(mut ranges) = self.ranges.take() {
+                self.follow_scrolled(&mut ranges, field);
+                self.ranges = Some(ranges);
+            }
+        }
         let mut depth = 0;
         while let Some(open) = self.menus.stack.get(depth) {
             let source = open.opener.node;

@@ -504,10 +504,7 @@ impl Forms {
             return Err("invalid text field edit".into());
         }
         #[cfg(feature = "tray")]
-        if host.points_at_text() {
-            let caret = caret_after(form.ledger.text(), &sent.text);
-            host.field_edited(node, &sent.text, caret);
-        }
+        host.field_edited(node, &sent.text, sent.caret);
         form.ledger.take(&sent);
         if marked {
             host.enter_marked(node, sent.text)?;
@@ -747,15 +744,6 @@ fn points_at_text<C: Sources>(_host: &Host<C>) -> bool {
     return _host.points_at_text();
     #[cfg(not(feature = "tray"))]
     false
-}
-
-/// The end of what one change put in place of a part of `before`, in UTF-16 units.
-#[cfg(feature = "tray")]
-fn caret_after(before: &str, after: &str) -> usize {
-    let pairs = before.chars().rev().zip(after.chars().rev());
-    let same = pairs.take_while(|(a, b)| a == b);
-    let kept: usize = same.map(|(c, _)| c.len_utf16()).sum();
-    after.encode_utf16().count() - kept
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {

@@ -387,7 +387,9 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
 /// Offsets count in the text of a field that shows it as it is.
 #[test]
 fn seeded_a_range_needs_a_plain_field() {
-    const PAGE: &str = r#"component App:
+    const PAGE: &str = r#"atom person prefix="@"
+
+component App:
   state draft = "the tide"
   state name = "note"
   action point:
@@ -416,6 +418,22 @@ fn seeded_a_range_needs_a_plain_field() {
         (
             "input id=\"note\"",
             "textarea markup=\"markdown\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\" aria-label=\"Note\" bind=draft",
+            "input type=\"color\" id=\"note\" aria-label=\"Note\" value=\"#102030\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "textarea atoms=\"person\" atomFaces=[] id=\"note\"",
+            false,
+        ),
+        // A search field whose name is computed can be the source too.
+        (
+            "input id=\"note\"",
+            "input type=\"search\" id=name aria-label=\"Find\" bind=draft\n      input id=\"note\"",
             false,
         ),
         ("source=\"note\"", "source=\"other\"", false),

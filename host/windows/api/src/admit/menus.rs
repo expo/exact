@@ -225,12 +225,15 @@ impl Report<'_> {
         }
     }
 
-    /// Whether each element with this `id` is a field whose text a popover can point at. The
-    /// window checks an `id` that is computed.
+    /// Whether each element with this `id` is a field whose text a popover can point at. An
+    /// element whose `id` is computed can have it too. The window opens nothing at one that is no
+    /// field, but it cannot tell a search field from a plain one.
     fn plain_fields(&self, source: Option<&str>) -> bool {
         let plan = self.plan;
         let plain = |node: &NodesRow| {
+            // A `color` input is a button here.
             exact_core_plan::hears_paste(plan, node)
+                && !exact_core_plan::color_input(plan, node)
                 && !bound(plan, node, PropId::Atoms)
                 && matches!(
                     (
@@ -241,11 +244,16 @@ impl Report<'_> {
                 )
         };
         let own = |node: &NodesRow| literal(plan, node, PropId::Id);
-        let mut may_be = plan.nodes.iter().filter(|node| {
-            bound(plan, node, PropId::Id) && own(node).is_none_or(|id| Some(id) == source)
-        });
-        let mut named = plan.nodes.iter().filter(|node| own(node) == source);
-        named.all(|node| plain(&node)) && may_be.any(|node| plain(&node))
+        let mut found = false;
+        plan.nodes.iter().all(|node| {
+            let named = own(&node).is_some();
+            if !bound(plan, &node, PropId::Id) || named && own(&node) != source {
+                return true;
+            }
+            let plain = plain(&node);
+            found |= plain;
+            plain || !named && node.node_type != NodeType::TextInput as u8
+        }) && found
     }
 
     /// Check one of [`MENU`].
@@ -364,7 +372,7 @@ const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
 const RANGE_OF_SOURCE: &str =
-    "On Windows, `selectionStart` and `selectionEnd` need the `id` of a plain text `input` or `textarea` as `source`. Remove them for a password or a search field, a field with `markup` and any other element, or pass `sourceRect` with a rectangle in it.";
+    "On Windows, `selectionStart` and `selectionEnd` need the `id` of a plain text `input` or `textarea` as `source`. Remove them for a password or a search field, a field with `markup` or `atoms` and any other element, or pass `sourceRect` with a rectangle in it. If another such field has a computed `id`, give that field a constant one.";
 
 pub(super) const TOGGLE: &str =
     "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";

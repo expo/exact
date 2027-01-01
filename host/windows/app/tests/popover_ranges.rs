@@ -2,7 +2,7 @@
 #![cfg(feature = "standard")]
 mod support;
 use exact_linux::font;
-use exact_windows::{forms::Active, Display, Input};
+use exact_windows::{forms::Active, tree::Action, Display, Input};
 use exact_windows_app::Standard;
 use exact_windows_editor::{draft::Draft, Top};
 use support::*;
@@ -67,6 +67,18 @@ fn corner(d: &Display<Standard>) -> Option<(i32, i32)> {
     let controls = &d.host.presented()?.controls;
     let rect = controls.iter().find(|c| c.node == node)?.rect;
     Some((rect.x, rect.y))
+}
+
+fn menu(source: &str) -> String {
+    source
+        .replace("popover=\"manual\"", "popover=\"auto\" role=\"menu\"")
+        .replace("text \"i\"", "button \"Copy\"")
+}
+
+/// Where the system menu stands that the window shows after a frame.
+fn menu_corner(d: &mut Display<Standard>) -> Option<(i32, i32)> {
+    let menu = d.settle_popover(false).unwrap()?;
+    Some((menu.across.0, menu.down.0))
 }
 
 fn a() -> i32 {
@@ -138,6 +150,41 @@ fn a_panel_stands_at_the_first_line_of_a_range_that_shows() {
     assert_eq!(d.host.text("said").unwrap(), "open closed ");
     point(&mut d, last);
     assert_eq!(corner(&d), None);
+}
+
+/// The letters around the caret do not say where it is when they are all the same.
+#[test]
+fn a_repeated_letter_does_not_hide_the_caret() {
+    let source = page(&[]).replace(LINES.replace('\n', "\\n").as_str(), "\\n\\n\\n\\n\\n");
+    let mut d = open(&source);
+    click(&mut d, "note");
+    let all = field(&d).published;
+    let mut draft = Draft::new(field(&d).face.field, &all);
+    let mut change = |d: &mut Display<Standard>, range, text: &str| {
+        let message = d.targets().draft(draft.edit(range, text));
+        assert!(d.deliver(message, |frame, _| Ok(frame)).unwrap());
+        show(d);
+    };
+    // The last of six lines, and then of seven and six, in a field that shows three.
+    change(&mut d, 5..5, "\n");
+    assert_eq!(corner(&d), Some((20, under(3))));
+    change(&mut d, 5..6, "");
+    assert_eq!(corner(&d), Some((20, under(3))));
+}
+
+/// The editor puts the caret at the end of a text that the action wrote.
+#[test]
+fn an_action_that_rewrites_the_text_keeps_the_caret_in_view() {
+    let source = page(&[]).replace("draft = v\n", "draft = v + \"!\"\n");
+    let source = source.replace("v.length", "v.length + 1");
+    let mut d = open(&source);
+    click(&mut d, "note");
+    scroll(&mut d, 33, 0.);
+    edit(&mut d, &format!("{LINES}a"));
+    assert_eq!(
+        corner(&d),
+        Some((20 + 11 * a() + font::glyph('!').0 as i32, under(3)))
+    );
 }
 
 /// Only the lines around the part that shows are laid out.
@@ -234,26 +281,36 @@ fn a_panel_follows_a_range_as_the_page_scrolls_and_closes_without_it() {
         "      scroll height=150 width=200 padding-left=20 padding-right=0:\n        textarea",
     );
     let source = source.replace("width=150 height=54", "width=150 height=400 flex-shrink=0");
-    let menu = source
-        .replace("popover=\"manual\"", "popover=\"auto\" role=\"menu\"")
-        .replace("text \"i\"", "button \"Copy\"");
-    for (source, system) in [(source, false), (menu, true)] {
+    for (source, system) in [(source.clone(), false), (menu(&source), true)] {
         let mut d = open(&source);
         point(&mut d, [25, 27]);
-        let place = |d: &Display<Standard>| match system {
-            true => d.popover().map(|menu| (menu.across.0, menu.down.0)),
+        let place = |d: &mut Display<Standard>| match system {
+            true => menu_corner(d),
             false => corner(d),
         };
-        assert_eq!(place(&d), Some((20 + 3 * a(), under(3))));
+        assert_eq!(place(&mut d), Some((20 + 3 * a(), under(3))));
         send(&mut d, Input::Wheel(30, 50, 40.));
         show(&mut d);
-        assert_eq!(place(&d), Some((20 + 3 * a(), under(3) - 40)));
+        assert_eq!(place(&mut d), Some((20 + 3 * a(), under(3) - 40)));
         // The third line leaves, and the field still shows.
         send(&mut d, Input::Wheel(30, 50, 20.));
         show(&mut d);
-        assert_eq!(place(&d), None);
+        assert_eq!(place(&mut d), None);
+        assert_eq!(d.host.text("said").unwrap(), "open closed ");
         assert!(d.host.find("note").is_some());
     }
+}
+
+/// The app hears it although a system menu is no panel.
+#[test]
+fn a_system_menu_closes_when_the_field_scrolls_its_range_away() {
+    let mut d = open(&menu(&page(&[[2, 5]])));
+    click(&mut d, "note");
+    point(&mut d, [2, 5]);
+    assert_eq!(menu_corner(&mut d), Some((20 + 2 * a(), under(1))));
+    scroll(&mut d, 33, 0.);
+    assert_eq!(d.host.text("said").unwrap(), "open closed ");
+    assert_eq!(menu_corner(&mut d), None);
 }
 
 /// The painter of a window measures the text that it draws.
@@ -285,4 +342,21 @@ fn a_page_without_ranges_measures_nothing() {
     let mut d = open(&source);
     click(&mut d, "note");
     assert!(!field(&d).points);
+}
+
+/// A screen reader writes the text, and the editor puts the caret at its end.
+#[test]
+fn text_that_a_tool_writes_keeps_the_caret_in_view() {
+    let mut d = open(&page(&[]));
+    click(&mut d, "note");
+    let watch = d.targets().watch();
+    show(&mut d);
+    let tree = watch.tree();
+    let note = tree.items.iter().find(|item| item.name == "Note").unwrap();
+    for (text, letters) in [(format!("{LINES}aa"), 12), ("\n".repeat(6), 0)] {
+        let message = d.targets().act(note.id, Action::Write(text));
+        d.deliver(message, |frame, _| Ok(frame)).unwrap();
+        show(&mut d);
+        assert_eq!(corner(&d), Some((20 + letters * a(), under(3))));
+    }
 }

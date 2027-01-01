@@ -673,6 +673,7 @@ fn check_node_features(
         error.file = site.map(|(file, _)| file.into());
         errors.push(error);
     }
+    errors.extend(caret_refusal(plan, target, map));
     errors.extend(value_refusals(plan, target, map));
     errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -707,6 +708,40 @@ fn check_node_features(
             errors.push(error);
         }
     }
+}
+
+/// A popover of iOS and macOS points at letters, so a range without one would open nothing.
+fn caret_refusal(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Option<CompileError> {
+    if !matches!(target, "ios" | "macos") {
+        return None;
+    }
+    let (id, pc) = plan.actions.iter().enumerate().find_map(|(id, action)| {
+        let ops: Vec<_> = exact_plan::bytecode::instructions_of(plan.code_at(action.body))
+            .flatten()
+            .collect();
+        // The two offsets come before the two names.
+        let call = ops.windows(5).find(|ops| {
+            let [start, end, _, _, call] = ops else {
+                return false;
+            };
+            call.op == Opcode::Command
+                && call.args[1] == 4
+                && plan.str(StrId(call.args[0] as u32)) == "showPopover"
+                && [start, end].iter().all(|op| op.op == Opcode::Number)
+                && start.number == end.number
+        })?;
+        Some((ActionsId(id as u32), call[4].pc))
+    })?;
+    let site = map.and_then(|map| map.command(id, pc));
+    let mut error = CompileError::from(contract_lower::LowerError {
+        id: "type-popover-command",
+        span: site.map_or_else(Span::default, |(_, span)| span),
+        message: format!(
+            "On {target}, `showPopover` cannot point at the caret. Give it a `selectionStart` before its `selectionEnd`, or leave both out."
+        ),
+    });
+    error.file = site.map(|(file, _)| file.into());
+    Some(error)
 }
 
 pub(crate) fn check_saved_host_support(
