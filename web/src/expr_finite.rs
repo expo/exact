@@ -180,7 +180,6 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
     let probe = plan.style_probe();
-    probe.facts.derive_cache.set(plan.facts.derive_cache.get());
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
