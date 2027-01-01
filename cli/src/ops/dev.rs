@@ -217,7 +217,7 @@ fn run_with(
     }
     let launch = match host {
         Some("ios") => {
-            ios::observe(&mut inputs, &ios);
+            ios::observe(&mut inputs, &mut ios);
             if request.flag("phone") {
                 phone::Phone::launch(request)
                     .map(|running| {
@@ -296,7 +296,7 @@ fn run_with(
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            ios::observe(&mut inputs, &ios);
+                            ios::observe(&mut inputs, &mut ios);
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
@@ -349,7 +349,7 @@ fn run_with(
                     }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
-                    ios::observe(inputs, &ios);
+                    ios::observe(inputs, &mut ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
@@ -603,6 +603,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    compiler: Option<Box<contract::CompileSession>>,
     preview: Option<String>,
     store: Option<preview::Store>,
     app: PathBuf,
@@ -641,6 +642,7 @@ impl IosRunner {
         Self {
             app,
             run_root,
+            compiler: None,
             preview: None,
             store: None,
             generation: 0,

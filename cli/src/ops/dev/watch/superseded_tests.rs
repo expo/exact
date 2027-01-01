@@ -69,7 +69,7 @@ fn seeded_only_the_last_of_the_saves_during_a_build_is_shown() {
             fs::rename(copy, &entry).unwrap();
         }
     });
-    assert_eq!(dev.built, ["six", "six"]);
+    assert_eq!(dev.built, ["six"]);
     assert_eq!(dev.shown, dev.built);
 
     // A person who asked for a build sees it.
@@ -153,7 +153,7 @@ fn seeded_writing_an_older_file_again_holds_nothing_back() {
             fs::rename(copy, &generated).unwrap();
         }
     });
-    assert_eq!(dev.shown, ["one", "one"]);
+    assert_eq!(dev.shown, ["one"]);
     dev.save("two");
     dev.poll(false, |build, watch| {
         if build == 1 {
@@ -163,4 +163,45 @@ fn seeded_writing_an_older_file_again_holds_nothing_back() {
         }
     });
     assert_eq!((dev.built.len(), &dev.shown[..]), (2, &["two".into()][..]));
+}
+
+#[test]
+fn an_equal_save_needs_no_build_even_after_the_clock_moves_on() {
+    let mut dev = Loop::new();
+    for settled in [false, true] {
+        if settled {
+            dev.watch.captured += 2 * TIME_STEP;
+            dev.watch.remember();
+        }
+        let copy = dev.entry.with_file_name(".copy");
+        fs::write(&copy, "start").unwrap();
+        fs::rename(copy, &dev.entry).unwrap();
+        dev.poll(false, |_, _| {});
+        assert!(dev.built.is_empty());
+    }
+    dev.poll(true, |_, _| {});
+    assert_eq!(dev.built, ["start"]);
+}
+
+#[test]
+fn a_save_during_the_dependency_walk_builds_both_edits_once() {
+    let mut dev = Loop::new();
+    let data = dev.entry.with_file_name(".data");
+    fs::write(&data, "one").unwrap();
+    dev.watch.watch_data(|root| {
+        let data = root.join(".data");
+        if fs::read_to_string(&data).unwrap() == "two"
+            && fs::read_to_string(root.join("app.contract")).unwrap() == "start"
+        {
+            fs::write(root.join("app.contract"), "during the walk").unwrap();
+        }
+        Ok([data].into())
+    });
+    fs::write(&data, "two").unwrap();
+    let mut changes = Vec::new();
+    dev.poll(false, |_, watch| {
+        changes.push(watch.changed().unwrap().clone())
+    });
+    assert_eq!(dev.built, ["during the walk"]);
+    assert_eq!(changes, [[dev.entry, data].into()]);
 }

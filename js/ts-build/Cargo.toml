@@ -7,6 +7,7 @@ publish = false
 description = "Native TypeScript type-checking, bundling, and origin-aware admission without a JS runtime"
 
 [dependencies]
+exact-filesystem = { path = "../../filesystem" }
 exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../native-cache" }
 exact-module-schema = { path = "../../modules/schema" }
@@ -26,7 +27,6 @@ sha2 = "0.10"
 tempfile = "3"
 
 [dev-dependencies]
-exact-filesystem = { path = "../../filesystem" }
 contract = { path = "../../contract/cli" }
 exact-plan = { path = "../../plan" }
 

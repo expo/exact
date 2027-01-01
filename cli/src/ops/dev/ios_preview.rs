@@ -27,11 +27,12 @@ impl Worker {
             .name("ios-preview".into())
             .spawn(move || {
                 let mut compiler = contract::CompileSession::new();
+                let mut scripts = exact_js_ts_build::calls::WatchInputs::default();
                 for id in requests {
                     let started = SystemTime::now();
                     let (revision, mut paths) = compiler
                         .observe_source_paths(|compiler| compile_ios_revision(compiler, &app, &id));
-                    paths.extend(exact_js_ts_build::calls::watch_inputs(&app));
+                    paths.extend(scripts.paths(&app, false));
                     if send
                         .send(Completed {
                             started,

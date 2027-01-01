@@ -11,6 +11,38 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
     watch_hoisted_inputs(dir, "app.ts")
 }
 
+/// The native watcher resolves both entries independently. Each keeps its own private stage.
+#[derive(Default)]
+pub struct WatchInputs {
+    app: snapshot::StageCache,
+    watch: Option<snapshot::StageCache>,
+}
+
+impl WatchInputs {
+    pub fn paths(&mut self, dir: &Path, watch_ios: bool) -> BTreeSet<PathBuf> {
+        let mut paths = BTreeSet::new();
+        let mut collect = |entry, cache: &mut snapshot::StageCache| {
+            let mut roots = snapshot::PackageRoots::default();
+            if let Ok(mut staged) =
+                snapshot::stage_cached(dir, entry, Some(&mut roots), Some(&mut paths), Some(cache))
+            {
+                let files = std::mem::take(&mut staged.digests);
+                cache.keep(staged, files);
+            }
+        };
+        if dir.join("app.ts").is_file() {
+            collect("app.ts", &mut self.app);
+        }
+        if watch_ios && dir.join("watchos.ts").is_file() {
+            collect(
+                "watchos.ts",
+                self.watch.get_or_insert_with(Default::default),
+            );
+        }
+        paths
+    }
+}
+
 /// Whether `app.ts` reaches `exact:secrets`, which only a host linked with a secret store
 /// loads. An entry that does not stage answers false and is reported by the build.
 pub fn imports_secrets(dir: &Path) -> bool {

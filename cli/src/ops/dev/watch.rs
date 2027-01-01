@@ -221,13 +221,14 @@ pub struct InputWatch {
     seen: Snapshot,
     scratch: Snapshot,
     watch_ios: bool,
+    scripts: Option<Box<exact_js_ts_build::calls::WatchInputs>>,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
     fresh: Fresh,
-    /// The contents of the other inputs up to [`SETTLED_SIZE`], read again when the stamp changes.
-    settled: BTreeMap<PathBuf, (Stamp, Option<u64>)>,
+    /// Keep a digest after a file leaves the recent set, so an equal save stays a no-op.
+    contents: BTreeMap<PathBuf, (Stamp, Option<u64>)>,
     changed: Option<BTreeSet<PathBuf>>,
     /// Whether something that the last build made was not shown, because of a newer save.
     skipped: bool,
@@ -309,6 +310,7 @@ impl InputWatch {
             surface_path,
             readers: BTreeMap::new(),
             watch_ios: false,
+            scripts: None,
             ts_imports: None,
             data: None,
             captured,
@@ -316,7 +318,7 @@ impl InputWatch {
                 since: captured,
                 files: Vec::new(),
             },
-            settled: BTreeMap::new(),
+            contents: BTreeMap::new(),
             changed: None,
             skipped: false,
             held: None,
@@ -357,13 +359,10 @@ impl InputWatch {
             self.data_dir.as_deref(),
         );
         // A file that was written again with the same contents replaces nothing.
-        let known = |path: &PathBuf| {
-            let mut fresh = self.fresh.files.iter();
-            let fresh = fresh.find(|(file, _)| file == path).map(|(_, known)| known);
-            let known = fresh.or_else(|| self.settled.get(path).map(|(_, known)| known));
-            known.is_some_and(|known| known.is_some() && digest(path) == *known)
-        };
-        let newer = !self.differing().iter().all(known);
+        let newer = self.differing().iter().any(|path| {
+            let known = self.contents.get(path).and_then(|(_, digest)| *digest);
+            known.is_none() || path.is_symlink() || digest(path) != known
+        });
         if newer {
             self.skipped = true;
             self.held.get_or_insert_with(SystemTime::now);
@@ -415,28 +414,68 @@ impl InputWatch {
 
     /// Keep the contents of the inputs. A later save could repeat the stamp of a recent one.
     fn remember(&mut self) {
+        self.refresh_contents(None);
+    }
+
+    /// A save during dependency discovery can change a file the walk already passed.
+    /// Include it in this build and ignore the later stamp for the same contents.
+    fn refresh_contents(&mut self, mut edits: Option<&mut BTreeSet<PathBuf>>) {
         let since = self.captured;
-        let mut before = std::mem::take(&mut self.settled);
-        let (mut files, mut settled) = (Vec::new(), BTreeMap::new());
+        let mut files = Vec::new();
+        let mut contents = BTreeMap::new();
         for path in self.stamped() {
-            let Ok(meta) = fs::metadata(path) else {
+            if contents.contains_key(path) {
                 continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(path) else {
+                continue;
+            };
+            let link = meta.is_symlink();
+            let meta = if link {
+                let Ok(target) = fs::metadata(path) else {
+                    continue;
+                };
+                target
+            } else {
+                meta
             };
             if !meta.is_file() || meta.len() > FRESH_SIZE {
                 continue;
             }
             let at = changed(&meta).or_else(|| meta.modified().ok());
-            if at.is_none_or(|at| at + TIME_STEP > since) {
-                files.push((path.clone(), digest(path)));
-            } else if meta.len() <= SETTLED_SIZE {
-                let now = stamp(path, meta, true);
-                let same = before.remove(path).filter(|(then, _)| *then == now);
-                let known = same.unwrap_or_else(|| (now, digest(path)));
-                settled.insert(path.clone(), known);
+            let fresh = at.is_none_or(|at| at + TIME_STEP > since);
+            if !fresh && meta.len() > SETTLED_SIZE {
+                continue;
             }
+            // Keep checking a recent target, but never dismiss a change of link.
+            // Even identical modules can resolve their imports differently.
+            if link {
+                if fresh {
+                    files.push((path.clone(), digest(path)));
+                }
+                continue;
+            }
+            let now = stamp(path, meta, true);
+            let previous = self.contents.get(path);
+            let check = fresh || edits.as_ref().is_some_and(|paths| paths.contains(path));
+            let known = match previous {
+                Some((then, known)) if !check && *then == now => *known,
+                _ => digest(path),
+            };
+            if let (Some(paths), Some((_, Some(old)))) = (&mut edits, previous) {
+                if known == Some(*old) {
+                    paths.remove(path);
+                } else {
+                    paths.insert(path.clone());
+                }
+            }
+            if fresh {
+                files.push((path.clone(), known));
+            }
+            contents.insert(path.clone(), (now, known));
         }
         self.fresh = Fresh { since, files };
-        self.settled = settled;
+        self.contents = contents;
     }
 
     fn capture(&mut self) {
@@ -486,13 +525,8 @@ impl InputWatch {
     }
 
     pub fn watch_typescript(&mut self) {
-        let mut paths = exact_js_ts_build::calls::watch_inputs(&self.root);
-        if self.watch_ios && self.root.join("watchos.ts").is_file() {
-            paths.extend(exact_js_ts_build::watch_hoisted_inputs(
-                &self.root,
-                "watchos.ts",
-            ));
-        }
+        let scripts = self.scripts.get_or_insert_with(Default::default);
+        let paths = scripts.paths(&self.root, self.watch_ios);
         self.ts_imports = Some(
             unwalked(&self.root, self.data_dir.as_deref(), paths)
                 .into_iter()
@@ -643,12 +677,6 @@ impl InputWatch {
                 return true;
             }
             let mut changed = (!manual).then(|| self.differing());
-            if !std::mem::take(&mut self.skipped) {
-                self.held = None;
-            } else if let (Some(changed), Some(skipped)) = (&mut changed, self.changed.take()) {
-                changed.extend(skipped);
-            }
-            self.changed = changed;
             if self.ts_imports.is_some() {
                 self.watch_typescript();
             }
@@ -659,7 +687,16 @@ impl InputWatch {
                 self.app_dirs = directory_ids(&self.root);
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
-            self.remember();
+            self.refresh_contents(changed.as_mut());
+            if !std::mem::take(&mut self.skipped) {
+                self.held = None;
+                if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+                    return true;
+                }
+            } else if let (Some(changed), Some(skipped)) = (&mut changed, self.changed.take()) {
+                changed.extend(skipped);
+            }
+            self.changed = changed;
             manual = false;
             // Do not replace a running variant or its published page while its declaration is missing.
             if let Some(why) = variant().and_then(|name| undeclared_variant(&self.root, &name)) {
