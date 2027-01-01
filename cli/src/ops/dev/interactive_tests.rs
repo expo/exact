@@ -1317,6 +1317,16 @@ component Display(value: string):
             standalone
         );
         runner.stamp_and_launch(host).unwrap();
+        // Open a non-default URL without the confirmation alert from simctl openurl.
+        let id = ios::bundle_id(dir, &runner.preflight(io::sink()).unwrap()).unwrap();
+        let approval = runner.listener.as_ref().unwrap().path().join("live.json");
+        runner.launched_pid = interactive::relaunch_with_edits(
+            runner.active_sim.as_ref().unwrap(),
+            &id,
+            "exact3:///detail",
+            Some(&approval),
+        )
+        .unwrap();
         let pid = runner.launched_pid.unwrap();
         let mut inputs = InputWatch::new(dir);
         let mut save = |runner: &mut IosRunner, expected: &str, refused: Option<&str>| {
@@ -1346,8 +1356,7 @@ component Display(value: string):
             }
             build.revision
         };
-        save(&mut runner, "Home", None);
-        exact_apple_tool::simulator::simctl(&["openurl", &sim, "exact3:///detail"]).unwrap();
+        save(&mut runner, "first: label", None);
         let wait_detail = |expected| {
             let start = Instant::now();
             loop {
@@ -1362,7 +1371,6 @@ component Display(value: string):
                 thread::sleep(Duration::from_millis(50));
             }
         };
-        wait_detail("first: label");
         fs::write(&entry, source.replace(": label", ": changed")).unwrap();
         save(&mut runner, "first: changed", None);
         let changed = "export const words = (): string => JSON.stringify(2).normalize();";
@@ -1390,7 +1398,6 @@ component Display(value: string):
             ios::saved_url(runner.listener.as_ref().unwrap().path()).as_deref(),
             Some("exact3:///detail")
         );
-        let id = ios::bundle_id(dir, &runner.preflight(io::sink()).unwrap()).unwrap();
         fs::write(&shown, "").unwrap();
         let installed = runner.launched_pid;
         let relaunched = exact_apple_tool::simulator::simctl(&[
@@ -1416,7 +1423,6 @@ component Display(value: string):
         if !standalone {
             module_link::check_module_link(&mut runner, &module, source);
         }
-        // Only one installed app should handle the scheme in the next run.
         exact_apple_tool::simulator::simctl(&["uninstall", &sim, &id]).unwrap();
     }
 }
