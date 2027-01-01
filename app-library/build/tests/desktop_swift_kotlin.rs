@@ -482,6 +482,18 @@ let exactApp = exactExport(
                 .any(|line| line.ends_with(" T exact_library_swift")),
             "exact test needs the Swift entry point in the dynamic symbol table"
         );
+        let tags = Command::new("readelf")
+            .arg("-d")
+            .arg(&libraries[0].library)
+            .output()
+            .unwrap();
+        assert!(tags.status.success());
+        let tags = String::from_utf8_lossy(&tags.stdout);
+        assert!(
+            tags.lines()
+                .any(|line| line.contains("PATH)") && line.ends_with("[$ORIGIN]")),
+            "a staged library must resolve Swift beside itself: {tags}"
+        );
     }
     let out_dir = dir.path().join("stage-release");
     let out_lib = out_dir.join(desktop::library_file(host));

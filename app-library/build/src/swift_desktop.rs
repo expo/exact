@@ -953,7 +953,6 @@ impl Package<'_> {
             link_flags.push("-L".to_owned());
             link_flags.push(swift_lib.display().to_string());
             link_flags.push("-Wl,-rpath,$ORIGIN".to_owned());
-            link_flags.push(format!("-Wl,-rpath,{}", swift_lib.display()));
             link_flags.push("-Wl,--start-group".to_owned());
             let mut seen = BTreeSet::new();
             let mut force_needed = Vec::new();
