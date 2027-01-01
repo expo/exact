@@ -374,8 +374,7 @@ fn boot(
     cold: ColdControls,
     markup: &[u8],
     guarded: bool,
-    texts: Option<&str>,
-    versioned: bool,
+    texts: Option<(&str, bool)>,
 ) -> (String, String) {
     let imports: String = routes
         .iter()
@@ -385,8 +384,12 @@ fn boot(
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
     let start = pick(guarded, "document.body.exactStart=");
-    let (setup, load) = match texts {
-        Some(texts) => (hold_texts(texts), format!(",texts.open({names})")),
+    let (setup, load, versioned) = match texts {
+        Some((texts, versioned)) => (
+            hold_texts(texts),
+            format!(",texts.open({names})"),
+            versioned,
+        ),
         None => Default::default(),
     };
     let open = format!(
@@ -1142,8 +1145,9 @@ pub(crate) fn split(
                 cold,
                 markup,
                 guarded,
-                object.as_deref(),
-                texts.is_some() && crate::texts::requested(plan),
+                object
+                    .as_deref()
+                    .map(|js| (js, crate::texts::requested(plan))),
             )
         };
         map.attach(import_map, &file, range.start + recorder.len());
