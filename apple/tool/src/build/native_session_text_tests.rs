@@ -352,3 +352,63 @@ component App:
         }
     }
 }
+
+#[test]
+fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
+    let field = || {
+        super::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+    };
+    let fixed = r#"textarea aria-label="Note" height=24"#;
+    for (view, host, supply, named) in [
+        (fixed, field().textarea(), true, false),
+        (fixed, field().textarea().growing_textarea(), false, false),
+        (
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            field().textarea().growing_textarea(),
+            false,
+            false,
+        ),
+        (
+            r#"textarea aria-label="Note" font-family="Georgia, serif""#,
+            field().textarea().growing_textarea(),
+            false,
+            true,
+        ),
+    ] {
+        let plan = plan(view);
+        let bindings = host.emit(&plan).unwrap();
+        let copies = |file: &str| {
+            bindings
+                .required_sources
+                .iter()
+                .filter(|path| path.ends_with(file))
+                .count()
+        };
+        for name in [
+            "FittingWidth.swift",
+            "NormalBox.swift",
+            "LayoutLines.swift",
+            "EditorLines.swift",
+        ] {
+            assert_eq!(copies(name), 1, "{view} {name}");
+        }
+        assert_eq!(copies("GrowingTextArea.swift"), usize::from(supply));
+        assert_eq!(copies("NormalLine.swift"), usize::from(named));
+        assert!(bindings.swift.contains("return GrowingTextArea.self"));
+        assert!(host_without("typography").emit(&plan).is_err());
+    }
+    let input = field()
+        .textarea()
+        .growing_textarea()
+        .emit(&plan(r#"input aria-label="Name""#))
+        .unwrap();
+    assert!(!input
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("EditorLines.swift")));
+}

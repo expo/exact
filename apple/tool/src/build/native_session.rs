@@ -448,7 +448,9 @@ impl Host {
         self.hooks.list_transitions =
             self.hooks.box_transforms && exact_core_plan::presentation::uses_list_transition(plan);
         let mut sources = Vec::new();
-        let typography = selection::inline_paragraphs(plan) || selection::typography(plan);
+        let editor = selection::editor_lines(plan);
+        let typography =
+            editor || selection::inline_paragraphs(plan) || selection::typography(plan);
         (self.hooks.inline_controls, self.hooks.text_controls) =
             swift_link::text_companions(&mut sources, typography, plan, None);
         self.hooks.hrefs = selection::hrefs(plan);
@@ -469,6 +471,16 @@ impl Host {
         }
 
         let hooks = &mut self.hooks;
+        if editor {
+            // A fixed text area uses the growing editor's line layout. The host
+            // may already supply that presenter for another plan.
+            sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
+            hooks.growing_textarea = true;
+            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+            sources.swift(hooks.font_lines, "fonts/NormalBox");
+            sources.swift(hooks.font_lines, "fonts/NormalLine");
+            hooks.select_line_layout(&mut sources);
+        }
         hooks.backdrop_colour =
             hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.platform_paint = exact_core_plan::uses_platform_paint(plan, "ios");
@@ -664,7 +676,10 @@ impl Host {
         files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
-        files.swift(self.title_sizing || vertical, "swift/FittingWidth");
+        files.swift(
+            self.title_sizing || vertical || editor,
+            "swift/FittingWidth",
+        );
         files.swift(self.scene_sizing, "embedding/SceneSurface");
         hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
