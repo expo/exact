@@ -13,6 +13,13 @@ pub(crate) const ID: &str = "compile-budget";
 const SITES: &str = "EXACT_COMPILER_MAX_SITES";
 const MEMORY: &str = "EXACT_COMPILER_MAX_MEMORY";
 
+/// Start a top-level command before launching workers. Only a build's own
+/// compiler subprocesses inherit its command-line overrides.
+pub fn clear_inherited() {
+    std::env::remove_var(SITES);
+    std::env::remove_var(MEMORY);
+}
+
 /// The two optional command-line overrides.
 #[derive(Default)]
 pub struct Limits {
@@ -112,19 +119,22 @@ pub(crate) fn refusal(e: &Excess) -> CompileError {
     }
 }
 
-/// Native packaging tools can return a rendered compiler error, including its source location.
-/// Name the refusal, and keep the place and the loss that the host reports.
-pub fn from_host(d: &mut exact_diag::Diagnostic) {
-    let message = d.message.as_str();
+/// Some native packagers return only the compiler's rendered message.
+pub fn host_refusal(message: &str) -> Option<exact_diag::Diagnostic> {
     let body = message
         .split_once("[compile-budget] ")
         .map_or(message, |(_, body)| body);
-    if let Some(fields) = parse_record(body) {
+    Some(diagnostic(message, parse_record(body)?))
+}
+
+/// Keep the place and the loss that the host reports.
+pub fn from_host(d: &mut exact_diag::Diagnostic) {
+    if let Some(refusal) = host_refusal(&d.message) {
         *d = exact_diag::Diagnostic {
             range: d.range.take(),
             related: std::mem::take(&mut d.related),
             lost: d.lost.take(),
-            ..diagnostic(message, fields)
+            ..refusal
         };
     }
 }

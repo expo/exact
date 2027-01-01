@@ -853,6 +853,19 @@ fn web_build_and_dev_report_the_compiler_budget() {
         "component App:\n  view:\n    column:\n      text \"ok\"\n",
     )
     .unwrap();
+    for args in [
+        &["check"][..],
+        &["dev", "web", "--once", "--max-memory", "64GiB"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(args)
+            .arg("--json")
+            .env("EXACT_COMPILER_MAX_SITES", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
     for (verb, host, options, unit) in [
         #[cfg(not(windows))]
         ("build", "ios", &["--plan", "--max-sites", "1"][..], "sites"),

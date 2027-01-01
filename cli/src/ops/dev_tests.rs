@@ -1259,3 +1259,40 @@ fn a_compile_budget_refusal_keeps_the_page_until_a_smaller_edit() {
     assert!(http_get(server.port(), "/").2.contains("Recovered"));
     server.shutdown();
 }
+
+#[test]
+fn native_reload_reports_the_compiler_budget_before_the_watcher_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.example.limit","name":"Limit"},"compiler":{"maxSites":1}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    column:\n      text \"Two\"\n\npreview \"Row\":\n  App()\n",
+    )
+    .unwrap();
+    let check = |findings: Vec<Diagnostic>| {
+        let refusal = &findings[0];
+        let text = exact_diag::render(refusal);
+        assert_eq!(refusal.id, "compile-budget", "{text}");
+        assert_eq!(refusal.budget.as_ref().unwrap().observed, 2);
+        assert!(text.contains("exact explain compile-budget"), "{text}");
+    };
+    let args = ["dev", "ios", "--preview", "Row"].map(String::from);
+    let (_, request) = crate::parse::parse(&crate::grammar(), &args, app).unwrap();
+    let error = Resident::preflight_selection(DEV_SESSION, app, Some("Row"))
+        .err()
+        .expect("two sites exceed one");
+    check(ios_refusals(&request, error));
+    if cfg!(target_os = "macos") {
+        let args = ["dev", "macos"].map(String::from);
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, app).unwrap();
+        let error = build::build_dev_selection(app, &app.join("cache"), Some(2), None, None)
+            .err()
+            .expect("two sites exceed one");
+        check(macos_refusals(&request, error));
+    }
+}

@@ -74,6 +74,7 @@ fn usage() -> String {
 }
 
 fn main() -> ExitCode {
+    contract::budget::clear_inherited();
     contract::stack::with_compiler_stack(run)
 }
 

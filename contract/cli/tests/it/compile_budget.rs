@@ -51,6 +51,8 @@ fn check_inherits_each_project_limit_unless_overridden() {
             .current_dir(&app.0)
             .args(["check", "app.contract", "--json"])
             .args(extra)
+            .env("EXACT_COMPILER_MAX_SITES", "100")
+            .env("EXACT_COMPILER_MAX_MEMORY", "invalid")
             .output()
             .unwrap();
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

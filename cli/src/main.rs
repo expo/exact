@@ -36,6 +36,11 @@ fn choose_build_options() {
         .skip(1)
         .filter_map(|word| word.into_string().ok())
         .collect();
+    if args.first().is_some_and(|word| word == "--android-tool") {
+        // The APK builder invokes the compiler in a child of this build.
+        return;
+    }
+    contract::budget::clear_inherited();
     if contract::variant().is_none()
         && !args.iter().any(|word| {
             word.starts_with("--variant")
@@ -52,7 +57,7 @@ fn choose_build_options() {
     let Some((_, request)) = parsed else { return };
     let mut limits = contract::budget::Limits::default();
     for name in ["max-sites", "max-memory"] {
-        if let Some(value) = request.string(name) {
+        if let Some(Some(exact_op::Arg::String(value))) = request.args.get(name) {
             limits.set(name, value).expect("validated command argument");
         }
     }
