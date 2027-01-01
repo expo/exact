@@ -305,7 +305,7 @@ fn a_store_is_renamed_in_every_file_and_its_members_complete_in_a_test() {
     assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
     let tests = uri(&dir.path().join("app.test.contract"));
     let items = editor.complete(&tests, 1, false, "test \"draft\":\n  expect state des|");
-    assert_eq!(labels(&items), ["desk.draft"]);
+    assert_eq!(labels(&items), ["desk.draft", "desk.long"]);
     let edits = editor.request(
         "textDocument/rename",
         json!({"textDocument":{"uri":uri(&app)},"position":{"line":2,"character":16},"newName":"Bench"}),
