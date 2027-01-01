@@ -133,10 +133,11 @@ impl<'s> Inputs<'s> {
             let own = self.names.iter().filter(own).cloned().collect();
             let bound = share(e, &own)?;
             let mut readers = Subst::values(&self.readers, ctx.records);
-            let whole = share(&subst_expr(&bound, &mut readers), self.shared)?;
+            let whole = share(&subst_expr(&bound, &mut readers), self.shared);
             let binds =
                 |e: &Expr| matches!(e, Expr::Let { name, .. } if self.shared.contains(name));
-            if whole.walk().any(binds) {
+            // The derives written out can exceed the budgets. Then only the reads of `e` itself share.
+            if let Some(whole) = whole.filter(|whole| whole.walk().any(binds)) {
                 return Some(whole);
             }
         }

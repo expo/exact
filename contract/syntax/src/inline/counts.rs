@@ -4,67 +4,64 @@ use super::Ctx;
 use crate::ast::Component;
 use crate::budget::{Budget, Counts, Passed, MAX_EXPRESSIONS};
 use crate::progress::{asked, record, FIRST_COUNT, NAMED};
-use crate::{Expr, Span};
+use crate::{Args, Expr, Span};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The fewest expressions of a value that a refusal for another limit names.
 const NAMED_VALUE: u64 = 4_096;
 
-/// Sizes of values that hold each other. A list that several of them share is counted once and
-/// its size added at each place.
+/// The smallest size that is worth keeping for the next value that holds the same list.
+const KEPT: u64 = 256;
+
+/// Sizes of values that hold each other. A large list that several of them share is counted once
+/// and its size added at each place.
 #[derive(Default)]
-struct Sizes(HashMap<*const Expr, u64>);
+pub(super) struct Sizes(HashMap<*const Expr, (Args, u64)>);
 
 impl Sizes {
-    fn of(&mut self, e: &Expr) -> u64 {
+    /// The size of `e`. `read` gets each part that is counted, with its size.
+    fn of(&mut self, e: &Expr, read: &mut impl FnMut(&Expr, u64)) -> u64 {
         let parts = match shared_list(e) {
             Some((base, list)) => {
-                let base = self.sum(base);
+                let base = self.sum(base, read);
                 let size = match self.0.get(&list.as_ptr()) {
-                    Some(&size) => size,
+                    Some(&(_, size)) => size,
                     None => {
-                        let size = self.sum(list);
-                        self.0.insert(list.as_ptr(), size);
+                        let size = self.sum(&**list, read);
+                        if size >= KEPT {
+                            // The list stays, so that no other can have its address.
+                            self.0.insert(list.as_ptr(), (list.clone(), size));
+                        }
                         size
                     }
                 };
                 base.saturating_add(size)
             }
-            None => self.sum(e.operands()),
+            None => self.sum(e.operands(), read),
         };
-        parts.saturating_add(1)
+        let size = parts.saturating_add(1);
+        read(e, size);
+        size
     }
 
-    fn sum<'e>(&mut self, parts: impl IntoIterator<Item = &'e Expr>) -> u64 {
-        (parts.into_iter()).fold(0, |sum, e| sum.saturating_add(self.of(e)))
+    fn sum<'e>(
+        &mut self,
+        parts: impl IntoIterator<Item = &'e Expr>,
+        read: &mut impl FnMut(&Expr, u64),
+    ) -> u64 {
+        (parts.into_iter()).fold(0, |sum, e| sum.saturating_add(self.of(e, read)))
     }
 }
 
 /// The operands of `e` that its copies share in a list, after the base of an update.
-fn shared_list(e: &Expr) -> Option<(Option<&Expr>, &[Expr])> {
+fn shared_list(e: &Expr) -> Option<(Option<&Expr>, &Args)> {
     match e {
         Expr::Call(_, list, _) | Expr::List(list, _) | Expr::EnumVariant { args: list, .. } => {
             Some((None, list))
         }
         Expr::RecordUpdate { base, fields, .. } => Some((Some(base), fields)),
         _ => None,
-    }
-}
-
-/// Every place in `e`, reading a shared list once.
-fn places(e: &Expr, read: &mut HashSet<*const Expr>, out: &mut HashSet<Span>) {
-    out.insert(e.span());
-    match shared_list(e) {
-        Some((base, list)) => {
-            let list = if read.insert(list.as_ptr()) {
-                list
-            } else {
-                &[]
-            };
-            (base.into_iter().chain(list)).for_each(|e| places(e, read, out));
-        }
-        None => e.operands().for_each(|e| places(e, read, out)),
     }
 }
 
@@ -145,7 +142,9 @@ impl Ctx<'_> {
             return false;
         };
         let mut inputs = c.props.iter().chain(&c.injects);
-        let large = inputs.find(|p| values[&p.name].walk().nth(MAX_EXPRESSIONS).is_some());
+        let sizes = &mut self.sizes;
+        let large =
+            inputs.find(|p| sizes.of(&values[&p.name], &mut |_, _| ()) > MAX_EXPRESSIONS as u64);
         let Some(input) = large else {
             return false;
         };
@@ -181,7 +180,7 @@ impl Ctx<'_> {
                     component: component.to_owned(),
                     input: input.to_owned(),
                     span: value.span(),
-                    expressions: sizes.of(value),
+                    expressions: sizes.of(value, &mut |_, _| ()),
                 };
                 (passed, value)
             })
@@ -191,9 +190,12 @@ impl Ctx<'_> {
             return Vec::new();
         };
         let mut parts = HashSet::new();
-        places(largest, &mut HashSet::new(), &mut parts);
-        // A component that only passes a value on receives it a second time.
-        values.retain(|(value, _)| parts.remove(&value.span));
+        Sizes::default().of(largest, &mut |part, size| {
+            parts.insert((part.span(), size));
+        });
+        // The same place builds values of other sizes where its component is used again. A
+        // component that only passes a value on receives it a second time.
+        values.retain(|(value, _)| parts.remove(&(value.span, value.expressions)));
         values.into_iter().map(|(value, _)| value).collect()
     }
 
@@ -262,10 +264,52 @@ mod tests {
             };
         }
         let mut sizes = Sizes::default();
-        assert_eq!(sizes.of(&value), 3 * (1 << 20) - 2);
-        assert_eq!(sizes.0.len(), 20);
-        let mut read = HashSet::new();
-        places(&value, &mut read, &mut HashSet::new());
-        assert_eq!(read.len(), 20);
+        let mut read = 0;
+        assert_eq!(sizes.of(&value, &mut |_, _| read += 1), 3 * (1 << 20) - 2);
+        // Lists below the smallest size that is kept are read again.
+        assert!(read < 1_000, "{read}");
+        // The next component that receives the value reads its top only.
+        read = 0;
+        sizes.of(&value, &mut |_, _| read += 1);
+        assert_eq!(read, 2);
+    }
+
+    /// `Wrap` provides a value built at one place, first from a small record and then from a large
+    /// one. Two fields read the record under a condition, so each component doubles it.
+    #[test]
+    fn a_refusal_ends_in_the_value_over_the_limit_and_stops_the_expansion() {
+        let pair =
+            |r: &str| format!("R(a=(on ? {r}.a + {r}.b : \"\"), b=(on ? {r}.b + {r}.a : \"-\"))");
+        let mut source = String::from(
+            "type R = { a: string, b: string }\ncomponent App:\n  state s = \"first\"\n  state on = false\n  view:\n    Stage0(r0=R(a=s, b=s), on=on)\ncomponent Stage0(r0: R, on: bool):\n",
+        );
+        for stage in 0..16 {
+            let next = stage + 1;
+            let value = pair(&format!("r{stage}"));
+            source += &format!("  provide:\n    r{next} = {value}\n    on\n  view:\n    Stage{next}()\ncomponent Stage{next}:\n  inject:\n    r{next}: R\n    on: bool\n");
+        }
+        source += "  view:\n    column:\n      Wrap(r=R(a=\"x\", b=\"y\"), on=on)\n";
+        source += &"      Wrap(r=r16, on=on)\n".repeat(50);
+        source += &format!("component Wrap(r: R, on: bool):\n  provide:\n    z = {}\n    on\n  view:\n    Last()\ncomponent Last:\n  inject:\n    z: R\n    on: bool\n  provide:\n    end = {}\n  view:\n    Leaf()\ncomponent Leaf:\n  inject:\n    end: R\n  view:\n    text end.a\n", pair("r"), pair("z"));
+        let mut file = crate::parse(&source).unwrap();
+        Budget::attach(&mut file, None, None, |_| None);
+        let (expanded, _) = crate::inline::expand_checked(&file, false);
+        let excess = file.excess().expect("must refuse");
+        let last = excess.values.last().unwrap();
+        assert_eq!((&*last.component, &*last.input), ("Leaf", "end"));
+        assert_eq!(excess.observed, last.expressions);
+        assert!(excess.observed > excess.limit, "{excess:?}");
+        // The record of each stage, then `r16` as `z` and `end`, none of them from the small call.
+        assert_eq!(excess.values.len(), 19);
+        let sizes = excess.values.windows(2);
+        assert!(sizes
+            .clone()
+            .all(|v| v[1].expressions > 2 * v[0].expressions));
+        // The app, 17 stages, the small call with its two readers, and the first large one.
+        assert!(
+            expanded.instances.len() <= 24,
+            "{}",
+            expanded.instances.len()
+        );
     }
 }

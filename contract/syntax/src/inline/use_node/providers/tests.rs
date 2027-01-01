@@ -86,6 +86,29 @@ fn a_provided_record_past_the_placement_budget_is_accepted() {
     }
 }
 
+/// Written out, the two derives are past the placement budget together.
+#[test]
+fn a_provided_record_with_large_derives_shares_its_own_reads() {
+    let rows = ", 1".repeat(2_500);
+    let source = page(
+        false,
+        "R(a=twice, b=twice, c=twice, d=twice, e=x.length, f=y.length)",
+    )
+    .replace(
+        "  derive later",
+        &format!("  derive x = [twice{rows}]\n  derive y = [twice{rows}]\n  derive later"),
+    );
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let exprs = Node::walk(&view).flat_map(Node::exprs);
+    let products = exprs
+        .flat_map(Expr::walk)
+        .filter(|e| matches!(e, Expr::Binary(BinOp::Mul, ..)))
+        .count();
+    // One for the record and one in each derive.
+    assert!(products <= 3, "{products}");
+}
+
 #[test]
 fn a_provided_text_reads_a_computed_input_once() {
     let mut source = String::from(

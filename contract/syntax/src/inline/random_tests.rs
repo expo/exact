@@ -386,11 +386,11 @@ fn provider(rng: &mut Rng) -> (Vec<String>, String) {
                 sub(rng),
                 sub(rng)
             ),
-            _ => format!(
-                "match o {{ case some(v) => (v + {}), case none => {} }}",
-                sub(rng),
-                sub(rng)
-            ),
+            _ => {
+                let var = ["v", "p", "d0", "d1"][rng.below(4) as usize];
+                let (some, none) = (sub(rng), sub(rng));
+                format!("match o {{ case some({var}) => ({var} + {some}), case none => {none} }}")
+            }
         }
     }
     fn record(rng: &mut Rng, depth: u32, derives: u64) -> String {
@@ -443,7 +443,10 @@ fn a_chain_of_providers_keeps_the_values_of_written_out_copies() {
                 .expr
                 .clone();
         for stage in 0..stages {
-            let (derives, value) = provider(&mut rng);
+            let (derives, mut value) = provider(&mut rng);
+            if rng.below(2) == 0 {
+                value = value.replace("r.", &format!("r{stage}."));
+            }
             source += &if stage == 0 {
                 "component Stage0(r0: R, p: number, o: number?):\n".into()
             } else {
@@ -460,8 +463,11 @@ fn a_chain_of_providers_keeps_the_values_of_written_out_copies() {
         }
         source += &format!("component Stage{stages}:\n  inject:\n    r{stages}: R\n  view:\n    column:\n      text(r{stages}.a)\n      text(r{stages}.b)\n");
         let file = crate::parse(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
-        for c in &file.components[1..=stages] {
-            let mut scope = BTreeMap::from([("r".to_owned(), written)]);
+        for (stage, c) in file.components[1..=stages].iter().enumerate() {
+            let mut scope = BTreeMap::from([
+                ("r".to_owned(), written.clone()),
+                (format!("r{stage}"), written),
+            ]);
             for d in &c.derives[1..] {
                 let value = substituted(&d.expr, &scope, &records);
                 scope.insert(d.name.clone(), value);
