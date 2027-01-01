@@ -49,7 +49,7 @@ component Signup:
 
 ## Focus and selection
 
-`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. An action can also [read what someone pastes](contract-grammar.md#clipboard).
+`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. Without an ID, `focus()` asks to bring the window forward. On the web this calls [`window.focus()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/focus). An action can also [read what someone pastes](contract-grammar.md#clipboard).
 
 ```contract
 component Search:
@@ -109,6 +109,8 @@ On iOS, a `textarea` can take the attribute itself. The web accepts it there too
 ## Keyboard
 
 `keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
+
+On macOS, put `-exact-return-presses="descendants"` on a container to let Return press the focused button. A nested container can reset this with `-exact-return-presses="none"`. On the web both settings leave keyboard handling alone. Return already activates a focused button, link, disclosure summary or focusable box with a `press` action. For a button, put the setting on its container. A text field keeps Return for editing or submission.
 
 On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
 
@@ -1312,17 +1314,19 @@ component App:
   view:
     main height="100%" interactive-widget="resizes-content":
       column position="relative" height="100%":
-        list id="books" listStyle="inset-grouped" flex=1 min-height=0:
-          section:
-            for n in range(40) key=n:
-              row:
-                text `Book ${n}`
+        row flex=1 min-height=0:
+          list id="books" listStyle="inset-grouped" flex=1 min-width=1 min-height=0:
+            section:
+              for n in range(40) key=n:
+                row:
+                  text `Book ${n}`
+          text "A–Z"
         column position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
           -exact-scroll-content-inset="bottom #books 8px"
           text "Review your selection before checking out"
 ```
 
-Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. Keep the bar and its target as siblings. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
 
 Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
 
@@ -2139,7 +2143,7 @@ component Groceries:
 
 ### Run a strip from right to left
 
-On the web, in Linux and Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
+On the web, in Android, Linux and Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
 
 ```contract
 component App:
@@ -2169,9 +2173,11 @@ A `scrollIntoView` with a key keeps the `scroll-padding` of the list and the `sc
 
 In an app built with `--embed` or `--fragment`, a strip without a written `direction` follows the page that shows the app. On a right-to-left page it starts at the right edge.
 
+On Android, TalkBack’s forward action follows the cards to the left. To put card 700 at the right edge in the example above, call `scrollIntoView("shelf", 699, inline="start")`. The keys start at 0.
+
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 
-Standalone iOS, macOS and Android apps window a strip only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
+Standalone iOS and macOS apps window a strip without `reorderdrop` only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
 
 - Write `direction="ltr"` on the list.
 - Omit `virtualized=true`, `estimated-item-width` and whatever else only a virtualized list accepts, such as `reachend` and `scroll-start`. The list then builds every item, so keep it short.
@@ -2207,7 +2213,44 @@ component Words:
 
 ### Restore a virtualized list after opening a row
 
-A list under a [pushed screen](navigation.md) stays mounted and keeps its position. A list that an `if` removes starts again at the top. To bring it back to the same row, save the key of the first visible row and the offset within it. The key still names that row when others arrive above it.
+A list under a [pushed screen](navigation.md) stays mounted and keeps its position. When switching segments removes a list, keep a `RestoringList` in the view and change its `shown` prop. It removes the list while the other segment is open and remembers the first visible row, how much was clipped and the order of the keys.
+
+```contract
+use RestoringList, RestoringRow from "exact:lists"
+
+component Entries:
+  state keys: string[500] = range(400).map(i => `entry-${i}`)
+  state detail = ""
+
+  action openEntry(key: string):
+    detail = key
+
+  action removeEntry:
+    keys = keys.filter(k => k != detail)
+    detail = ""
+
+  action back:
+    detail = ""
+
+  view:
+    column:
+      RestoringList(name="entries", keys=keys, shown=(detail == ""), height=240, estimate=80):
+        for k in keys key=k:
+          RestoringRow(item=k):
+            button k height=80 press=openEntry(k)
+      if detail != "":
+        text detail
+        button "Delete and return" press=removeEntry
+        button "Back" press=back
+```
+
+- Give each list a unique `name`. It sets the list's `id` and `testId`. Supply up to 2,000 distinct string keys in display order. Use the same key for the loop and `RestoringRow`. Give the list its height and an estimate of a row's height.
+- If rows arrive above the saved row, it keeps its place. The list measures that row on return. If the old offset would hide the entire row, the row starts at the top.
+- If the row disappeared, the list shows the first surviving row after it in the old order, then tries the closest one before it. A replacement starts at its top, as far as the scroll range allows. With no surviving row the list starts at the beginning.
+- To discard a position when the search changes, pass `reset=query` with the current search string. Removing the component itself also discards the position.
+- Use these components on the web, macOS, Android and [iOS with resize events](contract-grammar.md#scrolling-and-layout). Linux and Windows refuse the scroll completion the list uses to release the measured row.
+
+For direct control over a scroll offset, save the key and offset yourself. This example returns to the top if the key is gone and applies the saved offset even if the row became shorter.
 
 ```contract
 component Entries:
