@@ -746,10 +746,7 @@ fn style_value(
         if syntax == StyleSyntax::IntrinsicHeight
             && !matches!(
                 value,
-                Expr::Ternary(..)
-                    | Expr::Match { .. }
-                    | Expr::EnumMatch { .. }
-                    | Expr::Let { .. }
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::EnumMatch { .. } | Expr::Let { .. }
             )
         {
             crate::containment::check_contain_intrinsic_height_leaf(value, &a.name, span)?;

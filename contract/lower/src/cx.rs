@@ -396,12 +396,10 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
         _ => return Ok(()),
     };
     let pixels = match (probe.relative.get(row), probe.get(row)) {
-        // The root's size is the reader's, and an element's can follow it; a browser's own is 16
-        // pixels.
+        // The size of the root, and of an element that follows it, is the reader's. A browser's
+        // own is 16 pixels.
         (Some((Unit::Rem | Unit::Em, n)), _) => n.abs() * MEDIUM,
-        (Some((unit @ Unit::FontMath(_), n)), _) => {
-            unit.px(n, MEDIUM, MEDIUM, 1., &Env::default())
-        }
+        (Some((unit @ Unit::FontMath(_), n)), _) => unit.px(n, MEDIUM, MEDIUM, 1., &Env::default()),
         // These rows hold any number of pixels.
         _ if resolved_length(row) => return Ok(()),
         (None, RowValue::Number(n)) => n as f32,
