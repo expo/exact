@@ -277,6 +277,7 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.config.kept_mutations = plan.has_kept_mutations();
         if self.config.picture_cache && standalone {
             self.own.get_or_insert(Own::Core);
         }
@@ -397,6 +398,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !self.config.document_commands
+            && !self.config.kept_mutations
             && !(per_app && self.config.timer_delays)
             && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
@@ -777,7 +779,13 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.kept_mutations = plan.has_kept_mutations();
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        let kept_protection = if self.config.kept_mutations {
+            include_str!("../../../transport/KeptProtection.swift")
+        } else {
+            ""
+        };
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.frame_counts = exact_core_plan::host_facts::reads_frames(plan);
@@ -791,6 +799,7 @@ impl Selected {
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !self.is_core() && !self.is_dynamic_core() {
             header.push_str(&self.text_header());
+            registry.push_str(kept_protection);
             return Ok(());
         }
         self.config.images = images;
@@ -823,6 +832,7 @@ impl Selected {
             if self.embedded {
                 // The host supplies its own session. Its images live in the primary scene.
                 *registry += image_shims;
+                registry.push_str(kept_protection);
                 return Ok(());
             }
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -850,7 +860,7 @@ impl Selected {
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
+        *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}{kept_protection}");
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {
             registry.push_str(
@@ -1038,6 +1048,8 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
 #[cfg(test)]
 #[path = "core_product_tests.rs"]
 mod tests;
+#[cfg(all(test, target_os = "macos"))]
+pub(super) use tests::recipes::dynamic_recipe_compiles_the_engine_on_the_host;
 #[cfg(test)]
 pub(super) use tests::{command, registered_product};
 
