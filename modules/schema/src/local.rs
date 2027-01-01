@@ -49,7 +49,7 @@ pub use apple::{
     ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
     mounts_routes, refused_background_modes, requests_background_audio,
     requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
+    ALARMS, ALARM_PROVIDER, BACKGROUND_URL_SESSION, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -1044,7 +1044,10 @@ pub fn standalone_ios_refusals(
 pub fn runs_beside_collection(package: &str, target: &str) -> bool {
     match target {
         "ios" => package == calls::PACKAGE_ID,
-        "macos" => matches!(package, login_item::PACKAGE_ID | vision::PACKAGE_ID),
+        "macos" => matches!(
+            package,
+            login_item::PACKAGE_ID | vision::PACKAGE_ID | NOTIFICATIONS
+        ),
         _ => false,
     }
 }

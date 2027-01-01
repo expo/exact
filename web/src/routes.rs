@@ -631,6 +631,16 @@ pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
         }
+        || acts_on_answers(plan)
+}
+
+/// Whether the page has an answer and handlers beside it, such as a button that shares or refreshes
+/// it. Such a page runs a session even when it writes no state and opens no route.
+fn acts_on_answers(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.mutations.is_empty()
+        && !plan.resources.is_empty()
+        && !plan.handlers.is_empty()
 }
 
 // A stack read can select the session writer for a URL shell. It cannot
@@ -740,7 +750,19 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         let end = "})();</script>";
         if let Some(body) = script.strip_suffix(end) {
-            let back = split::back_script(&selected);
+            let loads = match census.tx_split {
+                true => split::BackLoads::Region {
+                    router: page.boot.nav.is_some(),
+                },
+                false => split::BackLoads::Nothing,
+            };
+            let back = split::back_script(&selected, loads);
+            if census.split_regions && plan.facts.cold_region.is_none() {
+                let edit = split::continued_back(&selected, census.literal_regions, &back);
+                page.region_edits.extend(
+                    edit.map(|(at, from, to)| crate::regions::Edit::at(body.len() + at, from, to)),
+                );
+            }
             if !back.is_empty() {
                 page.boot.extend_tail(back.len());
                 script = format!("{body}{back}{end}");
@@ -1217,7 +1239,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "stacked", split::stacked_sheets(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
-    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
+    let tabs = tab_contexts(plan);
+    let source = select_template(&source, "tab-contexts", tabs);
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
@@ -1238,6 +1261,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
+    let source = select_template(&source, "tab-jump", shell && tabs);
     let source = select_template(&source, "split-push", adaptive);
     let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);

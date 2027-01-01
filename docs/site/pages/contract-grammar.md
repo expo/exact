@@ -125,7 +125,7 @@ declaration = use | type | enum | fn | data
             | source | api | collection
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
-            | app | routes | component | members | assert | preview ;
+            | app | routes | component | store | members | assert | preview ;
 members     = "members" NAME block(member) ;
 ```
 
@@ -262,7 +262,7 @@ source-line = ( "url" STRING
 
 | Line | Meaning |
 | --- | --- |
-| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
+| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). A string parameter in braces at the start, as in `url "{server}/v1"`, [names the server at run time](contract.md#let-a-person-choose-the-server). |
 | `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the web page. A build for another host refuses it unless only the web uses the source. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
@@ -677,7 +677,9 @@ On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The a
 
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
-Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with an account collection. The web, macOS, Android, Linux and Windows accept the field and do not wait. The resource must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`.
+Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with a [collection](data.md#keep-records-in-a-collection), with or without an account. The web, macOS, Android, Linux and Windows accept the field and do not wait.
+
+The resource of `restore` must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`. In an app with a collection, `exact check ios` refuses that `read` unless it comes from the app module that carries [incoming calls](../../@main/modules/PACKAGES.md#exactcalls).
 
 On iOS, write `article "/articles/:id" Article handoff=true` to let a person continue an article on another device. Set `app.origin` in `app.json` to your site's HTTPS origin without a path, such as `"https://example.org"`. Handoff offers the page's address on that site.
 
@@ -686,6 +688,26 @@ Only the routes with `handoff=true` are offered. Leave it off pages with private
 ### component
 
 A `component` holds state, actions and a view. [Components and actions](#components-and-actions) gives its grammar.
+
+### store
+
+```text
+store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
+store-part = state | derive | query | resource | mutation | action | "members" STRING NL ;
+store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
+```
+
+A `store` holds the state, derived values, resources, mutations and actions of one feature. The root component or the screen of a route owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has a complete example of each.
+
+- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it.
+- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store, and an `inject:` that gives a store any other type (`syntax-store-inject`).
+- A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
+- The compiler checks every member, also one that no component reads.
+- A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, its state takes no `persist` or `restore`, and its actions have no `write` to a collection (`syntax-store-member`). Keep a task in the component that owns the store, and let it start an action there that calls the store's, because a task names an action of its own component. Pass a value that outlives a launch as an argument.
+- No other component can own a store, and nor can a row of a list. A screen that owns one is shown by its route or a preview, and by no other component (`syntax-store-place`).
+- The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
+- A `where` on a parameter holds for each argument. One on a state or on a parameter of an action holds in the store and in every call, also from a component that takes the store with `inject:`. It is checked in the store by itself, so a parameter that gives such a state its value needs a `where` too. An action whose parameter has a `where` can only be called, with all of its arguments. An event, a prop, `provide:` or the `then` of a mutation cannot take it, as in `input=desk.edit` or `pick = desk.edit("7")`. Write an action without the `where` that checks the value with `if` and then calls `desk.edit`.
+- `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
 
 ### app
 
@@ -746,6 +768,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
@@ -757,7 +781,7 @@ section    = "props" block( param [ "=" expr ] NL )
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action ;
+           | task | sequence | tool | action | store-use ;
 ```
 
 ### Props, events and slots
@@ -796,6 +820,9 @@ component Choice(label: string, chosen: action(string)):
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` supplies a value to components below it. An `inject:` row reads the nearest binding by name. A default such as `compact: bool = true` applies only when no binding supplies that name.
+- `collect:` in the root declares a Boolean, as in `saving: bool = any`. `report:` in a component below supplies a value for it, as in `saving = pending(saved)`. Only the action bound to `beforeunload` can read `saving`. When that event runs the action, `saving` is true if any mounted component reports true. If a button runs the same action, `saving` is false. [Finish work before a window closes](windows.md#finish-work-before-a-window-closes) has an example for macOS and Linux.
+- The web refuses `collect:`. Keep the pending state in the root there.
+- A component inside a `for` row cannot report, except in a navigation's tab panels (outside any inner data loop). For other rows, report `items.some(…)` from the component around the loop.
 - In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
@@ -1436,7 +1463,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### Names
 
-- The props, `inject` bindings, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
+- The props, `inject` bindings, [stores](#store), states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
 - A `let` cannot reuse a name that is already in scope (`type-let-shadow`). A `fn`, `type` or `action` cannot share the name of a built-in method (such as `trim`, `map` or `length`) that the same file calls with dot syntax (`syntax-method-shadowed`).
 - Actions cannot call each other in a loop (`syntax-call-cycle`), derived values cannot depend on each other in one (`type-derive-cycle`), and a component cannot use itself (`syntax-inline-depth`).
 - A state whose type cannot be inferred, such as `state items = []` that nothing writes, needs a type (`type-cannot-infer`).
@@ -1510,7 +1537,7 @@ Swapping two rows keeps both requests. Removing a key cancels its request and di
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
-A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+A row read starts with the shape's empty value. Add [`else second(id)`](contract.md#show-another-source-until-the-first-answer) to ask another source if the first read fails for that key. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and field overrides in `empty(…)` outside the row.
 
 `pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
 
@@ -2152,7 +2179,7 @@ On Windows, a text `input` and a `textarea` send the four events. The other elem
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All six |
-| `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
+| `keyup` | The same | `key: string` | `KeyboardEvent` | All six |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All six |
 
 Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and from a focused tab in a tab list, to an action on that control or around it. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
@@ -2905,7 +2932,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
-| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS, Linux and Windows, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
 | `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On the other hosts every press comes from the system, so this is always true, also for a key, an assistive tool or a test driver. The host cannot tell these from each other. An empty `pointerType` says that no pointer made the press. | Web, macOS, iOS, Android, Linux, Windows |
@@ -3201,7 +3228,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown`, `keycapture`, `contextmenu`, `paste` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut`, `paste` and `dragenter`, and macOS and Linux on `beforeunload`. On `drop`, `dragleave`, `scroll`, `hover`, `close`, `toggle` and focus events, the web accepts it without effect. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS, Android and Linux on `keydown`, `keyup` and `keycapture`. Windows on `keydown` and `keycapture`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | All six on `keydown`, `keyup` and `keycapture`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
 
 ### Scrolling
 
@@ -3222,8 +3249,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
-| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
-| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
+| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
+| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |

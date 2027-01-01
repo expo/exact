@@ -363,7 +363,7 @@ impl Report<'_> {
             }
         }
         self.pan(kind, node, site);
-        let keys = [EventKind::Key, EventKind::Keycapture];
+        let keys = [EventKind::Key, EventKind::Keycapture, EventKind::Keyup];
         if hears(&keys) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
@@ -478,7 +478,7 @@ impl Report<'_> {
                 continue;
             }
             if binding.is_prop(PropId::Target) {
-                if !exact_core_plan::opens_browser(self.plan, node, &["https://", "http://"]) {
+                if !exact_core_plan::opens_apart(self.plan, node, &["https://", "http://"]) {
                     self.refuse(BLANK.into(), Some(site));
                 }
                 continue;
@@ -608,7 +608,7 @@ impl Report<'_> {
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
-                        None => format!("Windows does not support the property {prop:?} yet."),
+                        None => format!("Windows does not support the property `{}` yet.", exact_linux_api::spelling::property(prop)),
                     },
                     Some(site),
                 ),
@@ -642,7 +642,7 @@ const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
 const UNFOCUSED: &str =
-    "Windows sends `keydown` and `keycapture` to the element that has the focus and to those around it. This element never has the focus. Put the action on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+    "Windows sends `keydown`, `keyup` and `keycapture` to the element that has the focus and to those around it. This element never has the focus. Put the action on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
 
 const FIELD_FOCUS: &str =
     "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
@@ -666,7 +666,10 @@ const RUN_POINTER: &str =
     "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
-    "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
+    "Windows opens a link with `target=\"_blank\"` to a page of the app in another window and one to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https://. Otherwise remove `target` or `window`.";
+
+const OVERLAY: &str =
+    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow` and `target=\"_blank\"`, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -816,18 +819,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
                 } else if handler.event == EventKind::Refresh {
                     REFRESH.into()
-                } else if handler.event == EventKind::Keyup {
-                    "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
-                    format!("Windows does not deliver the event {:?} yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event.name())
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
-                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet.", handler.event.name())
                 },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );
@@ -847,6 +848,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let outer = [
         EventKind::Key,
         EventKind::Keycapture,
+        EventKind::Keyup,
         EventKind::Resize,
         EventKind::Drop,
     ];
@@ -859,6 +861,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
+    // The plain program runs one window.
+    if exact_core_link::plan_opens_windows(plan, &["https://", "http://"]) {
+        outside = true;
+        if app.window.kind == crate::WindowKind::Overlay {
+            report.refuse(OVERLAY.into(), None);
+        }
+    }
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
@@ -962,7 +971,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {

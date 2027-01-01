@@ -34,6 +34,7 @@ pub(super) fn packages(
     packages: &mut native_views::local::Packages,
     app: &Path,
     out: &Path,
+    sdk: &str,
 ) -> Result<std::result::Result<PackageInputs, String>> {
     if !packages.has_swift_packages() {
         if packages.reads_only(&[app, &root()]) {
@@ -53,7 +54,7 @@ pub(super) fn packages(
         .prefix(name)
         .rand_bytes(0)
         .tempdir_in(out)?;
-    let files = packages.simulator_inputs(app, work.path())?;
+    let files = packages.link_inputs(app, work.path(), sdk)?;
     Ok(files.map(|files| PackageInputs {
         files: files.into_iter().collect(),
         _snapshot: Some(work),

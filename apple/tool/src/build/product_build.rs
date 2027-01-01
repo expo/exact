@@ -569,10 +569,11 @@ pub(super) fn link(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        hooks.select_row_cull(&manifest.json, scroll, &mut sources);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas
+            canvas || hooks.cull_rows
                 || own.config.uniform
                 // A UI test asks a scroller of the appearance's file for its list.
                 || (hooks.test_identifiers && scroll)
@@ -583,10 +584,8 @@ pub(super) fn link(
                 || flags.nav_chrome,
             &mut sources,
         );
-        sources.swift(
-            navigation && appearance && hooks.native_tab_bar,
-            "tabs/ListPlace",
-        );
+        let list_place = navigation && appearance && hooks.native_tab_bar;
+        sources.swift(list_place, "tabs/ListPlace");
         let rounded_clips = enabled(selection::rounded_clips);
         sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
@@ -1232,7 +1231,7 @@ pub(super) fn link(
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-            hooks.link_script_sources(app_dir, &mut registry)?;
+            registry += &app_code::delivery_sources(hooks.app_code, app_dir)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);
@@ -1428,7 +1427,7 @@ pub(super) fn link(
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let world_options = world::ArchiveOptions::ios(&own, keeps);
     let packages = keeps
-        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .then(|| linked::packages(&mut own.packages, app_dir, &out, sdk_name))
         .transpose()?;
     let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(

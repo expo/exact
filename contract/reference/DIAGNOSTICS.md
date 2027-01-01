@@ -559,7 +559,7 @@ whatever
 ```
 
 ```text
-4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found `whatever`
+4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, `store`, or `members`, found `whatever`
 ```
 
 ### `syntax-expected-expression`
@@ -1788,6 +1788,142 @@ component App:
 
 ```text
 statements nest more than … levels deep
+```
+
+### `syntax-store-access`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+```
+
+```text
+17:21 [syntax-store-access] `bind=desk.draft` changes a member of the store `desk`, which only the store's own actions can do. Write an action such as `setValue(value: string)` in the store, and pass `value=desk.draft` and `input=desk.setValue` here
+```
+
+### `syntax-store-arguments`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+```
+
+```text
+5:3 [syntax-store-arguments] `Desk` needs a value for `id`
+```
+
+### `syntax-store-inject`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+```
+
+```text
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+```
+
+### `syntax-store-member`
+
+```contract
+store Counter():
+  state count = 0
+  action tick:
+    count = count + 1
+  task clock when count < 10:
+    every(1s, tick)
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+```
+
+```text
+5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+```
+
+### `syntax-store-name`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
+```
+
+### `syntax-store-place`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  view:
+    Editor()
+
+component Editor:
+  store desk = Desk("7")
+  view:
+    text desk.draft
+```
+
+```text
+9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
+```
+
+### `syntax-store-unknown`
+
+```contract
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+2:3 [syntax-store-unknown] `Desk` is not a store that this file declares or imports. A `store` line names a declaration that begins `store Name:`
 ```
 
 ### `syntax-stray-keyword`
@@ -3962,7 +4098,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start <= end <= text length. Equal offsets point at the caret on Windows, and iOS and macOS need start < end.
 ```
 
 ### `type-post-message`
@@ -4816,6 +4952,22 @@ component A:
 
 ```text
 6:7 [type-stop-propagation] `stopPropagation()` takes no arguments: it stops the event that ran this action (a key, focus, the pointer's down or up, a wheel) at this handler, so no ancestor's handler hears it
+```
+
+### `type-store-argument`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft
+```
+
+```text
+5:21 [type-store-argument] `id` of the store `Desk` is `string`, and this passes `number`
 ```
 
 ### `type-strings-argument`
@@ -7108,8 +7260,12 @@ the first collection is `…` at …; keep it and remove `…`
 ### `lower-collection-template`
 
 ```text
+A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
+Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
+Only the web can place a fixed `view` beside the loop of a virtualized list. On …, remove the view and use `reachstart` or `reachend` on the list to load rows.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
-a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)
+tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```
 
 ### `lower-collection-unbounded`
@@ -10666,7 +10822,9 @@ Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support 
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
+Remove notificationshow from the macOS collection app or use a standalone app without collections.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -11345,11 +11503,10 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
-/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+This target cannot draw with the uniform renderer. Remove `renderer` from app.json.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 

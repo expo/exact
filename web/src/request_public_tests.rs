@@ -284,6 +284,37 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
 }
 
 #[test]
+fn a_chain_of_fixed_sources_stays_on_the_server() {
+    let mut source = String::from("source item(id: string) -> string:\n  url \"https://shop.example/{id}\"\ncomponent App:\n  state v0 = \"start\"\n");
+    for i in 1..=40 {
+        source.push_str(&format!(
+            "  resource v{i} = item(v{}) else empty()\n",
+            i - 1
+        ));
+    }
+    source.push_str("  view:\n    text v40\n");
+    let raw = contract::compile(&source).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!needs_browser(&plan, &plan.resources[39], &BTreeSet::new()));
+}
+
+/// A visitor must not choose the address that the server asks.
+#[test]
+fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
+    let source = edit(&[
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\nsource price(left: number) -> Stock:\n  url \"https://shop.example/price/{left}\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  resource asked = price(shelf.left) when open as shape Stock else empty()\n  resource later = price(asked.left) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left} ${asked.left} ${later.left}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(
+        page.left_out,
+        ["shelf", "asked", "later"].map(str::to_owned).into()
+    );
+}
+
+#[test]
 fn a_list_whose_next_page_depends_on_a_read_of_the_browser_stays_there() {
     let source = edit(&[
         ("component App:", "type Page = {\n  next: string?,\n}\nsource reviews(cursor: string) -> Page:\n  url \"https://shop.example/api/{cursor}\"\ncomponent App:"),
@@ -950,6 +981,126 @@ component App:
 }
 
 #[test]
+fn request_export_leaves_editors_on_the_client_route() {
+    let source = edit(&[
+        ("routes nav:", "atom mention prefix=\"@\"\nroutes nav:"),
+        (
+            "render=request",
+            "render=request\n    compose \"/compose\" render=client",
+        ),
+        ("component App:", "component App:\n  state draft = \"\""),
+        (
+            "      else:",
+            r#"      elif route.name == "compose":
+        textarea aria-label="Draft" bind=draft markup="markdown" atoms="mention"
+      else:"#,
+        ),
+    ]);
+    let server = export_editor_app(MANIFEST, &source);
+    seven(&server);
+    assert!(render_public(&server, "/compose", LIMITS, no_get, |_| panic!()).is_none());
+}
+
+#[test]
+fn request_export_with_root_handles() {
+    let source = edit(&[
+        ("render=build", "render=client"),
+        ("component App:", "component App:\n  state draft = \"\""),
+        (
+            "      else:",
+            r#"      else:
+        textarea aria-label="Draft" bind=draft markup="markdown" -exact-block-handles=true"#,
+        ),
+    ]);
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["web_routes"] = json!({"client_shell":true});
+    let app = app_of(&manifest.to_string(), &source, &[("app.ts", APP)]);
+    check_answered_markup(app.path());
+}
+
+fn export_editor_app(manifest: &str, source: &str) -> Server {
+    let app = app_of(manifest, source, &[("app.ts", APP)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let archive = &built.result["request_server"];
+    let file = Path::new(archive["path"].as_str().unwrap());
+    let pin = archive["sha256"].as_str().unwrap();
+    load_public(&site.out, file, pin, &["lookup"]).unwrap()
+}
+
+#[test]
+fn request_export_guarded_editor() {
+    let source = edit(&[
+        ("render=request", "render=request\n    compose \"/compose\" render=request:\n      when allowed else redirect list"),
+        ("component App:", "component App:\n  state draft = \"\"\n  resource allowed = access() as shape bool else empty()"),
+        ("      else:", r#"      elif route.name == "compose":
+        textarea aria-label="Draft" bind=draft markup="markdown" -exact-block-handles=true
+      else:"#),
+    ]);
+    let code =
+        format!("{APP}export async function access(): Promise<boolean> {{ return true; }}\n");
+    let app = app_of(MANIFEST, &source, &[("app.ts", &code)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_ne!(built.exit_code, 0);
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
+}
+
+#[test]
+fn request_export_covered_editor() {
+    let source = FIXTURE
+        .split_once("  view:")
+        .unwrap()
+        .0
+        .replace("render=build", "render=client")
+        + r#"  state draft = ""
+  view:
+    main height="100%" navigationKey=`${top(nav).id}` navigate=follow:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}` height="100%":
+          if visit.name == "list":
+            textarea aria-label="Draft" bind=draft markup="markdown"
+          else:
+            scroll document scrollTop=300 flex=1 min-height=0:
+              text item.title
+"#;
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_ne!(built.exit_code, 0);
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
+    assert!(!site.out.exists());
+}
+
+#[test]
+fn request_export_no_data_editor() {
+    let source = r#"routes nav:
+  list "/" render=build:
+    compose "/compose" render=request
+component App:
+  state draft = ""
+  view:
+    textarea aria-label="Draft" bind=draft markup="markdown"
+"#;
+    let app = app_of(MANIFEST, source, &[]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &[]);
+    assert_ne!(built.exit_code, 0);
+    assert!(!site.out.exists());
+    assert_eq!(
+        built.findings[0].message,
+        "--request-server cannot export live Markdown"
+    );
+}
+
+#[test]
 fn request_export_names_unsupported_features_before_publishing() {
     let source = include_str!("../tests/request-adoption/app.contract");
     let surface = r#"canvas surface=meter() height=80 aria-label="Meter""#;
@@ -963,6 +1114,12 @@ fn request_export_names_unsupported_features_before_publishing() {
             "live Markdown",
             json!({"web_live_markdown":true}),
             r#"text item.name markup="markdown""#,
+        ),
+        (
+            "live Markdown",
+            json!({}),
+            r#"if item.name == "Seven":
+          textarea bind=draft markup="markdown" aria-label="Draft""#,
         ),
         (
             "server-driven surfaces",
@@ -986,7 +1143,7 @@ fn request_export_names_unsupported_features_before_publishing() {
             "        SaveButton()",
             &format!("        {view}\n        SaveButton()"),
         );
-        let source = if name == "text fields with atoms" {
+        let source = if view.contains("textarea") {
             source.replace(
                 "component App:",
                 "atom mention prefix=\"@\"\ncomponent App:\n  state draft = \"\"",
@@ -1282,4 +1439,30 @@ fn check_answered_markup(app: &Path) {
     let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
     assert_eq!(answer.status, 200, "{:?}", answer.refusal);
     assert_eq!(answer.html, expected.html);
+}
+
+#[test]
+fn request_markup_keeps_the_row_targets_of_the_published_script() {
+    let source = edit(&[
+        (
+            "  action again:",
+            r#"  action edit:
+    focus("entry")
+    showPopover("tip", source="anchor")
+  action again:"#,
+        ),
+        (
+            "        SaveButton()",
+            r#"        for key in ["a", "b"] key=key:
+          button key id="anchor" press=edit
+          input id="entry" aria-label="Entry"
+          column id="tip" popover="manual":
+            text key"#,
+        ),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title":"Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    for name in ["entry", "anchor", "tip"] {
+        assert_eq!(page.html.matches(&format!(r#"id="{name}@"#)).count(), 2);
+    }
 }

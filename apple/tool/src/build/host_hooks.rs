@@ -30,6 +30,13 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        if self.resident || self.linked_live {
+            *header += "void exact_live_scroll_pairs(const void *, const void *, void *, void (*)(void *, uint32_t, uint32_t));\n";
+        }
+        sources.swift(
+            (self.linked_live || saves) && !self.phone_live,
+            "development/SimulatorLaunch",
+        );
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
             sources.swift(!self.phone_live, "development/LiveServer");
@@ -221,20 +228,6 @@ extension FocusGroup {
         }
     }
 
-    pub(in crate::build) fn link_script_sources(
-        &self,
-        dir: &std::path::Path,
-        registry: &mut String,
-    ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
-        Ok(())
-    }
-
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.platform_paint {
@@ -245,6 +238,10 @@ extension FocusGroup {
                 self.uniform,
                 out,
             );
+        }
+        if self.tier2_text && !self.appearance {
+            // GlyphInks can link without the fallback from Style.swift.
+            out.push_str("@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? { nil }\n");
         }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
@@ -583,7 +580,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.images && self.row_recycle && self.image_companion => [include_str!("../../../swift/ImageLookahead.swift")];
             self.images && self.appearance => ["@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n"];
             self.images && !self.grouped_rows => ["@inline(__always) func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }\n"];
-            self.images && self.button => [
+            self.button_symbols => [
                 include_str!("../../../image-pipeline/ButtonSymbol.swift"),
                 "@MainActor @inline(__always) func buttonSymbolIdentityHook(_ view: SessionView, _ button: SceneButton) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }\n\
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
@@ -592,7 +589,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_modes => [include_str!("../../../image-pipeline/SymbolModes.swift")];
             self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
-            self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
+            self.symbol_replace && self.button_symbols => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
@@ -638,6 +635,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
+            self.delivery != DeliveryHooks::None && self.release_pictures => [include_str!("../../../delivery/swift/Pictures.swift")];
             delivery_vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
@@ -668,9 +666,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             library_http && !library_transfers,
             crate::build::LIBRARY_TRANSFERS_STUB,
         );
-        out.when(
+        crate::build::http_links::background_session_delegate(
+            out,
             library_transfers,
-            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+            self.module_background_sessions,
         );
         out.when(
             library_transfers,

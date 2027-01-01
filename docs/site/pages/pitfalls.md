@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be enabled and in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -524,7 +524,36 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
-On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. If the calls pass `children`, these must come from the same lines of the source and read equal values. To get that for a control that you repeat, write its `children` in a component:
+
+```contract
+component App
+  state saved = false
+  action save
+    saved = true
+  view
+    column
+      SaveButton(name="photo", save=save)
+      SaveButton(name="photo", save=save)
+      text (saved ? "Saved" : "Not saved")
+
+component SaveButton(name: string, save: action)
+  view
+    Tap(label=`Save ${name}`, go=save)
+      row gap=8
+        text "Save"
+        text name
+
+component Tap(label: string, go: action)
+  slot
+  view
+    button appearance="none" press=go aria-label=label
+      children
+```
+
+On a large page, both calls of `SaveButton` are read once. If you write `Tap` and the row under it at two places in `App`, each is read on its own.
+
+The type check still copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance`, an `aria-level` without a `role` or a status read of a prop such as `pending(data)`, directly, in its `children` or in a component that it calls. A `resource` that only reads `exactPage()`, `exactViewport()` or `exactTime()`, without a `when`, does not count. If a small component that you repeat loads data, load it once in the screen and pass the value.
 
 To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
 
@@ -579,7 +608,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
 - `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once in `nodes`, and so does what equal calls share. After `lower`, every copy in the plan counts.
 
-The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
+The phases come in this order. `inputs` and `select` run inside `admit`, and `apart` runs inside `warnings`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
@@ -593,11 +622,27 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
+| `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
-| `finish` | Checks the plan against `app.json` and the host. |
+| `finish` | Checks the plan against `app.json` and the host and builds the source map. |
+| `svg_images` | Finds bundled SVG files that images can display. The source map records each path once. |
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+If `select` runs more than once, compare `retained` and `reused`. A pass with `"reused":1` keeps the previous root and checks the shared bodies again. For example, a card may now contain its status label inline while the page still calls the same card. A change to which calls the page keeps requires a fresh root.
+
+A file extension in a text filter can bring up `svg_images` inside `finish`. This app reports `"trace":0` because it has no image to trace.
+
+```contract
+fn suffix() -> string = ".svg"
+
+component App:
+  view:
+    text suffix()
+```
+
+With `"trace":1`, look for `expanded` inside `svg_images` to see how many sites the search holds. It follows image arguments and assignments, so a path can come from a button that changes a picture. The ending line gives the number of distinct `paths` found. A trace can find zero paths, for example when the image URL comes from a server.
 
 To include the web publisher, run this in the app directory.
 
@@ -647,6 +692,36 @@ component Frame(wide: bool):
       children
 ```
 
-For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. This app has no `routes`, so the compiler expands each label once from the first pass. In an app with `routes`, the `href=none` call keeps both arms at first so the compiler can check the link’s destination.
+
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Control(href=none, onPress=tap):
+        text "Add one"
+      Control(href=some("/help"), onPress=tap):
+        text "Help"
+
+component Control(href: string?, onPress: action()):
+  slot
+  view:
+    if href != none:
+      link href=(href ?? "/"):
+        children
+    else:
+      button press=onPress:
+        children
+```
+
+A value from state can require both arms. The compiler also expands both when it needs to check a handler's event type, a link destination, the enclosing element's rules or a second component beside `children`.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+
+For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
 A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

@@ -577,6 +577,7 @@ pub(super) struct SwiftHooks {
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,
+    pub release_pictures: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub later_rows: bool,
@@ -589,6 +590,7 @@ pub(super) struct SwiftHooks {
     pub symbol_paint: bool,
     pub symbol_replace: bool,
     pub symbol_modes: bool,
+    pub button_symbols: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -693,6 +695,7 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub cull_rows: bool,
     pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -771,6 +774,7 @@ pub(super) struct SwiftHooks {
     pub secret_unlocks: bool,
     pub rust_queries: bool,
     pub app_http: bool,
+    pub module_background_sessions: bool,
     pub app_upload: bool,
     pub app_download: bool,
     pub app_socket: bool,
@@ -1015,6 +1019,7 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
         }
         self.emit_scroll_links(out);
+        self.emit_row_cull(out);
         if self.scroll
             && !self.canvas
             && (self.owner.sibling_scrolls || self.owner.status_bar_ports || self.owner.reloadable)
@@ -1178,7 +1183,7 @@ struct HistoryPop {
         ]
         .map(|(linked, call)| swift(linked, call, ""))
         .concat();
-        let button = match (self.button, self.images) {
+        let button = match (self.button, self.button_symbols) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
             _ => "",

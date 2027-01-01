@@ -47,7 +47,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "historyswipe",
     "listStyle",
     "navigate",
-    "popover",
     crate::grouped::REQUIRES,
     "surface",
     "swipeLeading",
@@ -75,6 +74,9 @@ fn status(a: &Attr) -> bool {
 }
 
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "popover" {
+        return !matches!(&a.value, Expr::Str(mode, _) if mode == "manual");
+    }
     if a.name == "role" {
         return !status(a)
             && !style_results(&a.value)
@@ -247,14 +249,7 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(
-                    &a.body,
-                    c,
-                    &action_props,
-                    is_tied,
-                    options.web_target,
-                    popover,
-                )
+                && framed_statements(&a.body, c, &action_props, is_tied, popover)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -469,6 +464,24 @@ pub(crate) fn plain_scroller(attrs: &[Attr]) -> bool {
     })
 }
 
+/// For two web calls the factory for a manual panel or its controls costs more than the copies.
+pub(crate) fn panel_parts(file: &contract_syntax::File) -> BTreeSet<&str> {
+    crate::components_admit_sites::holding(&file.components, |c| {
+        c.actions.iter().any(|a| {
+            contract_syntax::inline::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        }) || Node::walk(&c.view).any(|n| {
+            crate::components_admit_sites::attrs_of(n).any(|a| match a.name.as_str() {
+                "popover" => matches!(&a.value, Expr::Str(v, _) if v == "manual"),
+                "popovertarget" => true,
+                "command" => matches!(&a.value, Expr::Str(v, _) if v.ends_with("-popover")),
+                _ => false,
+            })
+        })
+    })
+}
+
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.
 /// An `if` at the root adds a region to the body, and an app that shares nothing else links the
 /// engine's component code for it, so a few small calls do not repay it.
@@ -536,23 +549,9 @@ fn framed_statements(
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
-    web: bool,
     popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
-    // UIKit can read a literal or a direct prop at each call. Expansion can also
-    // fold a local derive or a template into a literal target or source.
-    let panel_id = |arg: &Expr| {
-        let value = match arg {
-            Expr::NamedArg(_, value, _) => value.as_ref(),
-            value => value,
-        };
-        match value {
-            Expr::Str(..) => true,
-            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
-            _ => false,
-        }
-    };
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, popover);
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -566,9 +565,7 @@ fn framed_statements(
             "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
             "copyText" => !popover && args.len() == 1,
             "showPopover" | "hidePopover" => {
-                !popover
-                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
-                    && (web || args.iter().all(panel_id))
+                !popover && (args.len() == 1 || name == "showPopover" && args.len() == 2)
             }
             // A keyed seek needs the expanded list, and a completion needs its owning action.
             "scrollIntoView" => {
@@ -1038,46 +1035,50 @@ pub(crate) fn reachable_component_uses(
 /// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
 /// `selected`, which can be any of those that stand there.
 fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
-    fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
-        let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
-        for (i, site) in ex.instances.iter().enumerate().skip(1) {
-            if let Some(parent) = site.parent {
-                children[parent as usize]
-                    .entry((&site.component, site.call))
-                    .or_default()
-                    .push(i);
-            }
-        }
-        children
+    /// Every instance but the root with its parent and its call there, in the order of these.
+    fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
+        let sites = ex.instances.iter().enumerate().skip(1);
+        let mut calls: Vec<_> = sites
+            .filter_map(|(i, site)| {
+                let parent = site.parent? as usize;
+                Some(((parent, site.component.as_str(), site.call), i))
+            })
+            .collect();
+        calls.sort_unstable();
+        calls
     }
 
-    let checked = children(full);
-    let remaining = children(selected);
+    let checked = calls(full);
+    let made = |call: (usize, &str, Span)| {
+        let rest = &checked[checked.partition_point(|(at, _)| *at < call)..];
+        let end = rest.partition_point(|(at, _)| *at == call);
+        rest[..end].iter().map(|&(_, i)| i)
+    };
     let mut corresponding = vec![Vec::new(); selected.instances.len()];
     corresponding[0].push(0);
-    for (parent, children) in remaining.iter().enumerate() {
-        for (component, siblings) in children {
-            let parents = &corresponding[parent];
-            let same = parents.iter().filter_map(|&at| checked[at].get(component));
-            let originals: Vec<usize> = same.flatten().copied().collect();
-            // Compare the number of places per parent. A retained loop
-            // can represent both outlets of a window, including all its descendants.
-            let kept: usize = siblings.iter().map(|&child| selected.times(child)).sum();
-            let complete = !parents.is_empty()
-                && parents.iter().all(|&at| {
-                    let places = checked[at].get(component).into_iter().flatten();
-                    let places: usize = places.map(|&child| full.times(child)).sum();
-                    places * selected.times(parent) == kept * full.times(at)
-                });
-            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-            // Projection checks that every possible owner agrees on each type.
-            let any = pruned || complete;
-            for (i, &child) in siblings.iter().enumerate() {
-                if paired {
-                    corresponding[child].push(originals[i]);
-                } else if any {
-                    corresponding[child].clone_from(&originals);
-                }
+    for siblings in calls(selected).chunk_by(|(a, _), (b, _)| a == b) {
+        let (parent, component, call) = siblings[0].0;
+        let parents = &corresponding[parent];
+        let made = |at| made((at, component, call));
+        let originals: Vec<usize> = parents.iter().flat_map(|&at| made(at)).collect();
+        // Compare the number of places per parent. A retained loop
+        // can represent both outlets of a window, including all its descendants.
+        let kept: usize = (siblings.iter())
+            .map(|&(_, child)| selected.times(child))
+            .sum();
+        let complete = !parents.is_empty()
+            && parents.iter().all(|&at| {
+                let places: usize = made(at).map(|child| full.times(child)).sum();
+                places * selected.times(parent) == kept * full.times(at)
+            });
+        let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+        // Projection checks that every possible owner agrees on each type.
+        let any = pruned || complete;
+        for (i, &(_, child)) in siblings.iter().enumerate() {
+            if paired {
+                corresponding[child].push(originals[i]);
+            } else if any {
+                corresponding[child].clone_from(&originals);
             }
         }
     }
