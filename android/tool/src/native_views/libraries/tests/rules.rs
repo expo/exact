@@ -368,6 +368,49 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
     }
 }
 
+#[test]
+fn seeded_an_include_after_an_option_that_is_left_out_is_refused() {
+    for option in [
+        "-alwaysinline class sdk.A",
+        "-maximumremovedandroidloglevel 4",
+        "-maximumremovedandroidloglevel 4 class sdk.A",
+        "-assumenosideeffects class sdk.A",
+        "-identifiernamestring class sdk.A extends sdk.B",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let product = library(&[("sdk/A", "")], &format!("{option}\n@more.pro"));
+        let refused = std::panic::catch_unwind(|| {
+            resolve(tmp.path(), &product, &[], &library(&[], ""));
+        });
+        let refusal = refused.expect_err(option).downcast::<String>().unwrap();
+        let expected = "product.jar!/META-INF/proguard/rules.pro:2: unsupported consumer rule @more.pro. Remove the file include.";
+        assert!(refusal.contains(expected), "{option}: {refusal}");
+    }
+}
+
+#[test]
+fn seeded_a_hyphen_in_an_annotation_or_a_type_limits_a_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let product = library(
+        &[
+            ("sdk/A", "Lcom/acme-sdk/Node;"),
+            ("sdk/B", "Lcom/acme-sdk/Keep;"),
+            ("sdk/Node", ""),
+        ],
+        "-keep @com.acme-sdk.Keep class *
+-if class sdk.A { com.acme-sdk.* *; }
+-keep class sdk.<1>",
+    );
+    let (_, rules, _) = resolve(tmp.path(), &product, &[], &library(&[], ""));
+    assert_eq!(
+        rules,
+        "-keep @com.acme-sdk.Keep class sdk.B
+-if class sdk.A { com.acme-sdk.Node *; }
+-keep class sdk.Node
+"
+    );
+}
+
 /// The attributes of a class file, from section 4.7 of the Java Virtual Machine Specification.
 const ATTRIBUTES: &str = "ConstantValue Code StackMapTable Exceptions InnerClasses EnclosingMethod
     Synthetic Signature SourceFile SourceDebugExtension LineNumberTable LocalVariableTable
@@ -463,7 +506,8 @@ fn seeded_rules_of_published_libraries_are_accepted() {
 
 /// Rules of firebase-auth 25.0.0, play-services-basement 18.12.1, appcenter 5.0.0, af-android-sdk
 /// 6.15.2, posthog 7.7.2, ARCore 1.6.0, Plaid 5.4.0, userexperior 7.4.5 and cronet-embedded 143.
-/// The last two are written for this test. Desugaring gives default methods such names.
+/// The last three are written for this test. Desugaring gives default methods such names, and
+/// Kotlin adds a hyphen and a hash, which can start with one, to functions with value classes.
 const OPTIONAL: &str =
     "-keepclassmembers class * extends com.google.android.gms.internal.firebase-auth-api.zzaot {
   <fields>;
@@ -487,7 +531,8 @@ const OPTIONAL: &str =
    <methods>;
 }
 -repackageclasses ''
--keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }";
+-keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }
+-keep class sdk.Feed { void copy--Abc123(int); }";
 
 #[test]
 fn seeded_options_that_an_app_can_do_without_are_left_out() {
@@ -509,6 +554,7 @@ fn seeded_options_that_an_app_can_do_without_are_left_out() {
 }
 -dontwarn com.google.android.gms.common.util.VisibleForTesting
 -keep class sdk.Feed { void $private$load$$-CC(sdk.Feed$-CC, int); }
+-keep class sdk.Feed { void copy--Abc123(int); }
 "
     );
     assert_eq!(said, "");
@@ -559,6 +605,7 @@ fn seeded_a_filter_for_every_warning_covers_only_the_library_that_brings_it() {
     assert_eq!(
         rules,
         "-dontwarn sdk.A,sdk.B
+-dontwarn a.B
 -dontwarn sdk.A,sdk.B
 -dontnote sdk.A,sdk.B
 -dontwarn com.acme-sdk.**,**.Gone
@@ -942,6 +989,7 @@ fn seeded_r8_still_reports_a_class_that_another_library_misses() {
         "-dontwarn gone.Node,a.*-dontshrink",
         "-dontwarn gone.Node\n-keep class * extends sdk.Unused-dontshrink",
         "-dontwarn gone.Node\n-keepclassmembers class sdk.Quiet { void a-dontshrink(); }",
+        "-dontwarn gone.Node\n-keepclassmembers class sdk.Quiet { void a--dontshrink(); }",
     ] {
         assert_eq!(shrink(name, ""), kept, "{name}");
     }

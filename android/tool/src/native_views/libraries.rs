@@ -975,12 +975,15 @@ keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classesw
 # A Dalvik name can hold a hyphen, as in the $-CC that desugaring adds.
 pattern = r'[\w$.*?<>-]+'
 kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
-spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%-]*\}})?'
+names = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*'
+spec = names + r'(?:\{[\w$.*?<>@!,;()\[\]\s%-]*\})?'
 class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
 
 # These permit R8 to change more, adapt resources and strings to new names, or do nothing in R8.
+# An @ in one of them must start an annotation: R8 reads a file for any other.
 specific = r'-(?:assume[a-z]+|identifiernamestring|alwaysinline|maximumremovedandroidloglevel)\s'
-spare = re.compile(specific + r'.*|-(?:' + '|'.join((
+spare = re.compile(rf'{specific}(?:\s*\d+\s)?\s*{kind}{names}(?:\{{[^{{}}]*\}})?|-(?:' + '|'.join((
+    r'maximumremovedandroidloglevel\s+\d+',
     r'(?:keeppackagenames|adaptresourcefilenames|adaptresourcefilecontents|adaptclassstrings)\b[\w\s$.,*?!/<>-]*',
     r'optimizations\s[\w\s,*!/]+', r'optimizationpasses\s+\d+', r'renamesourcefileattribute(?:\s+\w+)?',
     r'(?:repackageclasses|flattenpackagehierarchy)(?:\s+(?:[\w$.-]+|\'[\w$.-]*\'|"[\w$.-]*"))?',
@@ -1013,9 +1016,9 @@ def consumer(source, data):
     condition = None
     # R8 accepts multiple options per line. Never pass an unparsed option or
     # an @file include to the compiler, including after a closing brace.
-    # It reads a hyphen after a part of a name as more of that name.
-    part = r'(?:[^{}-]|(?<=[\w$*?>.])-)*'
-    for match in re.finditer(rf'{specific}{part}(?:\{{[^{{}}]*\}})?|-?(?:[^-]|(?<=[\w$*?>.])-)+|-', text):
+    # It reads a hyphen after a part of a name, or after another hyphen there, as more of that name.
+    part = r'(?:[^{}-]|(?<=[\w$*?>.-])-)*'
+    for match in re.finditer(rf'{specific}{part}(?:\{{[^{{}}]*\}})?|-?(?:[^-]|(?<=[\w$*?>.-])-)+|-', text):
         rule = match[0].strip()
         if not rule:
             continue
@@ -1038,10 +1041,14 @@ def consumer(source, data):
         kept = re.fullmatch(r'-keepattributes\s+([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
         kept = kept and {name: attribute(name) for name in re.findall(r'[\w*]+', kept[1])}
         if not condition and filters:
-            # These filters name missing types, which have no program class owner. One that names
-            # nothing gets the classes of the library at the end.
-            every = not all(re.search(r'[\w$]', name) for name in (filters[2] or '').split(','))
-            result.append((filters[1] if every else rule, '', None, number))
+            # These filters name missing types, which have no program class owner. An entry that
+            # names nothing stands for the classes of the library, which are known at the end.
+            entries = re.split(r'\s*,\s*', filters[2] or '')
+            named = [name for name in entries if re.search(r'[\w$]', name)]
+            if named:
+                result.append((filters[1] + ' ' + ','.join(named), '', None, number))
+            if len(named) < len(entries):
+                result.append((filters[1], '', None, number))
         elif not condition and kept and None not in kept.values():
             names = ','.join(filter(None, kept.values()))
             if 'EnclosingMethod' in names and 'InnerClasses' not in names:
