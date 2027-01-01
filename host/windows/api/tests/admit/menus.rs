@@ -395,6 +395,12 @@ fn desktop_styles_and_a_checked_symbol_row() {
       input aria-label="Note" bind=note caret-color="transparent"
 "#;
     assert_eq!(refused(&plan(source)), "");
+    let dynamic = source.replace(
+        r#""symbol:add""#,
+        r#"(note == "" ? "symbol:add" : "symbol:star")"#,
+    );
+    assert_eq!(refused(&plan(&dynamic)), "");
+    assert!(!refused(&plan(&dynamic.replace("symbol:star", "star.png"))).is_empty());
 }
 #[test]
 fn styled_buttons_use_the_system_palette() {
@@ -404,6 +410,13 @@ fn styled_buttons_use_the_system_palette() {
 
 #[test]
 fn selection_requires_a_literal_on_text() {
+    let mut app = App::default();
+    app.uniform = true;
+    let label = view(r#"text "Select" user-select="text""#);
+    assert!(admit(&label, &app)
+        .unwrap_err()
+        .iter()
+        .any(|r| r.message.contains("user-select")));
     assert!(refused(&view(r#"column user-select="text""#)).contains("user-select"));
     let computed = plan(
         r#"component App:

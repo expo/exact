@@ -96,7 +96,7 @@ impl Painter {
             published(
                 s,
                 host.status_face(s, side, ink, !light),
-                crate::popover::icons(host, &s.menu),
+                crate::popover::icons(host, side, &s.menu),
             )
         };
         let shown: Vec<_> = host.statuses().iter().map(face).collect();

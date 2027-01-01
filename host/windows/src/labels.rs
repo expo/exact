@@ -550,7 +550,18 @@ impl Labels {
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
         #[cfg(all(feature = "pointers", feature = "copy-text"))]
-        let selectable = body && !hidden && view.companion.caption(id).selectable;
+        let selectable = body
+            && !hidden
+            && view.companion.caption(id).selectable
+            && view
+                .companion
+                .open_modals
+                .iter()
+                .rev()
+                .find_map(|name| view.companion.dialog(name))
+                .is_none_or(|dialog| {
+                    std::iter::successors(Some(id), |&n| snapshot.parent(n)).any(|n| n == dialog)
+                });
         #[cfg(all(feature = "pointers", feature = "copy-text"))]
         let plain = plain && !selectable;
         #[cfg(feature = "forms")]

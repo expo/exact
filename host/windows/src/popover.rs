@@ -37,13 +37,14 @@ pub type Icons = std::collections::BTreeMap<u32, display::Picture>;
 
 pub(crate) fn icons<C: Sources>(
     host: &Host<C>,
+    side: u32,
     rows: &[Option<display::host::status::Row>],
 ) -> Icons {
     rows.iter()
         .flatten()
         .filter_map(|row| {
             let display::host::status::Face::Drawn(image) =
-                host.row_face(row, 16, 0xffffffff, false)?
+                host.row_face(row, side, 0xffffffff, false)?
             else {
                 return None;
             };
@@ -52,10 +53,10 @@ pub(crate) fn icons<C: Sources>(
         .collect()
 }
 
-fn menu_icons<C: Sources>(host: &Host<C>, menu: &Opened, out: &mut Icons) {
-    out.extend(icons(host, &menu.rows));
+fn menu_icons<C: Sources>(host: &Host<C>, side: u32, menu: &Opened, out: &mut Icons) {
+    out.extend(icons(host, side, &menu.rows));
     for child in &menu.children {
-        menu_icons(host, child, out);
+        menu_icons(host, side, child, out);
     }
 }
 
@@ -84,7 +85,8 @@ impl<C: Sources> Display<C> {
         let button = host.menu_button().and_then(|n| find(&frame.controls, n));
         let button = button.map_or(Rect::default(), |b| grid.rect(b.rect.intersect(b.clip)));
         let mut icons = Icons::new();
-        menu_icons(host, &menu, &mut icons);
+        let side = (16. * grid.scale().0).round().clamp(16., 256.) as u32;
+        menu_icons(host, side, &menu, &mut icons);
         // A pointer has no extent, and the menu of a key leaves the focused element uncovered.
         if let Some([x, y, w, h]) = menu.binding.anchor {
             let at = Rect { x, y, w, h };

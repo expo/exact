@@ -239,6 +239,12 @@ impl Editor {
                     let at = (l as i16 as i32, (l >> 16) as i16 as i32);
                     if let Some(open) = open.filter(|o| o.active.borrow().takes(at)) {
                         // The field already has the focus. Only its caret moves.
+                        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+                        if let Err(error) =
+                            port.post_field(port.targets.capture(crate::Input::ClearSelection))
+                        {
+                            return Some(Err(error));
+                        }
                         open.press(at);
                         return Some(Ok(0));
                     }

@@ -259,6 +259,13 @@ impl Report<'_> {
         if style == StyleId::Appearance && b.direct_text(self.plan) == Some("none") {
             return;
         }
+        if style == StyleId::UserSelect && self.uniform && b.direct_text(self.plan) == Some("text")
+        {
+            return self.refuse(
+                "On Windows, `user-select=\"text\"` needs the system renderer. Turn off `uniform` or remove `user-select`.".into(),
+                Some(site),
+            );
+        }
         if style == StyleId::UserSelect
             && !(on == NodeType::Text && matches!(b.direct_text(self.plan), Some("text" | "none")))
         {

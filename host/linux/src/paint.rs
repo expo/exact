@@ -694,12 +694,6 @@ mod paint_scene;
 pub use paint_scene::part_of_source;
 pub(crate) use paint_scene::*;
 
-/// The open dialogs' nodes, in the order they were opened.
-pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
-    let open = companion.open_modals.iter();
-    open.filter_map(|id| companion.dialog(id))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn node<'scene, const HARDWARE: bool>(
     view: &View<'scene>,
@@ -897,6 +891,8 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(windows)]
     if alpha != 0
         && (kind.drawn_by_role()
+            || matches!(kind, Kind::Pressable | Kind::Svg)
+            || source.is_some()
             || alpha == 255 && own.is_some_and(|p| p.background_light & 255 == 255))
     {
         native.cover_selection(grid.rect(rect.intersect(from.clip.rect)));

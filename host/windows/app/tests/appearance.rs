@@ -440,6 +440,10 @@ fn desktop_styles_draw_distinct_button_faces() {
 #[test]
 fn covered_labels_do_not_copy() {
     for overlay in [
+        r#"svg viewBox="0 0 24 24" position="absolute" top=0 left=0 width=200 height=32:
+        rect x=0 y=0 width=24 height=24"#,
+        r#"button "Cover" appearance="none" position="absolute" top=0 left=0 width=200 height=32"#,
+        r#"image "symbol:add" alt="Cover" position="absolute" top=0 left=0 width=200 height=32"#,
         r#"button "Cover" position="absolute" top=0 left=0 width=200 height=32"#,
         r#"column background-color="red" position="absolute" top=0 left=0 width=200 height=32"#,
         r#"button "Open" commandfor="info" command="show-modal" testId="open"
@@ -460,10 +464,52 @@ fn covered_labels_do_not_copy() {
         if display.host.find("open").is_some() {
             click(&mut display, "open");
         }
-        display.host.on_copy(|_| panic!("copied covered text"));
+        display
+            .host
+            .on_copy(move |_| panic!("copied through {overlay}"));
         let keys = Held::default();
         send(&mut display, Input::MouseDown(1, 12, keys));
         send(&mut display, Input::MouseUp(190, 12, keys));
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_dialog_or_lost_focus_ends_selection() {
+    for modal in [true, false] {
+        let mut display = painted(
+            r#"component App:
+  view:
+    column:
+      text "Private" testId="label" width=200 height=32 user-select="text"
+      button "Open" commandfor="info" command="show-modal" testId="open"
+      dialog id="info" aria-label="Info":
+        text "Info"
+"#,
+            96,
+        );
+        display
+            .host
+            .on_copy(move |_| panic!("copied inactive selection, modal = {modal}"));
+        let keys = Held::default();
+        send(&mut display, Input::MouseDown(1, 12, keys));
+        send(&mut display, Input::MouseUp(190, 12, keys));
+        if modal {
+            click(&mut display, "open");
+        } else {
+            send(&mut display, Input::ClearSelection);
+        }
         send(
             &mut display,
             Input::Stroke(

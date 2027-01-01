@@ -110,8 +110,8 @@ impl<'a> Images<'a> {
         let Some(icon) = self.0.get(&row.node) else {
             return Some(());
         };
-        if icon.width > 16
-            || icon.height > 16
+        if icon.width > 256
+            || icon.height > 256
             || icon.pixels.len() != (icon.width * icon.height) as usize
         {
             return None;
@@ -185,9 +185,9 @@ fn checked_menu_bitmap_keeps_the_native_check() {
     let icons = [(
         7,
         display::Picture {
-            width: 1,
-            height: 1,
-            pixels: vec![0xffffffff],
+            width: 32,
+            height: 32,
+            pixels: vec![0xffffffff; 1024],
         },
     )]
     .into();

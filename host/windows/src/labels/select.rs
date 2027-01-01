@@ -122,7 +122,10 @@ impl Selection {
             }
             // ReleaseCapture sends WM_CAPTURECHANGED after every completed drag.
             Input::Cancel if !self.dragging => Ok(false),
-            Input::Cancel | Input::Lift(..) | Input::Stroke("Escape" | "Tab", ..) => {
+            Input::ClearSelection
+            | Input::Cancel
+            | Input::Lift(..)
+            | Input::Stroke("Escape" | "Tab", ..) => {
                 self.dragging = false;
                 Ok(self.active.take().is_some())
             }

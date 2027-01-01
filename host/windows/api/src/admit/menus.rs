@@ -178,8 +178,14 @@ impl Report<'_> {
         match kind {
             _ if bound(self.plan, node, PropId::Href) => true,
             NodeType::Image
-                if literal(self.plan, node, PropId::ImageSource)
-                    .is_some_and(|s| s.starts_with("symbol:")) =>
+                if node_bindings(self.plan, node)
+                    .find(|b| b.is_prop(PropId::ImageSource))
+                    .and_then(|b| {
+                        exact_core_plan::binding_closed_values(self.plan, &b, |v| {
+                            v.as_str()?.starts_with("symbol:").then_some(())
+                        })
+                    })
+                    .is_some() =>
             {
                 !around(self.plan, node).any(|n| button(self.plan, &n))
             }

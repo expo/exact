@@ -487,6 +487,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        Input::ClearSelection => (),
         Input::Expose | Input::Tick => (),
         #[cfg(feature = "pull-refresh")]
         Input::Pull(..) => unreachable!("it has become a turn"),
