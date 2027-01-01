@@ -79,6 +79,8 @@ mod pan;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -304,6 +306,9 @@ pub struct Host<
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
+    /// The pulls and signs of an app with `refresh` or `refreshing`.
+    #[cfg(feature = "pull-refresh")]
+    pulls: Option<Box<pull::Pulls>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
@@ -974,6 +979,8 @@ impl<
                     self.focus = None;
                 }
                 self.refresh();
+                #[cfg(feature = "pull-refresh")]
+                self.follow_refreshing();
                 #[cfg(feature = "artwork")]
                 if self.report_artwork()? {
                     continue;

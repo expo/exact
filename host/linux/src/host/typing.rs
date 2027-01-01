@@ -608,6 +608,12 @@ impl<
             self.settle()?;
             return Ok(self.after());
         }
+        #[cfg(feature = "pull-refresh")]
+        if name == "F5" && held == Held::default() && !repeat {
+            self.refresh_by_key()?;
+            self.settle()?;
+            return Ok(self.after());
+        }
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {

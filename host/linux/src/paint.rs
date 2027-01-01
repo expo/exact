@@ -483,6 +483,9 @@ pub struct View<'a> {
     /// Reads the marks of a slider.
     #[cfg(feature = "slider")]
     pub suggestions: Option<&'a dyn Suggestions>,
+    /// The scrollers that show the sign of a refresh.
+    #[cfg(feature = "pull-refresh")]
+    pub(crate) pulls: Option<&'a crate::host::pull::Pulls>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
@@ -1294,6 +1297,8 @@ fn node<'scene, const HARDWARE: bool>(
                     .any(Option::is_some);
                 #[cfg(not(feature = "pointing"))]
                 let barred = false;
+                #[cfg(feature = "pull-refresh")]
+                let barred = barred || view.pulls.is_some();
                 if batch.is_none()
                     && !barred
                     && rect == out.frame.bounds()
@@ -1377,6 +1382,11 @@ fn node<'scene, const HARDWARE: bool>(
                 if let Some(video) = &mut out.video {
                     video.cover(bar.ink());
                 }
+            }
+            #[cfg(feature = "pull-refresh")]
+            if let Some(part) = view.pulls.and_then(|pulls| pulls.sign(id)) {
+                finish::<HARDWARE>(&mut out.frame, batch, native);
+                toggles::refresh(out, grid, rect, from.clip, part, (palette, alpha, flags));
             }
         }
     }

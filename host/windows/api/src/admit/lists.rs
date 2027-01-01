@@ -52,6 +52,7 @@ pub(super) const PROPS: &[PropId] = {
         ScrollStart,
         ScrollFollowEnd,
         ReachMargin,
+        Refreshing,
         Command,
         Commandfor,
         Closedby,
@@ -170,6 +171,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Reachend,
         Scroll,
         Scrollend,
+        Refresh,
         Scrollsnapchange,
         Hover,
         Pointerdown,
@@ -307,6 +309,7 @@ pub(super) const STANDARD: &[&str] = &[
     "a color input and a select in showPicker, and showPicker from a key",
     "drags with pan",
     "toggle on a popover",
+    "pull to refresh",
     "web pages that ask the app before each step",
     "web pages whose step waits for the app",
 ];

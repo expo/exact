@@ -819,6 +819,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     // Its keys leave out most characters that a person types.
     let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
     let mut outside = keys;
+    outside |= exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;

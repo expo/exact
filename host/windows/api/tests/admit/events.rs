@@ -179,3 +179,18 @@ fn a_scroller_tells_where_it_is_and_where_it_rests() {
         }
     }
 }
+
+#[test]
+fn a_pull_to_refresh_needs_the_standard_runner() {
+    for (hears, runner) in [
+        ("", Runner::Plain),
+        ("refresh=reload", Runner::Standard),
+        ("refreshing=busy", Runner::Standard),
+        ("refresh=reload refreshing=busy", Runner::Standard),
+    ] {
+        let page = plan(&format!(
+            "component App:\n  state busy = false\n  action reload:\n    busy = true\n  view:\n    scroll height=200 {hears}:\n      button \"Load\" press=reload\n"
+        ));
+        assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{hears}");
+    }
+}

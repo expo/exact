@@ -277,6 +277,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
         let mut drawn_lines = None;
+        #[cfg(feature = "gtk-refresh")]
+        let mut pulls = refresh::Pulls::default();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         let mut downs = keydown::Downs::default();
@@ -604,6 +606,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 hold = None;
                 receipt.hold = None;
             }
+            #[cfg(feature = "gtk-refresh")]
+            pulls.look(&surface, &mut changed);
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
@@ -1432,6 +1436,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                 Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
+                #[cfg(feature = "gtk-refresh")]
+                Action::Refresh(t) if live(*t) => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

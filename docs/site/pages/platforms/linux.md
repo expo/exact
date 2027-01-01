@@ -76,6 +76,12 @@ An app that reads [`orientationType` or `orientationAngle`](../../../@main/modul
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,orientation,wayland-desktop --bins
 ```
 
+An app with [pull to refresh](../interactions.md#pull-to-refresh) needs presenters with the `gtk-refresh` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,gtk-refresh,wayland-desktop --bins
+```
+
 An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
 
 ```sh
@@ -945,6 +951,8 @@ An app with live activities opens in `exact-linux-activities`, or in `exact-linu
 ```sh
 cargo install --locked --profile linux --path host/linux --bin exact-linux-activities --bin exact-linux-activity-queries --features activity-queries,field-decorations
 ```
+
+For [pull to refresh](../interactions.md#pull-to-refresh) in such an app, add `gtk-refresh` to the features of the same command.
 
 A drawing app builds its own presenter, so it needs no other feature.
 

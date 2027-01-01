@@ -7,6 +7,7 @@ mod support;
 #[path = "http/upload.rs"]
 mod upload;
 use exact_js_ibex_compile::{compile_bundle, BundleInput};
+use exact_windows::{Held, Input, Puller};
 use exact_windows_api::{describe, App};
 use exact_windows_app::Standard;
 use std::{
@@ -255,4 +256,40 @@ fn seeded_a_window_or_an_action_that_waits_no_more_ends_the_request() {
     let held = test.next();
     drop(test.page);
     assert!(held.closed());
+}
+
+#[test]
+fn a_pull_asks_once_while_its_request_waits() {
+    let page = r#"component App:
+  mutation entries as shape string
+  action reload:
+    send entries = ask("entries")
+  view:
+    scroll height=200 width=200 refresh=reload refreshing=pending(entries) testId="feed":
+      text (entries ?? "Nothing yet")
+"#;
+    let mut test = open_with(page, MODULE, |_| ());
+    let pull = |test: &mut Test| {
+        let [x, y, w, h] = bounds(&test.page.display, "feed");
+        for (by, puller) in [(-160., Puller::Finger), (0., Puller::Lifted)] {
+            send(
+                &mut test.page.display,
+                Input::Pull(x + w / 2, y + h / 2, by, puller),
+            );
+        }
+    };
+    pull(&mut test);
+    let first = test.next();
+    pull(&mut test);
+    send(
+        &mut test.page.display,
+        Input::Stroke("F5", Held::default(), false),
+    );
+    first.reply("200 OK", b"one");
+    test.page.says("entries got one");
+    assert!(test.asked.try_recv().is_err());
+    pull(&mut test);
+    test.next().reply("200 OK", b"two");
+    test.page.says("entries got two");
+    assert!(test.asked.try_recv().is_err());
 }

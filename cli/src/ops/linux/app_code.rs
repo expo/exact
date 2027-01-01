@@ -67,6 +67,9 @@ pub(super) fn app_code_host(
         if api::context_presenter(plan) {
             f.push("context-menus");
         }
+        if exact_core_link::plan_uses_refresh(plan) {
+            f.push("gtk-refresh");
+        }
         if bound.draws_ranges(plan) {
             f.push("field-decorations");
         }
