@@ -412,7 +412,7 @@ impl Surface for Quitter {
     const PIPELINES: &'static [Pipeline] = &[];
     fn new(_: &mut Cx) -> Result<Self, Refusal> {
         match *GIVE_UP.lock().unwrap() {
-            "new" => Err("cannot open /home/me/notes.png".into()),
+            "new" => Err("cannot open /srv/notes.png".into()),
             _ => Ok(Self),
         }
     }
@@ -423,8 +423,8 @@ impl Surface for Quitter {
     fn draw(&mut self, _: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
         let at = *GIVE_UP.lock().unwrap();
         match at {
-            "panic" => panic!("cannot open /home/me/notes.png"),
-            "draw" => return Err("cannot open /home/me/notes.png".into()),
+            "panic" => panic!("cannot open /srv/notes.png"),
+            "draw" => return Err("cannot open /srv/notes.png".into()),
             _ => gpu.pass([0.0; 4], |_| {})?,
         }
         Ok(Next::Frame)
