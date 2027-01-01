@@ -1427,3 +1427,19 @@ component App:
     }
     Ok(())
 }
+
+#[test]
+fn fixed_views_link_in_local_and_account_collections() {
+    for appkit_host in [false, true] {
+        for piece in ["origin", "account-origin"] {
+            let flags = origin_product::target_flags(&CoreArchivePlan {
+                appkit_host,
+                piece: piece.into(),
+                catalogue: "rust-native".into(),
+                list_marks: true,
+                ..Default::default()
+            });
+            assert!(flags.contains(&"exact_list_marks"));
+        }
+    }
+}

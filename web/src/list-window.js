@@ -96,7 +96,10 @@ function windowRows(node,row){
     if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
       node.setAttribute('aria-rowcount',rows.length);
   }
-  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();/*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
+  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;
+  /*across{*/// A strip reads its gap from the new style when placing its items.
+  /*}else{*//*}across*/if(state.next===rows&&(pitch!==state.pitch/*across{*/||state.across/*}else{*//*}across*/))state.queue();
+  /*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
   // The browser follows the item it stopped at, so read the offset before that item moves.
   if(state.marks)state.was??=state.port.scrollTop;/*}else{*//*}snaps*/
   const before=state.next||[],changed=[];
@@ -108,7 +111,7 @@ function windowRows(node,row){
     if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
       const numeric=prior?.head===direct.head;
       for(let i=0;i<Math.max(rows.length,before.length);i++){
-        if(numeric?prior.ids[i]!==direct.ids[i]:before[i]?.key!==rows[i]?.key)changed.push(i);
+        if(numeric?prior.idAt(i)!==direct.idAt(i):before[i]?.key!==rows[i]?.key)changed.push(i);
       }
     }
     /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
