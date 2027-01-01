@@ -199,7 +199,7 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
-Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts, unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
@@ -597,7 +597,7 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
 - **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
-On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). UIKit and AppKit resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). On iOS and macOS, both renderers resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
@@ -1082,7 +1082,7 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. In a UIKit or AppKit view, a [token with a platform colour](forma.md) can give the line its own system colour. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
@@ -1120,7 +1120,7 @@ component Status:
       text "."
 ```
 
-Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. On iOS and macOS, a symbol taller than the letters makes its line taller only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Screen readers say its `aria-label`, and copied text leaves it out.
 
 On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
