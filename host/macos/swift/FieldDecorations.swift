@@ -145,23 +145,27 @@ import AppKit
 }
 
 class MacPaintedArea: MacPaintBase {
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    if paintRecord?.current == true { paintMacField(self, self) }
+  }
+
   // The first layout can finish before AppKit creates the backing layer.
   override func makeBackingLayer() -> CALayer {
     let backing = super.makeBackingLayer()
-    placeBackgrounds(in: backing)
+    paintRecord?.place(in: backing, at: textContainerOrigin)
     return backing
   }
 
   override func layout() {
     super.layout()
-    placeBackgrounds(in: layer)
+    paintRecord?.place(in: layer, at: textContainerOrigin)
   }
 
-  private func placeBackgrounds(in layer: CALayer?) {
-    guard let layout = textLayoutManager else { return }
+  private var paintRecord: FieldPaint? {
+    guard let layout = textLayoutManager else { return nil }
     let key = unsafeBitCast(MacFieldPaint.self, to: UnsafeRawPointer.self)
-    let paint = objc_getAssociatedObject(layout, key) as? MacFieldPaint
-    paint?.record?.place(in: layer, at: textContainerOrigin)
+    return (objc_getAssociatedObject(layout, key) as? MacFieldPaint)?.record
   }
 }
 

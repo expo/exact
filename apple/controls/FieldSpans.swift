@@ -39,7 +39,7 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
 @MainActor final class FieldPaint: NSObject {
   private weak var layout: NSTextLayoutManager?
   private(set) var spans: [ExactSceneFieldSpan] = []
-  private var fills: [(NSRange, CGFloat, FieldColour)] = []
+  private var fills: [(NSRange, Int, CGFloat, FieldColour)] = []
   private var background: CALayer?
   private(set) var current = true
 
@@ -62,7 +62,7 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
         let range = Int(span.start)..<Int(span.end)
         let ink = colour(span.background_light, span.background_dark)
         for part in IndexSet(integersIn: range).subtracting(covered).rangeView {
-          fills.append((NSRange(part), radii[index] ?? 0, ink))
+          fills.append((NSRange(part), index, radii[index] ?? 0, ink))
         }
         covered.insert(integersIn: range)
       }
@@ -82,6 +82,7 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
   func clear() {
     guard current else { return }
     current = false
+    NotificationCenter.default.removeObserver(self)
     background?.removeFromSuperlayer()
     if let layout { layout.invalidateRenderingAttributes(for: layout.documentRange) }
   }
@@ -98,18 +99,35 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
     background.position = origin
     let layers = background.sublayers ?? []
     var count = 0
-    for (range, radius, colour) in fills {
+    func segments(_ range: NSRange, _ draw: (CGRect) -> Void) {
       guard let a = content.location(content.documentRange.location, offsetBy: range.location),
         let b = content.location(a, offsetBy: range.length),
         let text = NSTextRange(location: a, end: b)
-      else { continue }
-      let fill = resolve(colour)
+      else { return }
       var previous: CGRect?
       layout.enumerateTextSegments(in: text, type: .standard, options: [.rangeNotRequired]) {
         _, rect, _, _ in
         // TextKit can report the final segment twice. A translucent fill must paint once.
         guard !rect.isEmpty, previous != rect else { return true }
         previous = rect
+        draw(rect)
+        return true
+      }
+    }
+    // Match a clipped piece to the visual ends of its original line. Logical
+    // start and end can lie on either side of a right-to-left run.
+    var original: Int?
+    var lines: [CGFloat: CGRect] = [:]
+    for (range, index, radius, colour) in fills {
+      let fill = resolve(colour)
+      if radius > 0 && range != spans[index].range && original != index {
+        original = index
+        lines.removeAll(keepingCapacity: true)
+        segments(spans[index].range) { line in
+          lines[line.minY] = (lines[line.minY] ?? .null).union(line)
+        }
+      }
+      segments(range) { rect in
         let chip: CALayer
         if count < layers.count {
           chip = layers[count]
@@ -118,10 +136,26 @@ func fieldSpans(_ wire: String, radius: (Int, CGFloat) -> Void = { _, _ in })
           background.addSublayer(chip)
         }
         chip.frame = rect
-        chip.cornerRadius = min(radius, rect.width / 2, rect.height / 2)
+        let r = min(radius, rect.width / 2, rect.height / 2)
+        let line = original == index ? lines[rect.minY] ?? rect : rect
+        let left = rect.minX == line.minX
+        let right = rect.maxX == line.maxX
+        chip.cornerRadius = left && right ? r : 0
+        if left != right {
+          // Move the mask's other two corners beyond the cut.
+          let mask = chip.mask ?? CALayer()
+          var bounds = chip.bounds
+          if right { bounds.origin.x -= r }
+          bounds.size.width += r
+          mask.frame = bounds
+          mask.cornerRadius = r
+          mask.backgroundColor = CGColor(gray: 0, alpha: 1)
+          chip.mask = mask
+        } else {
+          chip.mask = nil
+        }
         chip.backgroundColor = fill
         count += 1
-        return true
       }
     }
     for layer in layers.dropFirst(count) { layer.removeFromSuperlayer() }
