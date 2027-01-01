@@ -174,8 +174,9 @@ impl Lowerer<'_> {
             self.handler_args(args, scope, locals)?
         };
         let kind = EventKind::from_name(event).expect("tag table admitted an unknown handler");
-        // Platform selection can empty a local action. An action prop has no body here.
+        // Web preview validation needs the handler to reject scroll on an iframe.
         if kind == EventKind::Scroll
+            && tag != "iframe"
             && self.cx.shortcut_platform == Some("web")
             && codes.is_empty()
             && self.root.actions.get(ai).is_some_and(|a| a.body.is_empty())

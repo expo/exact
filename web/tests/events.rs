@@ -297,7 +297,25 @@ component Panel:
     let scroll = plan.handlers.iter().find(|h| h.event == E::Scroll).unwrap();
     assert!(!plan.code(plan.action(scroll.action).body).is_empty());
 
+    let callback = r#"component App:
+  state hidden = false
+  action update(x: number, y: number):
+    hidden = y > 2
+  view:
+    column:
+      Panel(onScroll=update)
+      text (hidden ? "Hidden" : "Visible")
+
+component Panel(onScroll: action(number, number) = noop):
+  view:
+    column height=100 overflow-y="auto" scroll=onScroll:
+      text "Content"
+"#;
     for live in [
+        callback.to_owned(),
+        source
+            .replace("moved(x", "moved(n: number, x")
+            .replace("scroll=moved", "scroll=moved(1)"),
         source.replace(r#"page.platform == "android""#, "hidden"),
         source.replace("e.scrollHeight\n", "e.scrollHeight\n    hidden = y > 2\n"),
     ] {
@@ -305,6 +323,23 @@ component Panel:
         assert!(html.contains(r#"event:["scroll","Frame"]"#));
         assert!(html.contains("addEventListener('scroll'"));
     }
+    let default = published_html(&callback.replace("onScroll=update", ""));
+    assert!(!default.contains("addEventListener('scroll'"));
+
+    let preview = source.replace(
+        "      children",
+        r#"      children
+      iframe src="https://preview.invalid/" sandbox="" title="Preview" scroll=moved"#,
+    );
+    let (_, result) = build_source(&preview);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("Remove `scroll=` from the iframe")),
+        "{:?}",
+        result.findings
+    );
 }
 
 #[test]
