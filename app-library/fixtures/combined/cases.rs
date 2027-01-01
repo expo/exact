@@ -60,8 +60,8 @@ pub fn query(app: &Path, ext: &str) {
     fs::write(app.join("app.json"), config.to_string()).unwrap();
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
+        .ancestors()
+        .find(|dir| dir.join("logic/abi/Cargo.toml").is_file())
         .unwrap();
     for (folder, dependencies, source) in [
         (
