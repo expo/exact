@@ -2115,7 +2115,7 @@ On the web, only the nearest listener to the focused control hears `focusin` or 
 
 `target` is the focused control's ID, or `""` if it has none. `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
-On Linux, text fields send the focus events, and the other element can also be a button or another control that has the focus. On Android, text fields send the focus events, and a `canvas` or `view` with `tabindex` and `keydown` or `keyup` (other than a `scroll`) also sends `focus` and `blur`; the other element can be any of those, an `iframe` or a module’s view.
+On Linux, text fields send the focus events, and the other element can also be a button or another control that has the focus. On Android, text fields send the focus events. A `canvas` or `view` with `tabindex` and a `keydown` or `keyup` handler also sends `focus` and `blur`. A `scroll` does not. The other element can be a text field, a canvas or box that takes keys, an `iframe` or a module’s view.
 
 On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons and other controls](accessibility.md#focus). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
 
