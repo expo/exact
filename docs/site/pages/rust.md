@@ -573,6 +573,7 @@ For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|
 | --- | --- |
 | iOS | `ios_window_scene()` (`UIWindowScene`), `ios_window()` (`UIWindow`), `ios_view_controller()` (`UIViewController`) |
 | macOS | `macos_window()` (`NSWindow`) |
+| watchOS | `watchos_application()` (`WKApplication`), `watchos_device()` (`WKInterfaceDevice`) |
 | Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
 | Windows | `windows_hwnd()` (`HWND`) |
 | Linux | `linux_gtk_window()` (`GtkWindow`) |
@@ -802,7 +803,25 @@ On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only wh
 
 ### Widgets and Apple Watch
 
-When an app declares a `watch` entry or `widgets` with a `refresh` source exported by `app.rs`, Exact links the compiled app code library into the watch app and into the iPhone, Apple Watch, and Mac widget extensions. The watch app and widget extensions get the full library session — including `http`, tables, and concurrent calls — without artificial Exact limits.
+A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood` or `app.swift`. A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
+
+To call WatchKit from Swift, use `Platform.mainThread`. The application and device are borrowed for the duration of the closure.
+
+```swift
+let width = try await Platform.mainThread { handles in
+  Double(handles.device!.screenBounds.width)
+}
+```
+
+Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. You can also call packages such as `@exact/device` directly. The build names the package if its selected Swift provider cannot run on the Watch. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+
+**Networking on a Watch**
+
+- Use HTTP for ordinary connections. The shared `URLSession` transport supports replies in parts, uploads and file transfers. A [background session](https://developer.apple.com/documentation/watchkit/wkurlsessionrefreshbackgroundtask) can continue while the app is suspended. On a wake, Exact reconnects to the session by identifier and completes the Watch task after processing its events. Scheduling and delivery depend on the system's budget.
+- Schedule [application refresh](https://developer.apple.com/documentation/watchkit/wkapplicationrefreshbackgroundtask) for work that can wait. watchOS chooses the delivery time and can throttle requests. An earliest date is no guarantee of a wake.
+- A physical Watch restricts WebSockets and low-level TCP and UDP connections. [Apple TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos) lists the permitted cases, including active audio streaming, an active CallKit VoIP call and a DeviceDiscoveryUI connection to a tvOS listener. Use Network.framework for low-level connections. Outside the allowed cases the path may be unsatisfied and the system can report `ENETDOWN`. The Watch Simulator allows low-level connections, including BSD sockets, which watchOS does not support on a device.
+
+A WidgetKit extension that calls a compiled refresh source links the app library for its own target.
 
 WidgetKit enforces its own operating-system limits on every widget extension:
 

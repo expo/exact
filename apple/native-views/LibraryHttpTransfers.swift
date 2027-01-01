@@ -3,6 +3,8 @@ import ObjectiveC
 
 #if os(iOS)
   import UIKit
+#elseif os(watchOS)
+  import WatchKit
 #elseif canImport(AppKit)
   import AppKit
 #endif
@@ -862,6 +864,10 @@ private func currentTransfersHost() -> ExactLibraryTransfersHost? {
       host = UIApplication.shared.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
     }
     return host
+  #elseif os(watchOS)
+    let current = { @MainActor in ExactLibraryTransfersHost.attached(to: WKApplication.shared()) }
+    if Thread.isMainThread { return MainActor.assumeIsolated(current) }
+    return DispatchQueue.main.sync { current() }
   #elseif canImport(AppKit)
     if Thread.isMainThread {
       return MainActor.assumeIsolated {
