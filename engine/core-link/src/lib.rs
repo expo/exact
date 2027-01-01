@@ -172,6 +172,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         visit_visible: plan.covered_slot().is_some(),
         visit_status: plan.visit_status().next().is_some(),
         swipe_groups: authored_swipes(plan),
+        pointer_capture: plan.captures_down(),
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
@@ -406,6 +407,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
+    }
+    if reach == Reach::Development || has("handlers.event.pointerdowncapture") {
+        out.push_str(exact_plan::code_links::POINTER_CAPTURE);
     }
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
@@ -672,6 +676,12 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if any || p.router.is_some() {
+        out.push_str(exact_plan::code_links::TAB_STACK_READS);
+    }
+    if any || has_components {
+        out.push_str(exact_plan::code_links::COMPONENT_CALLS);
+    }
     if any || has_components || exact_core_plan::refreshes_leaves(p) {
         out.push_str(exact_plan::code_links::LEAF_REFRESH);
     }

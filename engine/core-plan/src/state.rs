@@ -178,7 +178,12 @@ struct State {
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
-    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_host_appkit,
+        exact_key_routes,
+        exact_pointer_capture
+    ))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
     /// Each mounted framed instance's own timers (`component_def_timers`).
@@ -307,7 +312,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
     mounted: Sites,
     pending_views: Option<Box<geometry::PendingViews>>,
     #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-    kept_mutations: kept_mutations::Local,
+    kept_mutations: Box<kept_mutations::Local>,
     journal: Vec<String>,
     now_ms: f64,
 }
@@ -1006,7 +1011,12 @@ fn install<const DATA: bool, const SELECT: u32>(
         }
         None => (Vec::new(), Vec::new(), None, None),
     };
-    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_host_appkit,
+        exact_key_routes,
+        exact_pointer_capture
+    ))]
     {
         state.stopped_key = false;
     }
@@ -1026,7 +1036,12 @@ fn install<const DATA: bool, const SELECT: u32>(
             state.commands.push((name, sent));
             continue;
         }
-        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+        #[cfg(any(
+            not(exact_core_product),
+            exact_host_appkit,
+            exact_key_routes,
+            exact_pointer_capture
+        ))]
         if name == "stopPropagation" {
             state.stopped_key = true;
             continue;
