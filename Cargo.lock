@@ -3556,6 +3556,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-schema",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-painted",
