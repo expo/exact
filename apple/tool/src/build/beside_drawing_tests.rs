@@ -446,7 +446,13 @@ component App:
     // Compiled app code combines cleanly with a shader canvas and `export_draw!`.
     fs::write(
         app.join("app.c"),
-        "#include \"exact_app.h\"\n\nstatic double twice(double value) { return 2 * value; }\nEXACT_EXPORT_DIRECT(twice);\n",
+        r#"#include "exact_types.h"
+typedef struct { int unused; } Fog;
+static void title(Fog *app, exact_call *call) {
+    exact_answer_title(call, exact_str_lit("Fog"));
+}
+EXACT_EXPORT(Fog, title);
+"#,
     )
     .unwrap();
     manifest["host"] = serde_json::json!({"ios": {"minimumOS": "17.0"}});
