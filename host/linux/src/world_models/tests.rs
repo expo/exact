@@ -13,6 +13,8 @@ const PAGE: &str = r#"component App:
     send model = unloadModel("world", "stage")
   action attic:
     send other = loadModel("world", "attic", "https://example.org/still")
+  action again:
+    send other = loadModel("world", "stage", "https://example.org/missing")
   action cellar:
     send other = loadModel("world", "cellar", "https://example.org/still")
   view:
@@ -25,6 +27,7 @@ const PAGE: &str = r#"component App:
         button "Stalled" testId="stalled" press=load("https://example.org/stalled")
         button "Plain" testId="plain" press=load("http://example.org/moving")
         button "Attic" testId="attic" press=attic
+        button "Again" testId="again" press=again
         button "Cellar" testId="cellar" press=cellar
         button "Clear" testId="clear" press=clear
         text (pending(model) ? "pending" : match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "shown" : "empty" }) testId="state"
@@ -36,6 +39,8 @@ const PAGE: &str = r#"component App:
 /// A game that shows a request in the next frame, as the preview does for a small model.
 #[derive(Default)]
 struct Game {
+    /// Whether the models it has still need frames, as the preview does for large pictures.
+    uploading: bool,
     shown: BTreeMap<String, Vec<u8>>,
     asked: Vec<(u64, String, Option<Vec<u8>>)>,
     answers: VecDeque<(u64, Result<Shown, String>)>,
@@ -56,6 +61,9 @@ impl Places for Game {
 
 impl Game {
     fn draw(&mut self) {
+        if self.uploading {
+            return;
+        }
         for (id, place, bundle) in self.asked.drain(..) {
             let answer = match bundle {
                 None => {
@@ -192,6 +200,27 @@ fn a_later_request_for_a_place_ends_the_earlier_one() {
 }
 
 #[test]
+fn a_model_that_the_game_has_gets_the_answer_of_the_game() {
+    let mut window = Window::open();
+    window.game.uploading = true;
+    window.press("load");
+    for _ in 0..2_000 {
+        if !window.game.asked.is_empty() {
+            break;
+        }
+        window.frame();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    window.press("again");
+    window.until("other", "The server did not return a model (HTTP 404).");
+    assert_eq!(window.text("state"), "pending");
+    window.game.uploading = false;
+    window.until("state", "shown");
+    assert_eq!(window.game.shown["stage"], b"moving");
+    assert_eq!(window.text("clip"), "Walk 0.5");
+}
+
+#[test]
 fn two_places_load_at_once_and_a_third_waits_its_turn() {
     let mut window = Window::open();
     window.press("stalled");
@@ -232,7 +261,11 @@ fn a_closed_window_stops_its_downloads() {
 
 #[test]
 fn an_address_names_a_server_and_no_account() {
-    for url in ["https://example.org/fox.model", "https://[::1]:8443/fox"] {
+    for url in [
+        "https://example.org/fox.model",
+        "HTTPS://Example.org/fox.model#stand",
+        "https://[::1]:8443/fox",
+    ] {
         assert_eq!(refused(url), None, "{url}");
     }
     for url in [

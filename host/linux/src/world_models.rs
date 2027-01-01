@@ -1,5 +1,6 @@
 //! `loadModel` and `unloadModel` of a game's window (LLP 1183.007 L6).
 use exact_core_engine::{CoreEngine, ModelSend};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -48,7 +49,8 @@ impl Drop for Stop {
 
 type Fetched = (u64, Result<Vec<u8>, String>);
 
-/// The requests of one window, at most one for each place. Dropping it stops the downloads.
+/// The requests of one window. Each place has at most one that the game does not have yet.
+/// Dropping it stops the downloads.
 pub struct ModelRequests {
     last: u64,
     active: Vec<Request>,
@@ -126,7 +128,6 @@ impl ModelRequests {
     ) -> Result<(), String> {
         let engine = &mut host.engine;
         while let Some((id, answer)) = game.answer()? {
-            // A replaced request has its answer already.
             if let Some(at) = self.active.iter().position(|r| r.id == id) {
                 finish(engine, self.active.remove(at), answer);
             }
@@ -139,12 +140,16 @@ impl ModelRequests {
         engine: &mut CoreEngine<D, E, R, S>,
         send: Box<ModelSend>,
     ) {
-        let earlier = self.active.iter().position(|r| r.send.place == send.place);
+        let places = self.active.iter().map(|r| &r.send.place);
+        let others: BTreeSet<_> = places.filter(|place| **place != send.place).collect();
+        // The game can still show a request that it has, so only the game answers that one.
+        let waits = |r: &Request| !matches!(r.stage, Stage::Sent) && r.send.place == send.place;
+        let earlier = self.active.iter().position(waits);
         let refusal = if engine.model_target(&send).is_none() {
             Some("Show the game before changing a model.")
         } else if let Some(why) = send.url.as_deref().and_then(refused) {
             Some(why)
-        } else if earlier.is_none() && self.active.len() == PLACES {
+        } else if others.len() == PLACES {
             Some("Wait for a model request to finish before starting another place.")
         } else if send.url.is_some() && Arc::strong_count(&self.threads) > THREADS {
             Some("Wait for the earlier downloads to stop.")

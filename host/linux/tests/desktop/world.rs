@@ -229,6 +229,12 @@ fn only_a_game_with_places_takes_a_model() {
     assert!(game.world.unwrap().descriptor().models);
     decode(&encode(&game, &plan).unwrap()).unwrap();
 
+    // A page can show the game and change nothing.
+    let shows = "component App:\n  view:\n    canvas surface=world() width=\"100%\" height=\"100%\":\n      text \"Stage\"\n";
+    let shows = contract::compile(shows).unwrap();
+    let game = describe(&root, &shows, false).unwrap();
+    decode(&encode(&game, &shows).unwrap()).unwrap();
+
     // The preview publishes nothing to read.
     let reads = "component App:\n  resource hud = exactSurface(\"world\") as shape string\n";
     let reads = contract::compile(&page.replacen("component App:\n", reads, 1)).unwrap();
@@ -237,6 +243,8 @@ fn only_a_game_with_places_takes_a_model() {
 
     let (other, _) = app("chronobounce");
     assert!(describe(&other, &plan, false).is_err());
+    let why = describe(&other, &shows, false).unwrap_err();
+    assert!(why.contains("exactSurface"), "{why}");
     let (_, asks) = asking(r#"send answer = requestPermission("accelerometer", "world")"#);
     assert!(describe(&root, &asks, false).is_err());
 }

@@ -39,7 +39,10 @@ mod linux {
         source: include_str!("../../../../apps/chronobounce/app.contract"),
     };
 
-    #[cfg(all(feature = "swarm-trial", not(feature = "plant-trial")))]
+    #[cfg(all(
+        feature = "swarm-trial",
+        not(any(feature = "plant-trial", feature = "preview-trial"))
+    ))]
     const APP: Sample = Sample {
         kind: World::VectorSwarm,
         symbol: b"exact_linux_vector_swarm_v1",
@@ -47,7 +50,7 @@ mod linux {
         source: include_str!("../../../../apps/vector-swarm/app.contract"),
     };
 
-    #[cfg(feature = "preview-trial")]
+    #[cfg(all(feature = "preview-trial", not(feature = "plant-trial")))]
     const APP: Sample = Sample {
         kind: World::AnimatedPreview,
         symbol: b"exact_linux_animated_preview_v1",

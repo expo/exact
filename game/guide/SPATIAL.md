@@ -1022,7 +1022,7 @@ component App:
         text (model?.shown ?? false) ? "Loaded" : "Empty"
 ```
 
-The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. Closing the window ends the downloads. Your own game runs on the web, iOS, macOS and Android, and `exact check linux` refuses both calls for a game without places. Windows shows no games.
+The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. Your own game runs on the web, iOS, macOS and Android, and `exact check linux` refuses both calls for a game without places. Windows shows no games.
 
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 

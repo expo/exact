@@ -17,7 +17,10 @@ fn attempt<T>(run: impl FnOnce() -> Result<T, String>) -> Option<T> {
 /// The bundle must be readable for this call. Destroy the returned session once.
 #[cfg(not(feature = "plant"))]
 #[cfg_attr(feature = "preview", export_name = "exact_linux_animated_preview_v1")]
-#[cfg_attr(feature = "swarm", export_name = "exact_linux_vector_swarm_v1")]
+#[cfg_attr(
+    all(feature = "swarm", not(feature = "preview")),
+    export_name = "exact_linux_vector_swarm_v1"
+)]
 #[cfg_attr(
     not(any(feature = "swarm", feature = "preview")),
     export_name = "exact_linux_chronobounce_v1"

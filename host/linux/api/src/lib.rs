@@ -641,7 +641,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.is_empty()
             || p.sources
                 .iter()
                 .any(|s| p.str(s.name) != "exactSurface" && !game.takes_send(p.str(s.name)))
