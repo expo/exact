@@ -3119,7 +3119,9 @@ receives the object it returned as `implementation`, beside `element`, `props`
 and `events`.
 
 On Linux, a module's operations and views share nothing. Exact creates the
-`Provider` and each view's `Implementation` separately.
+`Provider` and each view's `Implementation` separately. An app with
+[several windows](https://exact.expo.dev/docs/learn/windows#use-native-modules-in-several-windows)
+gets new ones for each window.
 
 ### Package the files that a module reads
 
@@ -4042,6 +4044,23 @@ Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
 `--build-system`. Exact links the slice for the device, Simulator or Mac that
 you build for, and embeds it if the framework is dynamic. That slice must hold
 a `.framework`. A dynamic one must also meet the requirements above.
+
+A game with `worlds` can use a C++ framework and an Objective-C framework
+in the same package. For example, put `Books.xcframework` and
+`Pages.xcframework` beside `modules/catalog/macos/SDK/CatalogKit/Package.swift`
+and use these targets in the package above with `CatalogKit` as the product
+and target name.
+
+```swift
+.binaryTarget(name: "Books", path: "Books.xcframework"),
+.binaryTarget(name: "Pages", path: "Pages.xcframework"),
+.target(name: "CatalogKit", dependencies: ["Books", "Pages"],
+        linkerSettings: [.linkedLibrary("c++")]),
+```
+
+Import `CatalogKit` in the module and run `exact build macos --unsigned`.
+Exact shares one Rust unwinder between the app and its world, leaving
+room for both SDKs in Apple’s compact unwind table.
 
 The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
 names cannot use a binary target, even through a dependency. Give the widget

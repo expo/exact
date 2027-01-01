@@ -143,7 +143,7 @@ impl Lowerer<'_> {
                             children.push(element(
                                 "column",
                                 Vec::new(),
-                                Vec::new(),
+                                vec![(crate::system_spacing::WRAPPER, Expr::Bool(true, *span))],
                                 words,
                                 *span,
                                 *instance,
@@ -210,7 +210,7 @@ fn element(
         tag: tag.into(),
         positional,
         attrs: attrs.into_iter().map(attr).collect(),
-        children,
+        children: children.into(),
         span,
         instance,
     }
