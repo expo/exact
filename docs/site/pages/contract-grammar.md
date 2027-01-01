@@ -590,7 +590,7 @@ route       = [ "tab" ] NAME STRING [ route-query ] [ "split" ] [ present ]
               ( NAME { field } | { field } [ NAME ] )
               [ block( route-query NL | field { field } NL | guard | route | redirect ) ]
             | "notfound" [ NAME ] { field } ;
-present     = "modal" | "fullscreen" | "modal-on-compact" | "modalOnCompact" | "inspector" ;
+present     = "modal" | "fullscreen" | "modal-on-compact" | "modalOnCompact" | "inspector" | "peer" ;
 route-query = "?" param-q { "&" param-q } ;
 param-q     = NAME [ ":" route-type ] [ "identity" ] [ "=" literal ] [ "identity" ] ;
 route-type  = "string" | "uint" | "int" | "bool" | NAME ;
@@ -1017,7 +1017,8 @@ statement = "requires" expr NL
           | "let" NAME "=" expr NL
           | NAME [ "." NAME ] "(" [ args ] ")" NL
           | "send" NAME "=" call NL
-          | ( "refresh" | "more" | "retry" | "forget" ) NAME NL
+          | "refresh" [ "all" ] NAME NL
+          | ( "more" | "retry" | "forget" ) NAME NL
           | "write" [ NAME "=" ] NAME "." write-op "(" args ")" NL
           | "if" expr block(statement)
             { "elif" expr block(statement) }
@@ -1033,7 +1034,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `let next = count + 1` | Names a value for the rest of its block. It cannot be written again (`type-let-reassign`) or reuse a name in scope (`type-let-shadow`). |
 | `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
-| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
+| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. On a route's screen, both ask for the visit whose action runs them, and `refresh all items` [asks for every open visit](contract.md#read-a-resource). |
 | `forget units` | Removes the saved value of a [`persist`](data.md#save-a-small-value) or [`restore`](data.md#keep-a-value-with-its-window) state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |
@@ -1881,7 +1882,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux and Android fields without content sizing |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux, Windows and Android fields without content sizing |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -2164,7 +2165,7 @@ These events end a drag that resizes or moves an element:
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android, Windows. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five, Windows |
-| `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
+| `refresh` | `scroll`, `list` | | | All five, Windows. See [how each one pulls](interactions.md#pull-to-refresh). |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Linux, Android, and iOS without a `canvas` drawer or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
 | `truncationchange` | `text`, `p` | `truncated: bool` | | Web, macOS, standalone iOS without a collection, a `canvas` drawer or `worlds`, Android, Linux, Windows. See [when it runs](styles.md#offer-the-full-text-when-a-label-is-cut). |
 | `intersect` | Any element | | `IntersectionObserverEntry` | Web, macOS, Linux, and iOS without a `canvas` drawer or `worlds`. See [when it runs](interactions.md#know-when-an-element-comes-into-view). |
@@ -2811,6 +2812,8 @@ The fields of each record, in order, with each field's Contract type.
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
 | `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
 | `RangeResult` | `status: enum<"applied", "current", "stale", "composing", "readonly", "invalid">`, `range: TextRange?` |
+| `LoadedModel` | `shown: bool`, `clips: ModelClip[]` ([only from `loadModel` and `unloadModel`](#frames-canvases-and-games)) |
+| `ModelClip` | `name: string`, `duration: number` (seconds) |
 | `Geometry` | `x: number`, `y: number`, `width: number`, `height: number`, `provisional: bool`, `unavailable: bool` |
 | `MarkdownSelection` | `formats: string`, `mixed: bool`, `link: string`, `unavailable: string`, `atom: string` |
 | `AtomEvent` | `kind: string`, `source: string`, `href: string`, `start: number`, `end: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool` |
@@ -3205,8 +3208,9 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows, Linux [in most apps](platforms/linux.md#show-a-page-in-an-iframe) |
+| `openURL(url, target="_self")` | Opens an address [in the current tab](../../@main/web/DATA.md#open-a-hosted-checkout-in-this-tab) of a browser, without a recent press. Takes an `id` too. | Web, except in an `--embed` or `--fragment` build. Other hosts ignore `target` |
 | `canOpenURL(url, id)` | Checks a scheme in `open_url.schemes` without opening the URL. The named element’s `change` receives `"available"` or `"unavailable"`. | Standalone iOS and macOS |
-| `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if the system accepted the handoff or `"failed"` otherwise. | Standalone iOS and macOS |
+| `openURL(url, id)` | Opens the URL. The named element’s `change` receives `"opened"` if the system accepted the handoff or `"failed"` otherwise. | Standalone iOS and macOS. Web with `target="_self"` |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android, Windows. The web and Android share `text` without `html`. In a browser without a share sheet nothing opens: call `copyText` where `canShare` of [`exactPage()`](../../@main/modules/BUILTINS.md#page-fields) is false. In `files`, iOS, macOS and Android accept `"#id"` pictures of visible elements. In a standalone iOS or macOS app without a collection, `"#id"` in `files` or `preview` can also name a [`template`](../../@main/modules/BUILTINS.md#open-a-link-and-share) outside the window. On iOS, the app must be built from source and cannot have `surfaces`, `worlds`, a shader canvas or a Canvas drawer. Windows and standalone iOS and macOS apps also accept [app files with a read grant](../../@main/modules/BUILTINS.md#open-a-link-and-share). The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS (without a collection, `worlds` or a Canvas drawer), standalone macOS (without a collection, `surfaces` or `worlds`), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
@@ -3236,7 +3240,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
-| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. | Web and [Android](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), in an app that mounts a game. Android takes a converted bundle at a direct HTTPS URL. Only the web accepts a chosen `.glb`. |
+| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On the web, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [Android](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), in an app that mounts a game. Android takes a converted bundle at a direct HTTPS URL. Only the web accepts a chosen `.glb`. |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows, Linux, iOS and macOS. On iOS and macOS the frame starts again at its declared source. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |

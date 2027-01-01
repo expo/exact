@@ -1699,11 +1699,19 @@ component Slides:
 
 ### Pull to refresh
 
-On iOS, Android, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Set `refreshing` to `true` while the request runs and clear it on success or failure.
+Set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS, a touch screen on the web, and a touch screen or a precision touchpad on Windows and Linux. iOS and macOS 27 show the refresh control of the system. Android shows its circular indicator, in the `accent-color`. Windows shows its progress ring and Linux the spinner of GTK. Set `refreshing` to `true` while the request runs and clear it on success or failure.
 
 On Android the pull starts with one finger, when the list and any scroller inside it under the finger are at their top. TalkBack offers it as the "Refresh" action of the list.
 
-For a screen shared with Linux or Windows, omit both attributes and use a button such as `button "Refresh" press=reload`.
+On Windows and Linux:
+
+- Pull down at least 128 layout pixels and release to refresh. On a Windows touchpad, a pause of 120 milliseconds ends the pull. The indicator follows at half the distance. A mouse wheel that turns at the top does not refresh.
+- F5 refreshes too. It asks the innermost `list` or `scroll` with `refresh` around the focus or, when nothing has the focus, the first one in view that can refresh. F5 skips disabled scrollers. A button with `aria-keyshortcuts="F5"` takes the key first, and a `keydown` action can cancel the refresh with `preventDefault()`.
+- While `refreshing` is `true`, the indicator stays and another pull or F5 does nothing.
+- On Windows the build compiles a program for the app. [Install the Windows build tools](platforms/windows.md#install-the-tools).
+- On Linux the app needs a presenter with the [`gtk-refresh` feature](platforms/linux.md#install-the-tools).
+
+A person with only a mouse cannot pull, so also offer a button such as `button "Refresh" press=reload`.
 
 ## Long and grouped lists
 
@@ -2163,7 +2171,7 @@ component Groceries:
 
 ### Run a strip from right to left
 
-On the web, in Android, Linux and Windows apps and in `exact test`, a strip follows the direction of the layout. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
+A virtualized strip follows the direction of the layout on every host that windows it. In an app with a [strings table](contract.md#translated-text) for a language such as Arabic, the first card stands at the right edge, and the next ones follow to its left.
 
 ```contract
 component App:
@@ -2197,12 +2205,26 @@ On Android, TalkBack’s forward action follows the cards to the left. To put ca
 
 To keep a strip running from left to right in every language, such as a timeline, write `direction="ltr"` on the list.
 
-Standalone iOS and macOS apps window a strip without `reorderdrop` only if it always runs from left to right. If the app has a strings table for a language that reads from right to left, or the nearest `direction` around the strip can be `"rtl"`, `exact check` reports `list.window-axis`. In an app with components, a `direction` anywhere counts if the list has none of its own. There, do one of these:
+To start at the right in every language, write `direction="rtl"` on the list. In this example, **Jump** puts card 700 at the right edge. **Wider** keeps it there as the cards grow.
 
-- Write `direction="ltr"` on the list.
-- Omit `virtualized=true`, `estimated-item-width` and whatever else only a virtualized list accepts, such as `reachend` and `scroll-start`. The list then builds every item, so keep it short.
+```contract
+component App:
+  state w = 100
+  action jump:
+    scrollIntoView("shelf", 700, inline="start", behavior="instant")
+  action wider:
+    w = 150
+  view:
+    column width=340:
+      button "Jump" press=jump
+      button "Wider" press=wider
+      list id="shelf" direction="rtl" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory":
+        for i in range(1000) key=i:
+          view width=w height=100 scroll-snap-align="start":
+            text `Card ${i}`
+```
 
-A [strip that people reorder](#drag-and-drop) runs in either direction on iOS and macOS. Every virtualized strip needs `flex-wrap="nowrap"`, the default.
+Every virtualized strip needs `flex-wrap="nowrap"`, the default.
 
 ### Know which rows show
 
