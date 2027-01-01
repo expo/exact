@@ -50,15 +50,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             id
         };
-        let heard = self.menu_owners(self.menu_hit(id, at)).0;
-        let record = heard.is_some_and(|heard| self.takes_menu_record(heard));
+        let hit = self.menu_hit(id, at);
+        let owners = self.menu_owners(hit);
+        let record = owners.0.is_some_and(|heard| self.takes_menu_record(heard));
         // The place matters to an action that reads it, and to a step that names it.
         let exact = record || matches!(at, MenuAt::Point(_));
-        let unmeasured = self.unmeasured(node);
+        // A style that moves the content of the element also changes what a click lands on.
+        let unmeasured = reader
+            .number(hit)
+            .and_then(|hit| self.unmeasured_place(hit, !key));
         let sure = unmeasured.is_none();
-        if let Some(why) = unmeasured.filter(|_| exact) {
+        if let Some(why) = unmeasured.filter(|_| exact || owners != self.menu_owners(id)) {
             return Err(MenuMiss::Unmeasured(why));
         }
+        // The test scrolls to the element before the key moves the focus.
+        let at = if key && !scrolled { MenuAt::Middle } else { at };
         let Some(asked) = self.menu_place(id, at) else {
             return if exact {
                 Err(MenuMiss::Covered)
@@ -79,7 +85,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The element that a key for `id` goes to: the one in it that has the focus, or itself.
-    fn key_owner(&self, id: SlotId) -> Option<SlotId> {
+    pub(super) fn key_owner(&self, id: SlotId) -> Option<SlotId> {
         let reader = self.session.as_ref()?.reader();
         let focused = self.authored_focus();
         let focused = focused.and_then(|node| self.view.numbers.resolve(&reader, node));
@@ -114,14 +120,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = self.session.as_ref()?.reader();
         let points = self.points()?;
         let [corner, size] = self.shown_box(&points, &reader.get(id)?)?;
-        let local = match at {
-            MenuAt::Point(point) => point,
-            MenuAt::Middle | MenuAt::Keyboard => size.map(|side| side / 2.),
-        };
-        let client = [corner[0] + local[0], corner[1] + local[1]];
         let window = self.viewport_sample();
         let window = [window.width, window.height].map(f64::from);
-        let outside = (0..2).any(|i| client[i] >= window[i]);
+        let client = [0, 1].map(|i| match at {
+            MenuAt::Point(point) => corner[i] + point[i],
+            MenuAt::Middle => corner[i] + size[i] / 2.,
+            // Chromium takes the middle of the part that the window shows.
+            MenuAt::Keyboard => (corner[i].max(0.) + corner[i] + size[i]) / 2.,
+        });
+        // To focus an element that ends outside the window, a browser scrolls the page.
+        let outside = (0..2).any(|i| {
+            client[i] >= window[i] || at == MenuAt::Keyboard && corner[i] + size[i] > window[i]
+        });
         // No page scrolls back past its start.
         let hit = Some(client).filter(|at| at.iter().all(|&v| v >= 0.));
         let hit = hit.and_then(|at| points.hit(at));

@@ -373,6 +373,7 @@ fn a_context_menu_says_where_and_how_it_was_asked_for() {
   view:
     column width=400 height=600 flex-shrink=0:
       box height=20 flex-shrink=0
+      button "Edge" id="edge" testId="edge" position="absolute" left=-40 top=0 width=100 height=20 appearance="none" contextmenu=ask("edge")
       box id="card" testId="card" position="relative" width=101 height=60 flex-shrink=0 border-width=3 border-style="solid" border-color="black" contextmenu=ask("card"):
         box id="chip" position="absolute" left=10 top=5 width=20 height=10
         box id="own" position="absolute" left=60 top=5 width=20 height=10 contextmenu=ask("own")
@@ -428,6 +429,8 @@ test "a key":
   expect state more == "0,0 0 -1"
   expect focused "far"
 test "a key for an element that shows in part":
+  tap "edge" contextmenu keyboard
+  expect state place == "70,10 30,10"
   tap "half" contextmenu keyboard
   expect state place == "50,20 50,126"
   tap "card" contextmenu keyboard // wrong
@@ -452,8 +455,10 @@ fn a_context_menu_step_reaches_what_a_person_would() {
     top = to
   action turned(e: ToggleEvent):
     popover = e.newState
+  action go(id: string):
+    focus(id)
   view:
-    column width=300 height=600 flex-shrink=0:
+    column width=300 height=700 flex-shrink=0:
       scroll testId="port" width=200 height=60 flex-shrink=0 scroll=scrolled:
         column flex-shrink=0:
           box height=200 flex-shrink=0
@@ -462,6 +467,11 @@ fn a_context_menu_step_reaches_what_a_person_would() {
           box height=200 flex-shrink=0
           button "Off" testId="off" disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("off")
           button "Aria" testId="aria" aria-disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("aria")
+          box height=200 flex-shrink=0
+          box testId="tall" width=100 height=300 flex-shrink=0 contextmenu=ask("tall"):
+            button "Hidden" id="hidden" width=50 height=20 appearance="none"
+            box height=85
+            button "Cut" id="cut" width=50 height=30 appearance="none"
       box position="relative" width=200 height=40 flex-shrink=0:
         box testId="under" width=200 height=40 contextmenu=note("under")
         box position="absolute" left=0 top=0 width=200 height=40
@@ -469,6 +479,17 @@ fn a_context_menu_step_reaches_what_a_person_would() {
       box testId="card" width=100 height=40 flex-shrink=0 contextmenu=note("card"):
         box id="pop" popover="auto" margin=0 left=0 top=0 width=90 height=90 border-width=0 padding=0 toggle=turned:
           button "Deep" width=80 height=80 contextmenu=note("deep")
+      box testId="veil" width=100 height=40 flex-shrink=0 visibility="hidden" contextmenu=note("veil"):
+        button "Lit" id="lit" visibility="visible" width=100 height=40 appearance="none"
+      scroll width=200 height=60 flex-shrink=0 scroll=scrolled:
+        column flex-shrink=0:
+          box height=35 flex-shrink=0
+          box testId="half" height=40 width=100 flex-shrink=0 contextmenu=ask("half"):
+            button "Shown" id="shown" width=50 height=20 appearance="none"
+      button "To shown" testId="to-shown" press=go("shown") height=20
+      button "To hidden" testId="to-hidden" press=go("hidden") height=20
+      button "To cut" testId="to-cut" press=go("cut") height=20
+      button "To lit" testId="to-lit" press=go("lit") height=20
 "#;
     let suite = r#"test "a child out of view":
   tap "outer" contextmenu
@@ -487,6 +508,23 @@ test "a disabled control":
   expect state top == 0
   expect state log == ""
   tap "aria" contextmenu keyboard // wrong
+test "a key for the focus inside":
+  tap "to-shown"
+  tap "half" contextmenu keyboard
+  expect state top == 0
+  tap "to-hidden"
+  tap "tall" contextmenu keyboard
+  expect state top == 700
+  expect state log == "tall 30"
+  tap "to-cut"
+  tap "tall" contextmenu keyboard
+  expect state top == 825
+  expect state log == "tall 15"
+test "a hidden element with a control that shows":
+  tap "to-lit"
+  tap "veil" contextmenu keyboard expect refusal
+  expect state log == ""
+  tap "veil" contextmenu keyboard // wrong
 test "inside an open popover":
   tap "open"
   tap "card" contextmenu at 50 -100

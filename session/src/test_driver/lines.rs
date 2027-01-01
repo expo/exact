@@ -256,7 +256,7 @@ pub(super) fn run_lines(
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal {
                         node,
-                        middle: false,
+                        to: exact_engine_api::RevealTo::Nearest,
                     }),
                     Step::Drag { dx, dy, .. } => Op::TestPointerMount {
                         node,

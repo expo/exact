@@ -639,3 +639,49 @@ fn a_menu_key_is_recorded_with_the_action_that_it_runs() {
     )
     .unwrap();
 }
+
+/// An ignored style can move the child that a click in the element lands on, also where the element
+/// itself keeps its place.
+#[test]
+fn a_menu_on_content_that_an_ignored_style_moves_is_unknown() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = e.pointerType
+  action note(name: string):
+    log = name
+  view:
+    column width=300 height=600 align-items="flex-start":
+      column testId="asks" width=200 height=160 overflow="hidden" contextmenu=ask:
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+      column testId="notes" width=200 height=100 overflow="hidden" contextmenu=note("notes"):
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+        button "Chip" width=200 height=80 flex-shrink=0 contextmenu=note("chip")
+      column testId="plain" width=200 height=100 overflow="hidden" contextmenu=note("plain"):
+        textarea value="long" aria-label="Note" field-sizing="content" flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    for (target, sure) in [("asks", false), ("notes", false), ("plain", true)] {
+        let source = format!("test \"t\"\n  tap \"{target}\" contextmenu\n");
+        let test = parse(&dir.0, &source, mode).unwrap();
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &test[0],
+            mode,
+            |_, result| {
+                assert!(result.failures.is_empty(), "{target}: {result:?}");
+                let said = result.unknown.as_ref().map(|(_, why)| why);
+                let found = said.is_none_or(|why| why.contains("`field-sizing`"));
+                assert!(said.is_none() == sure && found, "{target}: {said:?}");
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+}

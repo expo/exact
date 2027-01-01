@@ -562,7 +562,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Key { node, key } => self.authored_key(*node, key, writes),
             #[cfg(exact_engine_development)]
-            Event::Reveal { node, middle } => self.authored_reveal(*node, *middle, writes),
+            Event::Reveal { node, to } => self.authored_reveal(*node, *to, writes),
             #[cfg(exact_engine_development)]
             Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
             #[cfg(exact_engine_development)]

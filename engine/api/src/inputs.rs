@@ -186,6 +186,18 @@ pub enum MenuAt {
     Keyboard,
 }
 
+/// How far an authored test scrolls to an element.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RevealTo {
+    /// Just into view.
+    Nearest,
+    Middle,
+    /// To the element in it that a key goes to: to the middle if nothing of that shows, otherwise
+    /// just into view.
+    Key,
+}
+
 /// The mouse as it comes over an element or leaves it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Crossing {

@@ -98,6 +98,8 @@ fn aligned(
         0 => start,
         1 => (start + end) / 2.,
         2 => end,
+        // Chromium's alignment for the focus: the middle if nothing of the element shows.
+        4 if high <= current || low >= current + span => (start + end) / 2.,
         _ => current.clamp(start.min(end), start.max(end)),
     }
 }
@@ -632,11 +634,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         around.is_some()
     }
 
-    /// Scroll to an element as far as it takes to show it, or until it is in the middle.
     pub(crate) fn authored_reveal(
         &mut self,
         node: u32,
-        middle: bool,
+        to: RevealTo,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         if !self.authored_test() {
@@ -650,7 +651,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         // Nearest alignment on both axes leaves an already visible target in place.
-        let align = if middle { 1 } else { 3 };
+        let (id, align) = match to {
+            RevealTo::Nearest => (id, 3),
+            RevealTo::Middle => (id, 1),
+            RevealTo::Key => match self.key_owner(id) {
+                Some(id) => (id, 4),
+                None => return Verdict::Dropped,
+            },
+        };
         self.reveal_mount(id, align, align, writes)
             .map_or_else(|v| v, |_| Verdict::Accepted)
     }

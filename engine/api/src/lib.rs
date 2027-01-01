@@ -282,8 +282,7 @@ pub enum Event {
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
         node: Node,
-        /// Bring it to the middle instead of just into view.
-        middle: bool,
+        to: RevealTo,
     },
     /// Move a scroller's content along both axes, as a finger in an authored test does.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]

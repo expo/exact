@@ -1,7 +1,7 @@
 //! A `contextmenu` step: bring the place into view and tell why a person could not ask there.
 use super::{call, settle, Answer, Client, Event, MenuFrom, Op, Step, TapForm, Verdict};
 use crate::api::Unmeasured;
-use exact_engine_api::MenuAt;
+use exact_engine_api::{MenuAt, RevealTo};
 
 pub(super) fn at(from: &MenuFrom) -> MenuAt {
     match *from {
@@ -34,8 +34,8 @@ pub(super) fn reach(client: &Client, step: &Step) -> Result<Result<(), Unmeasure
             )),
         }
     };
-    let reveal = |middle| {
-        let op = Op::Input(Event::Reveal { node, middle });
+    let reveal = |to| {
+        let op = Op::Input(Event::Reveal { node, to });
         match call(client, op)? {
             Answer::Verdict(Verdict::Accepted) => settle(client),
             _ => Ok(()),
@@ -46,19 +46,15 @@ pub(super) fn reach(client: &Client, step: &Step) -> Result<Result<(), Unmeasure
         return Ok(place.map(|_| ()));
     }
     if place.is_err() {
-        reveal(true)?;
+        reveal(RevealTo::Middle)?;
     }
-    if *from == MenuFrom::Keyboard {
-        if let Err(why) = ask(true)? {
-            // The input refuses an element that cannot have the focus.
-            let refused = matches!(step, Step::TapRefusal { .. });
-            return Ok(match why {
-                Unmeasured::Absent(_) if refused => Ok(()),
-                why => Err(why),
-            });
-        }
-        // The focus brings the whole element into view.
-        reveal(false)?;
+    let key = *from == MenuFrom::Keyboard;
+    if key {
+        reveal(RevealTo::Key)?;
     }
-    Ok(ask(true)?.map(|_| ()))
+    Ok(match ask(true)? {
+        // The input refuses an element that cannot have the focus.
+        Err(Unmeasured::Absent(_)) if key && matches!(step, Step::TapRefusal { .. }) => Ok(()),
+        place => place.map(|_| ()),
+    })
 }

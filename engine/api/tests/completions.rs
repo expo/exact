@@ -87,8 +87,8 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, key);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Reveal { node, middle } => {
-            let _ = (node, middle);
+        Event::Reveal { node, to } => {
+            let _ = (node, to);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Pan { node, by } => {
