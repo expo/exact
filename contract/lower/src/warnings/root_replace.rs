@@ -755,8 +755,7 @@ impl App<'_> {
             _ => return None,
         };
         let to = self.table.matches(&url)?.name;
-        (to != self.launched && !self.table.same_tab_root(self.tab, self.launched, &to))
-            .then_some(to)
+        (to != self.launched && !self.table.is_tab_root(self.tab, &to)).then_some(to)
     }
 
     /// The route a pressed action's `replace` names, and where, when the

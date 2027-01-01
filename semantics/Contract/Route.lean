@@ -818,7 +818,7 @@ def routerOf (t : Table) (v : Value) : Option Router := do
   let ids := (r.tabs.flatMap (·.stack)).map (·.id)
   if ids.eraseDups.length != ids.length then .none
   let ok := r.tabs.all fun tb =>
-    (tb.stack.head?.map (·.name)) == .some tb.name &&
+    tb.stack.head?.any (fun (e : Entry) => tabRoot t tb.name e.name) &&
     tb.stack.all fun e =>
       e.tab == tb.name && e.id < r.next && canonical e.url == e.url &&
       match matchName t e.url with

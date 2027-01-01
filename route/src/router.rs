@@ -614,7 +614,10 @@ fn replace_at(
         Err(err) => return (r, Some(err)),
     };
     let old = &stack[position];
-    if position == 0 && d.name != old.name && !table.same_tab_root(&r.tab, &old.name, &d.name) {
+    if position == 0
+        && d.name != old.name
+        && !(table.is_tab_root(&r.tab, &old.name) && table.is_tab_root(&r.tab, &d.name))
+    {
         return (
             r,
             Some(refusal("replace cannot change the tab's root route")),

@@ -193,7 +193,7 @@ fn retargeting_replaces_the_root_with_a_fresh_visit_in_the_snapshot() {
 fn tab_peers_share_one_root_and_preserve_other_stacks() {
     let source = r#"routes nav:
   tab home "/":
-    deals "/home/deals"
+    deals "/deals"
   tab feed "/feed":
     newest "/feed/new" peer:
       detail "/feed/new/detail"
@@ -210,14 +210,14 @@ component App:
   view:
     text `${nav.tab} ${depth(nav)} ${top(nav).url}` testId="where"
 "#;
-    let mut r = boot(source, Launch::NONE, "/home/deals");
+    let mut r = boot(source, Launch::NONE, "/deals");
     for (action, arg, expected) in [
         ("pick", "feed", "feed 1 /feed"),
         ("change", "/feed/new", "feed 1 /feed/new"),
         ("change", "/feed/following", "feed 1 /feed/following"),
         ("change", "/feed/topic", "feed 1 /feed/following"),
         ("change", "/", "feed 1 /feed/following"),
-        ("pick", "home", "home 2 /home/deals"),
+        ("pick", "home", "home 2 /deals"),
         ("pick", "feed", "feed 1 /feed/following"),
         ("change", "/feed", "feed 1 /feed"),
     ] {

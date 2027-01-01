@@ -1098,7 +1098,10 @@ impl Routes {
                     fragment: fragment.as_str()?.into(),
                 });
             }
-            if !stack.first().is_some_and(|e| e.name == name || self.rooted) {
+            if !stack
+                .first()
+                .is_some_and(|e| self.rooted || self.table.is_tab_root(name, &e.name))
+            {
                 return None;
             }
             tabs.push(Tab {
