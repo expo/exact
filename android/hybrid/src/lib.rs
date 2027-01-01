@@ -72,6 +72,8 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(exact_app_library)]
+pub(crate) mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 pub mod library_http;
 #[cfg(any(
@@ -465,7 +467,7 @@ impl Session {
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
         let preferences = preferences | u32::from(inputs.reduced_motion);
-        #[cfg(any(test, exact_screen_turn))]
+        #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
         let preferences = preferences | window::screen_bits(inputs.screen_turn);
         if preferences != 0
             && !matches!(
@@ -557,6 +559,14 @@ impl Session {
             engine,
             #[cfg(exact_native)]
             shown_identity,
+            #[cfg(all(
+                exact_android_world,
+                any(
+                    exact_world_models,
+                    all(exact_android_open_url, not(target_os = "android"))
+                )
+            ))]
+            models: Default::default(),
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
             #[cfg(exact_rust_sources)]
@@ -590,8 +600,8 @@ impl Session {
             #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
             leaving: Vec::new(),
             dark,
-            #[cfg(any(test, exact_screen_turn))]
-            screen_turn: preferences & exact_plan::orientation::SCREEN,
+            #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
+            screen_turn: preferences & window::SCREEN_SAMPLE,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]

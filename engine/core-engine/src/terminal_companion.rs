@@ -268,11 +268,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.admitted.links().columns,
             &string(row, StringProperty::Value).unwrap_or_default(),
             None,
+            false,
         ) {
             let spans = painted
                 .into_iter()
                 .map(
-                    |(range, [flags, light, dark, back, night])| FieldDecoration {
+                    |(range, [flags, light, dark, back, night, _])| FieldDecoration {
                         range: [range.start, range.end],
                         flags,
                         colour: [light, dark],
@@ -336,6 +337,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if VideoFacts::read(columns) != *old {
                     return true;
                 }
+            }
+            #[cfg(feature = "popover-show")]
+            if prev
+                .popover
+                .as_ref()
+                .is_some_and(|p| [p.show, p.toggle] != shows_or_toggles(columns))
+            {
+                return true;
             }
             if carried_int(columns, PropId::TabIndex) != prev.tab_index
                 || carried_bool(columns, PropId::RetainFocus) != prev.retain_focus
@@ -515,6 +524,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
+                    #[cfg(exact_mac_relaunch)]
+                    Relaunch => (exact_core_plan::MAC_RELAUNCH, Vec::new()),
                     CloseWindow => ("close", Vec::new()),
                     CancelClose => ("cancelClose", Vec::new()),
                     Fullscreen(true) => ("requestFullscreen", Vec::new()),
