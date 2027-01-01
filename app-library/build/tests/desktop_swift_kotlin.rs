@@ -459,6 +459,23 @@ let exactApp = exactExport(
         .expect_err("an invalid app.swift must fail exact check");
     fs::write(app.join("app.swift"), app_swift).unwrap();
     package.check_all(false).expect("check the desktop package");
+    #[cfg(target_os = "linux")]
+    {
+        let libraries = exact_library_build::build_host_libraries(&app, &repo_root(), Some(&plans))
+            .expect("build for exact test");
+        let symbols = Command::new("nm")
+            .args(["-D", "--defined-only"])
+            .arg(&libraries[0].library)
+            .output()
+            .unwrap();
+        assert!(symbols.status.success());
+        assert!(
+            String::from_utf8_lossy(&symbols.stdout)
+                .lines()
+                .any(|line| line.ends_with(" T exact_library_swift")),
+            "exact test needs the Swift entry point in the dynamic symbol table"
+        );
+    }
     let out_dir = dir.path().join("stage-release");
     let out_lib = out_dir.join(desktop::library_file(host));
     desktop::build_shared(

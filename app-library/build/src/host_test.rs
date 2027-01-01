@@ -187,7 +187,7 @@ pub fn build_host_libraries(
         fs::rename(&tmp_lib, &cached_lib)
             .map_err(|e| format!("rename {}: {e}", cached_lib.display()))?;
         if lang == Language::Swift && !cfg!(target_os = "macos") {
-            let _ = crate::swift_desktop::stage_swift_desktop_runtime(&target, &cached_lib, &[]);
+            crate::swift_desktop::stage_swift_desktop_runtime(&target, &cached_lib, &[])?;
         }
 
         if let Ok(entries) = fs::read_dir(&cache_dir) {
@@ -376,6 +376,9 @@ fn compute_stamp(
         }
     }
     if lang == Language::Swift {
+        if cfg!(any(target_os = "linux", target_os = "windows")) {
+            meta.push(root.join("app-library/build/src/swift_desktop.rs"));
+        }
         if let Ok(sdk_files) =
             crate::collect_ext(&root.join("app-library/swift/Sources/ExactApp"), "swift")
         {

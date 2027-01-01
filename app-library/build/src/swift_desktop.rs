@@ -960,7 +960,7 @@ impl Package<'_> {
                     .args(&link_flags)
                     .args(["kernel32.lib", "ws2_32.lib", "advapi32.lib", "bcrypt.lib"]);
                 run(link, "link app.swift for Windows")?;
-                let _ = stage_swift_desktop_runtime(self.target, &library, self.env)?;
+                stage_swift_desktop_runtime(self.target, &library, self.env)?;
             } else {
                 let lib_tool = find_msvc_tool(self.target, "lib.exe")?;
                 let out_msvc = msvc_path(&library);
@@ -1104,7 +1104,6 @@ impl Package<'_> {
                     if release { "-O2" } else { "-O0" },
                     "-Wl,--gc-sections",
                     &format!("-Wl,--version-script={}", map.display()),
-                    "-Wl,--exclude-libs,ALL",
                     "-Wl,--as-needed",
                 ])
                 .args(release.then_some("-Wl,--strip-all"))
@@ -1115,7 +1114,7 @@ impl Package<'_> {
                 .args(["-lm", "-ldl", "-lpthread", "-o"])
                 .arg(&library);
                 run(link, "link app.swift for Linux")?;
-                let _ = stage_swift_desktop_runtime(self.target, &library, self.env)?;
+                stage_swift_desktop_runtime(self.target, &library, self.env)?;
             }
         }
 
