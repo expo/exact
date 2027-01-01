@@ -274,9 +274,7 @@ fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
 /// `bytes` with the new names, or `None` if it holds no old one.
 fn replaced(bytes: &[u8], names: &Names) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
-    // A URL-safe file digest can be a prefix of its padded integrity hash.
-    // Reverse key order replaces the longer match first, before the encodings diverge.
-    for (old, new) in names.iter().rev() {
+    for (old, new) in names {
         let text = out.as_deref().unwrap_or(bytes);
         let mut places = memchr::memmem::find_iter(text, old).peekable();
         if places.peek().is_none() {
