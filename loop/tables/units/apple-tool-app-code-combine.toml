@@ -1,3 +1,4 @@
+prepare = "cargo test -p exact-apple-tool --test app_code_combine --no-run"
 check = "cargo test -p exact-apple-tool --test app_code_combine -- --ignored --nocapture"
 hourly_seconds = 2840.0
 
