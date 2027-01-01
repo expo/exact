@@ -1,5 +1,7 @@
 //! Direct setup writes go only to the loopback listener selected by the test runner.
 use super::cookies::{now, Jar};
+#[cfg(unix)]
+use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::SocketAddr;
@@ -25,6 +27,8 @@ pub(super) struct Server {
 impl Drop for Server {
     fn drop(&mut self) {
         if let Some(child) = &mut self.child {
+            #[cfg(unix)]
+            let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -34,8 +38,20 @@ impl Drop for Server {
 impl Server {
     pub(super) fn address(&mut self, app: &Path) -> Result<SocketAddr, String> {
         if let Some(child) = &mut self.child {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                return Err(format!("commands.server stopped before the request ({status}). Run it in the foreground."));
+            // Keep the leader unreaped until Drop signals the group, so its ID cannot be reused.
+            #[cfg(unix)]
+            let stopped = waitid(
+                WaitId::Pid(Pid::from_child(child)),
+                WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+            )
+            .map_err(|e| e.to_string())?
+            .is_some();
+            #[cfg(not(unix))]
+            let stopped = child.try_wait().map_err(|e| e.to_string())?.is_some();
+            if stopped {
+                return Err(
+                    "commands.server stopped before the request. Run it in the foreground.".into(),
+                );
             }
         }
         if let Some(addr) = self.addr {
@@ -70,12 +86,19 @@ impl Server {
             .collect::<Option<Vec<_>>>()
             .filter(|argv| !argv.is_empty())
             .ok_or("Give commands.server a program and its arguments as nonempty strings")?;
-        let child = Command::new(argv[0])
+        let mut command = Command::new(argv[0]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let child = command
             .args(&argv[1..])
             .current_dir(root)
             .env(CHILD, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Cannot start commands.server: {e}"))?;
         let child = self.child.insert(child);

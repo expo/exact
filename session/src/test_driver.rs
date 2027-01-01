@@ -352,7 +352,10 @@ pub fn check_calls(
             None => compiled.as_ref().map(test_plan).map_err(Clone::clone),
         }
     };
-    let steps = tests.iter().flat_map(|test| &test.steps);
+    let steps = tests
+        .iter()
+        .filter(|test| host_requirement_at(test, mode.platform()).is_none())
+        .flat_map(|test| &test.steps);
     for step in steps.flat_map(|step| match step {
         Step::Burst { steps, .. } => steps,
         step => std::slice::from_ref(step),
@@ -872,7 +875,13 @@ fn drive(
             returns,
             ..
         } => {
-            return tools::run(client, name, arguments, *failed, returns.as_deref());
+            if let Some(why) = tools::run(client, name, arguments, *failed, returns.as_deref())? {
+                let Some((_, result)) = case else {
+                    return Err(why);
+                };
+                result.assertions.push((step.span(), why));
+            }
+            return Ok(());
         }
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
             points: points.map(|n| n as f32),

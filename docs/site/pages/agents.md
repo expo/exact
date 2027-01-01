@@ -151,7 +151,7 @@ component App:
 - After the name, write `reads`, `writes` or `destroys`. Only `writes` takes `additive` (a write that never overwrites). Use `idempotent` if repeating the call changes nothing and `closed` if the tool touches only the app's data.
 - `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
 
-To test the root action without a host, save this as `app.test.contract` beside the shopping app and run `exact test`. Pass the named arguments as a JSON object, or `{}` for a tool with no arguments.
+To test the root action without a host, save this as `app.test.contract` beside the shopping app and run `exact test`. Give each argument once in a JSON object. Use `{}` for a tool with no arguments.
 
 ```contract-test
 test "Add milk once":
@@ -162,7 +162,7 @@ test "Add milk once":
   call tool "listItems" with {} returns "2 × Milk (dairy)"
 ```
 
-The test checks the argument types and `available when` before calling the action. Once replies settle, it checks `fails when` and, if given, the value of `returns`. Only a true failure condition satisfies `expect failure`. An unavailable tool or an invalid argument always fails the step. The test skips the host's export and approval UI. Use `exact check` for the host's rules.
+The test checks the argument types and `available when` before calling the action. Once replies settle, it checks `fails when` and, if given, the value of `returns`. Only a true failure condition satisfies `expect failure`. An unavailable tool or an invalid argument always fails the step. The tool and its reply handlers skip view commands such as `focus` and `setSelectionRange`. The test skips the host's export and approval UI. Use `exact check` for the host's rules.
 
 Give each tool a title under `intents.tools` in `app.json`. The keys under `parameters` match the arguments of the action exposed as a tool. For example, an agent calls `addItem` with `{"name":"Milk","aisle":"dairy","quantity":2}`. Only `addItem` needs to know that `appendItem` takes a single `label`.
 

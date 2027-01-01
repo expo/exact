@@ -114,7 +114,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
 | `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
-| `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. |
+| `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
@@ -601,7 +601,9 @@ test "Sign-in fails":
 
 For a fresh server in each test, add `"commands": {"server":["bun","server.js"]}` to `app.json`. On the first `request`, `exact test` runs the program with those arguments in the app directory. It keeps the server through `reload` and stops it when the test ends, even on failure.
 
-Run the server in the foreground. Bind a numeric loopback address on port zero so the system picks a free port. Within ten seconds, print the HTTP origin with its port as the first line of standard output. Save this example as `server.js`.
+Run the listener itself in the foreground. If a shell script sets it up, end the script with `exec bun server.js` so the listener replaces the shell. Exact stops the process it starts and, on Unix, the other processes in its group. A detached server can outlive the test. Exact discards the server’s standard error.
+
+Bind a numeric loopback address on port zero so the system picks a free port. Within ten seconds, print the HTTP origin with its port as the first line of standard output. Save this example as `server.js`.
 
 ```js
 const titles = new Set()

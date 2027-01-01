@@ -315,3 +315,22 @@ test "different"
         assert!(rows[i].1[0].contains(why), "{rows:?}");
     }
 }
+
+#[test]
+fn a_list_wait_reads_each_optional_as_its_json_value() {
+    let out = run_fixture(
+        r#"component App:
+  state items = [some("a"), none]
+  view:
+    text "Items"
+"#,
+        r#"test "optionals":
+  clock until state items.0 == "a" within 100
+  clock until state items == ["a", null] within 100
+test "none has no value":
+  clock until state items == ["a", "b"] within 1
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("index 1"));
+}

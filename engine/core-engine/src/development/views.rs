@@ -259,11 +259,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if available.is_some_and(|id| session.derive(id) != Some(&Value::Bool(true))) {
             return Verdict::Dropped;
         }
-        // Like a local intent, skip only the view commands issued by this call.
-        let prior = session.drain_commands();
-        let result = session.module_event_at(action, &args, sample);
-        session.drain_matching_commands(|name| exact_plan::TOOL_SKIPS.contains(&name));
-        session.restore_commands(prior);
+        let result = session.authored_tool_at(action, &args, sample);
         self.finish_input(root, EventKind::Message, Some(action), result, writes)
     }
 

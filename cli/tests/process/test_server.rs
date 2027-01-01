@@ -261,6 +261,10 @@ fn calling_a_tool_checks_the_declaration_and_the_committed_outcome() {
         ),
         (r#"call tool "joinRoom" with {}"#, "missing"),
         (
+            r#"call tool "joinRoom" with {"name":42,"name":"Tea"}"#,
+            r#"duplicate JSON member "name""#,
+        ),
+        (
             r#"call tool "joinRoom" with {"name":"Tea","extra":0}"#,
             "extra",
         ),
@@ -299,4 +303,49 @@ fn calling_a_tool_checks_the_declaration_and_the_committed_outcome() {
             out.findings
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_case_stops_the_listener_started_by_a_wrapper() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.contract", ROOMS);
+    write(
+        "app.test.contract",
+        "test \"wrapper\":\n  request POST \"/rooms\" expect 409\n",
+    );
+    write(
+        "app.json",
+        r#"{"app":{"name":"Rooms","id":"example.rooms"},"commands":{"server":["sh","-c","echo private server log >&2; bun server.js 2>/dev/null & wait"]}}"#,
+    );
+    write(
+        "server.js",
+        r#"const server = Bun.serve({
+  hostname: "127.0.0.1", port: 0,
+  fetch() { return new Response(null, {status: 201}) }
+})
+await Bun.write("address", server.url.host)
+console.log(server.url.origin)
+setTimeout(() => process.exit(1), 15000)
+"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .env_remove("EXACT_TEST_SERVER")
+        .arg("test")
+        .output()
+        .unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(text.contains("received 201"), "{text}");
+    let addr = std::fs::read_to_string(app.path().join("address")).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while TcpStream::connect(&addr).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still listening on {addr}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!text.contains("private server log"), "{text}");
 }

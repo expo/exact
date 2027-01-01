@@ -163,16 +163,24 @@ api store:
     body json
 component App:
   state draft = ""
-  mutation joined as shape Room
+  mutation joined as shape Room then finish
   tool joinRoom writes "Join a room" = join
     returns joined?.name ?? ""
     fails when failed(joined)
   action join(name: string):
+    setSelectionRange("app", 0, 1)
     send joined = store.join(name)
+  action finish:
+    setSelectionRange("app", 1, 2)
+    draft = "done"
+  action press:
+    send joined = store.join("Tea")
   action edit(value: string):
     draft = value
   view:
-    input value=draft input=edit aria-label="Name" testId="app"
+    column:
+      input value=draft input=edit aria-label="Name" testId="app"
+      button "Join" press=press testId="join"
 "#,
         r#"test "receive a room":
   answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
@@ -180,10 +188,26 @@ component App:
   expect state draft == "General"
   call tool "joinRoom" with {"name":"Tea"} returns "Tea"
   expect sent store__join times == 1
+  expect state draft == "done"
+test "delayed":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  defer fetch "https://api.example.com/rooms"
+  call tool "joinRoom" with {"name":"Tea"} returns ""
+  release fetch "https://api.example.com/rooms"
+  expect state draft == "done"
 test "refused":
   answer fetch "https://api.example.com/rooms" method POST with 400 {}
   call tool "joinRoom" with {"name":"Tea"} expect failure
+test "a press still needs a presenter":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  tap "join"
 "#,
     );
-    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(
+        out.text, "4 tests, 0 failed, 1 unknown",
+        "{:?}",
+        out.findings
+    );
+    let why = out.result["tests"][3]["unknown"].as_str().unwrap();
+    assert!(why.contains("setSelectionRange"), "{why}");
 }

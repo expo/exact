@@ -14,6 +14,8 @@ fn declared<'a>(plan: &'a Plan, name: &str) -> Result<&'a ToolsRow, String> {
 
 pub(crate) fn arguments(plan: &Plan, name: &str, json: &str) -> Result<Vec<Value>, String> {
     let tool = declared(plan, name)?;
+    // Check before the JSON map can discard an earlier argument of the same name.
+    crate::request_json::Body::parse(json).map_err(|why| format!("tool {name:?}: {why}"))?;
     let mut object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(json).map_err(|_| format!("give tool {name:?} a JSON object"))?;
     let mut args = Vec::new();
@@ -84,13 +86,14 @@ pub(crate) fn check(
     Ok(())
 }
 
+/// An observed mismatch can be replayed. A session error cannot.
 pub(super) fn run(
     client: &Client,
     name: &str,
     arguments: &str,
     failed: bool,
     returns: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let op = Op::TestTool {
         name: name.into(),
         arguments: arguments.into(),
@@ -98,9 +101,9 @@ pub(super) fn run(
     match call(client, op)? {
         Answer::Verdict(Verdict::Accepted) => settle(client)?,
         Answer::Verdict(Verdict::Dropped) => {
-            return Err(format!(
+            return Ok(Some(format!(
                 "tool {name:?} is unavailable. Check its `available when` condition."
-            ))
+            )))
         }
         _ => return Err(format!("the action of tool {name:?} was refused")),
     }
@@ -110,7 +113,7 @@ pub(super) fn run(
         returns: returns.map(str::to_owned),
     };
     match call(client, op)? {
-        Answer::TestMatches(result) => result,
+        Answer::TestMatches(result) => Ok(result.err()),
         _ => Err(format!("cannot check tool {name:?}")),
     }
 }
