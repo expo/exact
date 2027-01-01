@@ -2,7 +2,7 @@
 use super::Keyboard;
 use exact_core_plan::{
     direct,
-    native_tables::only_hint_size,
+    presentation::only_hint_size,
     vocab::{NodeType, PropId},
 };
 use exact_plan::{asm::Asm, BindingKind, EventKind, NodesRow, Opcode, Plan, SlotsId, TypeKind};

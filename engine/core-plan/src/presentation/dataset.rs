@@ -25,6 +25,16 @@ pub(crate) fn is_dataset_value(plan: &Plan, node: &NodesRow, key: &str, value: &
     dataset_key::<true>(plan, node, key, Some(value)) == Some(DatasetKey::Present)
 }
 
+/// Whether the dataset of a text field gives its hint a size that a host can draw, and nothing else.
+#[cfg(not(exact_core_no_std))]
+pub fn only_hint_size(plan: &Plan, node: &NodesRow) -> bool {
+    use crate::{native_tables::HINT_SIZE_KEY, vocab::NodeType};
+    let fixed = |size: u8| is_dataset_value(plan, node, HINT_SIZE_KEY, &size.to_string());
+    node.node_type == NodeType::TextInput as u8
+        && crate::page_motion::only_keys(plan, node, [HINT_SIZE_KEY])
+        && (1..=127).any(fixed)
+}
+
 pub(super) fn dataset_key<const PRESENCE: bool>(
     plan: &Plan,
     node: &NodesRow,

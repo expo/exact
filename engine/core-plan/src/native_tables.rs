@@ -458,23 +458,12 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
+pub(crate) const HINT_SIZE_KEY: &str = "exact-placeholder-size";
 
 pub fn placeholder_size(data: &str) -> Option<u8> {
     exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
         .parse()
         .ok()
-}
-
-/// Whether the dataset of a text field gives its hint a size that a host can draw, and nothing else.
-#[cfg(not(exact_core_no_std))]
-pub fn only_hint_size(plan: &Plan, node: &NodesRow) -> bool {
-    let fixed = |size: u8| {
-        crate::presentation::is_dataset_value(plan, node, HINT_SIZE_KEY, &size.to_string())
-    };
-    node.node_type == NodeType::TextInput as u8
-        && crate::page_motion::only_keys(plan, node, [HINT_SIZE_KEY])
-        && (1..=127).any(fixed)
 }
 
 #[cfg(not(exact_core_no_std))]
