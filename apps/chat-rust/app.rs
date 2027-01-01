@@ -690,12 +690,15 @@ impl ChatApp {
         }
         let mut guard = self.room.lock().await;
         let room = guard.as_mut().ok_or_else(signed_out)?;
-        room.history.append(&msg)?;
+        let added = room.history.append(&msg)?;
         if !room.history.clients.contains(&p.id) {
             return Err(corrupt());
         }
         room.save().await?;
-        refresh_chat_views();
+        drop(guard);
+        if added {
+            refresh_chat_views();
+        }
         Ok(())
     }
 
@@ -733,6 +736,7 @@ impl ChatApp {
         }
         room.save().await?;
         let count = room.history.seen.len() - before;
+        drop(guard);
         if count > 0 {
             refresh_chat_views()
         }
@@ -836,9 +840,9 @@ impl ChatApp {
                     if !added {
                         return Ok(());
                     }
-                    refresh_chat_views();
                     m.author != room.login.user
                 };
+                refresh_chat_views();
                 if notify {
                     let id = format!("chat-msg-{}", m.seq);
                     let result = notifications::schedule_local(ScheduleLocalOptions {
@@ -1040,9 +1044,7 @@ impl ChatApp {
 }
 
 fn refresh_chat_views() {
-    refresh("loadMessages");
-    refresh("pageInfo");
-    refresh("sessionState");
+    exact_app::refresh_many(&["loadMessages", "pageInfo"]);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
