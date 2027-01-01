@@ -39,7 +39,7 @@ export class KeptAdapter {
       this.paused = false;
       this.connect();
       if (this.keeper) { this.keeper.following = false; this.keeper.wake(); }
-      for (const k of this.keepers) if (k.retired && k.inputs.length) k.wake();
+      for (const k of this.keepers) if (k.retired && k.inputs/*servers{*/.filter(i => !i.failure)/*}else{*//*}servers*/.length) k.wake();
       this.tell();
     };
     this.visibility = () => {
@@ -240,7 +240,13 @@ class Keeper {
   read(launch) {
     return this.transaction(launch ? 'readwrite' : 'readonly', (tx, safe) => {
       const store = tx.objectStore('records'), keys = store.getAllKeys(), values = store.getAll(), number = tx.objectStore('fences').get(this.key);
-      let records;
+      /*servers{*/if (launch && this.inputs.some(i => i.failure)) {
+        const cleared = tx.objectStore('fences').get('forget:' + this.key);
+        cleared.onsuccess = safe(() => {
+          this.inputs = this.inputs.filter(i => !i.failure || !(i.fence < cleared.result));
+        });
+      }
+      /*}else{*//*}servers*/let records;
       values.onsuccess = safe(() => {
         records = keys.result.flatMap((key, i) => {
           const text = values.result[i], r = decode(text);
@@ -335,7 +341,7 @@ class Keeper {
     if (input.owner !== this.owner) return;
     /*servers{*/if (input.failure && (!input.queue || this.readFailed)) {
       // After a failed read, the next one settles what waits.
-      if (input.queue && this.behind(input)) this.inputs.push(input);
+      if (input.queue && (this.retired || this.behind(input))) this.inputs.push(input);
       else this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
       return;
     }/*}else{*//*}servers*/
@@ -362,7 +368,8 @@ class Keeper {
     if (!this.ready) return;
     this.inputs = this.inputs.filter(input => {
       /*servers{*/if (input.failure) {
-        if (this.behind(input)) return true;
+        // The reply handler can switch owners. Its turn ends after Told and before the next failure.
+        if (this.page.turn || this.retired || this.behind(input)) return true;
         this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
         return false;
       }/*}else{*//*}servers*/
@@ -384,6 +391,7 @@ class Keeper {
       input.epoch = this.epoch;
       /*servers{*/if (input.failure) {
         // Wait for the sends ahead of this one without giving it a record on disk.
+        input.fence ??= this.fence;
         input.after ??= this.machine.ops.at(-1)?.record.place ?? 0;
         continue;
       }/*}else{*//*}servers*/
@@ -440,7 +448,11 @@ class Keeper {
         if (number.result !== this.fence) { tx.abort(); this.recover(); return; }
         const store = tx.objectStore('records');
         if (effect.type === 'Save') store.put(encode(effect.record),effect.record.id);
-        else store.delete(effect.id);
+        else store.delete(effect.id);/*servers{*/
+        // A returning tab can still hold a failure from before this queue was cleared.
+        if (effect.type === 'Remove' && this.inputs.some(i => i.type === 'Forget' && i.ids.includes(id))) {
+          tx.objectStore('fences').put(this.fence, 'forget:' + this.key);
+        }/*}else{*//*}servers*/
       });
       return () => {
         this.inputs = this.inputs.filter(i => i.record?.id !== id);

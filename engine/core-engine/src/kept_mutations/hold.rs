@@ -44,30 +44,30 @@ impl Runtime {
         self.events.entry(window).or_default().push(effect);
     }
 
-    /// A refused send has no durable record. Its failure follows the replies
-    /// already in this owner's queue, even if a later send joins it.
+    /// Only take a failure when its window is about to deliver it. The reply
+    /// ahead of it can change owners, and no stored record can repeat it.
     #[cfg(exact_servers)]
-    pub(super) fn release_rejections(
-        &mut self,
-        key: &Key,
-        mut effects: Vec<Effect>,
-        forget: bool,
-    ) -> Vec<Effect> {
-        if self.rejections.is_empty() || !self.present.contains(key) {
-            return effects;
+    pub(super) fn ready_rejection(&self, window: u64) -> Option<usize> {
+        let owners = self.window_owners.get(&window)?;
+        self.rejections.iter().position(|(key, after, _)| {
+            owners.get(&key.0) == Some(&key.1)
+                && !self.machines[key]
+                    .operations()
+                    .any(|(r, _)| !r.seen && r.place <= *after)
+        })
+    }
+
+    #[cfg(exact_servers)]
+    pub(super) fn release_rejection(&mut self, window: u64) {
+        if let Some(index) = self.ready_rejection(window) {
+            let (key, _, effect) = self.rejections.remove(index);
+            let Effect::Tell { id, .. } = &effect else {
+                unreachable!()
+            };
+            self.tells.insert(id.clone(), key);
+            self.events.entry(window).or_default().insert(0, effect);
+            self.revision += 1;
         }
-        let first = self.machines[key]
-            .operations()
-            .find(|(r, _)| !r.seen)
-            .map(|(r, _)| r.place);
-        for (_, _, effect) in self.rejections.extract_if(.., |(owner, after, _)| {
-            owner == key && (forget || first.is_none_or(|place| place > *after))
-        }) {
-            if !forget {
-                effects.push(effect);
-            }
-        }
-        effects
     }
 
     /// Whether the app has yet to hear of a send refused for `key`. Such a send has no entry in `ids`.

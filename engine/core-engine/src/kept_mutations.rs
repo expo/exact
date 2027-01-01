@@ -256,10 +256,10 @@ impl Runtime {
             return;
         };
         #[cfg(exact_servers)]
-        let forget = matches!(input, Input::Forget { .. });
+        if matches!(input, Input::Forget { .. }) {
+            self.rejections.retain(|(owner, ..)| owner != key);
+        }
         let effects = machine.step(input, random);
-        #[cfg(exact_servers)]
-        let effects = self.release_rejections(key, effects, forget);
         let after: Vec<_> = self
             .operations()
             .map(|(r, s)| (r.id.clone(), s, r.attempts))
@@ -658,6 +658,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.apply_kept_intents(runtime, queued, window, now);
             }
             runtime.set_window(window, owners.clone(), now);
+            #[cfg(exact_servers)]
+            runtime.release_rejection(window);
             if !waits
                 && self.kept_mutations.seen == Some(runtime.revision)
                 && runtime.events.get(&window).is_none_or(Vec::is_empty)
@@ -888,15 +890,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 },
             );
         }
-        let (operations, revision) = {
+        let (operations, revision, follow_up) = {
             let guard = app.kept_mutations.0.lock().unwrap();
             let runtime = guard.as_ref().unwrap();
+            #[cfg(exact_servers)]
+            let follow_up = self.kept_mutations.tell_retry.is_none()
+                && runtime.ready_rejection(window).is_some();
+            #[cfg(not(exact_servers))]
+            let follow_up = false;
             (
                 runtime
                     .operations()
                     .map(|(r, s)| (r.clone(), s))
                     .collect::<Vec<_>>(),
                 runtime.revision,
+                follow_up,
             )
         };
         self.project_kept(&operations);
@@ -905,7 +913,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.kept_mutations.input_writes.is_none() && (acted || changed != revision) {
             self.kept_mutations.adopted = true;
         }
-        if !waits && !self.kept_mutations.intents.is_empty()
+        if follow_up
+            || !waits && !self.kept_mutations.intents.is_empty()
             || (started && self.kept_mutations.input_writes.is_none())
         {
             app.wake_window(window);

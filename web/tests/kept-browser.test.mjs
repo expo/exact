@@ -949,6 +949,36 @@ test('forgetting the queue drops a refused send that waits',()=>visit(async(page
   answer(state);await page.evaluate(()=>window.send({queue:true}));await tells(page,'Done',2);
   assert.deepEqual(await ends(page),['Done','Done']);
 },{mode:'hold'}),15000);
+for(const clear of ['keep','forget here','forget in another tab'])test('a reply switches owner with a queued refusal, then '+clear,()=>visit(async(page,state,open)=>{
+  await started(page);await refuse(page);
+  await page.evaluate(()=>{
+    const adapter=window.adapter, tell=adapter.config.tell;
+    window.firstKeeper=adapter.keeper;
+    adapter.config.tell=(record,outcome)=>{
+      tell(record,outcome);
+      if(outcome.type==='Done')window.setOwner('other');
+      else window.readyAtFailure=adapter.keeper.ready;
+    };
+  });
+  answer(state);
+  await wait(page,()=>window.adapter.owner==='other'&&!window.firstKeeper.ready);
+  assert.deepEqual(await ends(page),['Done']);
+  if(clear==='forget in another tab'){
+    const other=await open();
+    await wait(other,()=>window.adapter.keeper.ready&&window.operations[0]?.record.seen);
+    await other.evaluate(()=>window.forget());
+    await wait(other,()=>!window.adapter.keeper.disk.size);
+    await other.close();
+  }
+  await page.evaluate(forget=>{window.setOwner('');if(forget)window.forget();},clear==='forget here');
+  await wait(page,()=>window.adapter.keeper.ready&&!window.adapter.keeper.inputs.length);
+  if(clear==='keep'){
+    await tells(page,'Failed');
+    assert.ok(await page.evaluate(()=>window.readyAtFailure),'the returning owner read the queue first');
+    assert.deepEqual(await ends(page),['Done','error']);
+  }else assert.deepEqual(await ends(page),['Done']);
+  assert.equal(state.requests.length,1);
+},{mode:'hold'}),15000);
 test('a refused send releases the lock while its owner is away and is told in its turn',()=>visit(async(page,state)=>{
   await started(page);await refuse(page);await page.evaluate(()=>window.setOwner('other'));
   answer(state);
@@ -957,6 +987,13 @@ test('a refused send releases the lock while its owner is away and is told in it
   const end=Date.now()+5000;while((await held()).includes('["bought",""]')&&Date.now()<end)await page.waitForTimeout(20);
   assert.deepEqual(await held(),['["bought","other"]']);
   assert.deepEqual(await ends(page),[]);
+  const idle=await page.evaluate(()=>{
+    const retired=[...window.adapter.keepers].find(k=>k.retired);
+    const epoch=retired.epoch;
+    dispatchEvent(new Event('resume'));
+    return retired.epoch===epoch;
+  });
+  assert.ok(idle,'resume left the waiting owner asleep');
   await page.evaluate(()=>window.setOwner(''));await tells(page,'Failed');
   assert.deepEqual(await ends(page),['Done','error']);
 },{mode:'hold'}),15000);
