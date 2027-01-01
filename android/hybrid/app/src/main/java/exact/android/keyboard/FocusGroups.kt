@@ -95,9 +95,13 @@ internal open class FocusGroups : ChoiceKeys() {
         val source = nodes[member.id] ?: return false
         val code = event.keyCode
         val control = event.isCtrlPressed
+        val now = event.eventTime
         val owner = nodes[group.owner.id]
+        val ancestor = KEY_SURFACES && generateSequence(nodes[source.parentId]) { nodes[it.parentId] }.any { it.listens }
+        val heard = KEY_SURFACES && source.listens || ancestor
+        if (CHOICE_KEYS && event.isPlainEnterOrSpace) endLabel()
         val choice = if (CHOICE_KEYS && !group.custom && owner?.isChoiceGroup == true) {
-            choiceKey(event, source)?.takeIf { canvas.scene.choiceTakes(owner, group.stops, source, it) }
+            choiceKey(event)?.takeIf { !heard || canvas.scene.choiceTakes(owner, group.stops, source, it) }
         } else null
         val options = if (group.custom || event.isAltPressed || event.isMetaPressed || event.isShiftPressed) null
             else owner?.options(code, control)
@@ -105,11 +109,7 @@ internal open class FocusGroups : ChoiceKeys() {
         val customKey = group.custom && (code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT ||
             code == KeyEvent.KEYCODE_MOVE_HOME || code == KeyEvent.KEYCODE_MOVE_END)
         if (!moves && source.takesKeys && !customKey) return false
-        val ancestor = KEY_SURFACES && generateSequence(nodes[source.parentId]) { nodes[it.parentId] }.any { it.listens }
-        if (!KEY_SURFACES || !source.listens && !ancestor) {
-            move(canvas, group, code, options, choice)
-            return moves
-        }
+        if (!KEY_SURFACES || !heard) return move(canvas, group, code, options, choice, now)
         val releaseOnly = !ancestor && source.flags and RELEASE_ONLY != 0
         val first = event.repeatCount == 0
         val activate = event.isPlainEnterOrSpace && !(code == KeyEvent.KEYCODE_SPACE && source.role == ROLE_LINK)
@@ -121,13 +121,13 @@ internal open class FocusGroups : ChoiceKeys() {
                     val target = nodes[member.id] ?: return@apply
                     if (first && canvas.stops.available(target)) canvas.ax.press(target)
                 } else if (!active.custom && (options == null || nodes[group.owner.id]?.options(code, control) == options)) {
-                    move(canvas, active, code, options, choice)
+                    move(canvas, active, code, options, choice, now)
                 }
             }
         }
         try {
             val sent = canvas.scene.pressKey(canvas, source, event, releaseOnly = releaseOnly)
-            if (releaseOnly) move(canvas, group, code, options, choice)
+            if (releaseOnly) move(canvas, group, code, options, choice, now)
             return customKey || moves || sent && activate && !releaseOnly
         } finally {
             keyDefault = null
@@ -149,18 +149,20 @@ internal open class FocusGroups : ChoiceKeys() {
         return axis or rtl or (if (control) 4 else 0)
     }
 
+    /** Returns whether the group uses the key. */
     private fun move(
-        canvas: ExactCanvasView, group: Group, code: Int, options: Int?, choice: ChoiceKey?,
-    ) {
+        canvas: ExactCanvasView, group: Group, code: Int, options: Int?, choice: ChoiceKey?, now: Long,
+    ): Boolean {
         if (CHOICE_KEYS && choice != null) {
             val nodes = canvas.scene.nodes
-            val owner = nodes[group.owner.id] ?: return
-            val focused = nodes[group.controls[group.index].id] ?: return
-            return choiceMove(canvas, owner, group.stops, focused, choice) { reach(canvas, it) }
+            val owner = nodes[group.owner.id] ?: return false
+            val focused = nodes[group.controls[group.index].id] ?: return false
+            return choiceMove(canvas, owner, group.stops, focused, choice, now) { reach(canvas, it) }
         }
-        for (i in FocusNative.order(group.cells, group.index, code, options ?: return)) {
+        for (i in FocusNative.order(group.cells, group.index, code, options ?: return false)) {
             if (reach(canvas, group.controls[i].id)) break
         }
+        return true
     }
 
     private fun reach(canvas: ExactCanvasView, id: Int): Boolean {

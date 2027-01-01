@@ -62,34 +62,38 @@ internal open class ChoiceKeys {
     }
 }
 
-/** The name of an arrow, Home or End, or what a person typed of a label. */
+/** The name of an arrow, Home or End, or a letter of a label. */
 internal class ChoiceKey(val text: String, val typing: Boolean, val first: Boolean)
 
-internal fun ChoiceKeys.choiceKey(event: KeyEvent, focused: SceneNode): ChoiceKey? {
+internal fun choiceKey(event: KeyEvent): ChoiceKey? {
     if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return null
-    val first = event.repeatCount == 0
-    letterOf(event)?.let { return ChoiceKey(typed(focused, it, event.eventTime), true, first) }
-    val name = arrowOf(event.keyCode)
-    if (name != null || event.isPlainEnterOrSpace) endLabel()
-    return if (name == null || event.isShiftPressed) null else ChoiceKey(name, false, first)
+    val letter = letterOf(event)
+    val text = letter ?: arrowOf(event.keyCode)?.takeIf { !event.isShiftPressed } ?: return null
+    return ChoiceKey(text, letter != null, event.repeatCount == 0)
 }
 
 /** Whether the group uses [key] on its [focused] item. */
 internal fun SceneState.choiceTakes(group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey) =
-    choose(group, stops, focused, key).first != IGNORE
+    key.typing || choose(group, stops, focused, key, key.text).first != IGNORE
 
-/** Presses the focused item, or calls [focus] with the one that gets the focus. */
+/**
+ * Presses the focused item, or calls [focus] with the one that gets the focus. Returns false for a key
+ * that the group does not use.
+ */
 internal fun ChoiceKeys.choiceMove(
-    canvas: ExactCanvasView, group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey,
+    canvas: ExactCanvasView, group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey, now: Long,
     focus: (Int) -> Boolean,
-) {
-    val (choice, ids) = canvas.scene.choose(group, stops, focused, key)
+): Boolean {
+    if (!key.typing) endLabel()
+    val text = if (key.typing) typed(focused, key.text, now) else key.text
+    val (choice, ids) = canvas.scene.choose(group, stops, focused, key, text)
     if (choice == PRESS) {
         // An arrow that stays down opens a branch once.
         if (key.first) canvas.ax.press(focused)
     } else if (choice >= 0 && ids[choice] != focused.id && focus(ids[choice]) && key.typing) {
         canvas.scene.nodes[ids[choice]]?.let(::follow)
     }
+    return choice != IGNORE
 }
 
 private fun letterOf(event: KeyEvent): String? {
@@ -111,7 +115,7 @@ private fun arrowOf(code: Int) = when (code) {
 
 /** The engine's answer, and the elements that it counts. */
 private fun SceneState.choose(
-    group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey,
+    group: SceneNode, stops: List<Int>, focused: SceneNode, key: ChoiceKey, text: String,
 ): Pair<Int, List<Int>> {
     val ids = ArrayList<Int>()
     val bytes = ByteArrayOutputStream()
@@ -136,7 +140,7 @@ private fun SceneState.choose(
     val options = (if (group.role == ROLE_TREE) 1 else 0) or
         (if (group.role == ROLE_LISTBOX && group.flags and (HORIZONTAL or RTL) != 0) 2 else 0) or
         (if (group.flags and RTL != 0) 4 else 0) or (if (key.typing) 8 else 0)
-    return ChoiceNative.choose(bytes.toByteArray(), ids.indexOf(focused.id), key.text.toByteArray(), options) to ids
+    return ChoiceNative.choose(bytes.toByteArray(), ids.indexOf(focused.id), text.toByteArray(), options) to ids
 }
 
 private fun SceneState.labelOf(node: SceneNode) =

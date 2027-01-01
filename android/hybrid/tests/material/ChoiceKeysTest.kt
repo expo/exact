@@ -55,12 +55,14 @@ class ChoiceKeysTest {
                 assertTrue(Native.press(session, revision, id, generation, SystemClock.uptimeMillis()))
                 show()
             }
-        }, { _, _ -> }, { _, _, _, _, _ -> }, {},
+        }, { _, _ -> }, { _, node, _, kind, key -> if (kind == KEY) hear(node, key) }, {},
     )
     private val fields = ExactFieldHost(
         activity, activity.packageName, page, scene, canvas, onDispatchText = { _, _, _, _, _, _ -> },
         onDispatchEnd = { _, _, _, _, _, _ -> }, onDispatchFocus = { _, _, _, _ -> },
     )
+    /** Whether the page's `keydown` listener keeps a key from the list. */
+    private var keeps: (String) -> Boolean = { false }
     private val image = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
 
     init {
@@ -88,6 +90,16 @@ class ChoiceKeysTest {
         page.layout(0, 0, WIDTH, HEIGHT)
         canvas.onSceneUpdated()
         canvas.draw(Canvas(image))
+    }
+
+    /** The activity runs the listener on another thread and the default action later. */
+    private fun hear(node: Int, key: String) {
+        val after = keyDefault(node, key, keeps(key.substringBefore('\n')), canvas.groupDefault()) ?: return
+        Handler(Looper.getMainLooper()).post { canvas.keys.after() }
+    }
+
+    private fun listenAroundTheGroups() {
+        scene.nodes.getValue(scene.roots.single()).run { flags = flags or FLAG_FIELD_POLICY }
     }
 
     private fun nameOf(node: SceneNode) =
@@ -184,5 +196,32 @@ class ChoiceKeysTest {
         assertEquals("Code", focused())
         key(KEYCODE_B, meta = META_SHIFT_ON)
         assertEquals("Bold", focused())
+    }
+
+    @Test fun aKeyThatTheAppKeepsChangesNothing() {
+        tabTo("Code")
+        listenAroundTheGroups()
+        keeps = { it == "z" || it == "ArrowDown" }
+        press("z")
+        press("b")
+        assertEquals("The kept letter starts no label.", "Bold", focused())
+        press("Home")
+        press("c")
+        assertEquals("Code", focused())
+        press("ArrowDown")
+        assertEquals("Code", focused())
+        press("o")
+        press("l")
+        assertEquals("The kept arrow ends no label.", "Color", focused())
+        keeps = { it == " " }
+        press(" ")
+        assertTrue(!shows("Picked Color"))
+        keeps = { false }
+        press(" ")
+        assertTrue(shows("Picked Color"))
+        tabTo("Folder")
+        listenAroundTheGroups()
+        key(KEYCODE_DPAD_RIGHT, repeats = 1)
+        assertEquals("Notes", focused())
     }
 }
