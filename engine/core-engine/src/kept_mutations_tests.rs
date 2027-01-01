@@ -878,6 +878,92 @@ fn an_invalid_server_keeps_the_last_answer_and_waits_its_turn_in_a_queue() {
     }
 }
 
+/// An app whose `result` lists each end that its handlers saw.
+fn servers() -> String {
+    APP.replace("https://shop.example", "{item}")
+        .replace("as shape Order", "as shape Order queue")
+        .replace("keep 5m", "keep 5m for owner")
+        .replace("component App:", "component App:\n  state owner = \"first\"\n  action away:\n    owner = \"other\"\n  action back:\n    owner = \"first\"\n  action valid:\n    send bought = shop.buy(\"https://one.example\")")
+        .replace("result = \"done\"", "result = `${result}done `")
+        .replace("result = e.code", "result = `${result}${e.code} `")
+}
+
+#[test]
+fn a_queued_invalid_server_follows_the_sends_before_it_and_precedes_those_after() {
+    for later in [false, true] {
+        let memory = Memory::new(17);
+        let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+        let mut window = Window::new(app(&servers(), &memory), 1, clock);
+        window.action("valid");
+        let first = window.work();
+        window.action("buy");
+        if later {
+            window.action("valid");
+        }
+        assert_eq!(result(&window.engine), "");
+        window
+            .engine
+            .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+        if later {
+            let last = window.work();
+            window.until(|e| result(e) == "done error ");
+            window
+                .engine
+                .deliver_reply(&last.capability, reply(r#"{"id":"last"}"#));
+            window.until(|e| result(e) == "done error done ");
+        } else {
+            window.until(|e| {
+                let (pending, _) = (e.session.as_ref().unwrap())
+                    .mutation_snapshot("bought")
+                    .unwrap();
+                let told = result(e) == "done error ";
+                assert_eq!(pending, exact_plan::Value::Bool(!told));
+                told
+            });
+        }
+    }
+}
+
+#[test]
+fn forgetting_the_queue_drops_a_waiting_invalid_server() {
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&servers(), &memory), 1, clock);
+    window.action("valid");
+    let first = window.work();
+    window.action("buy");
+    window.action("forget");
+    window
+        .engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+    window.until(|_| seen(&memory));
+    window.action("valid");
+    let next = window.work();
+    window
+        .engine
+        .deliver_reply(&next.capability, reply(r#"{"id":"next"}"#));
+    window.until(|e| result(e).matches("done").count() == 2);
+    assert!(!result(&window.engine).contains("error"));
+}
+
+#[test]
+fn a_waiting_invalid_server_keeps_its_turn_while_its_owner_is_away() {
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&servers(), &memory), 1, clock);
+    window.action("valid");
+    let first = window.work();
+    window.action("buy");
+    window.action("away");
+    window
+        .engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+    window.until(|e| !e.kept_storage_waits());
+    assert_eq!(result(&window.engine), "");
+    window.action("back");
+    window.until(|e| result(e) == "done error ");
+}
+
 #[test]
 fn an_invalid_server_fails_only_the_kept_write() {
     let source = APP.replace("https://shop.example", "{item}").replace(

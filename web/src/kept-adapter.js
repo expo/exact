@@ -187,12 +187,14 @@ class Keeper {
   }
   retire() {
     if (this.ready) this.batch();
-    else if (this.inputs.length) this.wake();
+    else if (this.inputs/*servers{*/.filter(i => !i.failure)/*}else{*//*}servers*/.length) this.wake();
     else this.finish();
   }
   finish() {
-    if (this.retired && !this.inputs.length && !this.calls.size && !this.transactions.size && !this.machine?.ops.some(o => o.work !== undefined || this.machine.canStore(o))) {
-      this.stop(); this.page.keepers.delete(this);
+    // A refused send needs no storage, so it holds no lock while its owner is away.
+    if (this.retired && !this.inputs/*servers{*/.filter(i => !i.failure)/*}else{*//*}servers*/.length && !this.calls.size && !this.transactions.size && !this.machine?.ops.some(o => o.work !== undefined || this.machine.canStore(o))) {
+      this.stop();
+      /*servers{*/if (!this.inputs.length)/*}else{*//*}servers*/ this.page.keepers.delete(this);
     }
   }
   recover() {
@@ -262,7 +264,7 @@ class Keeper {
     if (!navigator.locks || !this.page.channel) { this.failed(); return; }
     if (this.ready) { this.step({type:'Time'}); return; }
     // Left waiting for the lock, it would show this owner nothing when they come back.
-    if (this.retired && !this.inputs.length) { this.finish(); return; }
+    if (this.retired && !this.inputs/*servers{*/.filter(i => !i.failure)/*}else{*//*}servers*/.length) { this.finish(); return; }
     if (this.lock && !this.held) {
       if (this.inputs.length) { this.acquire(true); return; }
       if (document.visibilityState !== 'visible' || !unsettled(this.page.operations)) return;
@@ -332,7 +334,9 @@ class Keeper {
   submit(input) {
     if (input.owner !== this.owner) return;
     /*servers{*/if (input.failure && (!input.queue || this.readFailed)) {
-      this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
+      // After a failed read, the next one settles what waits.
+      if (input.queue && this.behind(input)) this.inputs.push(input);
+      else this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
       return;
     }/*}else{*//*}servers*/
     if (this.readFailed && input.type === 'Send') {
@@ -349,11 +353,16 @@ class Keeper {
     else if (this.held) this.wake();
     else if (!this.lock || !this.taking) this.acquire(true);
   }
+  /*servers{*/// Whether the app has yet to see the end of a send ahead of this refused one.
+  behind(input) {
+    const records = this.machine?.ops.filter(o => !o.removing).map(o => o.record) ?? [...this.disk.values()].map(decode);
+    return records.some(r => !r.seen && !(r.place > input.after));
+  }/*}else{*//*}servers*/
   settle() {
     if (!this.ready) return;
     this.inputs = this.inputs.filter(input => {
       /*servers{*/if (input.failure) {
-        if (this.machine.ops.some(o => !o.record.seen && !o.removing && o.record.place <= input.after)) return true;
+        if (this.behind(input)) return true;
         this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
         return false;
       }/*}else{*//*}servers*/

@@ -70,6 +70,16 @@ impl Runtime {
         effects
     }
 
+    /// Whether the app has yet to hear of a send refused for `key`. Such a send has no entry in `ids`.
+    #[cfg(exact_servers)]
+    pub(super) fn refused(&self, key: &Key) -> bool {
+        self.rejections.iter().any(|(owner, ..)| owner == key)
+            || self.events.values().flatten().any(|effect| {
+                matches!(effect, Effect::Tell { id, .. }
+                    if !self.ids.contains_key(id) && self.tells.get(id) == Some(key))
+            })
+    }
+
     /// An app without a store has no read to wait for, so each send is refused at once.
     pub(super) fn without_store(app: &crate::app::ExactApp) -> Self {
         let mut runtime = Self::new(|| Ok(Box::new(exact_kept_store::Unavailable)), app);

@@ -847,11 +847,11 @@ component App:
 "#
         ))
     };
-    let why = uses("https://one.example", "{server/item").unwrap_err();
-    assert!(
-        why.to_string().contains("has no static HTTP origin"),
-        "{why}"
-    );
+    // Neither names a server: the first lacks its brace, the second asks its own.
+    for url in ["{server/item", "{server}/item\"\n  origin \"serving"] {
+        let why = uses("https:", url).unwrap_err().to_string();
+        assert!(why.contains("has no static HTTP origin"), "{url}: {why}");
+    }
     let why = uses("https://one.example", "{server}/item").unwrap_err();
     assert_eq!(why.id, "analyze-undeclared-capability", "{why}");
     assert!(why.to_string().contains("add `http(\"https:\")`"), "{why}");

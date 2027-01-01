@@ -1124,7 +1124,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .iter()
                 .any(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost));
             let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &owner));
-            pending_updates.push(((name.to_owned(), owner), pending));
+            let key = (name.to_owned(), owner);
+            #[cfg(exact_servers)]
+            let waits = waits
+                || (self.kept_app()).is_some_and(|app| {
+                    let runtime = app.kept_mutations.0.lock().unwrap();
+                    runtime.as_ref().is_some_and(|r| r.refused(&key))
+                });
+            pending_updates.push((key, pending));
             // A waiting send is pending for the app, but it is no operation that refuses a send.
             let pending = pending || waits;
             if session
