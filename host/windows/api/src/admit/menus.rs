@@ -321,10 +321,9 @@ impl Report<'_> {
             let opens = text(PropId::Popovertargetaction)
                 .is_some_and(|action| is_popover_show_action(action) || action == "toggle");
             let known = bound(plan, node, PropId::Popovertarget)
-                && if opens {
-                    menus.on_page(plan, target, false)
-                } else {
-                    menus.named(plan, target, submenu)
+                && match opens {
+                    true => menus.on_page(plan, target, false),
+                    false => menus.named(plan, target, submenu),
                 };
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
