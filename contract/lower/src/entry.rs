@@ -377,14 +377,13 @@ fn lower_for_port_tier(
     } else {
         program
     };
-    let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let none = Default::default();
     let mut program = rewritten(program)?;
     let full = lower_expanded(
         &mut program,
-        assets,
+        (asset_root, manifest),
         args,
         warned,
         origin,
@@ -412,7 +411,7 @@ fn lower_for_port_tier(
             let reuse = Some(reuse);
             lower_expanded(
                 &mut program,
-                assets,
+                (asset_root, manifest),
                 args,
                 None,
                 None,
@@ -448,6 +447,13 @@ fn lower_for_port_tier(
         }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
+            if own
+                .framing_census
+                .as_ref()
+                .is_some_and(|c| c.detail.is_some())
+            {
+                captured.framing_census = own.framing_census;
+            }
         }
         return Ok((plan, sites));
     }
@@ -527,11 +533,11 @@ impl<'a> Held<'_, 'a> {
 fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<LowerError>> {
     let checked = program.checked();
     let file = checked.file;
-    let view = &checked.expanded.root.view;
+    let view = || crate::repeats::held(&checked.expanded);
     let mut tokens = crate::var_tokens::FileTokens::new(file);
-    let carries = crate::var_tokens::carries(view, &tokens);
+    let carries = crate::var_tokens::carries(view(), &tokens);
     let chrome = crate::chrome::needs_pass(file);
-    let a11y = crate::a11y_merge::needs_pass(view);
+    let a11y = crate::a11y_merge::needs_pass(view());
     let mut fallbacks = Vec::new();
     let mut held = Held::Program(program);
     if carries || chrome || a11y {
@@ -592,6 +598,9 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.detail = Some(Box::new(crate::components_costs::Detail::new(output)));
+    }
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
@@ -700,13 +709,16 @@ fn lower_expanded<'a>(
     let retry = (ordinary && excluded).then(|| options.clone());
     let undecided =
         |c: &contract_syntax::Component| crate::buttons::undecided(&c.view).next().is_some();
-    let refers = crate::labelled_by::has_reference(&full_ex.root.view, describes);
+    let refers = crate::labelled_by::has_reference(full_ex, describes);
     let again = (selective.as_ref())
         .filter(|p| {
             let bodies = p.called.iter().skip(1);
             refers || bodies.chain([&p.expanded.root]).any(undecided)
         })
         .map(|_| options.clone());
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.admission(output, checked.file, full_ex, selective.as_ref())?;
+    }
     let mut cx = LowerCx::from_options(options);
     if let Some(previous) = reuse {
         cx.style_cache.replace(previous.styles);
@@ -735,7 +747,7 @@ fn lower_expanded<'a>(
         .filter(|_| !cx.stops_at_retention())
         .map(|root| {
             bundled::check(
-                &full_ex.root.view,
+                crate::repeats::held(full_ex),
                 root,
                 targets.iter().any(|target| target.name != "web"),
                 cx.reads.as_mut(),
@@ -782,10 +794,9 @@ fn lower_expanded<'a>(
         options.in_box.append(&mut cx.in_box);
         cx.apart.extend(apart.iter().cloned());
         let args = (capture, profile, tier);
-        let assets = (asset_root, manifest);
         return lower_expanded(
             program,
-            assets,
+            (asset_root, manifest),
             args,
             warned,
             None,
@@ -857,6 +868,12 @@ fn lower_expanded<'a>(
         ));
         termination::append_warnings(&result, checked, out);
     }
+    // A retry consumes its expansion in `pruned`. Otherwise the warnings were the last reader.
+    if retry.is_none() || fallback.is_some() {
+        if let Some(own) = held.own() {
+            release(own);
+        }
+    }
     drop(phase);
     let (plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
     if let Some(sites) = &mut sites {
@@ -864,9 +881,6 @@ fn lower_expanded<'a>(
     }
     let pruned = retry.and_then(|options| {
         let checked = if let Some(inline) = fallback.as_mut() {
-            if let Some(own) = held.own() {
-                release(own);
-            }
             pruned(Program::Spent(inline), capture, true)
         } else if let Some(own) = held.own() {
             pruned(Program::Spent(own), capture, true)
@@ -1178,7 +1192,7 @@ component App
     // A branch that a constant decides makes the compiler expand the view once more.
     let pruned = source("      Once(a=true)\n        text \"four\"\n")
         + "component Once(a: bool)\n  slot\n  view\n    column\n      if a:\n        children\n      else:\n        children\n";
-    for (source, left) in [(source(""), true), (pruned, false)] {
+    for source in [source(""), pruned] {
         let file = contract_syntax::parse(&source).unwrap();
         let mut checked = contract_types::check(&file, crate::tags::style).unwrap();
         let lower = |program: Program<'_, '_>| {
@@ -1206,20 +1220,22 @@ component App
         let kept = lower(Program::from(&checked));
         assert!(checked.expanded == before);
 
-        let view = checked.expanded.root.view.as_ptr();
+        let mut copy = contract_types::check(&file, crate::tags::style).unwrap();
+        let view = copy.expanded.root.view.as_ptr();
+        let rewritten = rewritten(Program::Spent(&mut copy)).unwrap();
+        let after = &rewritten.program.checked().expanded.root.view;
+        assert_eq!(after.as_ptr(), view);
+        assert!(!crate::a11y_merge::needs_pass(contract_syntax::Node::walk(
+            after
+        )));
+
         assert_eq!(lower(Program::from(&mut checked)), kept);
-        let after = &checked.expanded.root.view;
-        assert_eq!(!after.is_empty(), left);
+        assert!(checked.expanded.root.view.is_empty());
         assert_eq!(checked.expanded.root.span, before.root.span);
         assert_eq!(checked.expanded.root.resources, before.root.resources);
-        if left {
-            assert_eq!(after.as_ptr(), view);
-            assert!(!crate::a11y_merge::needs_pass(after));
-        } else {
-            assert!(checked.expanded.root.actions.is_empty());
-            assert!(checked.expanded.root.states.is_empty());
-            assert!(checked.types.components.is_empty());
-        }
+        assert!(checked.expanded.root.actions.is_empty());
+        assert!(checked.expanded.root.states.is_empty());
+        assert!(checked.types.components.is_empty());
     }
 }
 

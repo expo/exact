@@ -47,7 +47,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             });
             let name = decoded.map(|(name, ..)| name.to_owned());
-            let canvas = name.as_deref().and_then(|name| self.model_canvas(name));
+            let canvas = name.as_deref().and_then(|name| self.named_canvas(name));
             self.window
                 .surface_messages
                 .push(SurfaceCommand::Model(Box::new(ModelSend {
@@ -60,29 +60,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     url: decoded.and_then(|(_, _, url)| url.map(str::to_owned)),
                 })));
         }
-    }
-
-    fn model_canvas(&self, name: &str) -> Option<(u32, u32)> {
-        let session = self.session.as_ref()?;
-        let reader = session.reader();
-        for row in reader.preorder(&self.view.sites.roots) {
-            let (row, _) = row.ok()?;
-            let Some(site) = session.node_site(row.id) else {
-                continue;
-            };
-            let Some(surface) = self.plan.node(site).surface else {
-                continue;
-            };
-            if self.plan.str(self.plan.surface(surface).name) == name {
-                let node = self
-                    .view
-                    .numbers
-                    .held(row.id)
-                    .or_else(|| reader.number(row.id))?;
-                return Some((node, self.node_generation(node)?));
-            }
-        }
-        None
     }
 
     /// Drain in issue order. A missing target still needs an answer.
@@ -109,8 +86,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then_some((node, generation))
     }
 
-    /// A replacement with the same name cannot answer for the earlier canvas.
     pub fn answer_model(&mut self, send: Box<ModelSend>, answer: Result<bool, String>) -> Verdict {
+        self.answer_model_with_clips(send, answer.map(|shown| shown.then(Vec::new)))
+    }
+
+    /// None clears the place. A still model has an empty list of animations.
+    /// A replacement canvas cannot answer for the earlier mount.
+    pub fn answer_model_with_clips(
+        &mut self,
+        send: Box<ModelSend>,
+        answer: Result<Option<Vec<(String, f64)>>, String>,
+    ) -> Verdict {
         let result = match send.name.as_deref() {
             None => Err(CallFailure::new(
                 CallFailureKind::BadArguments,
@@ -130,7 +116,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(CallFailure::new(CallFailureKind::Unavailable, message))
             }
             Some(_) => answer
-                .map(|shown| Value::Bool(shown).to_bytes())
+                .map(|clips| {
+                    let shown = Value::Bool(clips.is_some());
+                    let ty = self
+                        .session
+                        .as_ref()
+                        .and_then(|s| s.call_type(send.capability.record));
+                    if !ty.is_some_and(|ty| {
+                        self.plan.str(self.plan.type_(ty).name) == exact_plan::LOADED_MODEL
+                    }) {
+                        return shown.to_bytes();
+                    }
+                    let clips = clips
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(name, duration)| {
+                            Value::record(vec![Value::from(name), Value::Number(duration)])
+                        });
+                    Value::record(vec![shown, Value::list(clips.collect())]).to_bytes()
+                })
                 .map_err(|why| CallFailure::new(CallFailureKind::Unavailable, why)),
         };
         self.deliver(&send.capability, Reply::Called(result))
@@ -348,7 +352,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The name that a mounted canvas gives its surface.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(any(exact_world_models, not(exact_core_no_std)))]
     pub fn surface_name(&self, node: u32, generation: u32) -> Option<&str> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;
@@ -388,6 +392,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.posts().next()
     }
 
+    // A host command needs the mount identity, even when no surface arguments were evaluated.
+    #[cfg(any(exact_world_models, exact_world_motion))]
+    fn named_canvas(&self, name: &str) -> Option<(u32, u32)> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        for row in reader.preorder(&self.view.sites.roots) {
+            let (row, _) = row.ok()?;
+            let Some(site) = session.node_site(row.id) else {
+                continue;
+            };
+            let Some(surface) = self.plan.node(site).surface else {
+                continue;
+            };
+            if self.plan.str(self.plan.surface(surface).name) == name {
+                let node = self
+                    .view
+                    .numbers
+                    .held(row.id)
+                    .or_else(|| reader.number(row.id))?;
+                return Some((node, self.slot_generation(row.id)?));
+            }
+        }
+        None
+    }
+
     #[cfg(exact_world_motion)]
     pub(crate) fn collect_motion(&mut self) {
         if !DATA || self.authored_test() {
@@ -398,12 +427,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         for issued in session.take_calls_to(exact_plan::PERMISSION_SEND) {
             let canvas = match Value::from_bytes(&issued.call.args) {
-                Ok(Value::List(args)) => args.get(1).and_then(Value::as_str).and_then(|name| {
-                    self.shown_surfaces()
-                        .into_iter()
-                        .find(|row| row.2 == name)
-                        .map(|(node, generation, _, _)| (node, generation))
-                }),
+                Ok(Value::List(args)) => args
+                    .get(1)
+                    .and_then(Value::as_str)
+                    .and_then(|name| self.named_canvas(name)),
                 _ => None,
             };
             let capability = Box::new(self.capability(issued.capability));
@@ -420,9 +447,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let SurfaceCommand::Motion { canvas, .. } = command else {
                 return None;
             };
-            Some(canvas.and_then(|(node, generation)| {
-                (self.node_generation(node) == Some(generation)).then_some(node)
-            }))
+            Some(
+                canvas
+                    .and_then(|(node, generation)| self.shown_node(node, generation).map(|_| node)),
+            )
         })
     }
 

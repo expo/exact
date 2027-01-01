@@ -23,6 +23,24 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn link_saves(
+        &self,
+        own: &mut crate::build::core_product::Selected,
+        saves: bool,
+        sources: &mut Vec<std::path::PathBuf>,
+        header: &mut String,
+    ) {
+        if self.linked_live {
+            sources.swift(true, "development/LiveReload");
+        } else if own.phone || saves {
+            own.config.uikit.simulator_saves = saves;
+            sources.swift(true, "phone/SessionSaves");
+            let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
+            sources.swift(true, client);
+            *header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
+        }
+    }
+
     pub(in crate::build) fn link_focus_pairs(
         &self,
         files: &mut Vec<std::path::PathBuf>,
@@ -46,6 +64,10 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
+        files.swift(self.field_keys, "keyboard/ControlKey");
+        if self.field_keys {
+            *header += "bool exact_session_take_key_decision(void *, uint64_t, ExactSceneNativeDecision *);\n";
+        }
         files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
         files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
         if self.toolbar_keys && self.visual_effects {
@@ -110,7 +132,9 @@ extension FocusGroup {
     preferredControl ?? super.preferredFocusEnvironments
   }
   override var keyCommands: [UIKeyCommand]? { host?.controlCommands ?? super.keyCommands }
-  @objc func activateControl(_ key: UIKeyCommand) { host?.activateControl(key) }
+  @objc func activateControl(_ key: UIKeyCommand, forEvent event: UIEvent?) {
+    host?.activateControl(key, forEvent: event)
+  }
 }
 "#,
             );
@@ -205,11 +229,14 @@ extension FocusGroup {
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);
         }
         if self.field_keys {
+            out.push_str("struct HeldKeyFocus {\n");
             out.push_str(if self.key_target {
-                "struct HeldKeyFocus { let id: UInt32? }\n"
+                "  let id: UInt32?\n"
             } else {
-                "struct HeldKeyFocus { init(id: UInt32?) {}\n  var id: UInt32? { nil } }\n"
+                "  init(id: UInt32?) {}\n  var id: UInt32? { nil }\n"
             });
+            out.when(self.control_focus, "  var activation: ControlKey?\n");
+            out.push_str("}\n");
             let _ = writeln!(out, "let sendsKeyTarget = {}", self.key_target);
             let _ = writeln!(out, "let sendsKeyCaps = {}", self.key_caps);
         }
@@ -721,7 +748,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                      \x20   return (try? loadBundledPlan()).flatMap {{ IbexCarrierHost.loadBundled(plan: $0) }}\n\
                      \x20 }}"
                 );
-            } else if self.resident {
+            } else if self.resident || self.linked_live {
                 out.push_str(
                     "  func prepareIbexCarrier() -> AnyObject? {\n\
     if let rev = LiveDevReloader.attached(to: self)?.currentRevision {\n\

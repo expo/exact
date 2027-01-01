@@ -7,6 +7,13 @@ use exact_core::{
 
 const LEFT: P = P::PAD_LEFT;
 const RIGHT: P = P::PAD_RIGHT;
+/// AppKit's lines take the letters in whole pixels, as a browser does.
+const WHOLE: bool = cfg!(exact_host_appkit);
+/// The square letters have 12.8px over the baseline and 3.2px under it, in steps of 1/64px.
+const BASELINE: f32 = if WHOLE { 13. } else { 12.796875 };
+/// The height of a line of letters, and of one where an image of 30px stands among them.
+const LINE: f32 = if WHOLE { 16. } else { 16.015625 };
+const TALL: f32 = if WHOLE { 33. } else { 33.203125 };
 
 fn px(n: i32) -> V {
     V::Length(n * 64)
@@ -16,7 +23,7 @@ fn px(n: i32) -> V {
 /// paragraph's box is 165px.
 fn lines(session: &CoreSession, text: SlotId) -> Vec<Vec<(char, f32)>> {
     let doc = exact_scene::exgl::decode_base64(&session.glyph_lines(text).unwrap()).unwrap();
-    let letter = |at: u32| doc.source_text[at as usize..].chars().next().unwrap();
+    let letter = |at: u32| doc.source_text[at as usize..].chars().next().unwrap_or('…');
     let line = |line: &exact_scene::exgl::ExglLine| {
         let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
         let letters = glyphs.map(|g| (letter(g.source_start), g.x));
@@ -181,7 +188,7 @@ fn an_element_without_text_makes_its_line_higher() {
         })
         .unwrap();
     let height = session.layout_output(text).unwrap().rect.height;
-    assert_eq!(height, 32 * 64 + 1);
+    assert_eq!(height, 32 * 64 + i32::from(!WHOLE));
 }
 
 /// A platform that measures the paragraph gets what it gets without the element.
@@ -291,11 +298,10 @@ fn an_image_takes_its_width_on_the_line() {
     }
 }
 
-/// The lower edge of an image is on the baseline (CSS 2.2 §10.8.1). The letters have 12.8px over it
-/// and 3.2px under it, which are rounded up to 1/64px.
+/// The lower edge of an image is on the baseline (CSS 2.2 §10.8.1).
 #[test]
 fn a_line_with_an_image_is_as_high_as_the_image_and_the_letters_under_it() {
-    let (high, low) = ([30., 33.203125], [12.796875, 16.015625]);
+    let (high, low) = ([30., TALL], [BASELINE, LINE]);
     let justified = (P::TEXT_ALIGN, V::Keyword(4));
     let pre_wrap = (P::WHITE_SPACE, V::Keyword(1));
     for rules in [&[][..], &[justified], &[pre_wrap]] {
@@ -313,8 +319,8 @@ fn a_line_with_an_image_is_as_high_as_the_image_and_the_letters_under_it() {
     label(&mut session, text, "a", []);
     let icon = image(&mut session, text, 8);
     let height = |session: &CoreSession| session.layout_output(text).unwrap().rect.height;
-    assert_eq!(height(&session), 16 * 64 + 1);
-    let (high, low) = (33 * 64 + 13, 16 * 64 + 1);
+    let (high, low) = ((TALL * 64.) as i32, (LINE * 64.) as i32);
+    assert_eq!(height(&session), low);
     for (property, points, wanted) in [
         (P::HEIGHT, 30, high),
         (P::WIDTH, 0, high),
@@ -334,7 +340,7 @@ fn a_line_breaks_beside_an_image() {
     let words = |before, after| -> Vec<_> {
         let lines = around(before, after, &[]).into_iter();
         lines
-            .map(|(letters, [.., height])| (letters, height > 33.))
+            .map(|(letters, [.., height])| (letters, height == TALL))
             .collect()
     };
     let line = |letters: &str, image| (String::from(letters), image);
@@ -388,7 +394,7 @@ fn the_text_style_around_an_image_does_not_move_the_line() {
 
 #[test]
 fn an_element_around_an_image_has_one_part() {
-    for (height, top) in [(8, 0.), (30, 30. - 12.796875)] {
+    for (height, top) in [(8, 0.), (30, 30. - BASELINE)] {
         let (mut session, root) = label_session_with(fragments::Square(false));
         let text = label(&mut session, root, "", []);
         label(&mut session, text, "z ", []);
@@ -401,7 +407,7 @@ fn an_element_around_an_image_has_one_part() {
             panic!("{placed:?}")
         };
         let found = [part.x, part.y, part.width, part.height];
-        assert_eq!(found, [32., top - 1. / 64., 60., 16.015625], "{height}");
+        assert_eq!(found, [32., top - (LINE - 16.), 60., LINE], "{height}");
     }
 }
 
@@ -591,7 +597,10 @@ fn a_text_that_shrinks_has_its_image_on_the_baseline() {
     let size = f32::from_bits(line.runs[0].size_bits);
     assert_eq!((size, line.used), (15.296875, 164.96875));
     assert_eq!(lines(&session, text)[0][5], ('f', 5. * size + 12.));
-    assert_eq!([line.baseline, line.height], [30., 33.0625]);
+    assert_eq!(
+        [line.baseline, line.height],
+        [30., if WHOLE { 33. } else { 33.0625 }]
+    );
     let height = session.layout_output(text).unwrap().rect.height;
     assert_eq!(height as f32 / 64., line.height);
 }
@@ -759,10 +768,7 @@ fn padding_stays_on_its_side_in_every_direction() {
         let width = if even { 48. } else { 64. };
         let start = if text_rtl { 165. - width } else { 0. };
         let found: Vec<_> = lines(&session, text)[0].iter().map(|at| at.1).collect();
-        let right = found == [start + 8., start + 24.];
-        // Not cured: two texts that read against the direction of their element.
-        let known = two && hebrew != rtl && (!even || hebrew != text_rtl);
-        assert_eq!(right, !known, "{said}: {found:?}");
+        assert_eq!(found, [start + 8., start + 24.], "{said}");
         let part = session.run_fragments(text, &|id| id == element).unwrap();
         let part = part[0].1[0];
         assert_eq!([part.x, part.width], [start, width], "{said}");
@@ -939,10 +945,11 @@ fn padding_is_before_the_space_that_starts_its_element() {
         assert_eq!(draw(&[" ", words[0], words[1]]), draw(&words));
     }
 
-    // The padding is between the letter before and the space, whatever the last word reads like.
-    for last in ["\u{5d2}", "c"] {
+    // The padding is between the letter before and the space, whatever the last word reads like, if that
+    // word is on another line.
+    for last in [" \u{5d2}", " c"] {
         let (mut session, root) = label_session();
-        let text = label(&mut session, root, "", []);
+        let text = label(&mut session, root, "", [(P::WIDTH, px(60))]);
         label(&mut session, text, "\u{5d0}", []);
         let element = label(&mut session, text, "", [direction(true), (RIGHT, px(7))]);
         let space = label(&mut session, element, " ", []);
@@ -966,4 +973,251 @@ fn padding_is_before_the_space_that_starts_its_element() {
     assert_eq!(lines(&session, text), [[('a', 35.)]]);
     let parts = session.run_fragments(text, &|id| id == space).unwrap();
     assert_eq!([parts[0].1[0].x, parts[0].1[0].width], [8., 27.]);
+}
+
+/// The box of an image from the corner of its paragraph, in points.
+fn image_box(session: &CoreSession, image: SlotId) -> [f32; 4] {
+    let rect = session.layout_output(image).unwrap().rect;
+    [rect.x, rect.y, rect.width, rect.height].map(|side| side as f32 / 64.)
+}
+
+/// The letters stand on the baseline, where the lower edge of an image is.
+#[test]
+fn an_image_has_its_box_on_its_line() {
+    let (mut session, root) = label_session_with(fragments::Square(true));
+    let text = label(&mut session, root, "", []);
+    let before = label(&mut session, text, "ab ", []);
+    let element = label(&mut session, text, "", [(LEFT, px(8))]);
+    let icon = image(&mut session, element, 30);
+    let after = label(&mut session, element, "c", []);
+    assert_eq!(image_box(&session, icon), [56., 0., 12., 30.]);
+    let low = BASELINE - 8.;
+    let mut set = |id, property, value: Option<V>, wanted| {
+        let value = value.map(StyleOperand::Value);
+        session
+            .turn(|t| t.set_style_value(id, property, value))
+            .unwrap();
+        assert_eq!(image_box(&session, icon), wanted, "{property:?} {value:?}");
+    };
+    let none = V::Display(exact_core::style_ir::Display::None);
+    for (id, property, value, wanted) in [
+        (icon, P::HEIGHT, Some(px(8)), [56., low, 12., 8.]),
+        (icon, P::WIDTH, Some(px(20)), [56., low, 20., 8.]),
+        (element, LEFT, Some(px(2)), [50., low, 20., 8.]),
+        (before, P::DISPLAY, Some(none), [2., low, 20., 8.]),
+        (before, P::DISPLAY, None, [50., low, 20., 8.]),
+        (icon, P::DISPLAY, Some(none), [0.; 4]),
+        (icon, P::DISPLAY, None, [50., low, 20., 8.]),
+        (element, P::DISPLAY, Some(none), [0.; 4]),
+        (element, P::DISPLAY, None, [50., low, 20., 8.]),
+        (text, P::DISPLAY, Some(none), [0.; 4]),
+        (text, P::DISPLAY, None, [50., low, 20., 8.]),
+    ] {
+        set(id, property, value, wanted);
+    }
+    for (id, words, wanted) in [
+        (after, "cd", [50., low, 20., 8.]),
+        (before, "a ", [34., low, 20., 8.]),
+        // 10 letters are 160px of 165px.
+        (before, "abcdefghij", [2., LINE + low, 20., 8.]),
+    ] {
+        session.turn(|t| t.set_text(id, words)).unwrap();
+        assert_eq!(image_box(&session, icon), wanted, "{words}");
+    }
+    let refused = session.turn(|t| {
+        t.set_text(before, "a ")?;
+        Err::<(), _>(exact_core::CoreFault::InvalidPhase)
+    });
+    assert!(refused.is_err());
+    assert_eq!(image_box(&session, icon), [2., LINE + low, 20., 8.]);
+}
+
+/// On one line, the left padding is beside what is leftmost of the element and the right one beside
+/// what is rightmost (CSS 2.2 §8.6). Letters and rectangles as in Chromium and Firefox.
+#[test]
+fn padding_is_at_the_sides_of_an_element_on_one_line() {
+    let turned = |rtl| {
+        let direction = [Direction::Ltr, Direction::Rtl][usize::from(rtl)];
+        (P::DIRECTION, V::Direction(direction))
+    };
+    // The elements by depth, each with its text, and its direction and sides if it has any.
+    type Element<'a> = (usize, &'a str, Option<(bool, i32, i32)>);
+    let draw = |rules: &[(P, V)], elements: &[Element]| {
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", rules.iter().copied());
+        let (mut around, mut padded, mut images) = (vec![text], vec![], vec![]);
+        for &(depth, words, sides) in elements {
+            around.truncate(depth + 1);
+            let sides =
+                sides.map(|(rtl, left, right)| [turned(rtl), (LEFT, px(left)), (RIGHT, px(right))]);
+            let id = match words {
+                "image" => image(&mut session, around[depth], 12),
+                _ => label(
+                    &mut session,
+                    around[depth],
+                    words,
+                    sides.into_iter().flatten(),
+                ),
+            };
+            padded.extend(sides.map(|_| id));
+            images.extend((words == "image").then_some(id));
+            around.push(id);
+        }
+        let parts = session.run_fragments(text, &|id| padded.contains(&id));
+        let boxes = parts.unwrap().into_iter().flat_map(|(_, boxes)| boxes);
+        let boxes = boxes.map(|at| [at.x, at.width]);
+        let images = images.iter().map(|&id| image_box(&session, id));
+        // The rectangles of the elements, then the boxes of the images.
+        let boxes: Vec<_> = boxes
+            .chain(images.map(|[x, _, wide, _]| [x, wide]))
+            .collect();
+        let places = lines(&session, text).concat();
+        let places: Vec<_> = places.into_iter().map(|(_, x)| x).collect();
+        (places, boxes)
+    };
+    let [ltr, rtl] = [false, true].map(turned);
+
+    let against = [
+        (0, "", Some((true, 8, 24))),
+        (1, "a", None),
+        (1, "bc", None),
+    ];
+    let boxes = vec![[0., 80.]];
+    assert_eq!(draw(&[ltr], &against), (vec![8., 24., 40.], boxes));
+    let centre = (P::TEXT_ALIGN, V::Keyword(2));
+    let boxes = vec![[42.5, 80.]];
+    assert_eq!(
+        draw(&[ltr, centre], &against),
+        (vec![50.5, 66.5, 82.5], boxes)
+    );
+    // The only line that a limit shows is not the whole paragraph, so its letters stay.
+    let wraps = [
+        (0, "", Some((true, 8, 24))),
+        (1, "a", None),
+        (1, "b cd", None),
+    ];
+    let (narrow, limit) = ((P::WIDTH, px(60)), (P::LINE_CLAMP, V::Integer(1)));
+    let (free, shown) = (
+        draw(&[ltr, narrow], &wraps).0,
+        draw(&[ltr, narrow, limit], &wraps).0,
+    );
+    assert_eq!((free.len(), &shown[..2]), (4, &free[..2]));
+    // A line that its box cuts off is whole.
+    let cut = [
+        (P::WHITE_SPACE, V::Keyword(2)),
+        (P::OVERFLOW_X, V::Keyword(1)),
+        (P::OVERFLOW_Y, V::Keyword(1)),
+        (P::TEXT_OVERFLOW, V::Keyword(1)),
+    ];
+    let (places, boxes) = draw(&[&[ltr, narrow][..], &cut].concat(), &against);
+    assert_eq!((places[0], boxes[0][0]), (8., 0.));
+
+    // A sign at the end reads like the paragraph, so it is the leftmost part.
+    let sign = [
+        (0, "", Some((false, 8, 24))),
+        (1, "a", None),
+        (1, "-", None),
+    ];
+    let boxes = vec![[101., 64.]];
+    assert_eq!(draw(&[rtl], &sign), (vec![109., 125.], boxes));
+    // Between two words of the element stands one that is not in it.
+    let apart = [
+        (0, "\u{5d0}", None),
+        (0, "", Some((false, 0, 7))),
+        (1, "\u{5d1}", None),
+        (1, "a", None),
+    ];
+    let boxes = vec![[0., 16.], [32., 23.]];
+    assert_eq!(draw(&[ltr], &apart), (vec![0., 16., 32.], boxes));
+    let apart = [
+        (0, "\u{5d0}", None),
+        (0, "", Some((true, 3, 7))),
+        (1, "\u{5d1}", None),
+        (1, "c", None),
+    ];
+    let boxes = vec![[0., 19.], [35., 23.]];
+    assert_eq!(draw(&[ltr], &apart), (vec![3., 19., 35.], boxes));
+    // Two elements of both directions around one letter, and one in another.
+    let around = [
+        (0, "", Some((true, 0, 8))),
+        (1, "", Some((false, 0, 24))),
+        (2, "a", None),
+        (0, "b", None),
+    ];
+    let boxes = vec![[101., 48.], [101., 40.]];
+    assert_eq!(draw(&[rtl], &around), (vec![101., 149.], boxes));
+    for (depth, second, wide) in [(0, 48., 48.), (1, 40., 64.)] {
+        let around = [
+            (0, "", Some((true, 0, 8))),
+            (1, "", Some((false, 0, 24))),
+            (2, "a", None),
+            (depth, "b", None),
+        ];
+        let boxes = vec![[0., wide], [0., 40.]];
+        assert_eq!(draw(&[ltr], &around), (vec![0., second], boxes));
+    }
+    let nested = [
+        (0, "a", None),
+        (0, "", Some((false, 8, 8))),
+        (1, "\u{5d0}", None),
+        (1, "", Some((true, 3, 4))),
+        (2, "b", None),
+        (2, "\u{5d1}", None),
+        (0, "c", None),
+    ];
+    let boxes = vec![[16., 71.], [40., 39.]];
+    assert_eq!(draw(&[ltr], &nested), (vec![0., 24., 43., 59., 87.], boxes));
+    // An accent of its own stays at its letter, though it stands where the element begins.
+    let accent = |sides| {
+        let words = [
+            (0, "e\u{301}", None),
+            (0, "", Some(sides)),
+            (1, "a", None),
+            (1, "b", None),
+        ];
+        draw(&[ltr], &words).0
+    };
+    let (plain, padded) = (accent((true, 0, 0)), accent((true, 8, 0)));
+    assert_eq!(padded[..2], plain[..2]);
+    assert_eq!(padded[2..], [24., 40.]);
+    // An image and a space at the end are parts of the element too.
+    let image = (1, "image", None);
+    let element = (0, "", Some((true, 8, 24)));
+    let boxes = vec![[0., 60.], [8., 12.]];
+    let first = [element, image, (1, "a", None), (0, "b", None)];
+    assert_eq!(draw(&[ltr], &first), (vec![20., 60.], boxes));
+    let inner = [
+        element,
+        (1, "", Some((false, 3, 4))),
+        (2, "image", None),
+        (1, "a", None),
+    ];
+    let boxes = vec![[0., 67.], [8., 19.], [11., 12.]];
+    assert_eq!(draw(&[ltr], &inner), (vec![27.], boxes));
+    let element = (0, "", Some((false, 8, 24)));
+    let boxes = vec![[89., 24.], [129., 36.], [129., 12.]];
+    let first = [element, image, (1, "a", None), (0, "b", None)];
+    assert_eq!(draw(&[rtl], &first), (vec![97., 113.], boxes));
+    let boxes = vec![[89., 76.], [97., 12.]];
+    let last = [element, (1, "ab", None), image];
+    assert_eq!(draw(&[rtl], &last), (vec![109., 125.], boxes));
+    for direction in [false, true] {
+        let hebrew = [
+            (0, "\u{5d0}", None),
+            (0, "", Some((direction, 3, 7))),
+            (1, "\u{5d1}", None),
+            image,
+            (0, "\u{5d2}", None),
+        ];
+        let boxes = vec![[16., 38.], [19., 12.]];
+        assert_eq!(draw(&[ltr], &hebrew), (vec![0., 31., 54.], boxes));
+    }
+    let space = [
+        (0, "", Some((true, 8, 24))),
+        (1, "a", None),
+        (1, " ", None),
+        (0, "b", None),
+    ];
+    let boxes = vec![[0., 64.]];
+    assert_eq!(draw(&[ltr], &space), (vec![8., 64.], boxes));
 }

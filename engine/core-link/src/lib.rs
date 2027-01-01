@@ -19,7 +19,8 @@ mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{
-    appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs, uikit_vertical_refusals,
+    appkit_fill_keyframes, appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs,
+    uikit_vertical_refusals,
 };
 mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
@@ -736,7 +737,9 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
-    let motion_permission = has("send.@requestPermission");
+    let game_send = exact_plan::GAME_SENDS
+        .iter()
+        .any(|name| has(&format!("send.{name}")));
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -752,8 +755,7 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends =
-                has("send.sources") || has("send.@share") || motion_permission || activity;
+            let call_sends = has("send.sources") || has("send.@share") || game_send || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -943,7 +945,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || motion_permission
+            || game_send
             || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))

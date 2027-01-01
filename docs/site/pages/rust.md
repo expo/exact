@@ -331,7 +331,7 @@ while let Some(msg) = rx.recv().await? {
 tx.close(1000, "done").await?;
 ```
 
-- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Backpressure and ordered close.** Each `rx.recv().await?` returns one message. On native hosts, the first call that finds the queue empty asks for a read. Exact delivers all complete messages from that read together, even when there is only one. It waits for the reader to drain them and ask again before reading more. You receive queued messages in order before the peer’s close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and ignore `net.websocket local-network`.
 
@@ -855,7 +855,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores
@@ -867,5 +867,6 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and 2D `export_draw!` canvases on macOS).
+- On Android, `dataActor` needs [a standalone APK built from source](typescript.md#share-typescript-state-across-calls), without a host pack or the Play profile. In that app, `app.ts` and the local files it imports cannot import `exact:app` or `exact:table`.
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

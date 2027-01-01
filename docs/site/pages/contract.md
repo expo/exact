@@ -528,7 +528,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Saved records read their fields by name](data.md#save-a-small-value), so reordered fields keep their values and removed fields are ignored. The whole state starts from its declared value if the saved value does not fit the new type, for example when a number field becomes a string, or when a new field has no default and is not an option or a list. [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -1509,9 +1509,34 @@ Add `when cond` (for example `resource detail = store.item(id) when id != ""`) t
 
 To count late screen updates in a shipped app, declare [`resource frames = exactFrames() as shape Frames`](../../@main/modules/BUILTINS.md#count-late-screen-updates). Run `refresh frames` in an action to read the counts again.
 
+In a component’s `requires` and properties, `item is Ok` tests whether the request succeeded. For a string resource, `item.ok ?? "waiting"` gives the answer on success and `"waiting"` otherwise. Both forms work with or without a second source.
+
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+
+If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
+
+Here `0 / 0` gives `NaN`. Press **Count** to see the count change while the read stays failed. Press **Correct** to give `lookup` a valid argument and start the first GET. In an app where zero means the input is missing, add `when divisor != 0` to wait for it.
+
+```contract
+source lookup(id: number) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state divisor = 0
+  resource item = lookup(0 / divisor)
+  state count = 0
+  derive detail = match failure(item) { case some(f) => f.code + " " + f.message, case none => "" }
+  action increment:
+    count = count + 1
+  action correct:
+    divisor = 1
+  view:
+    column:
+      text `${count} ${pending(item)} ${failed(item)} ${detail}` testId="reading"
+      button "Count" press=increment testId="count"
+      button "Correct" press=correct testId="correct"
+```
 
 On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
 
@@ -1824,15 +1849,14 @@ component App:
 }
 ```
 
-- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
+- Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. On Android, iOS, macOS, Linux, Windows and the web, an empty ID clears all saved pictures, even at launch. If your app learns the ID after launch, keep it between visits with `state userId = "" persist`. On sign-out clear the ID, the token and the list together, as in `leave`.
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
 - Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
-- On Android, pass the token as a parameter. The app stores pictures in its private cache folder. Android can reclaim that space, in which case the app downloads the picture again.
+- On Android, pass the token as a parameter. Build the app from an Exact checkout on macOS or Linux without `--host-pack`. The app stores pictures in its private cache folder. Android can reclaim that space, in which case the app downloads the picture again.
 - On iOS and macOS, use a standalone app with an account partition or without a collection. Its windows share the app's caches directory. Signing out in one window clears the saved pictures for all of them. The system may reclaim this space. Run `exact check ios` or `exact check macos` to check your settings.
 - On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
 - On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
-- On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
 - A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
 - On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
 - On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check android`, `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
@@ -2082,7 +2106,9 @@ component App:
 
 The value of `feed` is a list of pages, empty until the first one arrives. `feed.map(page => page.items).flat()` joins their rows.
 
-In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh`, the request for the next page waits and follows the new first page. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
+An [async generator in `app.ts`](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) can keep each loaded page live. Each `yield` replaces that page. If its next token stays the same, later pages keep their streams. If it changes, Exact asks for those pages again in order and keeps each old page visible until its replacement arrives. A token of `none` removes all later pages and closes their streams. An error keeps the last value. Once a stream opens, failure messages name the page, counting from 1. If several pages fail, `retry feed` retries the first failed page.
+
+In an action, `more feed` asks for the next page. It does nothing while a page is already on its way, after a failure, at the end of the list or at the limit. During a `refresh` or a retry of the first page, the request for the next page waits until the first page and any replacements arrive. If the refresh fails, that request is dropped. `retry feed` repeats the request that failed and keeps the pages already loaded. `refresh feed` asks for the first page again and shows the old pages until it arrives.
 
 | Function | Result |
 | --- | --- |
@@ -2472,7 +2498,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A component with a `slot` can own a timer. For example, put a dialog frame inside the screen’s `column`. Declare the frame’s `state`, `action` and `task` together and render the caller’s content with `children`. If the frame is the screen’s only top-level call and Exact reports `syntax-child-request-place`, put the task on the screen itself or call the frame inside a layout element.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
@@ -2496,6 +2522,13 @@ component Library:
         text("Open the book")
 
 component Reader:
+  view:
+    Frame():
+      link(href="/note"):
+        text("Open the note")
+
+component Frame:
+  slot
   state seconds = 0
   action count:
     seconds = seconds + 1
@@ -2503,10 +2536,8 @@ component Reader:
     every(1000, count)
   view:
     column(position="absolute", inset=0, padding=16):
-      row(role="timer"):
-        text(`${seconds} s`)
-      link(href="/note"):
-        text("Open the note")
+      text(`${seconds} s`)
+      children
 
 component Note:
   view:
@@ -2782,7 +2813,7 @@ component LegalPage(tag: string):
 
 The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
 
-Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots` or `web_routes.client_shell`.
 
 #### The language of a section
 

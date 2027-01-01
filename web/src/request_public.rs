@@ -2,8 +2,9 @@
 use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Reply};
 use exact_engine_api::CallFailureKind;
 use exact_js_value::{from_json_text, mended, project_json, to_json, PlanShapes, Shape};
+use exact_plan::launch_set::{Launch, LaunchSet};
 use exact_plan::{bytecode::js_number, SourcesRow, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One read of a source that [`prepare_public`](super::prepare_public) names.
 pub struct Ask<'a> {
@@ -24,8 +25,7 @@ pub(super) struct Asked {
     pub capability: Capability,
     pub target: String,
     pub key: String,
-    pub finite: bool,
-    source: String,
+    pub(super) source: String,
     args: Vec<Json>,
 }
 
@@ -37,13 +37,13 @@ impl Asked {
             return Err("Expected a list of arguments".into());
         };
         let mut shapes = PlanShapes::new(plan);
-        let (mut key, mut finite) = (String::from("["), true);
+        let mut key = String::from("[");
         for (i, (value, param)) in values.iter().zip(declared.params.iter()).enumerate() {
             if i > 0 {
                 key.push(',');
             }
             let ty = plan.source_params[param.0 as usize].ty;
-            finite &= stringify(value, &shapes.shape(ty)?, &mut key)?;
+            stringify(value, &shapes.shape(ty)?, &mut key)?;
         }
         key.push(']');
         Ok(Self {
@@ -52,7 +52,6 @@ impl Asked {
             target: call.target,
             source: call.source,
             key,
-            finite,
         })
     }
 
@@ -104,28 +103,19 @@ fn row<'a>(plan: &'a exact_plan::Plan, source: &str) -> Result<&'a SourcesRow, S
 }
 
 /// Writes what `JSON.stringify` gives for an argument in the browser, which names its answer by
-/// that text: the fields are in declared order, and a number is spelled as JavaScript does. Returns
-/// whether every number is finite.
-fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<bool, String> {
-    let mut finite = true;
+/// that text: the fields are in declared order, and a number is spelled as JavaScript does.
+fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<(), String> {
     match (shape.without_default(), value) {
         // `JSON.stringify(-0)` is `0`.
         (Shape::Number, Value::Number(n)) => out.push_str(&js_number(n + 0.0)),
-        // The engine has a unit for a number that is not finite.
-        (Shape::Number, Value::Unit) => {
-            finite = false;
-            out.push_str("null");
-        }
-        (Shape::Option(inner), Value::Option(Some(value))) => {
-            finite = stringify(value, inner, out)?
-        }
+        (Shape::Option(inner), Value::Option(Some(value))) => stringify(value, inner, out)?,
         (Shape::List(inner), Value::List(items)) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
-                finite &= stringify(item, inner, out)?;
+                stringify(item, inner, out)?;
             }
             out.push(']');
         }
@@ -137,13 +127,13 @@ fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<bool, Str
                 }
                 out.push_str(&Json::from(name.as_str()).to_string());
                 out.push(':');
-                finite &= stringify(value, shape, out)?;
+                stringify(value, shape, out)?;
             }
             out.push('}');
         }
         (shape, value) => out.push_str(&to_json(value, shape)?.to_string()),
     }
-    Ok(finite)
+    Ok(())
 }
 
 /// Checks that each name is a function of `app.ts` that a host can answer with one value.
@@ -162,4 +152,36 @@ pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// The reads of package operations, each with its source and its gate at launch. A guard can
+/// redirect before the read, so an app with guards leaves every gate to the request engine.
+pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, Launch)> {
+    if plan.modules.is_empty() || !plan.route_guards.is_empty() {
+        return Vec::new();
+    }
+    let gates = LaunchSet::<String>::derive(plan).refused.into_iter();
+    let mut gates: BTreeMap<_, _> = gates.map(|(name, _, gate)| (name, gate)).collect();
+    let reads = plan.resources.iter().filter_map(|row| {
+        let source = plan.str(row.source);
+        plan.module_named(source)?;
+        let gate = gates.remove(plan.str(row.name))??;
+        (row.each.is_empty() && row.initial.len == 0).then_some((source, gate))
+    });
+    reads.collect()
+}
+
+/// Why no document can be rendered for `route`: it asks for a package operation at every address.
+pub(super) fn required_package(
+    plan: &Plan,
+    reads: &[(&str, Launch)],
+    route: usize,
+) -> Option<String> {
+    let mut reads = reads.iter();
+    let (source, _) = reads.find(|(_, gate)| crate::routes::requests::holds(plan, gate, route))?;
+    Some(package_refusal(source, plan.str(plan.routes[route].name)))
+}
+
+pub(super) fn package_refusal(source: &str, route: &str) -> String {
+    format!("{route} needs {source}(). Only the browser can run this package operation. Serve the published shell for this route.")
 }

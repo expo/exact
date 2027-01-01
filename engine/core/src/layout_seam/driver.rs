@@ -353,12 +353,16 @@ pub struct ScrollBounds {
 }
 
 impl super::LayoutRow {
-    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
-        use crate::style_ir::{StylePropId, StyleValue};
-        let bounds = match self.interior.as_deref() {
+    pub(super) fn scroll_bounds(&self) -> Option<ScrollBounds> {
+        match self.interior.as_deref() {
             Some([super::LayoutInterior::Scroll(bounds)]) => Some(*bounds),
             _ => None,
-        };
+        }
+    }
+
+    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
+        use crate::style_ir::{StylePropId, StyleValue};
+        let bounds = self.scroll_bounds();
         let mut flags = u8::from(bounds.is_some()) << 1;
         if self.kind.is_scroll() {
             if style.report_across(bounds.map_or((0., 0.), ScrollBounds::travel)) {
@@ -638,6 +642,13 @@ pub trait LayoutDriver: core::any::Any {
         _baseline: Option<f32>,
     ) -> Result<(), CoreFault> {
         Ok(())
+    }
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    fn set_hint_size(&mut self, _id: SlotId, _size: Option<u8>) -> Result<(), CoreFault> {
+        Err(CoreFault::InvalidPlan)
     }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(

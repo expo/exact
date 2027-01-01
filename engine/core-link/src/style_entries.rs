@@ -238,7 +238,12 @@ pub(super) fn style_entries<const EMIT: bool>(
             if operand.is_some_and(|prop| prop.font_math()) {
                 font_math = true;
                 *insets = true;
-            } else if id == StyleId::Translate {
+            } else if id == StyleId::Translate
+                || matches!(
+                    super::paint::field(id.name()),
+                    Some(super::paint::PaintField::Corner(_))
+                )
+            {
                 // The session keeps the window's size in the layout environment.
                 offset_math = true;
                 *insets = true;
@@ -327,6 +332,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::Corner(i), V::Points(n)) => format!("points({i}, {n})"),
                         (F::Corner(i), V::Percent(n)) => format!("percent({i}, {n})"),
                         (F::Corner(i), V::Concentric(n)) => format!("concentric({i}, {n})"),
+                        (F::Corner(i), V::Math([id, _])) => {
+                            let id = link_math(style::math::Source::Dimension(id), &mut insets)?;
+                            format!("corner_math::<Offsets>({i}, {id})")
+                        }
                         (F::Corner(i), V::Display(radius)) => {
                             // The session keeps the display's corner in the layout environment.
                             insets = true;
@@ -547,7 +556,7 @@ pub(super) fn style_entries<const EMIT: bool>(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = metric(p, &b, v, col) {
-                    named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
+                    named |= matches!(decl, Declaration::Set(v) if v.is_text_style());
                     lengths |= matches!(decl, Declaration::Set(StyleValue::LengthRamp(_)));
                     paints |= paint && matches!(decl, Declaration::Paint(_));
                     emit(v, decl, Some(col))?;
