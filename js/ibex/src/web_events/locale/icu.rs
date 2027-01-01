@@ -7,46 +7,72 @@ mod loader {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn LoadLibraryExA(name: *const c_char, file: *mut c_void, flags: u32) -> *mut c_void;
-        fn GetModuleHandleExA(flags: u32, name: *const c_char, out: *mut *mut c_void) -> i32;
-        fn GetModuleHandleA(name: *const c_char) -> *mut c_void;
+        fn GetSystemDirectoryW(path: *mut u16, size: u32) -> u32;
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetModuleHandleExW(flags: u32, name: *const u16, out: *mut *mut c_void) -> i32;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         fn FreeLibrary(module: *mut c_void) -> i32;
         fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     }
 
-    const ICU: &CStr = c"icu.dll";
-
-    pub(crate) fn require() -> Result<(), &'static str> {
-        const SYSTEM32: u32 = 0x800;
-        const PIN_FROM_ADDRESS: u32 = 1 | 4;
-        // Pin the system image on first use. Subsequent lookups borrow it
-        // without keeping a handle in each VM or reloading the locale data.
-        unsafe {
-            let module = LoadLibraryExA(ICU.as_ptr(), std::ptr::null_mut(), SYSTEM32);
-            if !module.is_null() {
-                let mut pinned = std::ptr::null_mut();
-                let ok = GetModuleHandleExA(PIN_FROM_ADDRESS, module.cast(), &mut pinned);
-                FreeLibrary(module);
-                if ok != 0 {
-                    return Ok(());
-                }
-            }
+    // Use the same absolute path for loading and lookup even if another
+    // module in the process has the same file name.
+    fn path() -> Option<[u16; 260]> {
+        let mut path = [0; 260];
+        let n = unsafe { GetSystemDirectoryW(path.as_mut_ptr(), path.len() as u32) } as usize;
+        let suffix = b"\\icu.dll\0";
+        if n == 0 || n + suffix.len() > path.len() {
+            return None;
         }
-        Err("Intl.Locale and Intl.DisplayNames require system ICU (Windows 10 version 1903 or later)")
+        for (unit, byte) in path[n..].iter_mut().zip(suffix) {
+            *unit = u16::from(*byte);
+        }
+        Some(path)
+    }
+
+    pub fn load() -> bool {
+        const SYSTEM32: u32 = 0x800;
+        const PIN: u32 = 1;
+        let Some(path) = path() else { return false };
+        unsafe {
+            let mut pinned = std::ptr::null_mut();
+            if GetModuleHandleExW(PIN, path.as_ptr(), &mut pinned) != 0 {
+                return true;
+            }
+            let module = LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), SYSTEM32);
+            if module.is_null() {
+                return false;
+            }
+            let ok = GetModuleHandleExW(PIN, path.as_ptr(), &mut pinned);
+            FreeLibrary(module);
+            ok != 0
+        }
     }
 
     pub fn symbol(name: &CStr) -> *mut c_void {
-        unsafe { GetProcAddress(GetModuleHandleA(ICU.as_ptr()), name.as_ptr()) }
+        let Some(path) = path() else {
+            return std::ptr::null_mut();
+        };
+        unsafe {
+            let module = GetModuleHandleW(path.as_ptr());
+            if module.is_null() {
+                return std::ptr::null_mut();
+            }
+            GetProcAddress(module, name.as_ptr())
+        }
     }
 }
 
-#[cfg(windows)]
-pub(super) use loader::require;
+pub(super) use loader::load;
 
 // The system ICU on macOS exports the same ABI for the binding tests.
 #[cfg(target_os = "macos")]
 mod loader {
     use super::*;
+    pub fn load() -> bool {
+        true
+    }
+
     pub fn symbol(name: &CStr) -> *mut c_void {
         unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) }
     }
@@ -236,7 +262,7 @@ pub(super) fn display(
 #[test]
 fn locale_icu_distinguishes_missing_codes_width_and_dialect() {
     #[cfg(windows)]
-    require().unwrap();
+    assert!(load());
     assert_eq!(language("en-GB", super::MAX).as_deref(), Some("en-Latn-GB"));
     assert_eq!(language("zh-Hant-TW", super::MIN).as_deref(), Some("zh-TW"));
     assert_eq!(language("iw", super::NEW).as_deref(), Some("he"));

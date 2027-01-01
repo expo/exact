@@ -734,7 +734,7 @@ The first row reads `Japanese / Japan / Japanese Yen`. Press **Deutsch** to see 
 
 `Intl.DisplayNames` chooses one available display locale in the order given. If none matches, it uses the system default. `resolvedOptions().locale` gives the choice. To name a script, use `new Intl.DisplayNames("en", {type: "script"}).of("Latn")`. A missing name returns the code by default. Set `fallback: "none"` to get `undefined` instead. A malformed code still throws `RangeError`.
 
-The system supplies the wording. Android and Windows use ICU's short names for `short` and `narrow` where available. Windows can return the standard language name even with `languageDisplay: "dialect"`. Foundation supplies one width and one local form for a language tag. For example, English can show “United States” even for `short`, and “English (United Kingdom)” for `en-GB`.
+The system supplies the wording. Android and Windows request ICU's short names for `short` and `narrow`. Foundation supplies one width and one local form for a language tag. On Windows and Apple devices, English can show “United States” for `US` even with `short` or `narrow`, and “English (United Kingdom)” for `en-GB` even with `languageDisplay: "dialect"`.
 
 For a comparison with Chrome 159, the picker maximized and minimized 46 tags and named each language, region, script and JPY in English, German, Arabic and French. All minimized tags and currency names agreed. The iOS simulator and macOS 27.3.1 agreed on all 1,104 values. The table lists where Foundation and Android 9 ICU differed from Chrome. Wording can change with the OS version.
 

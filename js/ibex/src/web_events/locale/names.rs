@@ -160,10 +160,15 @@ fn construct(vm: &mut Vm, args: &[Value], op: u16) -> Result<Value, Value> {
     if op == NEW && vm.take_external_new_target().is_none() {
         return Err(vm.make_type_error("Intl.DisplayNames requires new"));
     }
-    #[cfg(windows)]
-    system::require().map_err(|why| vm.make_type_error(why))?;
     let options = vm.push_root(args.get(1).copied().unwrap_or(Value::UNDEFINED));
-    let tags = locales(vm, args.first().copied().unwrap_or(Value::UNDEFINED))?;
+    let input = args.first().copied().unwrap_or(Value::UNDEFINED);
+    #[cfg(any(windows, all(test, target_os = "macos", system_locale)))]
+    let input = {
+        let root = vm.push_root(input);
+        require_icu(vm, icu::load)?;
+        vm.root_at(root)
+    };
+    let tags = locales(vm, input)?;
     let opts = vm.root_at(options);
     if opts.is_null() || op == NEW && !opts.is_object() {
         return Err(vm.make_type_error("Intl.DisplayNames requires options"));
