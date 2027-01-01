@@ -190,6 +190,8 @@ fn a_type_error_outside_the_edited_file_fails_every_build_until_it_is_repaired()
     app.write("word.ts", "export const word: string = 'Welcome ';\n");
     let (repaired, _) = app.build();
     assert!(repaired != first);
+    // The failures left the staged sources and the checker's record to the repair.
+    assert_eq!(app.session.bundle_builds(), 2);
 }
 
 #[test]

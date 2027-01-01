@@ -310,8 +310,8 @@ pub(super) fn stage_cached(
     if first.is_ok() || !kept {
         return first;
     }
-    // The kept stage can be the cause, as when a folder took the name of a file. Its failure
-    // dropped it, so this starts an empty one.
+    // The kept stage can be the cause, as when a folder took the name of a file or a name changed
+    // its case. Its failure dropped it, so this starts an empty one.
     stage_inner(app, entry, None, roots, probes, cache)
 }
 
@@ -384,7 +384,7 @@ fn stage_inner(
             stager.digests.as_mut(),
         )?;
     }
-    if let Some(files) = &stager.digests {
+    if let (Some(files), false) = (&stager.digests, stager.staged_before.is_empty()) {
         kept::remove_others(stage.path(), files)?;
     }
     Ok(Snapshot {

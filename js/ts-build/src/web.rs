@@ -393,7 +393,7 @@ pub fn bundle_app_sources(
     let bun = tools.bundles_with_bun();
     // Bun reads its bindings from the sources, which the checker must see without them.
     let binds = snapshot.work.storage || http || factory == Some(Factory::Client);
-    let one_by_one = bun && (binds || stage.join("node_modules").is_dir());
+    let one_by_one = bun && (binds || crate::bindings::turns_off(&stage)?);
     let bundled = Cell::new(None);
     let output = |command: &mut Command| {
         if one_by_one {

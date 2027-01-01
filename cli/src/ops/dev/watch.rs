@@ -77,25 +77,27 @@ fn wait_for_input(
         if poll(&mut descriptors, Some(&left.try_into().unwrap()))? == 0 {
             return Ok(false);
         }
-        // A log and a save can arrive in the same batch.
+        // A log, a save and a new folder can arrive in the same batch.
+        let (mut wakes, mut folder) = (false, false);
         loop {
             let event = events.next()?;
             let saved = |name: &str| listed(name) && !name.ends_with('~');
             let named = event
                 .file_name()
                 .is_none_or(|s| s.to_str().is_ok_and(saved));
-            if named && event.events().contains(ReadFlags::ISDIR) {
-                // Files can be in the new folder already.
-                watch_folder(fd, root)?;
-                return Ok(true);
-            }
+            folder |= named && event.events().contains(ReadFlags::ISDIR);
             // The creation of a file precedes its contents.
-            if named && !event.events().contains(ReadFlags::CREATE) {
-                return Ok(true);
-            }
+            wakes |= named && !event.events().contains(ReadFlags::CREATE);
             if events.is_buffer_empty() {
                 break;
             }
+        }
+        if folder {
+            // Files can be in the new folder already.
+            watch_folder(fd, root)?;
+        }
+        if wakes || folder {
+            return Ok(true);
         }
         left = delay.saturating_sub(start.elapsed());
         if left.is_zero() {
@@ -397,11 +399,12 @@ impl InputWatch {
         for path in unwalked(&self.root, self.data_dir.as_deref(), paths) {
             if path.is_absolute()
                 && path != self.surface_path
-                && self
-                    .seen
-                    .files
-                    .binary_search_by(|(k, _)| k.cmp(&path))
-                    .is_err()
+                && (path.is_symlink()
+                    || self
+                        .seen
+                        .files
+                        .binary_search_by(|(k, _)| k.cmp(&path))
+                        .is_err())
             {
                 *self.readers.entry(path).or_default() |= target;
             }
@@ -600,7 +603,8 @@ pub(super) fn files(app: &Path) -> BTreeSet<PathBuf> {
 
 fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
     walk(root, entries, data_dir);
-    // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+    // The walk reports a link and does not follow it, but `modules/<slug>` can be one to a shared
+    // module.
     for entry in fs::read_dir(root.join("modules"))
         .into_iter()
         .flatten()
@@ -634,7 +638,7 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>
             if data_dir != Some(path.as_path()) {
                 walk(&path, entries, data_dir);
             }
-        } else if meta.is_file() {
+        } else if meta.is_file() || meta.is_symlink() {
             let s = stamp(&path, meta, false);
             entries.push((path, s));
         }

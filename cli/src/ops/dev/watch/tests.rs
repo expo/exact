@@ -521,6 +521,44 @@ fn dev_watch_wakes_for_a_save_in_any_folder_of_sources() {
     while wait(Duration::ZERO) {}
     write("lib/deep/new.ts");
     assert!(wait(Duration::ZERO));
+    // A save and a new folder can arrive together.
+    write("src/view/row.ts");
+    fs::create_dir(dir.path().join("late")).unwrap();
+    while wait(Duration::ZERO) {}
+    write("late/new.ts");
+    assert!(wait(Duration::ZERO));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_watch_notices_a_link_where_a_build_found_no_file() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap().join("app");
+    let shared = temp.path().join("shared");
+    for folder in [&app, &shared] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(shared.join("word.ts"), "one").unwrap();
+    let lookups = || ["word.ts", "lib/word.ts"].map(|path| app.join(path));
+    let mut inputs = InputWatch::new(&app);
+    let mut builds = |manual| {
+        let mut builds = 0;
+        inputs.rebuild(manual, |inputs| {
+            builds += 1;
+            inputs.observe(SourceTarget::Web, lookups().to_vec(), true);
+        });
+        builds
+    };
+    assert_eq!(builds(true), 1);
+    for (to, link) in [("../shared/word.ts", "word.ts"), ("../shared", "lib")] {
+        symlink(to, app.join(link)).unwrap();
+        // A link that is this new can cost a second build.
+        assert_ne!(builds(false), 0, "{link}");
+        assert_eq!(builds(false), 0, "{link}");
+    }
+    fs::write(shared.join("word.ts"), "three").unwrap();
+    assert_ne!(builds(false), 0, "the file behind the links");
 }
 
 #[test]

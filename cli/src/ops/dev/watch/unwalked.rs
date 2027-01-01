@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Leave out each path where the walk finds a file, or would find one that a person adds.
+/// Leave out each path where the walk finds a file, or would find a file or link that a person adds.
 pub(in crate::ops::dev) fn unwalked(
     root: &Path,
     data_dir: Option<&Path>,

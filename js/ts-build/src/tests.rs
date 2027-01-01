@@ -1369,6 +1369,10 @@ fn a_kept_stage_has_the_files_of_a_new_one() {
     // The system cleared its folder for temporary files.
     fs::remove_file(path.join("word.ts")).unwrap();
     assert_eq!(stage(), path);
+    // A file system can take both names for one file.
+    fs::rename(app.join("word.ts"), app.join("Word.ts")).unwrap();
+    write("app.ts", "export { word } from './Word';\n");
+    stage();
     // A folder takes the name of a file.
     write("lib", "");
     write("app.ts", "import './lib';\n");

@@ -1,5 +1,7 @@
 //! The stage of a development session stays between builds, so a build writes only what changed.
-use super::{fs, BTreeMap, BTreeSet, BuildError, Path, PathBuf, Snapshot, StageCache, Stager};
+use super::{
+    bundle_error, fs, BTreeMap, BTreeSet, BuildError, Path, PathBuf, Snapshot, StageCache, Stager,
+};
 
 pub(super) struct Stage {
     pub(super) dir: tempfile::TempDir,
@@ -28,21 +30,23 @@ impl Stager<'_> {
     }
 }
 
-/// Leave only `files` and the checker's record. A resolver would find the others.
+/// Leave only `files` and the checker's record. A resolver would find the others. Refuse a stage
+/// without an entry for each name: where case does not tell names apart, a write of `word.ts`
+/// keeps the entry `Word.ts`.
 pub(super) fn remove_others(
     stage: &Path,
     files: &BTreeMap<PathBuf, [u8; 32]>,
 ) -> Result<(), BuildError> {
     let record = Path::new(crate::check::CHECK_RECORD);
-    let staged = files.keys().map(PathBuf::as_path).chain([record]);
-    let known: BTreeSet<&Path> = staged.flat_map(Path::ancestors).collect();
+    let mut missing: BTreeSet<&Path> = files.keys().flat_map(|file| file.ancestors()).collect();
+    missing.remove(Path::new(""));
     let mut folders = vec![PathBuf::new()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(stage.join(&folder))? {
             let entry = entry?;
             let rel = folder.join(entry.file_name());
             let is_folder = entry.file_type()?.is_dir();
-            if known.contains(rel.as_path()) {
+            if missing.remove(rel.as_path()) || rel == record {
                 if is_folder {
                     folders.push(rel);
                 }
@@ -53,5 +57,20 @@ pub(super) fn remove_others(
             }
         }
     }
-    Ok(())
+    match missing.first() {
+        Some(path) => Err(bundle_error(format!("the stage has no {}", path.display()))),
+        None => Ok(()),
+    }
+}
+
+/// Where names differ only for a reader, a write of `word.ts` keeps the entry `Word.ts`.
+#[test]
+fn a_stage_with_another_spelling_of_a_name_is_refused() {
+    let stage = tempfile::tempdir().unwrap();
+    for name in ["app.ts", "Word.ts"] {
+        fs::write(stage.path().join(name), "").unwrap();
+    }
+    let files = |names: [&str; 2]| names.map(|name| (name.into(), [0; 32])).into();
+    assert!(remove_others(stage.path(), &files(["app.ts", "Word.ts"])).is_ok());
+    assert!(remove_others(stage.path(), &files(["app.ts", "word.ts"])).is_err());
 }

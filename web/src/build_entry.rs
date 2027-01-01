@@ -212,9 +212,9 @@ fn build_cached_in(
     if let Some(cache) = cache {
         cache.app_code = census.app_code.take().unwrap_or_default();
         cache.site = census.dev_site.take().unwrap_or_default();
+        cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         if result.exit_code == 0 {
             cache.assets = census.asset_cache.take().unwrap_or_default();
-            cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         }
     }
     result
