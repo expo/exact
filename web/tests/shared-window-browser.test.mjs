@@ -290,3 +290,60 @@ published('only the mounted list reports its edge', 'window-edges', edges, '/', 
   await page.getByTestId('f1').evaluate(list => { list.scrollTop = 0; });
   await page.getByRole('button', {name: 'f1 row 0 1', exact: true}).waitFor();
 });
+
+// In each pair, one list has stateful rows and the other has plain text.
+// Both alternate between 36 and 40 px.
+// The first list's edge action appends only to the second pair.
+const single = follow => `component App:
+  state count = 100
+  state loads = ""
+  action load(id: string):
+    if id == "0":
+      count = 110
+    loads = \`\${loads}\${id}\`
+  view:
+    column:
+      text loads testId="loads"
+${[0, 1, 2, 3].map(i => `      Feed(id="f${i}", more=load("${i}")):
+        for n in range(${i < 2 ? 100 : 'count'}) key=n:
+          column padding-bottom=(n % 2 * 4):
+            ${i % 2 ? 'text n.toString() min-height=36' : 'Tall(name=n.toString())'}`).join('\n')}
+${counter('Tall', 'min-height=36')}component Feed(id: string, more: action):
+  slot
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachend=more scrollFollowEnd=${follow}:
+      children
+`;
+const landings = page => page.evaluate(() => [...document.querySelectorAll('[data-testid^=f]')].map(list => {
+  const bottom = list.getBoundingClientRect().bottom;
+  const row = [...list.querySelectorAll('[aria-posinset]')].find(row => row.getBoundingClientRect().bottom === bottom);
+  return [row?.ariaPosInSet, row?.ariaSetSize, list.scrollTop + list.clientHeight === list.scrollHeight];
+}));
+for (const follow of [false, true]) {
+  const source = single(follow), destination = follow ? '110' : '100';
+  const unchanged = ['100', '100', true], appended = [destination, '110', follow];
+  published(`a neighbour appends during a jump with scrollFollowEnd=${follow}`, `window-single-${follow}`, source, '/', async page => {
+    await settle(page);
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      for (const list of document.querySelectorAll('[data-testid^=f]')) list.scrollTop = list.scrollHeight;
+    });
+    await page.waitForFunction(() => document.querySelector('[data-testid=loads]').textContent.includes('0'));
+    await settle(page);
+    expect(await landings(page)).toEqual([unchanged, unchanged, appended, appended]);
+  });
+
+  published(`a neighbour appends during End with scrollFollowEnd=${follow}`, `window-key-${follow}`, source, '/', async page => {
+    await settle(page);
+    const target = page.getByTestId('f2');
+    await target.locator('button').first().click();
+    await page.evaluate(() => addEventListener('keydown', () => {
+      const list = document.querySelector('[data-testid=f0]');
+      list.scrollTop = list.scrollHeight;
+    }, {once: true}));
+    await page.keyboard.press('End');
+    await target.locator(`[aria-posinset="${destination}"][aria-setsize="110"]`).waitFor();
+    await settle(page);
+    expect((await landings(page))[2]).toEqual(appended);
+  });
+}
