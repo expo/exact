@@ -223,6 +223,27 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+For a mail app built with `--embed --history document`, serve the host page at
+both `/` and `/compose`. Mount it in the page's own DOM like this.
+
+```html
+<div id="mail"></div>
+<script type="module">
+  import { mount } from "/index.js";
+  mount(document.getElementById("mail"), { shadow: false });
+</script>
+```
+
+Use the ID from the view in a link, such as `link "Jump" href="/#mark"` for
+`text "End" id="mark"`. The app finds the target in the visible visit even
+when the pane repeats. Leave the mount prefix out of the address.
+
+In a split view, `compose "/compose" modal-on-compact` uses the width of the
+outlet. Below 600 CSS pixels the page underneath becomes visible and takes
+no input. For example, if Compose is a child of Inbox, narrowing the outlet
+from 1280 to 560 pixels shows the inbox list behind Compose without changing
+the address.
+
 With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
 The app saves and restores the window position only with `--embed --history document`
 and [`scroll document`](../docs/site/pages/navigation.md#going-back).
@@ -279,7 +300,7 @@ font "Brand" = "assets/fonts/Brand.ttf"
 
 component App:
   view:
-    text "Our shop" font-family="Brand, system-ui"
+    text "Our shop" font-family="Brand, system-ui" font-size=32 width="100%" line-clamp=1 text-fit="shrink 50%"
 ```
 
 `mount()` puts the `@font-face` rules into the `<head>` of the document that holds
@@ -291,11 +312,24 @@ with their own `Brand`, and so does a page that has a font of that name. The pag
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
 
-`host` can also stand in a frame of the page that has the same origin, such as
-`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
-size and scroll offsets of that frame. With `hash` or `document` history it follows
-the address of the page, not of the frame. Mount it after the frame has loaded, and
-do not move it to another document.
+To put the shop in a same-origin frame, mount it after the frame loads.
+The heading above fits the width of the frame. It fits again when the font
+loads or the frame changes width.
+
+```html
+<script type="module">
+  import { mount } from "./embed/index.js";
+
+  const frame = document.createElement("iframe");
+  frame.title = "Shop";
+  frame.addEventListener("load", () => mount(frame.contentDocument.body), { once: true });
+  document.body.append(frame);
+</script>
+```
+
+The app uses the frame's styles, fonts, focus, window size and scroll offsets.
+With `hash` or `document` history it follows the address of the page that imported
+the module. Keep the host in the same document for the life of the mount.
 
 If the page has a `Content-Security-Policy`, it has to admit the app. For the
 `index.js` above, these directives admit its script, styles, fonts and pictures:
