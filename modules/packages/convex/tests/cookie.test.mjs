@@ -13,6 +13,8 @@ const COOKIE = 'better-auth.session_token';
 const ENTRY = 'exact.convex messages';
 const root = mkdtempSync(join(tmpdir(), 'exact-convex-cookie-'));
 const places = ['own', 'sibling'];
+// The server of 'sibling' can show a second app there, whose name begins like that of the first.
+const sites = [...places, 'other'];
 const host = place => place === 'own' ? 'own.site.localhost' : 'app.site.localhost';
 const page = place => `http://${host(place)}:${server.port}`;
 const auth = place => place === 'own' ? page(place) : `http://auth.site.localhost:${doors.port}`;
@@ -22,7 +24,7 @@ const TOKEN = 'convex/token', SIGN_IN = 'sign-in/email', SIGN_OUT = 'sign-out';
 
 /** What the servers know. `held` has a promise for each path whose answer waits, and others take `delay` ms. */
 const fresh = () => ({
-  life: 3600, delay: 0, named: true, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
+  site: 'sibling', life: 3600, delay: 0, named: true, serial: 0, access: new Map(), sessions: new Map(), heard: [], revoked: [], running: 0, most: 0, held: {},
 });
 
 /** Starts a session and returns the value of its cookie. */
@@ -75,17 +77,19 @@ beforeAll(async () => {
       const { pathname, hostname } = new URL(request.url);
       if (pathname.startsWith('/api/auth/')) return answer(request);
       if (pathname.startsWith('/api/')) return connect(request, server);
-      const site = join(root, hostname === host('own') ? 'own' : 'sibling', 'site'), file = Bun.file(join(site, pathname));
+      const site = join(root, hostname === host('own') ? 'own' : play.site, 'site'), file = Bun.file(join(site, pathname));
       return new Response(await file.exists() ? file : Bun.file(join(site, 'index.html')));
     },
     websocket: { message: (socket, text) => message(play, socket, text) },
   });
-  const [source] = blocks('Sign in to Convex', 'ts app.ts'), [imports, client] = blocks(KEEP, 'ts')[0].split('\n\n');
-  const [file] = blocks(KEEP, 'ts cookie-auth.ts');
-  for (const place of places) publish(join(root, place), join(root, place, 'site'), server, {
-    'app.ts': imports + '\n' + swap(swap(source, 'convexAccount, convexAuth', 'convexAccount'),
-      'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))', client.trim()),
-    'cookie-auth.ts': swap(file, 'https://auth.example.com', auth(place)),
+  const [source] = blocks(KEEP, 'ts app.ts'), [file] = blocks(KEEP, 'ts cookie-auth.ts');
+  for (const place of sites) publish(join(root, place), join(root, place, 'site'), server, {
+    'app.ts': place === 'other' ? swap(source, '"messages"', '"messages check"') : source,
+    // A server can also reject without an error.
+    'cookie-auth.ts': swap(file, 'https://auth.example.com', auth(place)) + `
+const { refresh: fetched } = cookieAuth
+cookieAuth.refresh = (init) => "refusals" in globalThis ? (Object(globalThis).refusals++, Promise.reject()) : fetched(init)
+`,
   });
   browser = await suiteBrowser();
 }, 300_000);
@@ -145,9 +149,11 @@ async function owner(place = 'sibling') {
   const cookie = (await context.cookies(auth(place))).find(({ name }) => name === COOKIE);
   return play.sessions.get(cookie?.value)?.user;
 }
+const cookieOf = user =>
+  ({ name: COOKIE, value: session(user), domain: 'auth.site.localhost', path: '/', httpOnly: true, secure: false, sameSite: 'Lax', expires: -1 });
 /** Signs somebody in on another site of the same auth server, which tells the app nothing. */
 async function elsewhere(user) {
-  await context.addCookies([{ name: COOKIE, value: session(user), domain: 'auth.site.localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+  await context.addCookies([cookieOf(user)]);
   expect(await owner()).toBe(user);
 }
 const REQUESTS = '**/api/auth/**';
@@ -440,5 +446,123 @@ test('a session that the server has ended asks for the sign-in', async () => {
   await page.reload();
   await shows(page, ENDED);
   expect(await entry(page)).toBe(null);
+  expect(errors).toEqual([]);
+}, 60_000);
+
+/**
+ * What a page does with the cookie. Each row starts with an entry of the page and an owner of the
+ * cookie: KIT left the entry, and SAM signed in on another site of the server. The steps happen while
+ * the page waits for the answer to its first question:
+ *
+ * - `start`: the answer comes, also after a reload or a reset.
+ * - `leave`: the person leaves. Without an entry, that is whoever owns the cookie.
+ * - `cut`: the person leaves without a network, and the next start has one.
+ * - `enter`: ROBIN signs in.
+ *
+ * A cell has who is shown, whose session the page ended, its entry, and the cookie's owner.
+ */
+const NOBODY = 'nobody | - | none | nobody', ROBIN = 'robin | - | +robin | robin', SAM = 'sam | - | +sam | sam';
+const KIT = 'kit | - | +kit | kit', KIT_LEFT = 'nobody | kit | none | nobody', KIT_THEN_ROBIN = 'robin | kit | +robin | robin';
+const SAM_LEFT = 'nobody | sam | none | nobody', KIT_UNKNOWN = 'nobody | - | - | kit', SAM_UNKNOWN = 'nobody | - | - | sam';
+const STATES = {
+  'no entry': {
+    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
+    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_UNKNOWN, enter: ROBIN },
+    sam: { start: SAM, leave: SAM_LEFT, cut: SAM_UNKNOWN, enter: ROBIN },
+  },
+  '+kit': {
+    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
+    kit: { start: KIT, leave: KIT_LEFT, cut: KIT_LEFT, enter: ROBIN },
+    sam: { start: SAM, leave: SAM, cut: SAM, enter: ROBIN },
+  },
+  '-kit': {
+    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
+    kit: { start: KIT_LEFT, leave: KIT_LEFT, cut: KIT_LEFT, enter: KIT_THEN_ROBIN },
+    sam: { start: SAM, leave: SAM, cut: SAM, enter: ROBIN },
+  },
+  '-': {
+    nobody: { start: NOBODY, leave: NOBODY, cut: NOBODY, enter: ROBIN },
+    kit: { start: KIT_UNKNOWN, leave: KIT_UNKNOWN, cut: KIT_UNKNOWN, enter: ROBIN },
+    sam: { start: SAM_UNKNOWN, leave: SAM_UNKNOWN, cut: SAM_UNKNOWN, enter: ROBIN },
+  },
+};
+/** No tab asks the server or waits to. */
+const idle = tab => tab.waitForFunction(async () => {
+  const { held, pending } = await navigator.locks.query();
+  return !held.length && !pending.length;
+});
+const during = {
+  async start() {},
+  reload: page => page.reload({ waitUntil: 'commit' }),
+  reset: page => press(page, 'Start over'),
+  leave: page => press(page, 'Leave'),
+  enter: page => press(page, 'Enter again'),
+  async cut(page) {
+    await context.route(REQUESTS, route => route.abort());
+    await press(page, 'Leave');
+    await shows(page, WARNING);
+    await idle(page);
+    await context.unroute(REQUESTS);
+    await page.reload();
+  },
+};
+
+/** Runs one cell in a browser of its own, and returns what it ends with. */
+async function cell(stored, person, step) {
+  play = fresh();
+  const cookies = person === 'nobody' ? [] : [cookieOf(person)];
+  const localStorage = stored === 'no entry' ? [] : [{ name: ENTRY, value: stored.replace('kit', 'session-kit') }];
+  context = await browser.newContext({ storageState: { cookies, origins: [{ origin: page('sibling'), localStorage }] } });
+  const wait = hold(TOKEN), screen = await tab();
+  await wait.heard;
+  delete play.held[TOKEN];
+  await during[step](screen);
+  // The first answer is still held, so a second request is that of the step.
+  if (step !== 'start') await heard(TOKEN, 2);
+  wait.release();
+  await idle(screen);
+  const expected = STATES[stored][person][step === 'reload' || step === 'reset' ? 'start' : step];
+  const [shown] = expected.split(' | ');
+  await (shown === 'nobody' ? signedOut(screen) : shows(screen, 'for ' + shown));
+  await idle(screen);
+  const text = await entry(screen), people = await screen.getByText(/^for /).allTextContents();
+  const result = [people.join().replace('for ', '') || 'nobody', play.revoked.join() || '-', text?.replace('session-', '') ?? 'none', await owner() ?? 'nobody'];
+  await context.close();
+  return [result.join(' | '), expected].map(end => `${person}, ${step}: ${end}`);
+}
+
+for (const stored of Object.keys(STATES)) {
+  test(`a page acts only on the person of its entry (${stored})`, async () => {
+    const cells = [];
+    for (const person of Object.keys(STATES[stored])) {
+      for (const step of Object.keys(during)) cells.push(await cell(stored, person, step));
+    }
+    expect(cells.map(([result]) => result)).toEqual(cells.map(([, expected]) => expected));
+  }, 60_000);
+}
+
+test('an app leaves the entry of one whose name begins like its own', async () => {
+  const errors = await start({ site: 'other' }, () => { delete globalThis.BroadcastChannel; });
+  const page = await tab();
+  await signIn(page, 'kit');
+  await shows(page, 'for kit');
+  const kept = () => page.evaluate(() => localStorage.getItem('exact.convex messages check'));
+  expect(await kept()).toBe('+session-kit');
+
+  play.site = 'sibling';
+  await page.reload();
+  await shows(page, 'for kit');
+  expect(await entry(page)).toBe('+session-kit');
+  expect(await kept()).toBe('+session-kit');
+  expect(errors).toEqual([]);
+}, 60_000);
+
+test('a request for a token that rejects without an error is tried again', async () => {
+  const errors = await start({}, () => { globalThis.refusals = 0; });
+  await elsewhere('kit');
+  const page = await tab();
+  await page.waitForFunction(() => refusals === 2);
+  await page.evaluate(() => { delete globalThis.refusals; });
+  await shows(page, 'for kit');
   expect(errors).toEqual([]);
 }, 60_000);

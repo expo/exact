@@ -1070,10 +1070,10 @@ Any script on the page can read the refresh token in `localStorage`.
 
 ### Keep the Convex sign-in in a cookie
 
-`keptInCookie` leaves the session in an `HttpOnly` cookie of your auth server. The page asks that server for a Convex token at each start and before the token expires. This example uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) on a server at `auth.example.com`, for a page at `app.example.com`. Put this file beside the `app.ts` of [the sign-in example](#sign-in-to-convex).
+`cookieAccount` takes the place of `convexAccount` and leaves the session in an `HttpOnly` cookie of your auth server. The page asks that server for a Convex token at each start and before the token expires. This example uses the HTTP routes of the [Better Auth component](https://www.convex.dev/components/better-auth) on a server at `auth.example.com`, for a page at `app.example.com`. Put this file beside the `app.contract` of [the sign-in example](#sign-in-to-convex).
 
 ```ts cookie-auth.ts
-import type { CookieServer } from "@exact/convex/storage"
+import type { CookieServer } from "@exact/convex/cookie"
 
 const server = "https://auth.example.com/api/auth"
 
@@ -1107,13 +1107,24 @@ export const cookieAuth: CookieServer<[email: string, password: string]> = {
 }
 ```
 
-In `app.ts`, add these imports, remove `convexAuth` from the first import, and create the client like this. `app.contract` stays as it is.
+This `app.ts` replaces the one of the sign-in example, and `app.contract` stays as it is. Choose a name in place of `"messages"` that no other app on this origin uses.
 
-```ts
-import { keptInCookie } from "@exact/convex/storage"
+```ts app.ts
+import { cookieAccount } from "@exact/convex/cookie"
+import { api } from "./convex/_generated/api"
 import { cookieAuth } from "./cookie-auth"
 
-const client = convexAccount(import.meta.env.CONVEX_URL, keptInCookie("messages", cookieAuth))
+export const grants = `net.websocket wss://happy-animal-123.convex.cloud
+clock
+crypto.random`
+
+const client = cookieAccount(import.meta.env.CONVEX_URL, "messages", cookieAuth)
+
+export const { account, connection, resume, signIn, signOut } = client
+
+export function messages(channel: string) {
+  return client.live(api.messages.list, { channel })
+}
 ```
 
 - **Serve the page and the auth server from the same site over HTTPS,** such as `app.example.com` and `auth.example.com`, or send `/api/auth` of the page's own origin to the auth server. Browsers can block the cookie of another site, such as `convex.site`. Set the cookie with `HttpOnly`, `Secure` and `SameSite=Lax`.
@@ -1127,7 +1138,7 @@ const client = convexAccount(import.meta.env.CONVEX_URL, keptInCookie("messages"
 - **If the browser refuses to write `localStorage`,** the tabs tell each other over a [`BroadcastChannel`](https://developer.mozilla.org/en-US/docs/Web/API/BroadcastChannel). Without that too, `signIn` and `resume` fail, because a sign-out would not reach the other tabs. [`failure`](contract-grammar.md) gives the app the message to show.
 - **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account, unless somebody has signed in since. If the person left before the server said whose cookie it is, the page cannot tell their session from a newer person's. It then ends neither and shows nobody signed in until the next sign-in on this page. If the browser also refuses `localStorage`, the next start cannot know of the sign-out.
 - **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open. Better Auth also returns its session token in the answer to a sign-in. The example drops it.
-- **Use `keptInCookie` only on the web, in a session actor,** as with `keptInStorage`.
+- **Use `cookieAccount` only on the web, in a session actor,** as with `keptInStorage`.
 
 ### Read a reply as it arrives
 
