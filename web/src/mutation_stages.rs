@@ -210,7 +210,8 @@ pub(super) fn host_session(
         "shaped",
         crate::shapes::shared(plan),
     ));
-    let edit_tables = host::install_inspector(census, js, inline);
+    let stateful = !reached.is_empty() || !plan.resources.is_empty() || !plan.mutations.is_empty();
+    let edit_tables = host::install_inspector(census, js, inline, stateful);
     js.push_if(routed, "r.routeCheck.open=raw=>{const result=hostOpen(raw);if(result.Err)throw result.Err;return verdict;};");
     Ok(edit_tables)
 }

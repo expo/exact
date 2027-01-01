@@ -171,3 +171,69 @@ fn a_saved_view_reaches_the_open_pages_without_a_reload() {
     assert!(server.refresh().passed);
     assert_eq!(ask(&server, &forced.revision), None);
 }
+
+#[test]
+fn moving_a_provider_keeps_the_open_page_and_updates_its_source_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.counter","name":"Counter"}}"#,
+    )
+    .unwrap();
+    let save = |local: &str, part: &str| {
+        let app = r#"component App:
+  members "./counter.contract"
+  provide:
+    add
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    count: number
+    add: action
+  view:
+    button `${count}` press=add
+"#;
+        fs::write(
+            root.join("app.contract"),
+            app.replace("    add\n", &format!("    add\n{local}")),
+        )
+        .unwrap();
+        fs::write(
+            root.join("counter.contract"),
+            format!(
+                "members App:\n  state count = 0\n  action add:\n    count = count + 1\n{part}"
+            ),
+        )
+        .unwrap();
+    };
+    save("", "  provide:\n    count\n");
+    let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let updates = format!("/__exact_dev/views?{}", first.revision);
+    let original: serde_json::Value =
+        serde_json::from_str(&request(&server, "GET", &updates, "").2).unwrap();
+    save("    count\n", "");
+    let moved = server.refresh();
+    assert!(moved.passed, "{}", moved.summary);
+    let (status, _, body) = request(&server, "GET", &updates, "");
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["revision"], moved.revision);
+    // A page that has yet to see the save can still ask for the old positions.
+    for (revision, line) in [(original, 13), (answer, 14)] {
+        let path = revision["paths"]["$sites"].as_str().unwrap();
+        let (status, _, sites) = request(&server, "GET", &format!("/{path}"), "");
+        assert_eq!(status, 200);
+        let sites: serde_json::Value = serde_json::from_str(&sites).unwrap();
+        assert_eq!(sites[0]["position"][0], line);
+    }
+
+    save("    count = count + 1\n", "");
+    let changed = server.refresh();
+    assert!(changed.passed, "{}", changed.summary);
+    assert_eq!(request(&server, "GET", &updates, "").0, 404);
+}

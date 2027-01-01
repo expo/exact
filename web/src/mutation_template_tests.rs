@@ -158,7 +158,7 @@ fn large_inspector_tables_preserve_inline_text_and_source_locations() {
     census.inspector_documents = 1;
     census.inspector = Some(inline(&sites));
     let mut script = String::from("{console.log(JSON.stringify(hostSites))}");
-    install_inspector(&mut census, &mut script, 1);
+    install_inspector(&mut census, &mut script, 1, true);
     assert!(census.inspector.is_none());
     assert!(script.starts_with("{let hostSites=JSON.parse("));
     assert!(!script.contains("</script>"));
@@ -175,8 +175,12 @@ fn workers_share_the_published_inspector_table() {
     site.patch().tokens = Some(vec![("color", "a".repeat(1024))]);
     let inspector = Inspector::new(&vec![site; 256], &Default::default(), 2, false, false);
     let worker = inspector.clone();
-    let shared = inspector.asset.as_ref().unwrap().as_ptr();
-    assert_eq!(shared, worker.asset.as_ref().unwrap().as_ptr());
+    let script = |i: &Inspector| match i.asset.as_deref().unwrap() {
+        InspectorAsset::Script(js) => js.as_ptr(),
+        InspectorAsset::Positions { .. } => panic!("expected the shared script"),
+    };
+    let shared = script(&inspector);
+    assert_eq!(shared, script(&worker));
     drop(worker);
     let mut files = Default::default();
     inspector.publish(&mut files, Default::default(), false);

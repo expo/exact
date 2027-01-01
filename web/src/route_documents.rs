@@ -786,6 +786,10 @@ pub(crate) fn project(
             if let Some(paint) = census.uniform.as_ref().filter(|_| page.uniform_paint) {
                 page.host_head.push_str(&paint.head(&mut out.files));
             }
+            if let Some(path) = census.inspector.as_ref().and_then(|i| i.positions()) {
+                page.host_head
+                    .push_str(&format!(r#"<meta name="exact-sites" content="{path}">"#));
+            }
             output::open_document(
                 shared.title,
                 lang,
