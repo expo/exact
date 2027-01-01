@@ -235,11 +235,15 @@ fn compute_stamp(
     types_src: Option<&str>,
     deps: &[PathBuf],
 ) -> Result<String, String> {
-    let mut extra = vec!["host-test-v2", lang.id(), target];
+    let mut extra = vec!["host-test-v3", lang.id(), target];
     if let Some(types) = types_src {
         extra.push(types);
     }
     let mut content = vec![source.to_path_buf()];
+    let manifest = code_config::manifest_path(app);
+    if manifest.is_file() {
+        content.push(manifest);
+    }
     if lang == Language::Rust {
         let author = cargo_toml::load(source.parent().unwrap_or(app))?;
         content.extend(author.files);

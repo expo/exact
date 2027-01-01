@@ -84,7 +84,7 @@ struct Compiled {
     /// Digest of generated `exact_types` (tracks Contract types/sources + direct sigs).
     types_digest: Option<[u8; 32]>,
     /// Digest of optional language manifest (`Cargo.toml` / `app.json`) and `Cargo.lock`.
-    manifest_digest: Option<[u8; 32]>,
+    manifest_digest: [Option<[u8; 32]>; 2],
     lock_digest: Option<[u8; 32]>,
     /// Every compiled file excluding `.contract` files (whose type/source effects live in `types_digest`).
     files: Vec<(PathBuf, Option<[u8; 32]>)>,
@@ -505,16 +505,14 @@ pub(crate) fn compile_code_file(
     let current_types = plans
         .as_ref()
         .and_then(|p| compile_types_digest(app, lang, p));
-    let current_manifest = match lang {
-        Language::Rust => digest(&app.join("Cargo.toml")),
-        Language::C
-        | Language::Cpp
-        | Language::Zig
-        | Language::Laser
-        | Language::Blood
-        | Language::Swift
-        | Language::Kotlin => digest(&exact_library_build::code_config::manifest_path(app)),
-    };
+    let current_manifest = [
+        digest(&exact_library_build::code_config::manifest_path(app)),
+        if lang == Language::Rust {
+            digest(&app.join("Cargo.toml"))
+        } else {
+            None
+        },
+    ];
     let current_lock = match lang {
         Language::Rust => digest(&app.join("Cargo.lock")),
         Language::Swift => digest(&app.join("Package.resolved")),
