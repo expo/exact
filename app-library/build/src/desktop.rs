@@ -220,21 +220,28 @@ pub fn build_shared(
         plans,
     };
 
-    if target.contains("windows-msvc") && langs.contains(&Language::Blood) {
+    if let Some(first) = found
+        .iter()
+        .position(|(lang, _)| *lang == Language::Blood)
+        .filter(|_| target.contains("windows-msvc"))
+    {
         let mut files = Vec::new();
         let mut other_archives = Vec::new();
         let mut link_flags = Vec::new();
-        for &lang in &langs {
-            if lang == Language::Blood {
+        for (i, (lang, source)) in found.iter().enumerate() {
+            if i == first {
                 continue;
             }
-            let built = pkg.build_lang_with_lock(lang, release, &lock)?;
+            let built = pkg.for_source(source, |library| {
+                library.build_entry(*lang, source, release, &symbols[i])
+            })?;
             files.extend(built.files);
             link_flags.extend(built.link_flags);
             other_archives.push(built.library);
         }
-        let blood_files =
-            pkg.build_blood_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)?;
+        let blood_files = pkg.for_source(&found[first].1, |library| {
+            library.build_blood_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)
+        })?;
         files.extend(blood_files);
         return Ok(files);
     }

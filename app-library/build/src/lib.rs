@@ -1045,16 +1045,28 @@ impl Package<'_> {
                 self.app.display()
             ));
         }
+        self.for_source(&source, |pkg| {
+            pkg.build_entry(lang, &source, release, lang.entry_symbol())
+        })
+    }
+
+    fn build_entry(
+        &self,
+        lang: Language,
+        source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         match lang {
-            Language::Rust => self.build_rust(release, lang.entry_symbol()),
-            Language::C => self.build_c(release, &source),
-            Language::Cpp => self.build_cpp(&source, release),
-            Language::Zig => self.build_zig(&source, release),
-            Language::Laser => self.build_laser(&source, release),
-            Language::Blood => self.build_blood(&source, release),
-            Language::Swift => self.build_swift(release, &source),
-            Language::Kotlin => self.build_kotlin(release, &source),
-            Language::Alien => self.build_alien(&source, release),
+            Language::Rust => self.build_rust(release, symbol),
+            Language::C => self.build_c(release, source, symbol),
+            Language::Cpp => self.build_cpp(source, release, symbol),
+            Language::Zig => self.build_zig(source, release, symbol),
+            Language::Laser => self.build_laser(source, release, symbol),
+            Language::Blood => self.build_blood(source, release, symbol),
+            Language::Swift => self.build_swift(release, source, symbol),
+            Language::Kotlin => self.build_kotlin(release, source),
+            Language::Alien => self.build_alien(source, release),
         }
     }
 
@@ -1066,7 +1078,7 @@ impl Package<'_> {
     pub fn build_all_with_lock(
         &self,
         release: bool,
-        lock: &WorkLock,
+        _lock: &WorkLock,
     ) -> Result<Vec<(Language, Built)>, String> {
         let langs = detect_all(self.app)?;
         if langs.is_empty() {
@@ -1078,12 +1090,12 @@ impl Package<'_> {
         let symbols = entry_symbols(&langs.iter().map(|(lang, _)| *lang).collect::<Vec<_>>());
         let mut out = Vec::with_capacity(langs.len());
         for ((lang, source), symbol) in langs.into_iter().zip(symbols) {
+            let entry = match self.crate_type {
+                CrateType::StaticLib => symbol.as_str(),
+                CrateType::Cdylib => lang.entry_symbol(),
+            };
             let built = self.for_source(&source, |pkg| {
-                if lang == Language::Rust && matches!(self.crate_type, CrateType::StaticLib) {
-                    pkg.build_rust(release, &symbol)
-                } else {
-                    pkg.build_lang_with_lock(lang, release, lock)
-                }
+                pkg.build_entry(lang, &source, release, entry)
             })?;
             out.push((lang, built));
         }

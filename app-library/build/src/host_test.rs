@@ -46,13 +46,11 @@ pub fn build_host_libraries(
         if lang == Language::Swift && !cfg!(target_os = "macos") {
             return Err("exact test can build app.swift only on macOS.".into());
         }
-        let source_canon = source.canonicalize().unwrap_or(source);
-        let folder = source_canon.parent().unwrap();
-        let app_canon = folder.to_path_buf();
         let cache_dir = work
             .join("host-test")
-            .join(lang.id())
-            .join(folder.file_name().unwrap());
+            .join(source.strip_prefix(app).unwrap());
+        let source_canon = source.canonicalize().unwrap_or_else(|_| source.clone());
+        let app_canon = source_canon.parent().unwrap().to_path_buf();
         let stamp_path = cache_dir.join("stamp.txt");
         let deps_path = cache_dir.join("deps.txt");
         let prefix = format!("libexact_app_{}-", lang.id());
@@ -155,9 +153,7 @@ pub fn build_host_libraries(
             env: &[],
             plans,
         }
-        .for_source(&source_canon, |pkg| {
-            pkg.build_lang_with_lock(lang, false, &lock)
-        })?;
+        .for_source(&source, |pkg| pkg.build_lang_with_lock(lang, false, &lock))?;
 
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
         let mut deps: Vec<PathBuf> = built

@@ -183,13 +183,18 @@ pub(crate) fn parse_show_includes(output: &str, roots: &[PathBuf], base: &Path) 
 }
 
 impl Package<'_> {
-    fn prepare_c_types(&self, out_dir: &Path) -> Result<PathBuf, String> {
+    fn prepare_c_types(&self, out_dir: &Path, symbol: &str) -> Result<PathBuf, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.c requires compiled Contract plans for exact_types.h.".to_owned()
         })?;
         let types_dir = out_dir.join("include");
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
         let header = c_types_source(self.app, plans)?;
+        let header = if symbol == crate::Language::C.entry_symbol() {
+            header
+        } else {
+            format!("#define exact_library_c {symbol}\n{header}")
+        };
         write_changed(&types_dir.join("exact_types.h"), &header)?;
         let used_pkgs = crate::codegen_packages::used_packages(self.app, Some(plans));
         let pkg_header = crate::codegen_packages::render_packages_c(&used_pkgs)?;
@@ -200,7 +205,7 @@ impl Package<'_> {
     pub(crate) fn check_c(&self, source: &Path) -> Result<(), String> {
         let out_dir = self.work.join("c").join(self.target).join("check");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-        let types_dir = self.prepare_c_types(&out_dir)?;
+        let types_dir = self.prepare_c_types(&out_dir, crate::Language::C.entry_symbol())?;
         let cfg = code_config::load(self.app, "c", self.target)?;
         let _ = resolve_c_libraries(&cfg, self.target)?;
         let abi_include = self.root.join("app-library/abi/include");
@@ -262,12 +267,17 @@ impl Package<'_> {
         Ok(())
     }
 
-    pub(crate) fn build_c(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(crate) fn build_c(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let mode = if release { "release" } else { "debug" };
         let out_dir = self.work.join("c").join(self.target).join(mode);
         let obj_dir = out_dir.join("obj");
         fs::create_dir_all(&obj_dir).map_err(|e| format!("{}: {e}", obj_dir.display()))?;
-        let types_dir = self.prepare_c_types(&out_dir)?;
+        let types_dir = self.prepare_c_types(&out_dir, symbol)?;
         let cfg = code_config::load(self.app, "c", self.target)?;
         let (archives, link_flags) = resolve_c_libraries(&cfg, self.target)?;
 

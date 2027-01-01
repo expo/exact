@@ -227,7 +227,12 @@ impl Package<'_> {
         run(cmd, "check app.swift")
     }
 
-    pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(crate) fn build_swift(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
@@ -299,7 +304,10 @@ impl Package<'_> {
 
         let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(&entry_swift, &entry_src)?;
+        write_changed(
+            &entry_swift,
+            &entry_src.replace(crate::Language::Swift.entry_symbol(), symbol),
+        )?;
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
@@ -307,7 +315,11 @@ impl Package<'_> {
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            "ExactAppUser",
+            if symbol == crate::Language::Swift.entry_symbol() {
+                "ExactAppUser"
+            } else {
+                symbol
+            },
             "-I",
         ])
         .arg(&sdk_out)

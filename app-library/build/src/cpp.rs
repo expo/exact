@@ -187,13 +187,18 @@ fn resolve_cpp_libraries(
 }
 
 impl Package<'_> {
-    fn prepare_cpp_types(&self, out_dir: &Path) -> Result<PathBuf, String> {
+    fn prepare_cpp_types(&self, out_dir: &Path, symbol: &str) -> Result<PathBuf, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.cpp requires compiled Contract plans for exact_types.hpp.".to_owned()
         })?;
         let types_dir = out_dir.join("include");
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
         let header = cpp_types_source(self.app, plans)?;
+        let header = if symbol == crate::Language::Cpp.entry_symbol() {
+            header
+        } else {
+            format!("#define exact_library_cpp {symbol}\n{header}")
+        };
         write_changed(&types_dir.join("exact_types.hpp"), &header)?;
         let used = crate::codegen_packages::used_packages(self.app, Some(plans));
         let pkg_c = crate::codegen_packages::render_packages_c(&used)?;
@@ -206,7 +211,7 @@ impl Package<'_> {
     pub(crate) fn check_cpp(&self, source: &Path) -> Result<(), String> {
         let out_dir = self.work.join("cpp").join(self.target).join("check");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
-        let types_dir = self.prepare_cpp_types(&out_dir)?;
+        let types_dir = self.prepare_cpp_types(&out_dir, crate::Language::Cpp.entry_symbol())?;
         let cfg = code_config::load(self.app, "cpp", self.target)?;
         let _ = resolve_cpp_libraries(&cfg, self.target)?;
         let abi_inc = self.root.join("app-library/abi/include");
@@ -277,13 +282,18 @@ impl Package<'_> {
         Ok(())
     }
 
-    pub(crate) fn build_cpp(&self, source: &Path, release: bool) -> Result<Built, String> {
+    pub(crate) fn build_cpp(
+        &self,
+        source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let profile = if release { "release" } else { "debug" };
         let out_dir = self.work.join("cpp").join(self.target).join(profile);
         let obj_dir = out_dir.join("obj");
         fs::create_dir_all(&obj_dir).map_err(|e| format!("{}: {e}", obj_dir.display()))?;
 
-        let types_dir = self.prepare_cpp_types(&out_dir)?;
+        let types_dir = self.prepare_cpp_types(&out_dir, symbol)?;
         let cfg = code_config::load(self.app, "cpp", self.target)?;
         let (archives, link_flags) = resolve_cpp_libraries(&cfg, self.target)?;
         let library = out_dir.join(self.crate_type.artifact(self.target));
