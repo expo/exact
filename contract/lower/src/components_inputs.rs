@@ -703,7 +703,7 @@ pub(crate) fn shared_inputs<'a>(
             }
         }
     }
-    if inputs.hidden_prop && crate::a11y_merge::needs_pass(&c.view) {
+    if inputs.hidden_prop && crate::a11y_merge::needs_pass(Node::walk(&c.view)) {
         return Err(None);
     }
     if !inputs.tint_props.is_empty()
@@ -1039,7 +1039,9 @@ pub(crate) fn expanded_input_refusals<'a>(
     };
     let mut leaves = HashMap::new();
     let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
-    for node in Node::walk(&root.view) {
+    // Every candidate is checked against the same root scope and design. A second path
+    // to a list supplies no new value, even when different parents draw it.
+    for node in crate::repeats::held(expanded) {
         #[cfg(test)]
         {
             work.nodes += 1;
