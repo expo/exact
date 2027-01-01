@@ -32,9 +32,8 @@ use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions,
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
-        app_code, build_target_core_archive,
-        build_target_origin_archive_with_options as build_origin,
-        build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
+        app_code, build_macos_world_archive as build_world, build_target_core_archive,
+        build_target_origin_archive_with_options as build_origin, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
@@ -608,6 +607,27 @@ enum Product {
     Update,
 }
 
+fn select_session(
+    app: &PresentedApp,
+    config: &mut MacosAppConfig,
+    release: bool,
+    dir: &Path,
+    manifest: &serde_json::Value,
+) -> SelectedPlan {
+    let services = config
+        .app_code
+        .then(|| app_code::services_need(dir, manifest))
+        .unwrap_or_default();
+    // The display callback and refresh handler both enter Session directly.
+    // A list worker owns a different session type on its engine thread.
+    if services.streams || services.refresh {
+        config.worker_engine = false;
+    }
+    let mut selected = app.select(config, release);
+    selected.archive_plan.app_services = services;
+    selected
+}
+
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
     selected.archive_plan.mac_updates = updates;
     selected.worlds = worlds;
@@ -701,7 +721,13 @@ fn build_compiled(
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
         && contract::delivery_file(app_dir).is_file();
-    let mut selected = compiled.select(&mut config, options.release);
+    let mut selected = select_session(
+        &compiled,
+        &mut config,
+        options.release,
+        app_dir,
+        &manifest.json,
+    );
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
@@ -712,7 +738,6 @@ fn build_compiled(
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
-        selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = (compiled.account.is_none()
@@ -836,7 +861,10 @@ fn build_compiled(
     } else {
         given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
+        build_world(
+            app_dir, &given, macos_target_triple(), &work_dir,
+            options.release, packages, config.app_code,
+        ));
         if let Some((archive, rows)) = world {
             if let Some(folders) =
                 exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)?

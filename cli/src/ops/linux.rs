@@ -78,6 +78,11 @@ fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
     api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
 }
 
+fn pulls(plan: &exact_plan::Plan) -> Option<Part> {
+    let pulls = exact_core_link::plan_uses_refresh(plan);
+    pulls.then_some((api::REFRESH, api::REFRESH_REPAIR))
+}
+
 /// The program that an app is copied from, its protocol, and the optional parts that the app
 /// needs. An app with signed updates opens in the update presenter.
 fn presenter(
@@ -94,7 +99,11 @@ fn presenter(
             true => std::iter::once((api::CLIENT, api::CLIENT_REPAIR))
                 .chain(parts(app, plan))
                 .collect(),
-            false => player(plan).into_iter().chain(ranges(app, plan)).collect(),
+            false => player(plan)
+                .into_iter()
+                .chain(ranges(app, plan))
+                .chain(pulls(plan))
+                .collect(),
         };
         return (runner, protocol, needs);
     }
@@ -140,6 +149,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(sidebar)
         .chain(links)
         .chain(turns)
+        .chain(pulls(plan))
         .chain(player(plan))
         .chain(sounds(plan))
         .chain(streams)
@@ -778,6 +788,7 @@ fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     submits
         || api::keeps_pictures(app)
         || plan.root_settings_required()
+        || plan.has_kept_mutations()
         || (app.app_code.is_some() && plan.router.is_some())
 }
 
