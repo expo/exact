@@ -727,11 +727,11 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
     }
 }
 
-/// The reply of a send that has ended, which the caller owns from here.
+/// The reply of a send that has ended, which the caller owns from here. A cancelled send has none.
 ///
 /// A task counts as failed once its cancellable is cancelled, even if it holds a reply. libsoup then
 /// ends the message, and the stream that stays in the task closes through a null pointer. So take
-/// the reply without that check, and let the caller look at the request.
+/// the reply without that check, and look at the cancellable afterwards.
 pub(super) unsafe fn take_reply(
     api: SoupApi,
     session: *mut c_void,
@@ -739,9 +739,16 @@ pub(super) unsafe fn take_reply(
 ) -> Result<GObj, (NetErrorKind, String)> {
     let mut err = ptr::null_mut();
     (api.g_task_set_check_cancellable)(result, 0);
-    let stream = (api.soup_session_send_finish)(session, result, &mut err);
+    let stream = GObj(
+        api,
+        (api.soup_session_send_finish)(session, result, &mut err),
+    );
     if err.is_null() {
-        Ok(GObj(api, stream))
+        let cancellable = (api.g_task_get_cancellable)(result);
+        (api.g_cancellable_set_error_if_cancelled)(cancellable, &mut err);
+    }
+    if err.is_null() {
+        Ok(stream)
     } else {
         Err(take_gerror(api, err))
     }

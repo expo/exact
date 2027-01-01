@@ -597,7 +597,7 @@ fn review_7_9_mem_stream_unique_gtype_blocking_read_and_cancel_error() {
 struct Late {
     api: SoupApi,
     cancellable: *mut c_void,
-    replied: Option<bool>,
+    error: Option<Option<NetErrorKind>>,
 }
 
 unsafe extern "C" fn cancel_then_take(
@@ -608,7 +608,7 @@ unsafe extern "C" fn cancel_then_take(
     let late = &mut *late.cast::<Late>();
     (late.api.g_cancellable_cancel)(late.cancellable);
     let reply = take_reply(late.api, session, result);
-    late.replied = Some(reply.is_ok_and(|stream| !stream.1.is_null()));
+    late.error = Some(reply.err().map(|(kind, _)| kind));
 }
 
 /// The app can cancel when libsoup has the reply and the client has not taken it.
@@ -625,17 +625,21 @@ fn a_cancel_before_a_reply_is_taken_releases_its_stream_once() {
         let mut late = Late {
             api,
             cancellable: cancellable.1,
-            replied: None,
+            error: None,
         };
         let done = (&raw mut late).cast();
         let take = Some(cancel_then_take as _);
         (api.soup_session_send_async)(session.1, message.1, 0, cancellable.1, take, done);
-        while late.replied.is_none() {
-            (api.g_main_context_iteration)(context, 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while late.error.is_none() {
+            assert!(Instant::now() < deadline, "the send did not end");
+            if (api.g_main_context_iteration)(context, 0) == 0 {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         // The task ends after its callback, and closes what it still holds.
         while (api.g_main_context_iteration)(context, 0) != 0 {}
-        assert_eq!(late.replied, Some(true));
+        assert_eq!(late.error, Some(Some(NetErrorKind::Cancelled)));
         drop((cancellable, message, session));
         (api.g_main_context_pop_thread_default)(context);
         (api.g_main_context_unref)(context);
