@@ -101,9 +101,7 @@ pub(crate) fn script_streams(plan: &Plan) -> bool {
     module.local_imports
         && !names.is_empty()
         && plan.resources.iter().enumerate().any(|(i, row)| {
-            row.each.is_empty()
-                && plan.pagination(ResourcesId(i as u32)).is_none()
-                && names.contains(plan.str(row.source))
+            plan.pagination(ResourcesId(i as u32)).is_none() && names.contains(plan.str(row.source))
         })
 }
 
@@ -382,7 +380,7 @@ pub(crate) fn prepare_with_direct(
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
         let mut contract_dts = contract::typescript(plan)?;
-        map.declare_stream_reads(plan, &mut contract_dts);
+        map.declare_stream_reads(plan, &mut contract_dts, false);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,

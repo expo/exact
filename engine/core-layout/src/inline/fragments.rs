@@ -79,7 +79,11 @@ impl CoreLayoutDriver {
         };
         let mut texts = BTreeMap::new();
         for (number, &child) in children.iter().enumerate() {
-            let [top, _] = extent(&self.job.tree().text_style(child).font)?;
+            let tree = self.job.tree();
+            let top = match tree.style(child).display {
+                Display::InlineBlock => None,
+                _ => Some(extent(&tree.text_style(child).font)?[0]),
+            };
             texts.insert(child, (number, top));
         }
         #[cfg(exact_run_room)]
@@ -96,6 +100,8 @@ impl CoreLayoutDriver {
             if let Some(&(number, top)) = texts.get(&part.node) {
                 let left = placed.offset.x + part.overflow.x;
                 let right = left + part.overflow.width;
+                // The baseline of an image is its lower edge.
+                let top = top.unwrap_or(LayoutUnit::ZERO - part.size.height);
                 let y = placed.offset.y - top;
                 let (mut left, mut right) = (place(left, y), place(right, y));
                 if cut {
@@ -117,7 +123,7 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find(&slot_key(*run))?;
             #[cfg(exact_run_room)]
             let (at, room) = {
-                let has = |text: &usize, side: usize| rooms[*text].room[side] > 0.;
+                let has = |text: &usize, side: usize| rooms[*text].placed[side] > 0.;
                 let first = range.clone().find(|text| has(text, 0));
                 let last = range.clone().rfind(|text| has(text, 1));
                 (
