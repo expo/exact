@@ -310,6 +310,32 @@ component App:
 }
 
 #[test]
+fn a_scroll_action_that_the_caller_supplies_keeps_its_listener() {
+    let html = published_html(
+        r#"component App:
+  state moves = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    moves = moves + 1
+  view:
+    column:
+      text moves.toString()
+      Scroller(moved=moved)
+      Scroller(moved=moved)
+
+component Scroller(moved: action(number, number, ScrollEvent)):
+  state shown = false
+  action toggle:
+    shown = !shown
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      button (shown ? "Less" : "More") press=toggle
+      text "Tall" height=300
+"#,
+    );
+    assert!(html.contains(r#"["scroll","Frame"]"#), "{html}");
+}
+
+#[test]
 fn a_refusal_after_native_scroll_drags_names_its_own_element() {
     let source = r#"component App:
   state moving = false
