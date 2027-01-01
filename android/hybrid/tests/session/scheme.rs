@@ -185,10 +185,4 @@ fn activity_connects_the_scheme_controller_to_the_window_and_session() {
     // A new palette waits for its scene in every app, whether or not it reads the scheme.
     assert!(config.contains("themeState.takePalette(whole)"));
     assert!(config.contains("themeState.takePalette(!withheld)"));
-    // A new wallpaper changes the system's colour resources. Without this Android starts the activity again,
-    // and an open sheet, its text and its scroll offset are lost.
-    let manifest = include_str!("../../app/src/main/AndroidManifest.xml");
-    let (_, handled) = manifest.split_once("android:configChanges=\"").unwrap();
-    let mut handled = handled.split('"').next().unwrap().split('|');
-    assert!(handled.any(|change| change == "assetsPaths"));
 }

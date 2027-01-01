@@ -302,25 +302,28 @@ fn seeded_protocol_windows_keep_a_private_standard_document_activity() {
     let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     let manifest = roxmltree::Document::parse(&xml).unwrap();
     let ns = "http://schemas.android.com/apk/res/android";
-    let mut activities = manifest
+    let activities: Vec<_> = manifest
         .descendants()
-        .filter(|n| n.has_tag_name("activity"));
-    let primary = activities.next().unwrap();
-    let document = activities
-        .next()
-        .expect("singleTop would reuse the primary window");
-    assert!(activities.next().is_none());
+        .filter(|n| n.has_tag_name("activity"))
+        .collect();
+    let [primary, document] = &activities[..] else {
+        panic!("expected a launcher and a document window in {xml}");
+    };
     assert_eq!(primary.attribute((ns, "launchMode")), Some("singleTop"));
-    assert_eq!(
-        document.attribute((ns, "name")),
-        Some("exact.android.ExactDocumentActivity")
-    );
-    assert_eq!(document.attribute((ns, "exported")), Some("false"));
-    assert_eq!(document.attribute((ns, "launchMode")), None);
-    assert_eq!(
-        document.attribute((ns, "screenOrientation")),
-        Some("sensorPortrait")
-    );
+    // Recreating either window for a new wallpaper, keyboard or D-pad would lose its draft.
+    let handled = primary.attribute((ns, "configChanges")).unwrap();
+    for change in ["assetsPaths", "keyboard", "keyboardHidden", "navigation"] {
+        assert!(handled.split('|').any(|s| s == change), "{change}");
+    }
+    for (attribute, value) in [
+        ("name", Some("exact.android.ExactDocumentActivity")),
+        ("exported", Some("false")),
+        ("launchMode", None),
+        ("screenOrientation", Some("sensorPortrait")),
+        ("configChanges", Some(handled)),
+    ] {
+        assert_eq!(document.attribute((ns, attribute)), value, "{attribute}");
+    }
     assert!(!document.children().any(|n| n.is_element()));
     assert!(out.join("document-activity").is_file());
 }
