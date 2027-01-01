@@ -5,8 +5,9 @@ function windowImageLifetime(state,signal){
   signal.addEventListener('abort',()=>{
     if(state.idle!=null)(globalThis.requestIdleCallback?globalThis.cancelIdleCallback:clearTimeout)(state.idle);
   });
-  // A queued scroll or resize could otherwise request another pass.
-  globalThis.addEventListener('pagehide',event=>{if(!event.persisted)state.close();},{signal});
+  // A queued scroll or resize could otherwise request another pass. In an embed, `window` is the
+  // window of the host element, and a bare listener would keep each removed list.
+  window.addEventListener('pagehide',event=>{if(!event.persisted)state.close();},{signal});
 }
 function windowImages(state){
   if(state.idle!=null)return;

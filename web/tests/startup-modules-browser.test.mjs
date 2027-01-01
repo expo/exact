@@ -284,18 +284,23 @@ test('a busy page prepares local packages, sounds and list images and cancels pe
     writeFileSync(join(app, 'app.contract'), `use getInfo, DeviceInfo from "local/hardware"
 sound "assets/tick.wav"
 component App:
+  state listed = true
   mutation info as shape DeviceInfo
   action inspect:
     playSound("assets/tick.wav")
     send info = getInfo()
+  action hide:
+    listed = false
   view:
     column:
       button "Inspect" press=inspect
-      list listStyle="none" virtualized=true estimated-item-height=200 height=400 overflow-y="auto":
-        for n in range(60) key=n:
-          column height=200:
-            image (n < 8 ? "assets/row10.svg" : "assets/row20.svg") width=10 height=10 alt=""
-            text \`\${n}\`
+      button "Hide" press=hide
+      if listed:
+        list listStyle="none" virtualized=true estimated-item-height=200 height=400 overflow-y="auto":
+          for n in range(60) key=n:
+            column height=200:
+              image (n < 8 ? "assets/row10.svg" : "assets/row20.svg") width=10 height=10 alt=""
+              text \`\${n}\`
 `);
     const site = join(app, 'site');
     const page = await publishedPage(app, site, browser, {
@@ -326,6 +331,9 @@ component App:
           }
           return pending.size;
         };
+        // A press that comes before the first frame.
+        if (location.search === '?early')
+          addEventListener('DOMContentLoaded', () => document.dispatchEvent(new Event('keydown')));
       },
     });
     const ready = () => page.waitForFunction(() => pending.size === 3);
@@ -346,6 +354,20 @@ component App:
     await page.goto('https://app.test/?timer');
     await page.waitForFunction(() => prepared());
 
+    // A press takes over from the sounds' request, and a list that goes takes its own away.
+    await page.goto('https://app.test/');
+    await ready();
+    await page.getByRole('button', {name: 'Inspect'}).click();
+    expect(await page.evaluate(() => pending.size)).toBe(2);
+    await page.getByRole('button', {name: 'Hide'}).click();
+    await page.waitForFunction(() => pending.size === 1);
+    await page.goto('https://app.test/?early');
+    await page.waitForFunction(() => pending.size >= 2);
+    expect(await page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      return pending.size;
+    })).toBe(2);
+
     // Leave during the import, before the session has a module host to destroy.
     await page.route('**/exact-modules.*.mjs', async route => {
       const file = join(site, new URL(route.request().url()).pathname);
@@ -356,5 +378,23 @@ requestAnimationFrame(() => window.afterImport = pending.size);`});
     await page.goto('https://app.test/');
     await page.waitForFunction(() => 'afterImport' in window);
     expect(await page.evaluate(() => afterImport)).toBe(0);
+    await page.unroute('**/exact-modules.*.mjs');
+
+    // A mount in a frame ends with the frame's page, while the importing page stays.
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', join(site, 'embed'), '--embed']);
+    if (build.exitCode !== 0) throw Error(build.stdout.toString() + build.stderr.toString());
+    writeFileSync(join(site, 'host.html'), '<!doctype html><iframe width="400" height="600"></iframe>');
+    for (const end of ['frame', 'destroy']) {
+      await page.goto('https://app.test/host.html');
+      await page.evaluate(async () => {
+        window.mounted = (await import('/embed/index.js')).mount(document.querySelector('iframe').contentDocument.body);
+      });
+      await ready();
+      expect(await page.evaluate(end => {
+        if (end === 'destroy') mounted.destroy();
+        else frames[0].dispatchEvent(new PageTransitionEvent('pagehide'));
+        return pending.size;
+      }, end)).toBe(0);
+    }
   });
-}, 30000);
+}, 60000);
