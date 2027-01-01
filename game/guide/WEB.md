@@ -439,7 +439,8 @@ that is refused leaves the old model in place, and its list too.
 [Android](SPATIAL.md#load-an-upload-into-a-running-renderer) returns the
 same list for a converted bundle at a direct HTTPS URL. On iOS and macOS,
 use `shape bool`. Choose between the two mutations by the `platform` field
-of `exactPage()`.
+of `exactPage()`. Only the web runs `sendGameMessage`, so in an app for other
+hosts put that call under `if page.platform == "web":`.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this

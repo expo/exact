@@ -1402,10 +1402,10 @@ receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments if the only arithmetic is in props
-or action arguments passed to a component used more than once. Even then, Exact
-still checks a calculation bound directly to a numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
