@@ -4,7 +4,7 @@ use super::{
 };
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
-use exact_plan::{code_links::WITH_SERVERS, BindingsId, BindingsRow, NodesId, Plan};
+use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
