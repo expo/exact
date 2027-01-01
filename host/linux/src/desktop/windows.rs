@@ -401,7 +401,7 @@ where
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
-    let routes = if exact_core_link::plan_uses_open_window(&plan) {
+    let routes = if api::opens_windows(&plan) {
         Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
     } else {
         None
@@ -540,6 +540,10 @@ where
                         continue;
                     }
                     source.url = url;
+                    // A page that asks for a window and closes its own does not get its own back.
+                    if (intents.iter()).any(|i| matches!(i, WindowIntent::Close { .. })) {
+                        source.closing.store(true, Ordering::Release);
+                    }
                     for intent in intents {
                         let (WindowIntent::Open { issued_epoch, .. }
                         | WindowIntent::Close { issued_epoch, .. }) = &intent;

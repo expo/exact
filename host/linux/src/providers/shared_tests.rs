@@ -121,3 +121,46 @@ fn a_panic_retires_the_reminders_of_every_window() {
     let refused = second.invoke(&ctx, local::SCHEDULE, &args);
     assert_eq!(refused, Err("provider retired".into()));
 }
+
+#[cfg(feature = "reminder-clicks")]
+#[test]
+fn a_click_on_what_the_clock_showed_goes_to_a_window_that_is_open() {
+    use crate::answer::Mailbox;
+    struct Opens;
+    impl Service for Opens {
+        fn invoke(&mut self, _: &Context, _: &str, _: &Fields) -> Result<Json, String> {
+            Ok(Json::Null)
+        }
+
+        fn tick(&mut self, ctx: &Context) -> Option<Duration> {
+            if let Ok(window) = ctx.opener() {
+                window.open(None);
+            }
+            Some(Duration::from_millis(5))
+        }
+    }
+    let heard = |window: &Mailbox| {
+        let end = std::time::Instant::now() + LIMIT;
+        while window.take(true).is_empty() {
+            assert!(std::time::Instant::now() < end, "no click");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let schema = serde_json::to_vec(&exact_pkg_notifications::schema()).unwrap();
+    let shared = Package::linked(&schema, || Box::new(Opens))
+        .unwrap()
+        .shared();
+    let [first, second] = [(); 2].map(|()| Arc::<Mailbox>::default());
+    let _services = [&first, &second].map(|window| {
+        let mut ctx = context(dir.path());
+        ctx.opener = Some(Opener::to(window));
+        let mut service = (shared.package().open)();
+        service.tick(&ctx);
+        service
+    });
+    heard(&first);
+    assert!(second.take(true).is_empty());
+    drop(first);
+    heard(&second);
+}

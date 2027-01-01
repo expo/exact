@@ -63,6 +63,8 @@ impl Viewport {
             // An element can hold the pointer, and neither message ends that.
             #[cfg(feature = "pointers")]
             Input::Wheel(..) | Input::Context(..) if message.version == 0 || stale => Input::Tick,
+            #[cfg(feature = "app-windows")]
+            Input::Middle(..) if message.version == 0 || stale => Input::Tick,
             Input::Down(..)
             | Input::Up(..)
             | Input::MouseUp(..)

@@ -838,6 +838,9 @@ pub enum Input {
     Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
+    /// A click of the middle button: where it went down and where it came up.
+    #[cfg(feature = "app-windows")]
+    Middle((i32, i32), (i32, i32)),
     /// Secondary press at a client point, or on the focused control, with the keys held and what
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),

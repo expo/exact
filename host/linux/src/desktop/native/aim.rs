@@ -696,15 +696,20 @@ pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::Gesture
     button
         .observe_controllers()
         .iter::<glib::Object>()
-        .find_map(|controller| controller.ok()?.downcast().ok())
+        .filter_map(|controller| controller.ok()?.downcast::<gtk4::GestureClick>().ok())
+        .find(|click| click.button() != gdk::BUTTON_MIDDLE)
+}
+
+/// Whether the worker needs the mouse of a press. A link needs it to know that Control was held.
+pub(super) fn hears_mouse(c: &Control) -> bool {
+    c.meta.mouse_press || cfg!(feature = "commands") && c.meta.href.is_some()
 }
 
 pub(in super::super) fn button_release(
     button: &impl IsA<Widget>,
     c: &Control,
 ) -> Result<Option<impl Fn() -> Option<MouseRelease>>, String> {
-    c.meta
-        .mouse_press
+    hears_mouse(c)
         .then(|| release_reader(button.upcast_ref()))
         .transpose()
 }

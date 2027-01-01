@@ -573,6 +573,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
             #[cfg(feature = "commands")]
+            Action::Apart(t) => self.open_apart(t.node),
+            #[cfg(feature = "commands")]
             Action::Check(t, release) => {
                 // Settle once so the display never sees the edit without its press.
                 self.engine

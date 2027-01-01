@@ -1369,6 +1369,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Apart(t) if input::takes_press(&surface, *t, shown(*t)) => {}
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;
                     continue;

@@ -264,12 +264,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
     format!("{advice}.")
 }
 
-#[derive(Default)]
-pub(super) struct Commands {
-    pub editor: bool,
-    pub open_window: bool,
-}
-
 pub(super) fn shows_picker(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == "showPicker")
 }
@@ -282,17 +276,12 @@ pub(super) fn editor_answers(plan: &Plan) -> bool {
         })
 }
 
-pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands {
-        editor: exact_core_plan::uses_range_frame(plan),
-        ..Default::default()
-    };
-    exact_core_plan::any_command(plan, |name, _| {
-        found.editor |= exact_core_plan::text_method(name).is_some();
-        found.open_window |= name == "openWindow";
-        found.editor && found.open_window
-    });
-    found
+/// Whether an action commands an editor of the window.
+pub(super) fn editor_commands(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            exact_core_plan::text_method(name).is_some()
+        })
 }
 
 pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
@@ -328,7 +317,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider.collection() && super::origin::field_actions(plan) {
         protocol.push_str("-fields");
     }
-    if provider != Provider::Plain && commands(plan).editor {
+    if provider != Provider::Plain && editor_commands(plan) {
         protocol.push_str("-editor");
     }
     if editor_answers(plan) {
@@ -339,6 +328,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if opens_browser(plan) {
         protocol.push_str("-links");
+    }
+    if exact_core_link::plan_links_windows(plan, &["https://"]) {
+        protocol.push_str("-windows");
     }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
@@ -420,9 +412,9 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
         || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry"))
 }
 
-/// Whether an action opens another window.
+/// Whether an action or a link opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
-    commands(plan).open_window
+    exact_core_link::plan_opens_windows(plan, &["https://"])
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.

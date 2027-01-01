@@ -366,6 +366,9 @@ struct Port {
     tree: Option<tree::Provider>,
     #[cfg(feature = "slider")]
     drag: std::cell::RefCell<Drag>,
+    /// Where the middle button went down.
+    #[cfg(feature = "app-windows")]
+    middle: std::cell::Cell<Option<(i32, i32)>>,
     #[cfg(feature = "before-unload")]
     guard: Option<closing::Guard>,
     #[cfg(feature = "folder-drop")]
@@ -596,6 +599,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         tree: Some(tree::Provider::new()),
         #[cfg(feature = "slider")]
         drag: Default::default(),
+        #[cfg(feature = "app-windows")]
+        middle: Default::default(),
         #[cfg(feature = "before-unload")]
         guard,
         #[cfg(feature = "folder-drop")]
@@ -1285,6 +1290,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             post(Input::MouseUp(x, y, held));
             if GetCapture() == hwnd {
                 ReleaseCapture();
+            }
+        }
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONDOWN => (*sender).middle.set(Some((x, y))),
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONUP => {
+            if let Some(down) = (*sender).middle.take() {
+                post(Input::Middle(down, (x, y)));
             }
         }
         WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE => {

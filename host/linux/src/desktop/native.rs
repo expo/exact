@@ -915,6 +915,8 @@ impl Native {
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
+                #[cfg(feature = "commands")]
+                let input = tx.clone();
                 let click = move |_button: &Button| {
                     let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -939,6 +941,8 @@ impl Native {
                 };
                 if c.meta.href.is_some() {
                     pressed::ignore_space(front(&widget));
+                    #[cfg(feature = "commands")]
+                    pressed::middle(front(&widget), target, &input);
                 }
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&widget);

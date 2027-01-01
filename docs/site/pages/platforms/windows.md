@@ -178,7 +178,7 @@ One page covers all displays, at one scale. The check refuses `width`, `height`,
 
 ## Open another window
 
-In an app with `routes`, `openWindow()` and a link with `target="_blank"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
+In an app with `routes`, `openWindow()` and a link with `target="_blank"` or `window="new"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
 
 ```contract
 routes nav:
@@ -212,7 +212,7 @@ component Note(id: string):
       button "Done" press=done
 ```
 
-**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share.
+**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share. In such an app, a person can also [hold Control or press the middle button](../windows.md#open-a-window-from-a-link-on-linux-and-windows) on any link to a page.
 
 - Values with `persist`, the unfinished writes and the pictures kept on the computer belong to the app, so every window shares them.
 - Each window opens at the size and place where the person last closed one in its place: the first, the second and so on.

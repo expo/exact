@@ -229,6 +229,10 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
         let mut refused = vec![("network", source.replace("component Notes:", network))];
         let another = "remind:\n    openWindow(path(\"home\"))";
         let another = painted(&source).replace("remind:", another);
+        let link = painted(&source).replace(
+            "button \"Remind\"",
+            "link \"Notes\" href=\"/\" window=\"new\"\n      button \"Remind\"",
+        );
         let view = "type View = { width: number }\ncomponent Notes:\n  resource size = exactViewport() as shape View";
         let view = source
             .replace("component Notes:", view)
@@ -244,10 +248,15 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             }
         }
         match collection {
-            true => refused.extend([("exactPage", page), ("openWindow", another)]),
+            true => refused.extend([
+                ("exactPage", page),
+                ("openWindow", another),
+                ("links to pages", link),
+            ]),
             false => linked.extend([
                 page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")"),
                 another,
+                link,
             ]),
         }
         for (part, variant) in refused {
