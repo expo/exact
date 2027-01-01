@@ -829,8 +829,18 @@ impl Loader<'_, '_> {
         }
         let refused = self.check_namespaces(index, &uses, unique)?;
         let mut names = unique[index].clone();
+        let mut table = self.units[index]
+            .file
+            .routes
+            .as_ref()
+            .map(|r| r.span.source_id as usize);
         for (line, (u, &target)) in uses.iter().zip(&targets).enumerate() {
             if refused.contains(&line) {
+                continue;
+            }
+            // The router already occupies the root slot. It has no module binding.
+            if table == Some(target) {
+                table = None;
                 continue;
             }
             // These imports read direct shape declarations, so reciprocal
