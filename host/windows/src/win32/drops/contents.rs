@@ -52,7 +52,8 @@ pub(super) fn receive(offer: Arc<Offer>, data: &IDataObject) -> Opened {
         let _ = tx.send(copy(&offer, data));
     });
     if let Ok(worker) = worker {
-        // This wait answers COM, which the worker needs when the source lives on this thread.
+        // This wait answers COM, which the worker needs when the source lives on this thread. Another
+        // drag can come in meanwhile, and `Targets::receives_drop` has closed the window to it.
         let ended = [HANDLE(worker.as_raw_handle())];
         let _ = unsafe { CoWaitForMultipleHandles(0, RECEIVING.as_millis() as u32, &ended) };
     }

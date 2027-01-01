@@ -152,7 +152,7 @@ impl Target {
             files: if offer.has_files() {
                 Some(open(offer.clone()))
             } else {
-                (offer.has_promises()).then(|| contents::receive(offer.clone(), data))
+                (self.targets.receives_drop(&offer)).then(|| contents::receive(offer.clone(), data))
             },
         };
         self.turn(self.targets.dropped(&offer, at, data));

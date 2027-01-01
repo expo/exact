@@ -115,6 +115,10 @@ const FILES: &str = "Files";
 const TEXT: &str = "text/plain";
 const LINK: &str = "text/uri-list";
 
+/// The last turn saw the drag on an element that takes its text. Files without a path are not copied
+/// for that one.
+const LATE: &str = "The files reached this place too late. Drag them here again.";
+
 const UNREAD: &str = "The text or the link is empty, or larger than 64 KiB.";
 
 #[derive(Default)]
@@ -126,6 +130,8 @@ struct Pending {
     landed: Vec<(Arc<Offer>, Place, Data)>,
     /// What the element under the pointer takes of an offer.
     taken: Option<(Arc<Offer>, &'static str)>,
+    /// The window thread waits for the files of a drop, and can hear of another drag meanwhile.
+    receiving: bool,
     /// The engine has not seen the last change.
     changed: bool,
     /// Why the last drop failed, for the window to say.
@@ -152,6 +158,9 @@ impl Targets {
         let Some(mut pending) = self.pending_drop() else {
             return false;
         };
+        if pending.receiving {
+            return false;
+        }
         let held = pending.hover.as_ref();
         let same = held.is_some_and(|(held, _)| Arc::ptr_eq(held, offer));
         if same && held.is_some_and(|(_, last)| *last == at) {
@@ -177,6 +186,9 @@ impl Targets {
         let Some(mut pending) = self.pending_drop() else {
             return false;
         };
+        if pending.receiving {
+            return false;
+        }
         pending.taken = None;
         pending.hover.take().is_some() && !std::mem::replace(&mut pending.changed, true)
     }
@@ -188,12 +200,22 @@ impl Targets {
         Arc::ptr_eq(taken, offer).then_some(kind)
     }
 
+    /// Whether the window has to copy the files of `offer`, which have no path, before
+    /// [`Self::dropped`]. Until then it follows no other drag.
+    pub fn receives_drop(&self, offer: &Arc<Offer>) -> bool {
+        let receives = self.takes_drop(offer) == Some(FILES) && offer.has_promises();
+        if let Some(mut pending) = self.pending_drop().filter(|_| receives) {
+            pending.receiving = true;
+        }
+        receives
+    }
+
     /// The person released `offer`.
     pub fn dropped(&self, offer: &Arc<Offer>, at: Place, data: Data) -> bool {
         let Some(mut pending) = self.pending_drop() else {
             return false;
         };
-        (pending.hover, pending.taken) = (None, None);
+        (pending.hover, pending.taken, pending.receiving) = (None, None, false);
         pending.landed.push((offer.clone(), at, data));
         !std::mem::replace(&mut pending.changed, true)
     }
@@ -408,7 +430,7 @@ impl<C: Sources> Display<C> {
             point,
         };
         if kind == FILES {
-            let opened = data.files.ok_or_else(|| "The drag has no files.".into());
+            let opened = data.files.ok_or_else(|| LATE.into());
             return match opened.and_then(|opened| files.import(opened, wake.clone())) {
                 Ok(import) => {
                     drops.import = Some((import, landing));

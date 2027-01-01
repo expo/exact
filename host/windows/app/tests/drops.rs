@@ -717,3 +717,63 @@ fn a_link_from_a_browser_is_not_a_file() {
     let picture = group(&[described("photo.png", Some(40), 0)]);
     assert!(matches!(promised(&picture, true), Names::Promised(_)));
 }
+
+#[test]
+fn a_target_of_text_does_not_fetch_the_files_beside_it() {
+    let mut stand = Stand::new(PAGE);
+    let mut seen = 0;
+    let at = |name| place(&stand.page, name);
+    let (plain, pictures) = (at("plain"), at("pictures"));
+    let picture = || promised(&group(&[described("photo.png", Some(3), 0)]), true);
+    let link = "https://example.com/photo.png";
+
+    stand.carry(picture(), true, true);
+    assert_eq!(stand.hold(plain), Some("text/plain"));
+    assert!(!stand.targets().receives_drop(&stand.offer));
+    stand.release_text(plain, Some("Example"), Some(link));
+    assert_eq!(stand.log(&mut seen), "words text/plain=Example");
+
+    // The person releases on the pictures before the engine has seen the pointer there.
+    stand.hold(plain);
+    assert!(!stand.targets().receives_drop(&stand.offer));
+    stand.release_text(pictures, Some("Example"), Some(link));
+    let heard = stand.log(&mut seen);
+    assert!(heard.ends_with("copy-failed"), "{heard}");
+
+    stand.carry(picture(), true, true);
+    assert_eq!(stand.hold(pictures), Some("Files"));
+    assert!(stand.targets().receives_drop(&stand.offer));
+}
+
+#[test]
+fn a_drag_that_comes_while_files_are_received_does_not_replace_them() {
+    let mut stand = Stand::new(PAGE);
+    let mut seen = 0;
+    let at = place(&stand.page, "pictures");
+    let picture = |name| promised(&group(&[described(name, Some(3), 0)]), false);
+    stand.carry(picture("one.png"), false, false);
+    assert_eq!(stand.hold(at), Some("Files"));
+    assert!(stand.targets().receives_drop(&stand.offer));
+    stand.log(&mut seen);
+
+    // The window thread hears of it while it waits for the first source.
+    let first = stand.offer.clone();
+    stand.carry(picture("two.png"), false, false);
+    assert_eq!(stand.hold(at), None);
+    assert!(!stand.targets().receives_drop(&stand.offer));
+    assert!(!stand.targets().drag_left());
+    stand.turn();
+    assert_eq!(stand.log(&mut seen), "", "the target keeps its preview");
+
+    let second = std::mem::replace(&mut stand.offer, first);
+    let (tx, opened) = mpsc::channel();
+    tx.send(stand.offer.receive(|_, _| Ok(&b"one"[..])))
+        .unwrap();
+    stand.let_go(at, Some(opened), None, None);
+    stand.turn();
+    stand.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(stand.turn(), None);
+    assert_eq!(stand.log(&mut seen), "away pictures one.png:image/png:3");
+    stand.offer = second;
+    assert_eq!(stand.hold(at), Some("Files"));
+}
