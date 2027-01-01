@@ -658,8 +658,7 @@ component Home:
     button "Open" press=start testId="open"
 component Timed:
   view:
-    column:
-      Clock()
+    Clock()
 component Clock:
   inject:
     count: action

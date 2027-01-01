@@ -726,6 +726,9 @@ fn prepare_use<'a>(
     };
     let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
+    let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let visit_task =
+        framed && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c)));
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -1100,9 +1103,7 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task =
-        !c.tasks.is_empty() && !screen && owned::framed_row(ctx) && c.supports_frame_tasks(true);
-    let visit_task = screen && !c.tasks.is_empty() && c.supports_frame_tasks(true);
+    let row_task = framed && !visit_task && owned::framed_row(ctx);
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }

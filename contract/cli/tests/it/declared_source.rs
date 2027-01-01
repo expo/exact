@@ -697,6 +697,19 @@ component Home:
         ),
         ("", root("ELSE\n", conditions), None),
         (
+            "",
+            root(
+                "ELSE",
+                r#"ELSE
+  requires x is Ok
+  requires (x.ok ?? "") != ""
+  always "answer":
+    expect x is Ok
+    expect (x.ok ?? "") != """#,
+            ),
+            None,
+        ),
+        (
             "\n  header \"X-Key\" \"{nope}\"",
             root("", ""),
             Some("source-line"),
