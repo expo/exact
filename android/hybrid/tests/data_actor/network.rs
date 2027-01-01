@@ -169,6 +169,10 @@ impl AsyncWebSocketClient for Client {
         }
     }
 
+    fn read_batch(&self, _id: u64) {
+        unreachable!("the actor reads one message at a time");
+    }
+
     fn read(&self, id: u64, credits: u32) {
         *self
             .0

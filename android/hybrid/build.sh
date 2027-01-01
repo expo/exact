@@ -461,9 +461,7 @@ else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
-if [ "$app_code_http" = 1 ] || [ "${has_data_actor:-0}" = 1 ]; then
-    has_app_http=1
-fi
+[ "$app_code_http" != 1 ] && [ "${has_data_actor:-0}" != 1 ] || has_app_http=1
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
 if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
 if [ "$app_vectors" = "1" ]; then

@@ -422,6 +422,11 @@ impl Work {
                 }
                 client.read(id, 1);
             }
+            // Only `read_batch` asks for these, and the actor reads one message at a time.
+            WsEvent::Messages(_) | WsEvent::Packed(_) => {
+                client.close(id, 1002, String::new());
+                self.fail(id, "Unexpected batch of WebSocket messages");
+            }
             // A write that failed ends the connection, which reports its own end.
             WsEvent::Sent { seq, .. } => {
                 let bytes = seq.saturating_sub(1) as usize;
