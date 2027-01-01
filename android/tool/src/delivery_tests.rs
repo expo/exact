@@ -486,3 +486,25 @@ component App:
         .unwrap_err()
         .contains("another plan"));
 }
+
+#[test]
+fn signed_updates_pin_the_merged_manifest_without_compiled_code() {
+    let staged = Staged::new();
+    let merged = staged.dir.path().join("kotlin-aars");
+    std::fs::create_dir(&merged).unwrap();
+    std::fs::write(merged.join("AndroidManifest.xml"), b"merged").unwrap();
+    staged.stage(FACTS).unwrap();
+    let json = String::from_utf8(staged.read("delivery.json")).unwrap();
+    let pin = format!("host.android.v1.manifest:{}", &digest(b"merged")[..16]);
+    assert!(json.contains(&pin), "{json}");
+    let app = staged.app.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["probe.aar"]}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("probe.aar"), b"library").unwrap();
+    staged.stage(FACTS).unwrap();
+    let json = String::from_utf8(staged.read("delivery.json")).unwrap();
+    assert!(json.contains(&format!("{pin}#{}", &digest(b"library")[..16])));
+}

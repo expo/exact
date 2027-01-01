@@ -265,7 +265,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         "{ANDROID_HOST}.schema:{:016x}{:016x}",
         schema.0, schema.1
     ));
-    linked.extend(features(assets, &facts, modules)?);
+    linked.extend(features(app, stage, &facts, modules)?);
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
@@ -299,7 +299,8 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
 /// the value the build compiled in if it has one, the manifest, the sources generated for
 /// the app's modules, account and links, and each bundled image, font and video.
 fn features(
-    assets: &Path,
+    app: &Path,
+    stage: &Path,
     facts: &BTreeMap<&str, &str>,
     modules: &Path,
 ) -> Result<BTreeSet<String>> {
@@ -319,12 +320,23 @@ fn features(
     let digest = |path: &PathBuf| -> Result<String> {
         io(fs::read(path), "read a packaged file").map(|bytes| short(&bytes))
     };
+    let assets = stage.join("assets");
     let mut sources = files(modules)?;
+    let merged = stage.join("kotlin-aars/AndroidManifest.xml");
+    if merged.is_file() {
+        sources.insert("AndroidManifest.xml".into(), merged);
+    }
     // Without one the host's own manifest is packaged, which grants less.
-    let manifest = match sources.remove("AndroidManifest.xml") {
+    let mut manifest = match sources.remove("AndroidManifest.xml") {
         Some(manifest) => digest(&manifest)?,
         None => "none".into(),
     };
+    // Keep a requirement even when the last dependency disappears. The next
+    // update must then match a binary built without it.
+    for input in exact_library_build::android_dependency_inputs(app)? {
+        manifest.push('#');
+        manifest.push_str(&digest(&input)?);
+    }
     linked.insert(format!("{ANDROID_HOST}.manifest:{manifest}"));
     sources.retain(|name, _| [".kt", ".json"].iter().any(|kind| name.ends_with(kind)));
     let code: Result<String> = sources

@@ -781,7 +781,13 @@ pub(super) fn check_report(
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let has_app_code = exact_android_tool::app_code::present(app_dir);
-            if has_app_code {
+            let root_manifest = app_dir.join("AndroidManifest.xml").is_file();
+            if has_app_code
+                || root_manifest
+                || map
+                    .admitted_manifest()
+                    .is_some_and(|(m, _)| m.json.pointer("/code/kotlin").is_some())
+            {
                 let installed_missing_sdk =
                     std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
                         let root = std::path::PathBuf::from(root);
@@ -791,19 +797,25 @@ pub(super) fn check_report(
                     });
                 let has_pack = pack
                     || request.flags.get("export-host-pack") == Some(&true)
-                    || installed_missing_sdk
-                    || (cfg!(windows) && request.verb == "build");
+                    || (has_app_code && installed_missing_sdk)
+                    || cfg!(windows);
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
                     &plan,
                     map.collection_source().is_some(),
                     has_pack,
                 ) {
-                    let key = exact_android_tool::app_code::detect_all(app_dir)
-                        .ok()
-                        .and_then(|v| v.into_iter().next())
-                        .map(|(lang, _)| lang.file_name().to_owned())
-                        .unwrap_or_else(|| "app.rs".into());
+                    let key = if message.contains("AndroidManifest.xml") {
+                        "AndroidManifest.xml".into()
+                    } else if !has_app_code {
+                        "app.json".into()
+                    } else {
+                        exact_android_tool::app_code::detect_all(app_dir)
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                            .map(|(lang, _)| lang.file_name().to_owned())
+                            .unwrap_or_else(|| "app.rs".into())
+                    };
                     refuse(message, Some(key), None, Default::default());
                 }
             }

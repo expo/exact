@@ -59,7 +59,7 @@ pub(crate) struct KotlinConfig {
 }
 
 /// One unpacked JAR or AAR artifact with all of its Android/JVM contributions preserved.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct StagedArtifact {
     pub(crate) coordinate: String,
     pub(crate) group: String,

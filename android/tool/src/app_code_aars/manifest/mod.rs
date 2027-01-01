@@ -734,10 +734,10 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-/// A Kotlin app may set its own backup policy instead of asking for generated rules.
+/// An app may set its own backup policy instead of asking for generated rules.
 pub(crate) fn author_attribute(app: &Path, name: &str) -> Result<Option<String>> {
     let path = app.join(AUTHOR_ORIGIN);
-    if !path.is_file() || !app.join("app.kt").is_file() {
+    if !path.is_file() {
         return Ok(None);
     }
     let author = parse_manifest_doc(

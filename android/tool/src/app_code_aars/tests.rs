@@ -1047,7 +1047,7 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     let check = |classes: &std::collections::HashSet<String>| {
         crate::hybrid_verify::check_play_providers(dir, classes)
     };
-    assert!(check(&dex).is_err());
+    check(&dex).unwrap();
     dex.insert("ExactAppEntry".into());
     check(&dex).unwrap();
     let missing_order = br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#;
