@@ -30,7 +30,8 @@ pub(in crate::desktop) fn bind(
                 // GTK opens the list of a `select` behind a dialog too.
                 c.filter(|c| c.modal == _modal && c.enabled && !c.hidden)?;
             }
-            Some((c?.target, action))
+            let word = || controls.iter().find_map(|c| inline::word(c, node));
+            Some((c.map(|c| c.target).or_else(word)?, action))
         })
         .collect()
 }
@@ -43,9 +44,17 @@ pub(in crate::desktop) fn focuses(
 ) -> bool {
     let mut aims = aims.iter().filter(|(_, how)| matches!(how, Aimed::Focus));
     aims.any(|(target, _)| {
-        widgets
-            .get(target)
-            .is_some_and(|n| stop(&n.widget).is_some())
+        let own = || Some(widgets.get(target)?.widget.clone());
+        let widget = own().or_else(|| shown_word(widgets, *target));
+        widget.is_some_and(|w| stop(&w).is_some())
+    })
+}
+
+/// The widget of a word with a press, which its text holds.
+fn shown_word(widgets: &HashMap<Target, Native>, target: Target) -> Option<Widget> {
+    widgets.values().find_map(|n| {
+        let paragraph = n.widget.downcast_ref::<inline::Paragraph>()?;
+        paragraph.word(target)
     })
 }
 
@@ -79,7 +88,14 @@ pub(in crate::desktop) fn mount(
             if let (None, Aimed::Edit(command)) = (native, &action) {
                 unformatted(command, NO_MARKDOWN);
             }
-            let native = native?;
+            let Some(native) = native else {
+                let word = shown_word(widgets, target)?;
+                return match action {
+                    Aimed::Focus => Some(Request::Focus(word)),
+                    Aimed::Reveal(align) => Some(Request::Align(word, align)),
+                    _ => None,
+                };
+            };
             Some(match action {
                 Aimed::ScrollBy(delta) => {
                     let scroll = native.scroll.as_ref()?;

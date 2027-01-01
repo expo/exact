@@ -15,6 +15,7 @@ fn span(start: usize, end: usize) -> Span {
         end: end as i32,
         hears: true,
         crosses: false,
+        word: None,
         paint: Paint {
             background_light: 0xff,
             top: 1.,
