@@ -36,6 +36,14 @@ impl<T: VisitSpans> VisitSpans for Vec<T> {
     }
 }
 
+impl VisitSpans for crate::Nodes {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for item in self {
+            item.visit_spans(visit);
+        }
+    }
+}
+
 impl<T: VisitSpans> VisitSpans for Option<T> {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         if let Some(item) = self {
@@ -382,8 +390,8 @@ impl VisitSpans for crate::MidiStep {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, key, span }, Refresh { target, span },
-        More { target, span }, Retry { target, span },
+        Send { target, source, args, key, span }, Refresh { target, all, visit, span },
+        More { target, span }, Retry { target, visit, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },

@@ -458,32 +458,8 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
-
-pub fn placeholder_size(data: &str) -> Option<u8> {
-    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
-        .parse()
-        .ok()
-}
-
-#[cfg(not(exact_core_no_std))]
-pub fn hint_size(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == HINT_SIZE_KEY)
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, HINT_SIZE_KEY)
-        })
-}
-
-/// A reserved dataset key selects the field reader even on a plain textarea.
-#[cfg(not(exact_core_no_std))]
-pub fn editor_find(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == "exact-find")
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
-        })
-}
+mod field_keys;
+pub use field_keys::*;
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
@@ -495,7 +471,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan) || hint_choices(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
@@ -1459,47 +1435,4 @@ pub fn binding_is_refreshing(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
     b.is_prop(crate::vocab::PropId::Refreshing)
         && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
-}
-
-/// Whether the host must read the size of a file: for a `load` action that takes it, or for layout.
-/// An intrinsic bound can need the image ratio even with two definite dimensions.
-#[inline]
-pub fn uses_image_sizes(plan: &Plan) -> bool {
-    use crate::Declaration::Set;
-    use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
-    use exact_schema::StyleId::*;
-    let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
-    plan.nodes.iter().any(|node| {
-        if crate::sites::takes_load_size(plan, &node) {
-            return true;
-        }
-        let last = |key| {
-            node_bindings(plan, &node)
-                .filter(|b| b.is_style(key))
-                .last()
-        };
-        let specified = |key| {
-            if key == Height {
-                return crate::style_selection::definite_image_height(plan, node);
-            }
-            last(key).is_some_and(|b| {
-                // A numeric ratio can be zero.
-                key == Width && !crate::may_return_unit(plan, &b, "")
-                    || crate::lists::every_value(plan, &b, |v| {
-                        let parsed = crate::parse_scalar_open(plan, &b, v);
-                        matches!(parsed, Some(Set(v)) if specifies_image_size(v))
-                    })
-            })
-        };
-        let intrinsic_bound = |b: BindingsRow| {
-            crate::may_return_unit(plan, &b, "-content")
-                && !crate::lists::every_value(plan, &b, |v| {
-                    let parsed = crate::parse_scalar_open(plan, &b, v);
-                    !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
-                })
-        };
-        node.node_type == NodeType::Image as u8
-            && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
-                || bounds.into_iter().filter_map(last).any(intrinsic_bound))
-    })
 }

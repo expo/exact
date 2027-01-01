@@ -384,7 +384,9 @@ fn set(
         id,
         K::TextColor | K::BackgroundColor | K::TextDecorationColor
     ) {
-        if let Some(css) = value.as_str().and_then(|s| theme_batch::platform(plan, s)) {
+        if let Some(css) = value.as_str().and_then(|name| {
+            theme_batch::platform(plan, name).filter(|_| !allow_roles.keeps_name(plan, name))
+        }) {
             return accents::platform_paint(plan, binding, css, allow_roles);
         }
     }
