@@ -1408,6 +1408,7 @@ fn keyboard_recovery_does_not_post_to_voiceover() {
         include_str!("../../keyboard/ControlFocus.swift"),
         include_str!("../../keyboard/GridKeys.swift"),
         include_str!("../../keyboard/ToolbarKeys.swift"),
+        include_str!("../../keyboard/ToolbarGates.swift"),
     ] {
         assert!(!source.contains("UIAccessibility"));
         assert!(!source.contains("AccessibilityNotification"));

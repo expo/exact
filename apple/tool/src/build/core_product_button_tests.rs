@@ -351,11 +351,25 @@ fn only_page_toolbars_link_toolbar_keys() {
         )).unwrap();
         let mut hooks = swift_hooks::SwiftHooks::default();
         hooks.select_event_fields(&plan, false);
-        let mut files = Vec::new();
-        hooks.link_control_focus(&mut files, &mut String::new(), &mut String::new());
-        let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
-        assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
-        assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
+        for effects in [false, true] {
+            hooks.visual_effects = effects;
+            let mut files = Vec::new();
+            let mut links = String::new();
+            hooks.link_control_focus(&mut files, &mut String::new(), &mut links);
+            let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+            assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
+            assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
+            assert_eq!(
+                linked("ToolbarGates.swift"),
+                toolbar && effects,
+                "{attributes}"
+            );
+            assert_eq!(
+                links.contains("func changedToolbarEntries"),
+                groups && !(toolbar && effects),
+                "{attributes}"
+            );
+        }
         assert_eq!(selection::accessibility(&plan), access, "{attributes}");
     }
 }

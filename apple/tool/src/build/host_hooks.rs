@@ -34,10 +34,14 @@ impl SwiftHooks {
         files.swift(true, "keyboard/ControlFocus");
         files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
         files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
+        if self.toolbar_keys && self.visual_effects {
+            files.swift(true, "keyboard/ToolbarGates");
+        } else if self.grid_keys || self.toolbar_keys {
+            swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
+        }
         if self.grid_keys && !self.toolbar_keys {
             swift.push_str(
                 r#"extension SceneRole { var pageToolbar: Bool { false } }
-func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }
 extension UIControl {
   var canActivateToolbarItem: Bool { false }
   func activateToolbarItem() {}
