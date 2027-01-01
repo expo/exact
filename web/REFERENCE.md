@@ -1447,8 +1447,8 @@ control's padding box, just inside its border, before translation, rotation
 and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
 that zooms at the tapped point.
 
-Gesture translations use the parent's layout units. Inside a column with
-`scale=0.5`, a 20 CSS pixel drag moves the photo by 40 layout units.
+Gestures account for each ancestor's `scale` on each axis. Inside a column
+with `scale=0.5`, a 20 CSS pixel drag moves the photo by 40 layout units.
 The point between the fingers stays under them as the photo scales.
 
 ```text
@@ -1629,7 +1629,7 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and numeric arguments to HTTP and `app.ts` mutations. For example, when
+and arguments to HTTP and `app.ts` mutations. For example, when
 `d` is zero, `send saved = save(1 / d)` rolls back the turn before `save`
 runs. A non-finite argument of a resource [fails only that
 read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn

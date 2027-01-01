@@ -65,7 +65,11 @@ pub(super) fn send(
         };
         statements.push_str(&format!("send({id},{},[{data}]{keyed});", quote(name)));
     } else if plan.facts.app_module.has_source(name) {
-        let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
+        use crate::app_data::esm;
+        let args = esm::encode_arguments(plan, name, &args, |ty, arg| {
+            let arg = crate::visit_writes::finite_writes::send_argument(plan, ty, arg);
+            esm::encode_arg(plan, ty, &arg, 0)
+        })?;
         let args = crate::commands::ordered_send(plan, name, format!("[{args}]"));
         statements.push_str(&format!("send({id},{},{args}{keyed});", quote(name)));
     } else {

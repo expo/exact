@@ -228,6 +228,15 @@ fn function(plan: &Plan, ty: TypesId) -> &'static str {
     "$finite"
 }
 
+/// Check a send before the encoder turns Contract records into JavaScript objects.
+pub(crate) fn send_argument(plan: &Plan, ty: TypesId, arg: &str) -> String {
+    if crate::resource::guarded(plan, None) && holds_number(plan, ty) {
+        format!("{}({arg})", function(plan, ty))
+    } else {
+        arg.into()
+    }
+}
+
 /// The function that checks an argument before its action runs.
 pub(crate) fn argument_check(
     plan: &Plan,

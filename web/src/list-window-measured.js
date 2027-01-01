@@ -370,7 +370,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
         aim(state.next,key==='End'?state.next.length-1:0);
         // A field can keep the key or let the browser scroll the list. In the former
         // case a later, unrelated scroll must not finish the trip.
-        const limit=event.target.closest(fields)?(key==='End'?node.scrollHeight-node.clientHeight:0):null;
+        const limit=path[0]?.closest?.(fields)?(key==='End'?node.scrollHeight-node.clientHeight:0):null;
         travel={event,from,late:event.timeStamp+500,limit};
       }
     },early);

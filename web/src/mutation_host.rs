@@ -326,7 +326,6 @@ pub(super) fn page_request_template(
     plan: &Plan,
     development: bool,
     delivery: bool,
-    app_mutations: bool,
     [bare, draft, preparation, hydrate]: [bool; 4],
 ) -> String {
     let writes = delivery && !sources::read_only(plan);
@@ -347,7 +346,7 @@ pub(super) fn page_request_template(
     let needs = |choice: &str| match choice {
         "hydrate" => hydrate,
         "trace" => development,
-        "finite-args" => (app_mutations || numeric) && crate::resource::guarded(plan, None),
+        "finite-args" => numeric && crate::resource::guarded(plan, None),
         "forced" => development || delivery && !bare,
         "draft" => draft,
         "batch" => !plan.mutations.is_empty(),

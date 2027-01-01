@@ -328,3 +328,39 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
         ${photo('large', 'photo-transform', 'translate="12px 8px"')}
 `);
 });
+
+test('a drag follows both axes through a scaled parent, a nested press and a photo handle', () =>
+  withPage(async page => {
+    for (const id of ['axes', 'nested', 'handle']) {
+      const photo = page.getByTestId(id);
+      await photo.scrollIntoViewIfNeeded();
+      await photo.hover();
+      const {x, y, width, height} = await photo.boundingBox();
+      await page.mouse.down();
+      const move = d => page.mouse.move(x + width / 2 + d, y + height / 2 + d);
+      await move(24);
+      const start = await photo.boundingBox();
+      await move(44);
+      const end = await photo.boundingBox();
+      await page.mouse.up();
+      expect([end.x - start.x, end.y - start.y], id).toEqual([20, 20]);
+    }
+  }, 'chromium', `component App:
+  state said = ""
+  action note:
+    said = "held"
+  action measure(w: number, h: number, pw: number, ph: number):
+    said = "ready"
+  action drop(x: number, y: number, s: number, vx: number, vy: number, vs: number):
+    said = "dropped"
+  view:
+    column width=400 padding=80 gap=100:
+      text said
+      column scale="0.5 1":
+        box width=200 height=100 gesture="photo-transform" transformrelease=drop testId="axes"
+      column scale=2 width=200 height=100 gesture="photo-transform" transformrelease=drop testId="nested":
+        box width=200 height=100 gesture="long-press" longpress=note
+      column scale=0.5 width=200 height=100 overflow="hidden":
+        column id="picture" width=200 height=100 translate="10% 0px" scale=1 testId="handle":
+          box width=200 height=100 transformDragFor="picture" transformgeometry=measure transformrelease=drop
+`));
