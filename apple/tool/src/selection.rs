@@ -703,13 +703,7 @@ pub fn paste(plan: &Plan) -> bool {
 }
 
 pub(crate) fn marked_input(plan: &Plan) -> bool {
-    fields::inputs(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && plan.action(handler.action).params.len > handler.args.len + 1
-        })
-    })
+    fields::inputs(plan).any(|node| exact_core_plan::native_tables::takes_input_record(plan, &node))
 }
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
@@ -743,6 +737,24 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
             && !prop(PropId::Autocomplete)
                 .and_then(|b| literal_string(plan, b.expr))
                 .is_some_and(|s| s.split_ascii_whitespace().any(otp))
+    })
+}
+
+/// A menu and a picture elsewhere on the page need no thumbnail reader.
+pub fn menu_pictures(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::{all_closed_words, last_prop};
+    let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource)
+                .is_some_and(|b| !all_closed_words(plan, &b, |s| !s.starts_with("assets/")))
+            && mounts.ancestors(&node).into_iter().any(|id| {
+                let parent = plan.node(id);
+                last_prop(plan, &parent, PropId::AccessibilityRole)
+                    .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+            })
     })
 }
 

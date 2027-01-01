@@ -68,6 +68,9 @@ struct DevCache {
     app_bundle: exact_js_ts_build::AppBundleCache,
     app_code: crate::app_data::code::Cache,
     site: crate::module_edit::Cache,
+    /// The last client shell had no view worth a file of its own, so the next build does not try
+    /// to split it first.
+    whole_shell: bool,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -110,6 +113,11 @@ impl DevSession {
         let paths = edit.paths.clone();
         self.cache.site.translation = Some(edit);
         Some((tag, paths))
+    }
+
+    /// Call this when the last build is not published. The next edit then needs a whole build.
+    pub fn forget_translation(&mut self) {
+        self.cache.site.translation = None;
     }
 
     #[cfg(test)]
@@ -186,6 +194,7 @@ fn build_cached_in(
 ) -> Envelope {
     if let Some(cache) = &mut cache {
         census.dev_previews = true;
+        census.dev_split = options.development && !cache.whole_shell;
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));
@@ -214,6 +223,7 @@ fn build_cached_in(
         cache.site = census.dev_site.take().unwrap_or_default();
         cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         if result.exit_code == 0 {
+            cache.whole_shell = !census.dev_split;
             cache.assets = census.asset_cache.take().unwrap_or_default();
         }
     }
