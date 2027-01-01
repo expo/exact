@@ -132,6 +132,36 @@ fn id_probes_bound_work_before_accepting_a_literal() {
 }
 
 #[test]
+fn the_work_of_a_probe_grows_in_step_with_a_chain_of_derives() {
+    let work = |links: usize, cached: bool| {
+        let chain = (1..links)
+            .map(|i| format!("  derive d{i} = d{0} + d{0}\n", i - 1))
+            .collect::<String>();
+        let last = links - 1;
+        let source = format!(
+            "component App:\n  state n = 1\n  derive d0 = n + n\n{chain}  view:\n    column:\n      view width=(d{last} > 0 ? 120 : 80)\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = Plan::new(&plan);
+        plan.facts.derive_cache.set(cached);
+        let width = exact_kernel_style::StyleId::Width as u16;
+        let width = plan.bindings.iter().find(|b| b.id == width).unwrap().expr;
+        let scope = Scope::default().probe().unprinted();
+        let mut found = Vec::new();
+        crate::expr::finite(&plan, width, &scope, &mut |value| {
+            found.push(value.clone());
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(found, [Value::Number(120.0), Value::Number(80.0)]);
+        scope.budget.unwrap().get()
+    };
+    let [short, long] = [15, 60].map(|links| work(links, false));
+    assert!(long < short * 8, "{short} {long}");
+    assert_eq!(work(15, true), work(60, true));
+}
+
+#[test]
 fn cached_derives_charge_expanded_ids_and_alternatives() {
     let mut source = String::from("component App:\n  state flag = false\n");
     source.push_str("  derive a0 = \"abcdefgh\"\n  derive b0 = \"id\"\n");
@@ -159,7 +189,8 @@ fn cached_derives_charge_expanded_ids_and_alternatives() {
     short.spend(BUDGET - 4096).unwrap();
     let finite = crate::expr::finite(&plan, b, &short, &mut |v| Ok(v.text().into()));
     assert!(id.is_none());
-    assert_eq!(finite.unwrap_err(), EXHAUSTED);
+    let why = finite.unwrap_err();
+    assert_eq!(why, EXHAUSTED.replacen("this expression", "`b10`", 1));
 }
 
 #[test]

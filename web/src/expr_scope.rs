@@ -1,7 +1,26 @@
 //! The names, slots and frames that a scope gives to the script inside it.
 use super::*;
 
+// Shorter texts stay, so that two conditions which read the same values still compare equal.
+pub(super) const NAMED: usize = 256;
+
 impl Scope {
+    /// A probe whose caller reads the alternatives and drops the script.
+    pub(crate) fn unprinted(mut self) -> Self {
+        self.unprinted = true;
+        self
+    }
+
+    /// Without this, a derive or local that reads the one before it twice doubles the text at
+    /// each link. Equal texts get equal names, as conditions are compared by their text.
+    pub(super) fn shorten(&self, value: &mut Entry) {
+        let dropped = self.unprinted || self.validate_only;
+        if dropped && self.budget.is_some() && value.js.len() > NAMED {
+            value.js = format!("${}", crate::chunk_api::digest(value.js.as_bytes()));
+            value.const_literal = false;
+        }
+    }
+
     /// The scope of an action that this one names. It has neither this action's event nor its arguments.
     pub(crate) fn for_another_action(&self) -> Self {
         Self {

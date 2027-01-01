@@ -440,6 +440,7 @@ pub(super) fn lower_ops(
                             value.const_literal = false;
                         }
                     }
+                    scope.shorten(&mut value);
                     locals.push(value);
                     None
                 }
