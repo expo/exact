@@ -199,7 +199,7 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
-Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts, unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
@@ -597,7 +597,7 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
 - **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
-On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). UIKit and AppKit resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). On iOS and macOS, both renderers resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
@@ -1082,7 +1082,7 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. In a UIKit or AppKit view, a [token with a platform colour](forma.md) can give the line its own system colour. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
@@ -1120,7 +1120,7 @@ component Status:
       text "."
 ```
 
-Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. On iOS and macOS, a symbol taller than the letters makes its line taller only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Screen readers say its `aria-label`, and copied text leaves it out.
 
 On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
@@ -1181,7 +1181,9 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
+Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+
+Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
 ```contract
 font "Inter" = "assets/fonts/InterVariable.ttf"
@@ -1204,6 +1206,30 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 - `app.json` needs no entry. A Forma `family` token can name the bundled family: `family.text = "Inter", system-ui`.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
+
+To switch families at run time, return a literal list from each arm of a conditional or a `match`. You can call a function in an arm and pass the result through a component prop. Here the button switches the greeting to the system font.
+
+```contract
+font "Inter" = "assets/fonts/InterVariable.ttf"
+
+enum Language = English | Arabic
+fn greetingFont(lang: Language) -> string = match lang { case English => "Inter, system-ui", case Arabic => "system-ui, sans-serif" }
+
+component App:
+  state lang = Language.English
+  action arabic:
+    lang = Language.Arabic
+  view:
+    column:
+      Greeting(family=greetingFont(lang))
+      button "AR" press=arabic
+
+component Greeting(family: string):
+  view:
+    text "Hello" font-family=family
+```
+
+Exact checks the faces in every arm, including arms the app skips at launch. Windows and the web require a finite choice. Where a host accepts a runtime string, it can name only installed and generic fonts. If a literal arm names a bundled family alongside an open choice, `exact check` points to that arm (`lower-font-runtime-bundled`). Return a literal fallback such as `"system-ui"` in place of the open value.
 
 Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
