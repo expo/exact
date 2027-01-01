@@ -503,7 +503,8 @@ source addNote(text: string) -> Note:
 - At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If the connection of a write with the token fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
 - The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
-- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
+- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations or use `visibility`. It cannot use an `iframe`, `readImage` or a gesture.
+- Beside `copyText` or native packages, the app can show no pictures from the network, with or without the token. Beside these or compiled code such as `app.rs`, it cannot use motion or `visibility`.
 
 ### Sign in to two APIs on Apple hosts
 

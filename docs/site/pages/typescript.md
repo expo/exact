@@ -575,7 +575,7 @@ component App:
       button "Sign out" press=leave
 ```
 
-A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
+A new price can arrive while a row is saved, and the saved rows stay after a reset. Run `exact test` to test such an app, or `exact test --target linux` to check Linux limits.
 
 - Each window has its own client. A reset, a reload in `exact dev linux` or closing the window ends it. Requests still out are cancelled, sockets close with code 1000, and late replies are dropped.
 - Each `new WebSocket` follows the [address rules of requests](#what-a-function-can-use), with `net.websocket` grants. A granted name that leads to a private address also needs a grant for that address or `net.websocket local-network`. Use `wss://`. Only `exact dev linux` opens `ws://`, and only at a granted `127.0.0.1` or `[::1]`. The `message` of the `error` event names what to change.
