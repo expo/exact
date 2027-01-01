@@ -920,7 +920,7 @@ impl Services {
                 exports,
                 workers: Mutex::new(workers),
                 #[cfg(feature = "reminders")]
-                reminders: reminders::Delivery::link(plan)?,
+                reminders: reminders::Delivery::link(plan, target)?,
             }),
             #[cfg(feature = "reminders")]
             reminders: Vec::new(),

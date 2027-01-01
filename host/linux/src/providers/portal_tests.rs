@@ -450,7 +450,7 @@ component App:
         ] {
             let args = Fields::from([("id".into(), "one".into()), ("tapUrl".into(), bad.into())]);
             assert!(
-                reminders::validate(&args, Some(&plan), true).is_err(),
+                reminders::validate(&args, Some(&plan), true, Target::Linux).is_err(),
                 "{bad}"
             );
         }

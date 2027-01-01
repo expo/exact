@@ -3,6 +3,7 @@ use super::*;
 use exact_module_schema::local;
 
 pub(super) struct Delivery {
+    target: Target,
     destinations: Option<Box<Plan>>,
     buttons: Option<Shape>,
     pub clicks: bool,
@@ -11,7 +12,7 @@ pub(super) struct Delivery {
 }
 
 impl Delivery {
-    pub fn link(plan: &Plan) -> Result<Option<Box<Self>>, String> {
+    pub fn link(plan: &Plan, target: Target) -> Result<Option<Box<Self>>, String> {
         let mut calls = plan
             .modules
             .iter()
@@ -34,6 +35,7 @@ impl Delivery {
             None
         };
         Ok(Some(Box::new(Self {
+            target,
             destinations: local::routed_reminders(plan).then(|| Box::new(plan.clone())),
             clicks: local::notification_clicks(plan),
             timed: local::timed_reminders(plan),
@@ -51,7 +53,12 @@ impl Delivery {
             }
             _ => export.arguments(args)?,
         };
-        validate(&fields, self.destinations.as_deref(), self.clicks)?;
+        validate(
+            &fields,
+            self.destinations.as_deref(),
+            self.clicks,
+            self.target,
+        )?;
         Ok(fields)
     }
 }
@@ -240,11 +247,13 @@ pub(super) fn validate(
     args: &Fields,
     destinations: Option<&Plan>,
     clicks: bool,
+    target: Target,
 ) -> Result<(), String> {
     if let Some(actions) = args.get("actions").and_then(Json::as_array) {
-        if actions
-            .iter()
-            .any(|action| action["placeholder"].is_string())
+        if target == Target::Linux
+            && actions
+                .iter()
+                .any(|action| action["placeholder"].is_string())
         {
             return Err("Linux reminder buttons cannot collect text. Omit placeholder.".into());
         }
@@ -308,12 +317,12 @@ fn buttons_need_a_destination_and_cannot_prompt_for_text() {
         "actions".into(),
         serde_json::json!([{"action":"open","title":"Open"}]),
     )]);
-    assert!(validate(&args, None, false)
+    assert!(validate(&args, None, false, Target::Linux)
         .unwrap_err()
         .contains("notificationclick"));
-    validate(&args, None, true).unwrap();
+    validate(&args, None, true, Target::Linux).unwrap();
     args.get_mut("actions").unwrap()[0]["placeholder"] = "Reply".into();
-    assert!(validate(&args, None, true)
+    assert!(validate(&args, None, true, Target::Linux)
         .unwrap_err()
         .contains("placeholder"));
 }
