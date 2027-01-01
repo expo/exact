@@ -1234,8 +1234,12 @@ fn required_segments_check_static_bounds() {
 fn required_segments_record_the_declaration_only_in_development() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let (plan, map) =
-        contract::compile_path_source_mapped(&root.join("app.contract"), PICKER).unwrap();
+    let path = root.join("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(&path, PICKER).unwrap();
+    assert!(map.requires_segments());
+    let plain = PICKER.replace(" requires=\"segmented-control\"", "");
+    let (_, custom) = contract::compile_path_source_mapped(&path, &plain).unwrap();
+    assert!(!custom.requires_segments());
     let plan = plan.encode();
     for (bytes, expected) in [
         (map.development_table(&plan, root).unwrap(), Some(6)),
@@ -1243,5 +1247,55 @@ fn required_segments_record_the_declaration_only_in_development() {
     ] {
         let table = contract::SourceMap::read_development_table(&bytes, &plan).unwrap();
         assert_eq!(table.get(10, 0).map(|site| site.position[0]), expected);
+    }
+}
+
+#[test]
+fn required_segments_compare_only_buttons_in_the_same_arm() {
+    let (row, buttons) = PICKER.split_once("      button").unwrap();
+    let arm = |size: &str| {
+        format!("      button{buttons}").replace(" press=", &format!(" {size} press="))
+    };
+    for (small, large) in [
+        ("height=32", "height=44"),
+        (
+            r#"-exact-control-size="small""#,
+            r#"-exact-control-size="large""#,
+        ),
+    ] {
+        let compact = arm(small);
+        let wide = arm(large);
+        let when = format!("{row}      if grid:\n{compact}      else:\n{wide}")
+            .replace("      button", "        button");
+        let matched = when
+            .replace("if grid:", "match some(grid):\n        some(on):")
+            .replace("      else:", "        none:")
+            .replace("        button", "          button");
+        for host in ["ios", "macos"] {
+            for app in [&when, &matched] {
+                hint_plan(app, host).unwrap();
+                let mismatch = app.replacen(large, small, 1);
+                let e = hint_plan(&mismatch, host).err().expect("mixed second arm");
+                assert!(e[0].message.contains("segmented-control"), "{}", e[0]);
+            }
+            let after = format!("{when}{}\n", compact.lines().next().unwrap());
+            assert!(hint_plan(&after, host).is_err(), "conflict after a choice");
+        }
+    }
+}
+
+#[test]
+fn required_segments_resolve_overflow_on_both_axes() {
+    let style = "style Clip:\n  overflow=\"hidden\"\n";
+    for class in ["Clip", "(grid ? Clip : none)"] {
+        let row = format!(r#"row class={class} overflow-x="visible" overflow-y="visible" role"#);
+        let app = format!("{style}{}", PICKER.replace("row role", &row));
+        for host in ["ios", "macos"] {
+            hint_plan(&app, host).unwrap();
+            let e = hint_plan(&app.replace(" overflow-y=\"visible\"", ""), host)
+                .err()
+                .expect("clipped y");
+            assert!(e[0].message.contains("overflow"), "{}", e[0]);
+        }
     }
 }

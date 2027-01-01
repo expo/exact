@@ -14,7 +14,11 @@ fn refuse<T>(span: Span, why: impl std::fmt::Display) -> Result<T, LowerError> {
     )
 }
 
-fn incompatible(a: &Attr, button: bool) -> bool {
+fn incompatible(a: &Attr, rows: &[Attr], button: bool) -> bool {
+    if matches!(a.name.as_str(), "overflow" | "overflow-x" | "overflow-y") {
+        return !plain_segment(a)
+            && !crate::overflow::Overflow::of(rows, "visible").stays_visible();
+    }
     if !plain_segment(a) {
         return true;
     }
@@ -62,7 +66,14 @@ fn sizes(size: Option<&Attr>) -> u32 {
         .fold(0, |set, s| set | (1 << s as u32))
 }
 
-#[derive(Default)]
+#[derive(Clone, PartialEq)]
+struct Dimensions {
+    sizes: u32,
+    source: Option<Span>,
+    heights: Heights,
+}
+
+#[derive(Clone, Default, PartialEq)]
 struct Heights {
     explicit: Option<Span>,
     automatic: bool,
@@ -142,7 +153,7 @@ impl Lowerer<'_> {
         // A painted radio implies appearance=none at the row's span. Point to the paint.
         if let Some(a) = attrs
             .iter()
-            .find(|a| a.span != *span && incompatible(a, false))
+            .find(|a| a.span != *span && incompatible(a, attrs, false))
         {
             return refuse(
                 a.span,
@@ -240,12 +251,14 @@ impl Lowerer<'_> {
         let target = self.cx.named_host.or(self.cx.shortcut_platform);
         let parent = size.or_else(|| super::inherited(&self.inherited_styles));
         let frames = [parent.into_iter().cloned().collect()];
-        let mut common = u32::MAX;
-        let mut source = None;
-        let mut heights = Heights::default();
+        let mut states = vec![Dimensions {
+            sizes: u32::MAX,
+            source: None,
+            heights: Heights::default(),
+        }];
         let mut selected = false;
         let mut dynamic = children.iter().any(|n| !matches!(n, Node::Element { .. }));
-        let mut button = |node: &Node| {
+        let mut button = |node: &Node, states: &mut [Dimensions]| {
             let Node::Element {
                 tag,
                 attrs,
@@ -287,11 +300,10 @@ impl Lowerer<'_> {
                     "each button needs `role=\"radio\"`",
                 );
             }
-            if let Some(a) = rows.iter().find(|a| incompatible(a, true)) {
+            if let Some(a) = rows.iter().find(|a| incompatible(a, &rows, true)) {
                 return refuse(a.span, format!("`{}` prevents a plain segment", a.name));
             }
             self.require_segment_face(target, &rows, face, span)?;
-            heights.check(&rows)?;
             let Some(checked) = get("aria-checked") else {
                 return refuse(span, "each radio needs `aria-checked`");
             };
@@ -305,19 +317,23 @@ impl Lowerer<'_> {
             }
             let own = rows.iter().rfind(|a| sized(a));
             let size = self.resolved_size("button", own, &frames)?;
-            common &= sizes(size.as_ref());
-            if common == 0 {
-                return refuse(
-                    own.map(|a| a.span).or(source).unwrap_or(span),
-                    "its buttons have different sizes. Set one `-exact-control-size` on the row",
-                );
-            }
-            if let Some(a) = own {
-                source = Some(a.span);
+            let choices = sizes(size.as_ref());
+            for state in states {
+                state.heights.check(&rows)?;
+                state.sizes &= choices;
+                if let Some(a) = own {
+                    state.source = Some(a.span);
+                }
+                if state.sizes == 0 {
+                    return refuse(
+                        state.source.unwrap_or(span),
+                        "its buttons have different sizes. Set one `-exact-control-size` on the row",
+                    );
+                }
             }
             Ok(1)
         };
-        let count = super::count_segments(children, &mut button)?;
+        let count = super::count_segments(children, &mut states, &mut button)?;
         if count < 2 {
             return refuse(at, "the group needs at least two radio buttons");
         }

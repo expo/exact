@@ -82,6 +82,11 @@ impl DevelopmentTable {
 }
 
 impl SourceMap {
+    /// Does the development host need source sites to report a split radio group?
+    pub fn requires_segments(&self) -> bool {
+        !self.sites.required_segments.is_empty()
+    }
+
     /// Build XST version 1 with compiler-recorded public source identities.
     pub fn development_table(
         &self,

@@ -204,7 +204,7 @@ impl crate::Lowerer<'_> {
         role: &str,
         plain: &mut dyn FnMut(&[&Attr], &[Node]) -> Option<()>,
     ) -> Option<usize> {
-        count_segments(nodes, &mut |node| {
+        count_segments(nodes, &mut Vec::<()>::new(), &mut |node, _| {
             let Node::Element {
                 tag,
                 attrs,
@@ -252,9 +252,10 @@ fn own_face(a: &Attr) -> bool {
     }
 }
 
-fn count_segments<E>(
+fn count_segments<T: Clone + PartialEq, E>(
     nodes: &[Node],
-    visit: &mut dyn FnMut(&Node) -> Result<usize, E>,
+    states: &mut Vec<T>,
+    visit: &mut dyn FnMut(&Node, &mut [T]) -> Result<usize, E>,
 ) -> Result<usize, E> {
     let mut count = 0;
     for node in nodes {
@@ -264,20 +265,29 @@ fn count_segments<E>(
                     Expr::List(items, _) => items.len().min(2),
                     _ => 2,
                 };
-                n * count_segments(body, visit)?.min(2)
+                n * count_segments(body, states, visit)?.min(2)
             }
-            Node::When { .. }
-            | Node::Match { .. }
-            | Node::MatchArms { .. }
-            | Node::Let { .. }
-            | Node::WithStyle { .. } => {
+            Node::Let { body, .. } | Node::WithStyle { body, .. } => {
+                count_segments(body, states, visit)?
+            }
+            Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                // Each arm follows the same preceding buttons. Later siblings
+                // must be compatible with every outcome of the choice.
                 let mut most = 0;
+                let mut outcomes = Vec::new();
                 for arm in node.child_lists() {
-                    most = most.max(count_segments(arm, visit)?);
+                    let mut branch = states.clone();
+                    most = most.max(count_segments(arm, &mut branch, visit)?);
+                    for state in branch {
+                        if !outcomes.contains(&state) {
+                            outcomes.push(state);
+                        }
+                    }
                 }
+                *states = outcomes;
                 most
             }
-            _ => visit(node)?,
+            _ => visit(node, states)?,
         }
     }
     Ok(count)
