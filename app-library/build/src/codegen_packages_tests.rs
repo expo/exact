@@ -376,7 +376,7 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
         "exact_packages.clipboard_read_text(call, 1, 0)\n",
     )
     .unwrap();
-    let refs = scan_compiled_package_refs(tmp.path(), crate::Host::Hostless);
+    let refs = scan_compiled_package_refs(tmp.path(), crate::Host::Hostless, None);
     assert!(refs["@exact/device"].contains("getInfo"));
     assert!(refs["@exact/location"].contains("getCurrentPosition"));
     assert!(refs["@exact/local-auth"].contains("canAuthenticate"));
@@ -400,7 +400,7 @@ fn zig_exact_app_import_does_not_match_packages() {
         ),
     )
     .unwrap();
-    let refs = scan_compiled_package_refs(tmp.path(), crate::Host::Hostless);
+    let refs = scan_compiled_package_refs(tmp.path(), crate::Host::Hostless, None);
     assert!(
         refs.contains_key("@exact/device") && refs["@exact/device"].contains("getInfo"),
         "expected @exact/device::getInfo, got {refs:?}"

@@ -111,10 +111,12 @@ impl Loader<'_, '_> {
     pub(super) fn load_compiled_packages(
         &mut self,
         target: Option<&str>,
+        manifest: Option<&crate::Manifest>,
     ) -> Result<(), Vec<crate::CompileError>> {
         let scanned = exact_library_build::codegen_packages::scan_compiled_package_refs(
             self.app_root,
             exact_library_build::Host::for_target(target),
+            manifest.or(self.sources.manifest.as_ref()).map(|m| &m.json),
         );
         if scanned.is_empty() {
             return Ok(());
@@ -184,7 +186,7 @@ impl Loader<'_, '_> {
             let mut clipboard = false;
             if self.cx.page_target.as_deref() == Some("watchos") {
                 if !self.app_root.join("watchos.ts").is_file() {
-                    self.load_compiled_packages(Some("watchos"))?;
+                    self.load_compiled_packages(Some("watchos"), None)?;
                 }
             } else if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
@@ -198,7 +200,7 @@ impl Loader<'_, '_> {
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
                     self.load_data_packages(&module, None, None)?;
                 }
-                self.load_compiled_packages(None)?;
+                self.load_compiled_packages(None, None)?;
             }
             let tags = self
                 .units

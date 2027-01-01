@@ -16,8 +16,12 @@ pub(crate) struct CodeText {
 
 /// One text for each language that the app has code in. C and C++ files beside another language
 /// form a text of their own.
-pub(crate) fn compiled_code(app: &Path, host: Host) -> Vec<CodeText> {
-    providers::detect(app, host)
+pub(crate) fn compiled_code(
+    app: &Path,
+    host: Host,
+    manifest: Option<&serde_json::Value>,
+) -> Vec<CodeText> {
+    providers::detect_in(app, host, manifest)
         .unwrap_or_default()
         .into_iter()
         .flat_map(|(language, entry)| library_code(&entry, language))

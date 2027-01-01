@@ -637,8 +637,11 @@ fn packages_are_found_through_a_name_of_the_app_s_own() {
     ] {
         let app = tempfile::tempdir().unwrap();
         fs::write(app.path().join(file), code).unwrap();
-        let found =
-            crate::codegen_packages::scan_compiled_package_refs(app.path(), crate::Host::Hostless);
+        let found = crate::codegen_packages::scan_compiled_package_refs(
+            app.path(),
+            crate::Host::Hostless,
+            None,
+        );
         assert!(found.contains_key("@exact/device"), "{file}: {code}");
     }
 }

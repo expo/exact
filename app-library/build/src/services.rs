@@ -786,7 +786,7 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value, host: Host) -> ServicesNeed {
-    let code = compiled_code(app, host);
+    let code = compiled_code(app, host, Some(manifest));
     if code.is_empty() {
         return ServicesNeed::default();
     }
@@ -816,7 +816,7 @@ pub fn check_service_grants(
     manifest: &serde_json::Value,
     host: Host,
 ) -> Result<(), String> {
-    let code = compiled_code(app, host);
+    let code = compiled_code(app, host, Some(manifest));
 
     if uses_http_code(&code) && !sends(manifest) {
         return Err(

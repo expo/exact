@@ -175,8 +175,9 @@ const WHOLE_PACKAGE: &str = "*";
 pub fn scan_compiled_package_refs(
     app: &Path,
     host: crate::Host,
+    manifest: Option<&Json>,
 ) -> BTreeMap<String, BTreeSet<String>> {
-    package_refs(&compiled_code(app, host))
+    package_refs(&compiled_code(app, host, manifest))
 }
 
 pub(crate) fn package_refs(code: &[CodeText]) -> BTreeMap<String, BTreeSet<String>> {

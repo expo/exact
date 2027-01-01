@@ -81,6 +81,14 @@ pub fn provider_roots_for(app: &Path, host: Host) -> Vec<(String, PathBuf)> {
     else {
         return Vec::new();
     };
+    provider_roots_in(app, host, &manifest)
+}
+
+fn provider_roots_in(
+    app: &Path,
+    host: Host,
+    manifest: &serde_json::Value,
+) -> Vec<(String, PathBuf)> {
     manifest["packages"]
         .as_array()
         .into_iter()
@@ -170,8 +178,19 @@ pub(super) fn detect_for_target(
 }
 
 pub(super) fn detect(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
+    detect_in(app, host, None)
+}
+
+pub(super) fn detect_in(
+    app: &Path,
+    host: Host,
+    manifest: Option<&serde_json::Value>,
+) -> Result<Vec<(Language, PathBuf)>, String> {
     let mut found = Vec::new();
-    let providers = provider_roots_for(app, host);
+    let providers = match manifest {
+        Some(m) => provider_roots_in(app, host, m),
+        None => provider_roots_for(app, host),
+    };
     for (_, root) in &providers {
         if let Some(reason) = provider_conflict(root, host) {
             return Err(reason);
