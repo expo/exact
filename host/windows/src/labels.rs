@@ -307,7 +307,7 @@ struct Laid {
     frame: u64,
 }
 
-fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang, hint): &Shape) -> u64 {
+fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang, _): &Shape) -> u64 {
     let mut hasher = DefaultHasher::new();
     let face = &style.face;
     let real = [face.size, face.spacing, style.height.unwrap_or(-1.)].map(f32::to_bits);
@@ -326,7 +326,7 @@ fn hash(text: &str, (style, w, h, single, alignment, ellipsis, lang, hint): &Sha
         face.decoration,
     );
     (
-        text, real, words, drawn, w, h, single, alignment, ellipsis, lang, hint,
+        text, real, words, drawn, w, h, single, alignment, ellipsis, lang,
     )
         .hash(&mut hasher);
     hasher.finish()
@@ -453,7 +453,10 @@ impl Labels {
             Some(runs) => runs.spans[0].face,
             None => Face::of(view, id),
         };
-        let hint = label.hint_size(view);
+        #[cfg(feature = "forms")]
+        let hint = meta.and_then(|m| label.hint_size(view, m));
+        #[cfg(not(feature = "forms"))]
+        let hint = None;
         let shown = Face {
             size: hint.map_or(face.size, f32::from),
             ..face
@@ -545,11 +548,11 @@ impl Labels {
                 .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
             crate::forms::decorations::visible(runs, start, label.text, _opacity, disabled)
         });
-        // Keep a separate slot for each decorated input, even for equal strings.
+        // Keep a separate slot for each decorated input and each hint with its own size, even for
+        // equal strings.
+        let per_field = several || hint.is_some();
         #[cfg(feature = "field-decorations")]
-        let per_field = several || decorations.is_some();
-        #[cfg(not(feature = "field-decorations"))]
-        let per_field = several;
+        let per_field = per_field || decorations.is_some();
         let place = if per_field {
             label.id.into()
         } else {

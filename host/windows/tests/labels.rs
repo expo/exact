@@ -850,6 +850,7 @@ mod native {
     }
 
     /// Chromium places both hints this way at every size here, with and without a line height.
+    #[cfg(feature = "forms")]
     #[test]
     fn a_hint_with_its_own_size_sits_where_chromium_draws_it() {
         use display::paint::{paint_native, Surface};
@@ -887,10 +888,6 @@ mod native {
                     );
                     let cap = if hint == 12 { 9 } else { 20 };
                     assert!(near(shown[1] - shown[0], cap), "{size} {hint}: {shown:?}");
-                    // Without `forms` a textarea draws one line.
-                    if cfg!(not(feature = "forms")) {
-                        continue;
-                    }
                     let shown = ink("textarea", line, size, hint, "");
                     let typed = ink("textarea", line, hint, hint, "HH");
                     assert!(
@@ -1155,7 +1152,10 @@ fn only_the_hint_of_an_empty_field_has_its_own_size() {
             label: Label<'_>,
             _: &mut Option<&mut Vec<Quad>>,
         ) -> bool {
-            self.0.push((label.text.into(), label.hint_size(view)));
+            self.0.push((
+                label.text.into(),
+                label.hint_size(view, view.companion.node(label.id).unwrap()),
+            ));
             true
         }
     }

@@ -5,6 +5,8 @@ use crate::font;
 #[cfg(feature = "native-fields")]
 use crate::frame::inner;
 use crate::frame::{Clip, Frame, Grid, Radii, Rect};
+#[cfg(feature = "native-fields")]
+use exact_core_engine::TerminalNodeMeta;
 use exact_scene::text::WhiteSpace;
 use exact_scene::Kind;
 
@@ -46,8 +48,10 @@ impl Label<'_> {
     }
 
     /// The size of the hint that an empty field shows, if it is not that of the field's text.
-    pub fn hint_size(&self, view: &View<'_>) -> Option<u8> {
-        let data = view.companion.node(self.id)?.dataset.as_deref()?;
+    /// `meta` is the companion's row of this label.
+    #[cfg(feature = "native-fields")]
+    pub fn hint_size(&self, view: &View<'_>, meta: &TerminalNodeMeta) -> Option<u8> {
+        let data = meta.dataset.as_deref().filter(|_| self.field(view))?;
         let size = exact_core_plan::native_tables::placeholder_size(data)?;
         let value = super::field_value(view.snapshot, view.companion, view.typed, self.id);
         value.is_empty().then_some(size)

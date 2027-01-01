@@ -836,7 +836,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Windows and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -864,7 +864,7 @@ component App:
         font-size=16
 ```
 
-Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. The system’s text size enlarges the hint together with the rest of the page.
+Windows accepts the same range on text inputs, password inputs and textareas, and places the hint as on iOS and macOS. There the hint above is 16px, and the system’s text size enlarges it together with the entered text and the rest of the page.
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 

@@ -164,6 +164,11 @@ fn a_field_takes_a_hint_size_and_no_other_data() {
         plan.strings.set(at, size);
         assert!(refused(&plan).contains("Dataset"), "{size}");
     }
+    // A colour well has no hint. The compiler refuses this, so the plan is changed by hand.
+    let mut plan = field("input type=\"email\"", "");
+    let at = plan.strings.iter().position(|s| s == "email").unwrap();
+    plan.strings.set(at, "color");
+    assert!(refused(&plan).contains("Dataset"));
 }
 
 const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
