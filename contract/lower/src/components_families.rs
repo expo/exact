@@ -90,34 +90,30 @@ component DeriveAliasStateColorBox(tint: string):
     view background-color=bg:
       text "z"
 "##;
-    let (plan, census) = lower_with_census(src, None, crate::ComponentTier::Frames, true);
-    let census = census.unwrap();
-    assert_eq!(census.final_defs, vec!["ColorBox"], "{census:#?}");
-    assert_eq!(plan.component_uses.len(), 2);
-    let cbox = census
-        .components
-        .iter()
-        .find(|c| c.name == "ColorBox")
-        .unwrap();
-    assert_eq!(
-        cbox.remaining_inline_uses, 2,
-        "dyn_color and multi-side list must stay inline"
-    );
-    assert_eq!(cbox.context_counts.get("unproved_tint"), Some(&2));
-    let sbox = census
-        .components
-        .iter()
-        .find(|c| c.name == "StateColorBox")
-        .unwrap();
-    assert_eq!(sbox.stage, crate::FramingStage::Fallback);
-    assert_eq!(sbox.rejection_reason.as_deref(), Some("literal-input"));
-    let dbox = census
-        .components
-        .iter()
-        .find(|c| c.name == "DeriveAliasStateColorBox")
-        .unwrap();
-    assert_eq!(dbox.stage, crate::FramingStage::Fallback);
-    assert_eq!(dbox.rejection_reason.as_deref(), Some("literal-input"));
+    for web_target in [false, true] {
+        let (plan, census) = super::lower_with_options(
+            src,
+            None,
+            crate::ComponentTier::Frames,
+            crate::LowerOptions {
+                web_target,
+                capture_framing_census: true,
+                ..Default::default()
+            },
+        );
+        let census = census.unwrap();
+        assert_eq!(census.final_defs, vec!["ColorBox"], "{census:#?}");
+        assert_eq!(plan.component_uses.len(), 2);
+        let component = |name: &str| census.components.iter().find(|c| c.name == name).unwrap();
+        let cbox = component("ColorBox");
+        assert_eq!(cbox.remaining_inline_uses, 2);
+        assert_eq!(cbox.context_counts.get("unproved_tint"), Some(&2));
+        for name in ["StateColorBox", "DeriveAliasStateColorBox"] {
+            let entry = component(name);
+            assert_eq!(entry.stage, crate::FramingStage::Fallback);
+            assert_eq!(entry.rejection_reason.as_deref(), Some("literal-input"));
+        }
+    }
 }
 
 #[test]
@@ -414,7 +410,6 @@ component DefaultShadowCaller(label: string, press: action()):
         );
     }
 
-    // A web factory cannot enumerate the background colours of a forwarded string.
     let file = designed(src, None);
     let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();
@@ -433,7 +428,7 @@ component DefaultShadowCaller(label: string, press: action()):
         None,
     )
     .unwrap();
-    assert!(!web
+    assert!(web
         .component_defs
         .iter()
         .any(|d| web.str(d.name) == "ButtonBase"));

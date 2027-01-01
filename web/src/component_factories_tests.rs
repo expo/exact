@@ -1399,3 +1399,47 @@ fn indexed_background_colors_keep_the_lookup_and_hex_check() {
         assert!(page.contains("#abcdef"));
     }
 }
+
+#[test]
+fn shared_buttons_update_their_colors_and_keep_separate_counts() {
+    let source = r##"component App:
+  state n = 0
+  action hit:
+    n = n + 1
+  view:
+    column:
+      text `total ${n}`
+      Press(fg=(n == 0 ? "#123" : "#abc"), press=hit)
+      Press(fg=(n == 1 ? "#abc" : "#345"), press=hit)
+      Press(fg=(n == 2 ? "#abc" : "#567"), press=hit)
+      Press(fg=(n == 3 ? "#abc" : "#789"), press=hit)
+component Press(fg: string, press: action()):
+  state clicks = 0
+  action act:
+    clicks = clicks + 1
+    press()
+  view:
+    button press=act color=fg border-color=fg:
+      text `${clicks}`
+"##;
+    runs_alike(
+        "Press",
+        source,
+        4,
+        "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
+    );
+    for property in ["color", "border-color", "background-color"] {
+        let invalid = source
+            .replace("color=fg border-color=fg", &format!("{property}=fg"))
+            .replace("#abc", "bad-ink");
+        let result = crate::tests::build_app(CALLS, &invalid, false).1;
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.message.contains("bad-ink")),
+            "{property}: {:?}",
+            result.findings
+        );
+    }
+}

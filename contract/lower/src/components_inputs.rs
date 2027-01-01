@@ -611,11 +611,6 @@ pub(crate) fn shared_inputs<'a>(
                                         .or_default()
                                         .extend(rows.iter().copied());
                                 } else {
-                                    use exact_kernel_style::StyleId::{
-                                        BackgroundColor, Fill, Stroke,
-                                    };
-                                    inputs.open_dimension |=
-                                        !matches!(rows, [Fill | Stroke | BackgroundColor]);
                                     inputs
                                         .dimension_props
                                         .entry(name)
