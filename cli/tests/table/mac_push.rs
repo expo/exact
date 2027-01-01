@@ -166,12 +166,34 @@ component App:
     run("build macos --release --out installed", true);
     let bundle = dir.join("installed/Reader.app");
     let resources = bundle.join("Contents/Resources");
-    // Date the shipped root 91 days back before signing the app. The host and
-    // publisher then see the same expired root without setting the machine clock.
-    let old = signing::expired_first_root(dir);
     let file = resources.join("delivery.json");
     let mut shipped: exact_delivery::DeliveryBootstrap =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let reader = exact_delivery::prepare::MAC_PICTURES;
+    assert!(shipped.linked_capabilities.remove(reader));
+    fs::write(&file, serde_json::to_vec(&shipped).unwrap()).unwrap();
+    edit("Text only", 1, "");
+    run("push macos --against installed/Reader.app --keys private/release --commit text --out legacy", true);
+    let update: Value =
+        serde_json::from_slice(&fs::read(dir.join("legacy/update.json")).unwrap()).unwrap();
+    let text: exact_delivery::BundleManifest =
+        serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
+    assert!(!text.assets.contains_key("assets/mark.png"));
+    assert!(!text.linked_capabilities.contains(reader));
+    let mark = dir.join("assets/mark.png");
+    let mut png = fs::read(&mark).unwrap();
+    png[0] ^= 1;
+    fs::write(mark, png).unwrap();
+    let refusal = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", refusal.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains(reader),
+        "{why}"
+    );
+    shipped.linked_capabilities.insert(reader.into());
+    // Date the shipped root 91 days back before signing the app. The host and
+    // publisher then see the same expired root without setting the machine clock.
+    let old = signing::expired_first_root(dir);
     shipped.root_text = old.root_text;
     let (_, first_root) = exact_trust::parse_root(shipped.root_text.as_bytes()).unwrap();
     let installed = serde_json::to_vec(&shipped).unwrap();

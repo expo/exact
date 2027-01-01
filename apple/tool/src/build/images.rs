@@ -390,16 +390,49 @@ impl Pictures {
     }
 }
 
-/// The Mac publisher signs the files in the staged app, after host exclusions
-/// and SVG baking. A computed source can select a file without a suffix.
+/// Check source files only for readers missing from the archived executable.
+pub fn check_ios_source_pictures(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    bundle: &Path,
+    installed: &exact_delivery::DeliveryBootstrap,
+) -> Result<()> {
+    let omitted = contract::Manifest::read(app)?.omitted_assets(app, "ios")?;
+    for (reader, select) in READERS {
+        if !installed.linked_capabilities.contains(reader) {
+            visit_files(app, select(plan), |name, blob| {
+                if !omitted.contains(name)
+                    && !exact_delivery::prepare::bundled_picture(bundle, name, blob)
+                {
+                    return Err(Failure::check(format!(
+                        "The update brings {name}. Ship an iOS build with {reader}."
+                    )));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn record_pictures(
     bundle: &Path,
     plan: &exact_plan::Plan,
     files: &mut BTreeMap<String, exact_delivery::Blob>,
 ) -> Result<()> {
+    visit_files(bundle, page_pictures(plan), |name, blob| {
+        files.insert(name.into(), blob);
+        Ok(())
+    })
+}
+
+fn visit_files(
+    bundle: &Path,
+    pictures: Pictures,
+    mut visit: impl FnMut(&str, exact_delivery::Blob) -> Result<()>,
+) -> Result<()> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
-    let pictures = page_pictures(plan);
     if !pictures.needed() {
         return Ok(());
     }
@@ -433,7 +466,7 @@ pub(super) fn record_pictures(
             let mut digest = Sha256::new();
             let bytes = std::io::copy(&mut file, &mut digest)?;
             let sha256 = digest.finalize().into();
-            files.insert(name.into(), exact_delivery::Blob { bytes, sha256 });
+            visit(name, exact_delivery::Blob { bytes, sha256 })?;
         }
     }
     Ok(())

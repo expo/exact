@@ -701,7 +701,11 @@ from the candidate app.
 
 Run the publication check against the shipped build. If it names the
 picture and a missing reader, ship a new binary with that reader first.
-An older app can still take a text change that keeps its bundled icon.
+For a text change, keep the original picture beside the shipped plan.
+With `--against`, both hosts compare the file with the archived copy
+when the reader is missing. Mac publication leaves an identical file
+out of the update. For a prepared iOS update, leave it out of `assets`
+yourself.
 For a tab icon such as `` `assets/tabs/${name}.png` ``, replacing
 `assets/page.png` alone needs only the page reader. Replacing
 `assets/tabs/home.png` needs the icon reader too. If a computed source

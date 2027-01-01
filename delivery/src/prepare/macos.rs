@@ -41,6 +41,7 @@ fn check_pictures(installed: &DeliveryBootstrap, manifest: &BundleManifest) -> R
 /// The bundle of an update built in `resources`. `roots` leads on from the root of `installed`.
 pub fn mac_manifest(
     installed: &DeliveryBootstrap,
+    shipped: &Path,
     resources: &Path,
     roots: &RootList,
 ) -> Result<BundleManifest> {
@@ -65,6 +66,11 @@ pub fn mac_manifest(
         plan_requirements: None,
     };
     validated_blobs(&manifest.assets)?;
+    if !installed.linked_capabilities.contains(MAC_PICTURES) {
+        manifest
+            .assets
+            .retain(|name, blob| !picture(name) || !bundled_picture(shipped, name, *blob));
+    }
     if !check_pictures(installed, &manifest)? {
         manifest.linked_capabilities.remove(MAC_PICTURES);
     }

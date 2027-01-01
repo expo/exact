@@ -301,29 +301,30 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
     let first = only(&installed);
     let mut roots = only(&installed);
     roots.push(renewed.clone()).unwrap();
-    let built = mac_manifest(&installed, &resources, &roots).unwrap();
+    let built = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap();
     assert_eq!(built.assets, manifest.assets);
     // Another root 1 is not a renewal.
     let mut other = Fixture::new();
     other.root.issued_at += 1;
     fs::write(resources.join("delivery.json"), boot(1, &root(&other))).unwrap();
-    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
+    let error = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     // A later version number alone is no renewal, whatever signed it.
     fs::write(resources.join("delivery.json"), boot(2, &renewed)).unwrap();
-    assert!(mac_manifest(&installed, &resources, &first).is_err());
+    assert!(mac_manifest(&installed, f.dir.path(), &resources, &first).is_err());
     let mut forged = f.root.clone();
     forged.issued_at -= 1;
     let forged = String::from_utf8(f.sign(&exact_trust::serialize_root(&forged))).unwrap();
     fs::write(resources.join("delivery.json"), boot(2, &forged)).unwrap();
-    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
+    let error = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     // A source with an earlier root than the shipped build is not a renewal either.
     fs::write(&path, boot(2, &renewed)).unwrap();
     fs::write(resources.join("delivery.json"), boot(1, &shipped)).unwrap();
-    let error = mac_manifest(&mac_build(&path).unwrap(), &resources, &roots).unwrap_err();
+    let error =
+        mac_manifest(&mac_build(&path).unwrap(), f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     let signatures = std::cell::Cell::new(0);

@@ -175,8 +175,8 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
     }
 
     /// Visits each word that `binding` of a child of `tab` can take, and `None` where it can take
-    /// others. A prop of a component takes what the calls in `tab` pass, so that the same component
-    /// elsewhere has no say.
+    /// others. Below the bar only calls in this tab or bar supply icons. A component
+    /// enclosing the bar takes arguments from all its callers, including forwarded props.
     fn visit_sources(
         &self,
         bar: NodesId,
@@ -187,8 +187,8 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
     ) {
         let p = self.plan;
         let mut seen = BTreeSet::new();
-        let mut pending = Vec::from([(binding.expr, arm)]);
-        while let Some((expr, arm)) = pending.pop() {
+        let mut pending = Vec::from([(binding.expr, arm, false)]);
+        while let Some((expr, arm, outside)) = pending.pop() {
             let binding = BindingsRow { expr, ..binding };
             let (mut props, mut closed) = (Vec::new(), false);
             if SELECT & crate::COMPONENTS != 0 {
@@ -210,16 +210,21 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
                 if !seen.insert(id) {
                     continue;
                 }
-                // A call can supply the image in a tab or the tab in its bar.
+                let outside = outside
+                    || p.frame_cut(p.node(bar).arm, Some(p.component_def(def).arm))
+                        .is_some();
                 let mut found = false;
                 for call in p.component_uses.iter().filter(|u| u.def == def) {
-                    let parents = self.nearest(call.parent, call.arm);
-                    if parents.contains(&tab) || parents.contains(&bar) {
-                        found = true;
-                        match call.args.iter().nth(prop as usize) {
-                            Some(arg) => pending.push((p.arg(arg).expr, call.arm)),
-                            None => visit(binding, arm, None),
+                    if !outside {
+                        let parents = self.nearest(call.parent, call.arm);
+                        if !parents.contains(&tab) && !parents.contains(&bar) {
+                            continue;
                         }
+                    }
+                    found = true;
+                    match call.args.iter().nth(prop as usize) {
+                        Some(arg) => pending.push((p.arg(arg).expr, call.arm, outside)),
+                        None => visit(binding, arm, None),
                     }
                 }
                 if !found {

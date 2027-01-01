@@ -594,23 +594,35 @@ fn an_older_binary_names_the_picture_it_cannot_replace() {
 }
 
 #[test]
-fn a_source_check_without_assets_needs_no_picture_reader() {
+fn a_source_check_compares_pictures_with_the_archived_app() {
     let (_, bootstrap) = ios_fixture();
-    let source = "component App:\n  view:\n    image \"assets/mark.png\" alt=\"\"\n";
+    let source = "component App:\n  view:\n    image \"assets/mark.png\" alt=\"Before\"\n";
     let plan = contract::compile(source).unwrap().encode();
     let raw = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
-    let files = [
-        ("App.app/App", b"release".as_slice()),
-        ("App.app/delivery.json", &bootstrap),
-        ("app.contract", source.as_bytes()),
-        (
-            "assets/mark.png",
-            include_bytes!("../../../apple/tool/tests/navigation/panes/assets/mark.png"),
-        ),
-        ("linked-expressions.json", &raw),
-        ("App.app/hello.plan", &plan),
-    ];
+    let mark = include_bytes!("../../../apple/tool/tests/navigation/panes/assets/mark.png");
+    let updated = source.replace("Before", "After");
     let command = selected_build(&raw).replace("--ios-build", "exact push ios --check --against");
-    let out = run(&command, &files).0;
+    let check = |picture: &[u8]| {
+        let files = [
+            ("App.app/App", b"release".as_slice()),
+            ("App.app/delivery.json", &bootstrap),
+            ("app.contract", updated.as_bytes()),
+            ("assets/mark.png", picture),
+            ("App.app/assets/mark.png", mark),
+            ("linked-expressions.json", &raw),
+            ("App.app/hello.plan", &plan),
+        ];
+        run(&command, &files).0
+    };
+    let out = check(mark);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let mut changed = *mark;
+    changed[0] ^= 1;
+    let out = check(&changed);
+    assert_ne!(out.verdict, Verdict::Pass);
+    let why = format!("{:?}", out.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains("host.ios.v1.pictures"),
+        "{why}"
+    );
 }

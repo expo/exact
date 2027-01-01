@@ -435,6 +435,13 @@ fn asset(dir: &Directory, m: &BundleManifest, name: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// A build without the reader can show only the bytes it shipped.
+pub fn bundled_picture(bundle: &Path, name: &str, blob: Blob) -> bool {
+    open_input(&bundle.join(name))
+        .and_then(|file| verify_blob(file, blob))
+        .is_ok()
+}
+
 /// The candidate build lists every reader it links. Check the plans against
 /// the readers the binary has, and sign exactly the list that passed.
 pub fn retain_picture_readers(
