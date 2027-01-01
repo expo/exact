@@ -412,7 +412,6 @@ pub(super) fn show_providers(
         views,
         editors,
     } = connect(&app, &plan, linked)?;
-    calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
     let row = api::providers::WindowServices::for_app(&app, &plan);
     let row_commands = row.is_some_and(|row| row.commands());

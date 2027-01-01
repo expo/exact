@@ -172,12 +172,9 @@ pub(super) fn stage(
             }
         }
         let release = local::inspect(root, plan, Target::Windows)?;
-        for (id, digest) in &release.implementations {
+        for id in release.implementations.keys() {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
-            if stage.load(&schema, Target::Windows, digest, host)? {
-                continue;
-            }
             let mut api = codegen::generate_windows(&schema)?;
             if schema.slices.iter().flat_map(|slice| &slice.grants).any(|grant| {
                 matches!(grant, exact_module_schema::GrantSpec::Capability { name } if name == "clipboard.write")
@@ -229,12 +226,7 @@ pub(super) fn stage(
     if sounds {
         identity.push_str(" sounds");
     }
-    stage.provider_images = decoder
-        || !stage.libraries.is_empty()
-            && plan
-                .nodes
-                .iter()
-                .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    stage.provider_images = decoder;
     if stage.provider_images {
         identity.push_str(" images");
     }
@@ -537,20 +529,6 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
-    let mut libraries = Vec::new();
-    for (_, library) in &stage.libraries {
-        let cache = builds.join("rust");
-        library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
-        let file = library.file();
-        let path = folder.join(&file);
-        let (hash, decoder) = if stage.provider_images {
-            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
-            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
-        } else {
-            (digest(&path)?, None)
-        };
-        libraries.push((file, hash, decoder));
-    }
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
@@ -578,7 +556,6 @@ pub(super) fn link(
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
-        &libraries,
         built_surface
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
@@ -591,11 +568,8 @@ pub(super) fn link(
                 .files
                 .insert(format!("src/{}", api::APP_CODE_FILE), bytes);
         }
-        for name in libraries
-            .iter()
-            .map(|(name, ..)| name.as_str())
-            .chain(surfaces.map(|_| "surface.dll"))
-        {
+        if surfaces.is_some() {
+            let name = "surface.dll";
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
             stage.files.insert(format!("src/{name}"), bytes);
         }
@@ -620,7 +594,7 @@ pub(super) fn link(
             configure(cargo, release, uniform, &source, target, vendor)
         },
     )?;
-    if stage.queries.is_some() || !stage.libraries.is_empty() {
+    if stage.queries.is_some() {
         verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
@@ -694,7 +668,6 @@ fn program(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
@@ -702,7 +675,6 @@ fn program(
         source,
         runner,
         identity,
-        libraries,
         surface,
     )
 }
@@ -718,7 +690,6 @@ fn program_for(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
@@ -783,7 +754,6 @@ fn program_for(
             }
         }
     }
-    let mut lookup = String::new();
     if portable {
         feature.push_str(r#", "portable""#);
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
@@ -791,34 +761,13 @@ fn program_for(
             extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
         }
     }
-    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
     if let Some(name) = &stage.decoder_for {
-        if decoders.is_empty() && app_code.is_none() {
+        if app_code.is_none() {
             return Err(format!("Windows needs a decoder for `{name}`. Export decodeImage from app code or package a PNG, JPEG or WebP."));
         }
     }
     if stage.provider_images {
         feature.push_str(r#", "provider-images""#);
-        extra_args.push_str(&format!(", &{decoders:?}"));
-    }
-    let libraries: Vec<_> = libraries
-        .iter()
-        .map(|(name, hash, _)| (name, hash))
-        .collect();
-    if !libraries.is_empty() {
-        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
-        if portable {
-            lookup.push_str("match name {\n");
-            for (name, digest) in &libraries {
-                lookup.push_str(&format!(
-                    "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
-                ));
-            }
-            lookup.push_str("_ => Err(name.into()), }\n");
-        } else {
-            lookup.push_str("Ok(name.into())\n");
-        }
-        lookup.push_str("}\n");
     }
     if let Some((digest, capture)) = surface {
         extra_args.push_str(&format!(", {digest:?}"));
@@ -920,10 +869,9 @@ fn program_for(
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
 {modules}
-{lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
+    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]){extra_args});
 }}
 "
     );

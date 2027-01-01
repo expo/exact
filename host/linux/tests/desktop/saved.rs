@@ -97,7 +97,6 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let package = Package {
         schema: local::load(app.path(), "local/still", Target::Linux).unwrap(),
         open: Box::new(|| Box::new(Still)),
-        library: None,
     };
     let grants = SessionGrants::default();
     let folder = Some(data.path());
@@ -105,8 +104,6 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let packed = api::providers::describe(app.path(), &plan, false, [0; 32]).unwrap();
     let mut images = packed.images;
     images.open_saved(&plan, folder.map(Into::into));
-    // Only a library can have a decoder, so a picture never waits for this module.
-    calls.install_decoders(&mut images);
     assert!(images.folder.as_ref().unwrap().decoders.is_empty());
 
     let links = api::providers::links(&plan);

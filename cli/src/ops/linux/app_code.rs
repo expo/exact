@@ -15,7 +15,6 @@ pub(super) fn copy_libraries(
     surfaces: bool,
     app_code: bool,
 ) -> std::io::Result<()> {
-    use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
     for file in fs::read_dir(dir)? {
         let file = file?;
         let name = file.file_name();
@@ -26,7 +25,7 @@ pub(super) fn copy_libraries(
             && text.ends_with(".so")
             && text != api::app_code::FILE
             && file.file_type()?.is_file();
-        if runtime || text.starts_with(MODULE) {
+        if runtime {
             fs::copy(dir.join(&name), lib.join(&name))?;
         }
     }

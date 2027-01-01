@@ -28,20 +28,8 @@ fn locate(app: &Path, path: &Path, line: usize, column: usize) -> Option<Range> 
         return None;
     }
     let name = file.strip_prefix(app).unwrap_or(&file);
-    if !name.starts_with("modules") {
-        if extension != "rs" {
-            return None;
-        }
-        if name.is_absolute() {
-            let mut modules = app.join("modules").read_dir().ok()?.flatten();
-            let declared = modules.any(|dir| {
-                exact_module_schema::local::rust::inputs(&dir.path())
-                    .is_ok_and(|files| files.contains(&file))
-            });
-            if !declared {
-                return None;
-            }
-        }
+    if !name.starts_with("modules") && (extension != "rs" || name.is_absolute()) {
+        return None;
     }
     let text = std::fs::read_to_string(&file).ok()?;
     let start = std::iter::once(0)

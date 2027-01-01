@@ -2,7 +2,6 @@
 use super::{dev::watch::InputWatch, providers::Stage, stage};
 use exact_diag::{ids, Diagnostic};
 use exact_js_ts_build::calls;
-use exact_module_schema::local::rust::desktop;
 use exact_op::{Outcome, Request};
 use exact_plan::Plan;
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
@@ -455,6 +454,38 @@ pub(super) fn compile_with(
 
 pub(super) const COLLECTION: &str = "Windows cannot open an app with a data collection yet.";
 
+fn screen_capture_test_provider(
+    testing: bool,
+    root: &Path,
+    plan: &Plan,
+    dir: &Path,
+) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
+    let mut entries = std::collections::BTreeMap::new();
+    if testing
+        && plan
+            .app_sources()
+            .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
+    {
+        let id = "local/screen-capture";
+        let schema = exact_module_schema::local::interface(root, id)?;
+        exact_module_schema::local::install::check_display_fixture(&schema)?;
+        let module = dir.join("modules/screen-capture");
+        let files = exact_module_schema::local::install::files("screen-capture")?;
+        for (name, text) in files {
+            let path = module.join(&name);
+            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let contents = if name == "windows/capture.rs" {
+                include_str!("windows/display_fixture.rs")
+            } else {
+                &text
+            };
+            fs::write(path, contents).map_err(|e| e.to_string())?;
+        }
+        entries.insert(id.to_string(), module.join("windows/app.rs"));
+    }
+    Ok(entries)
+}
+
 /// Write the package into `dir` and have the installed program read it. A new
 /// copy of the program could wait half a minute for a virus scan.
 fn pack(
@@ -467,29 +498,7 @@ fn pack(
     let (bytes, app_code_build) = if let Some(deferred) = &package.app_code_encode {
         let (plan, art, _) = deferred.as_ref();
         let dll = dir.join(api::APP_CODE_FILE);
-        let mut entries = std::collections::BTreeMap::new();
-        if package.testing
-            && plan
-                .app_sources()
-                .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
-        {
-            let id = "local/screen-capture";
-            let schema = exact_module_schema::local::interface(root, id)?;
-            exact_module_schema::local::install::check_display_fixture(&schema)?;
-            let module = dir.join("modules/screen-capture");
-            let files = exact_module_schema::local::install::files("screen-capture")?;
-            for (name, text) in files {
-                let path = module.join(&name);
-                fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-                let contents = if name == "windows/capture.rs" {
-                    include_str!("windows/display_fixture.rs")
-                } else {
-                    &text
-                };
-                fs::write(path, contents).map_err(|e| e.to_string())?;
-            }
-            entries.insert(id.to_string(), module.join("windows/app.rs"));
-        }
+        let entries = screen_capture_test_provider(package.testing, root, plan, dir)?;
         let read = stage::build_with_entries(
             root,
             &root.join("target/exact-windows/app-code"),
@@ -723,10 +732,7 @@ fn is_library(file: &[u8], swift: bool) -> bool {
     {
         return true;
     }
-    let name = file.strip_prefix(desktop::PREFIX.as_bytes());
-    let name = name.and_then(|name| name.strip_suffix(b".dll"));
-    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
-    name.is_some_and(|name| !name.is_empty() && name.iter().all(word))
+    false
 }
 
 /// Whether `bytes` is a zip file of one build: `folder` with the package, the program that has
@@ -1307,7 +1313,7 @@ export function ask(token: string): string {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 
         // The library of a module that the next build no longer has.
-        let library = "exact_module_meter.dll";
+        let library = "exact_app_code.dll";
         fs::write(dest.join(library), "").unwrap();
         fs::write(dest.join("surface.dll"), "").unwrap();
         let next = folder(root.path(), "next", "new");
@@ -1436,8 +1442,8 @@ export function ask(token: string): string {
         assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
         assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
         let with = |library| ["Été/app.exact", library, "Été/Été.exe"];
-        assert!(holds_app(&with("Été/exact_module_meter.dll")));
-        assert!(!holds_app(&with("Mail/exact_module_meter.dll")));
+        assert!(holds_app(&with("Été/exact_app_code.dll")));
+        assert!(!holds_app(&with("Mail/exact_app_code.dll")));
         assert!(!holds_app(&with("Été/meter.dll")));
         assert!(!holds_app(&with("Été/swiftCore.dll")));
         let swift = [

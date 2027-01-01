@@ -72,15 +72,11 @@ impl Sources {
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
         }
-        for (id, digest) in &release.implementations {
+        for id in release.implementations.keys() {
             if !id.starts_with("local/") {
                 continue;
             }
             let schema = local::load(root, id, Target::Linux)?;
-            let host = "exact_linux::providers";
-            if out.stage.load(&schema, Target::Linux, digest, host)? {
-                continue;
-            }
             out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
             out.stage
@@ -1201,12 +1197,6 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<std::collections::BTreeSet<PathBuf>, String> {
     let (mut sources, input) = Sources::verified(root, plan, app)?;
-    if !sources.stage.libraries.is_empty() {
-        let cache = root.join("target/exact-linux/modules/rust");
-        sources.stage.compile(root, &cache, output)?;
-        // Cargo read the app's own files.
-        Sources::verified(root, plan, app)?;
-    }
     let sdk = sdk_root()?;
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");
