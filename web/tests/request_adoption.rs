@@ -8,8 +8,8 @@ use std::{
     time::Duration,
 };
 
-#[path = "request-adoption/languages.rs"]
-mod languages;
+#[path = "request-adoption/fixtures.rs"]
+mod fixtures;
 
 const FIXTURE: &str = include_str!("request-adoption/app.contract");
 const LIMITS: request::Limits = request::Limits {
@@ -528,10 +528,18 @@ fn publish_request_adoption() {
         ("component", FIXTURE.to_owned()),
         ("words", FIXTURE.to_owned()),
         ("shell-words", client(&split())),
-        ("linked-words", languages::linked()),
+        ("linked-words", fixtures::linked()),
         (
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
+        ),
+        (
+            "commands",
+            include_str!("request-adoption/commands.contract").to_owned(),
+        ),
+        (
+            "stateless",
+            include_str!("request-adoption/stateless.contract").to_owned(),
         ),
         ("root", root_state()),
         ("controls", controls()),
@@ -585,7 +593,7 @@ fn publish_request_adoption() {
         let source = source.replace("https://shop.example", &origin);
         let words = name.ends_with("words");
         let source = if words {
-            languages::translate(&app, &source)
+            fixtures::translate(&app, &source)
         } else {
             source
         };
@@ -598,6 +606,9 @@ fn publish_request_adoption() {
         }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
+        }
+        if name == "commands" {
+            fixtures::commands(&app, &mut manifest);
         }
         if name.starts_with("shell") {
             manifest["web_routes"] = json!({"client_shell":true});
@@ -665,7 +676,8 @@ fn publish_request_adoption() {
             ("bare", "Lamp 7", 0),
         ] {
             if words && !matches!(page, "answered" | "bare")
-                || matches!(name, "scroll" | "shell-forms") && page != "answered"
+                || matches!(name, "scroll" | "commands" | "stateless" | "shell-forms")
+                    && page != "answered"
             {
                 continue;
             }
