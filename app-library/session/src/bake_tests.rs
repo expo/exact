@@ -217,6 +217,8 @@ fn clock_reads_in_templates_and_after_multiline_strings() {
                 "java.time.LocalDate.now()",
                 "LocalDateTime.now()",
                 "java.util.Date()",
+                "GregorianCalendar()",
+                r#""""ends in a quote"""" + System.nanoTime()"#,
                 "Calendar.getInstance()",
                 "val clock = Clock.System",
                 "fun today(c: Clock = Clock.System)",
@@ -238,6 +240,7 @@ fn clock_reads_in_templates_and_after_multiline_strings() {
                 "Date(timeIntervalSinceNow: 1)",
                 "time(nil)",
                 "DispatchTime.now()",
+                "return .now",
                 "mach_absolute_time()",
                 "ProcessInfo.processInfo.systemUptime",
                 "nowMs()",
@@ -247,7 +250,12 @@ fn clock_reads_in_templates_and_after_multiline_strings() {
         ("rust", &["now_ms()", "libc::time(ptr)", "Utc::now()"][..]),
         (
             "c",
-            &["exact_clock(rt)", "clock()", "mach_absolute_time()"][..],
+            &[
+                "exact_clock(rt)",
+                "clock()",
+                "return time(NULL);",
+                "mach_absolute_time()",
+            ][..],
         ),
         (
             "cpp",
@@ -259,6 +267,7 @@ fn clock_reads_in_templates_and_after_multiline_strings() {
                 "exact.nowMs(rt)",
                 "exact.monoNs(rt)",
                 "std.posix.gettimeofday()",
+                "const s =\n\\\\ an odd \"\n; exact.nowMs(rt)",
             ][..],
         ),
         ("laser", &["clock_now_ms(rt)", "clock_mono_ns(rt)"][..]),
@@ -285,6 +294,24 @@ fn fixed_dates_and_literal_clock_names_are_not_reads() {
         ("kotlin", r#""escaped \${LocalDate.now()}""#),
         ("kotlin", r#""""literal " System.nanoTime()\""""#),
         ("kotlin", "java.util.Date(0)"),
+        // Names of the app's own.
+        ("rust", "fn time(minutes: u32) -> String { stamp.time() }"),
+        ("rust", "let time = |id| label(id); time(3)"),
+        ("rust", "fn clock(seconds: u32) {}"),
+        (
+            "swift",
+            "func time(_ minutes: Int) -> String { clock(minutes) }",
+        ),
+        ("swift", "row.clock(at: 3)"),
+        ("swift", "args.now + 60"),
+        ("swift", "rows[0].now + state.now"),
+        (
+            "c",
+            "static int clock(int seconds) { return row->time(seconds); }",
+        ),
+        ("cpp", "auto label = stamp.time();"),
+        ("laser", "fn clock(seconds: u32):"),
+        ("kotlin", "class Monotonic"),
     ] {
         assert_eq!(find_clock_symbol(language, line), None, "{line}");
     }

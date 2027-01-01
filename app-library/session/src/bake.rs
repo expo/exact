@@ -482,13 +482,14 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
             _ => "",
         };
         let name = id.as_str();
+        let before = &tokens[..i];
         if call {
             match name {
                 "clock_gettime" => return Some("clock_gettime"),
                 "gettimeofday" => return Some("gettimeofday"),
                 "timespec_get" => return Some("timespec_get"),
                 "mach_absolute_time" | "mach_continuous_time" => return Some("Mach clock"),
-                "time" | "clock" if !matches!(lang_id, "kotlin" | "zig") => {
+                "time" | "clock" if calls_c_clock(lang_id, before, rest) => {
                     return Some(if name == "time" { "time" } else { "clock" })
                 }
                 "exact_clock" | "clock_now_ms" | "clock_mono_ns" | "now_ms" | "nowMs"
@@ -506,7 +507,7 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
                             "SystemTime::now"
                         });
                     }
-                    if matches!(&tokens[..i], [.., Tok::Ident(m), Tok::ColonColon] if m == "time")
+                    if matches!(before, [.., Tok::Ident(m), Tok::ColonColon] if m == "time")
                         || in_time_use_group(&tokens, i)
                     {
                         return Some(if name == "Instant" {
@@ -539,7 +540,9 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
             }
             "kotlin" => match name {
                 "Clock" if member == "System" => return Some("Clock.System"),
-                "Monotonic" => return Some("TimeSource.Monotonic"),
+                "Monotonic" if before.last() == Some(&Tok::Dot) => {
+                    return Some("TimeSource.Monotonic")
+                }
                 "measureTime" | "measureTimedValue" | "measureTimeMillis" | "measureNanoTime" => {
                     return Some("elapsed time")
                 }
@@ -548,7 +551,7 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
                 }
                 "System" if member == "nanoTime" => return Some("System.nanoTime"),
                 "Calendar" if member == "getInstance" => return Some("Calendar.getInstance"),
-                "Date" if empty => return Some("Date"),
+                "Date" | "NSDate" | "GregorianCalendar" if empty => return Some("Date"),
                 "Clock" if matches!(member, "system" | "systemUTC" | "systemDefaultZone") => {
                     return Some("system clock")
                 }
@@ -562,8 +565,8 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
                 _ => {}
             },
             "swift" => match name {
-                "Date" if empty || member == "now" => return Some("Date"),
-                "now" if i > 0 && tokens[i - 1] == Tok::Dot => return Some(".now"),
+                "Date" | "NSDate" if empty || member == "now" => return Some("Date"),
+                "now" if names_swift_clock(before) => return Some(".now"),
                 "timeIntervalSinceNow"
                 | "systemUptime"
                 | "ContinuousClock"
@@ -576,6 +579,37 @@ fn find_clock_symbol(lang_id: &str, src: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Whether a call named `time` or `clock` is the one of the C library, and not a function or a
+/// method of the app.
+fn calls_c_clock(lang: &str, before: &[Tok], rest: &[Tok]) -> bool {
+    match (lang, before) {
+        ("rust", [.., Tok::Ident(library), Tok::ColonColon]) => library == "libc",
+        ("swift", [.., Tok::Dot]) => false,
+        ("swift", _) => matches!(rest, [_, Tok::Ident(argument), ..] if argument == "nil"),
+        ("c" | "cpp" | "blood", [.., Tok::Dot]) => false,
+        // A type or `fn` before the name makes a definition of it.
+        ("c" | "cpp" | "blood", [.., Tok::Ident(word)]) => {
+            matches!(word.as_str(), "return" | "else" | "do" | "case")
+        }
+        ("c" | "cpp" | "blood", _) => true,
+        _ => false,
+    }
+}
+
+/// Whether `now` follows a type, as in `DispatchTime.now()`, or no name at all, as in
+/// `let d: Date = .now`. After a value it is a property of the app, as in `args.now`.
+fn names_swift_clock(before: &[Tok]) -> bool {
+    match before {
+        [.., Tok::Ident(owner), Tok::Dot] => {
+            owner.starts_with(|c: char| c.is_ascii_uppercase())
+                || matches!(owner.as_str(), "return" | "in" | "else" | "await" | "try")
+        }
+        [.., Tok::RParen, Tok::Dot] => false,
+        [.., Tok::Dot] => true,
+        _ => false,
+    }
 }
 
 /// Resume a string after its interpolation closes. The stack lets a nested
@@ -599,6 +633,10 @@ fn tokenize(src: &str, lang: &str) -> Vec<Tok> {
             if tail.starts_with(&b"\"\"\""[..quotes]) && hashes_at(quotes) {
                 literal = None;
                 i += quotes + hashes;
+                // A raw string can end in quotes of its own.
+                while lang == "kotlin" && quotes == 3 && b.get(i) == Some(&b'"') {
+                    i += 1;
+                }
             } else if lang == "kotlin" && tail.starts_with(b"${")
                 || lang == "swift"
                     && b[i] == b'\\'
@@ -634,7 +672,8 @@ fn tokenize(src: &str, lang: &str) -> Vec<Tok> {
                 }
             }
         }
-        if b[i] == b'/' && i + 1 < n && b[i + 1] == b'/' {
+        // A line of a Zig string has no end but that of the line.
+        if b[i..].starts_with(b"//") || lang == "zig" && b[i..].starts_with(b"\\\\") {
             i += 2;
             while i < n && b[i] != b'\n' {
                 i += 1;
@@ -685,9 +724,14 @@ fn tokenize(src: &str, lang: &str) -> Vec<Tok> {
                 continue;
             }
         }
-        if b[i] == b')' {
+        if matches!(b[i], b')' | b']') {
             out.push(Tok::RParen);
             i += 1;
+            continue;
+        }
+        if matches!(lang, "c" | "cpp") && b[i..].starts_with(b"->") {
+            out.push(Tok::Dot);
+            i += 2;
             continue;
         }
         if b[i] == b'\'' {
