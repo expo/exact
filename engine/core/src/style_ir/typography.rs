@@ -52,7 +52,7 @@ impl BodyFont {
         #[cfg(exact_text_limit)]
         if let Some(most) = category
             .checked_sub(1)
-            .and_then(|_| Self::from_points(super::named::body_at(category)?))
+            .and_then(|_| Self::from_points(body_at(category)?))
             .filter(|most| most.points() < self.points())
         {
             return Self {
@@ -63,6 +63,15 @@ impl BodyFont {
         let _ = category;
         self
     }
+}
+
+// The kernel's body sizes, one for each text size category.
+include!(concat!(env!("OUT_DIR"), "/bodies.rs"));
+
+/// The body size of the text size category at `index`.
+#[cfg(exact_text_limit)]
+pub(super) fn body_at(index: u16) -> Option<f32> {
+    BODIES.get(usize::from(index)).copied()
 }
 
 /// Apply CSS `text-transform` (`0=none, 1=uppercase, 2=lowercase, 3=capitalize`) to `text`
@@ -269,7 +278,7 @@ impl ComputedStyle {
     pub fn most_body(&self) -> f32 {
         match self.text_limit() {
             0 => f32::INFINITY,
-            category => super::named::body_at(category).unwrap_or(f32::INFINITY),
+            category => body_at(category).unwrap_or(f32::INFINITY),
         }
     }
 
@@ -284,32 +293,15 @@ impl ComputedStyle {
         }
     }
 
-    /// Content height in layout units for fitting before the parent sizes the text.
-    pub fn text_fit_height(&self) -> Option<i32> {
-        if self.height != V::Auto {
-            return None;
-        }
+    /// The positive minimum height in layout units and whether it includes the edges.
+    /// Only layout knows the containing width for percentage padding.
+    pub fn text_fit_minimum(&self) -> Option<(i32, bool)> {
         let minimum = self.limits[0][1];
-        if !matches!(minimum, V::Length(_) | V::Points(_)) {
+        if self.height != V::Auto || !minimum.is_pixels() || self.white_space() == 1 {
             return None;
         }
-        let mut height = minimum.length(0).ok()??;
-        if height <= 0 {
-            return None;
-        }
-        if self.border_box {
-            let border = self.layout_border();
-            let uniform = self.border.length(0).ok()??;
-            for side in [0, 2] {
-                let padding = self.padding[side].length(0).ok()??;
-                let edge = crate::layout_seam::point_units(border[side]).ok()?;
-                height = height
-                    .saturating_sub(padding)
-                    .saturating_sub(uniform)
-                    .saturating_sub(edge);
-            }
-        }
-        Some(height.max(0))
+        let height = minimum.length(0).ok()??;
+        (height > 0).then_some((height, self.border_box))
     }
 
     /// Whether both styles measure a text of the same font alike.
@@ -318,7 +310,7 @@ impl ComputedStyle {
             && self.text_fit() == other.text_fit()
             // Two line heights that agree at the authored size can differ at a smaller one.
             && (self.text_fit().is_none()
-                || self.text.start == other.text.start && self.text_fit_height() == other.text_fit_height())
+                || self.text.start == other.text.start && self.text_fit_minimum() == other.text_fit_minimum())
     }
 
     #[cfg(exact_typography)]

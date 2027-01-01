@@ -38,6 +38,8 @@ pub(crate) mod ime;
 mod keys;
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
+#[cfg(feature = "authored-tests")]
+pub use observations::keep_errors;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "sounds")]
