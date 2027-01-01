@@ -965,7 +965,7 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
 
-A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
 For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
 
@@ -1027,8 +1027,10 @@ The list needs `listStyle="none"` and an `estimated-item-height`, and the compon
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
-- The row is itself a component with state. Put a `column` around it.
-- The row holds a component with state that is written only once in the app.
+
+When the list always draws the loop in one place, a component with local state can be the row itself or appear just once inside the loop. The compiler expands that component in the loop so the list can measure its rows. The feeds still share their body.
+
+If two arms each draw `children` in a virtualized list, the feeds keep separate copies. Set `EXACT_FRAMING_CENSUS=1` when you build to see the component name and the reason `virtual-list-children-in-multiple-places`.
 
 ### Let a disclosure decide when to show its body
 
@@ -1219,7 +1221,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | --- | --- |
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
-| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
+| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, stay on the same route or switch between the tab and its [declared peers](navigation.md#change-a-filter-or-section). |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. For a sign-in or sign-out only: it also clears every [`restore` state](data.md#keep-a-value-with-its-window). |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
