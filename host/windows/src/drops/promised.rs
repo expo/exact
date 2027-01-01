@@ -3,7 +3,7 @@
 use super::{Names, Offer};
 use crate::{
     file_name::invalid_name,
-    files::{hold, MAX_BATCH, MAX_BYTES},
+    files::{hold, too_large, MAX_BATCH},
 };
 use std::{
     fs::File,
@@ -68,31 +68,26 @@ impl Offer {
         matches!(*self.files.lock().unwrap(), Names::Promised(_))
     }
 
-    /// Copy the files that the person released. `contents` opens the file at an index.
+    /// Copy the files that the person released, of `room` bytes at most. `contents` opens the file
+    /// at an index.
     pub fn receive<R: Read>(
         &self,
+        mut room: u64,
         mut contents: impl FnMut(usize, &Promised) -> io::Result<R>,
     ) -> Result<Vec<(File, String)>, String> {
         let Names::Promised(files) = self.files.lock().unwrap().clone() else {
             return Err("The drag has no files.".into());
         };
-        let large = |name: &str| {
-            let most = MAX_BYTES >> 20;
-            format!("“{name}”: A window holds files of {most} MiB at most.")
-        };
+        let named = |file: &Promised, why: io::Error| format!("“{}”: {why}", file.name);
         // Refuse a selection that says it is too large before the person waits for a part of it.
-        let mut said = 0u64;
+        let mut left = room;
         for file in &files {
-            said = said.saturating_add(file.size.unwrap_or(0));
-            if said > MAX_BYTES {
-                return Err(large(&file.name));
-            }
+            let rest = left.checked_sub(file.size.unwrap_or(0));
+            left = rest.ok_or_else(|| named(file, too_large(left)))?;
         }
-        let mut room = MAX_BYTES;
         let receive = |(index, file): (usize, Promised)| {
             let held = contents(index, &file).and_then(|from| hold(from, room));
-            let held = held.map_err(|why| format!("“{}”: {why}", file.name))?;
-            let (copy, size) = held.ok_or_else(|| large(&file.name))?;
+            let (copy, size) = held.map_err(|why| named(&file, why))?;
             room -= size;
             Ok((copy, file.name))
         };

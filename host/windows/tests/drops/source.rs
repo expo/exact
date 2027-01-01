@@ -1,5 +1,6 @@
 //! A stand-in source of a drag: the shell's own data object, filled by the test.
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::core::{BOOL, HRESULT};
 use windows::Win32::{
     Foundation::{DV_E_FORMATETC, DV_E_TYMED, E_NOTIMPL, HGLOBAL, OLE_E_ADVISENOTSUPPORTED},
@@ -90,8 +91,11 @@ fn empty_and_oversized_formats_have_no_data_at_release() {
 /// What an application that has no file on disk drags: a descriptor and the contents by index.
 #[implement(IDataObject)]
 struct Attachments {
+    /// An empty one is not offered.
     descriptor: Vec<u8>,
     contents: Vec<Content>,
+    /// A format that it does not offer was fetched.
+    strayed: Arc<AtomicBool>,
 }
 
 enum Content {
@@ -115,7 +119,10 @@ impl Attachments {
             },
             ..Default::default()
         };
-        if request.cfFormat == of_shell(CFSTR_FILEDESCRIPTORW) && has(TYMED_HGLOBAL) {
+        if request.cfFormat == of_shell(CFSTR_FILEDESCRIPTORW)
+            && has(TYMED_HGLOBAL)
+            && !self.descriptor.is_empty()
+        {
             return Ok(block(&self.descriptor));
         }
         if request.cfFormat != of_shell(CFSTR_FILECONTENTS) {
@@ -143,7 +150,9 @@ impl Attachments {
 
 impl IDataObject_Impl for Attachments_Impl {
     fn GetData(&self, request: *const FORMATETC) -> Result<STGMEDIUM> {
-        self.find(request)
+        let found = self.find(request);
+        self.strayed.fetch_or(found.is_err(), Ordering::Relaxed);
+        found
     }
 
     fn QueryGetData(&self, request: *const FORMATETC) -> HRESULT {
@@ -211,11 +220,14 @@ fn attached(
     let source: IDataObject = Attachments {
         descriptor,
         contents,
+        strayed: Arc::default(),
     }
     .into();
     let received = offered(&source).map(|(offer, paths)| {
         assert!(paths.is_none());
-        let files = contents::receive(offer, &source).recv().unwrap()?;
+        let files = contents::receive(offer, crate::files::MAX_BYTES, &source)
+            .recv()
+            .unwrap()?;
         let read = |(mut file, name): (std::fs::File, String)| {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
@@ -260,4 +272,21 @@ fn a_bad_name_a_large_file_and_a_storage_are_refused() {
         why.contains("“Letter.msg”") && why.contains("IStorage"),
         "{why}"
     );
+}
+
+/// Some sources make a format when it is fetched, also one that they do not offer.
+#[test]
+fn a_drag_without_files_is_not_asked_for_their_names() {
+    let strayed = Arc::new(AtomicBool::new(false));
+    unsafe { OleInitialize(None).unwrap() };
+    let source: IDataObject = Attachments {
+        descriptor: Vec::new(),
+        contents: Vec::new(),
+        strayed: strayed.clone(),
+    }
+    .into();
+    assert!(offered(&source).is_none());
+    drop(source);
+    unsafe { OleUninitialize() };
+    assert!(!strayed.load(Ordering::Relaxed));
 }

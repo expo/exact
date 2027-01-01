@@ -3,7 +3,7 @@
 //! The window thread never waits for the engine. It leaves each offer and place here, and answers
 //! Windows with the verdict of the engine's last turn. OLE asks again while the pointer rests.
 use super::{
-    files::{filter, Batch, Files, MAX_BATCH},
+    files::{filter, Batch, Files, MAX_BATCH, MAX_BYTES},
     Display, Sources, Targets,
 };
 use exact_core_engine::drag::{DropReceiver, FileDrag};
@@ -132,6 +132,8 @@ struct Pending {
     taken: Option<(Arc<Offer>, &'static str)>,
     /// The window thread waits for the files of a drop, and can hear of another drag meanwhile.
     receiving: bool,
+    /// The bytes of the files that the window held at the last turn.
+    held: u64,
     /// The engine has not seen the last change.
     changed: bool,
     /// Why the last drop failed, for the window to say.
@@ -201,13 +203,14 @@ impl Targets {
     }
 
     /// Whether the window has to copy the files of `offer`, which have no path, before
-    /// [`Self::dropped`]. Until then it follows no other drag.
-    pub fn receives_drop(&self, offer: &Arc<Offer>) -> bool {
-        let receives = self.takes_drop(offer) == Some(FILES) && offer.has_promises();
-        if let Some(mut pending) = self.pending_drop().filter(|_| receives) {
-            pending.receiving = true;
+    /// [`Self::dropped`], and how many bytes it has room for. Until then it follows no other drag.
+    pub fn receives_drop(&self, offer: &Arc<Offer>) -> Option<u64> {
+        if self.takes_drop(offer) != Some(FILES) || !offer.has_promises() {
+            return None;
         }
-        receives
+        let mut pending = self.pending_drop()?;
+        pending.receiving = true;
+        Some(MAX_BYTES - pending.held)
     }
 
     /// The person released `offer`.
@@ -339,6 +342,7 @@ impl<C: Sources> Display<C> {
         let (landed, hover) = {
             let mut pending = slot.0.lock().unwrap();
             pending.changed = false;
+            pending.held = files.held();
             (std::mem::take(&mut pending.landed), pending.hover.clone())
         };
         for (offer, at, data) in landed {

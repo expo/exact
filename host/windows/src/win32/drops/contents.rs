@@ -28,7 +28,11 @@ fn shell_format(name: PCWSTR) -> FORMATETC {
 
 /// The names of the files that `data` has without a path.
 pub(super) fn described(data: &IDataObject, link: bool) -> Names {
-    let files = block(data, &shell_format(CFSTR_FILEDESCRIPTORW), |memory| {
+    let names = shell_format(CFSTR_FILEDESCRIPTORW);
+    if unsafe { data.QueryGetData(&names) } != S_OK {
+        return Names::None;
+    }
+    let files = block(data, &names, |memory| {
         unsafe {
             let size = GlobalSize(memory);
             clipboard::locked(memory, |bytes| {
@@ -42,14 +46,14 @@ pub(super) fn described(data: &IDataObject, link: bool) -> Names {
 }
 
 /// Copy the files before Windows tells the other application that the drop has ended.
-pub(super) fn receive(offer: Arc<Offer>, data: &IDataObject) -> Opened {
+pub(super) fn receive(offer: Arc<Offer>, room: u64, data: &IDataObject) -> Opened {
     let (tx, files) = mpsc::channel();
     let Ok(data) = AgileReference::new(data) else {
         let _ = tx.send(Err(WITHHELD.into()));
         return files;
     };
     let worker = thread::Builder::new().spawn(move || {
-        let _ = tx.send(copy(&offer, data));
+        let _ = tx.send(copy(&offer, room, data));
     });
     if let Ok(worker) = worker {
         // This wait answers COM, which the worker needs when the source lives on this thread. Another
@@ -62,13 +66,14 @@ pub(super) fn receive(offer: Arc<Offer>, data: &IDataObject) -> Opened {
 
 fn copy(
     offer: &Offer,
+    room: u64,
     data: AgileReference<IDataObject>,
 ) -> std::result::Result<Vec<(std::fs::File, String)>, String> {
     let _apartment = Apartment::enter(COINIT_MULTITHREADED).map_err(|why| why.message())?;
     let source = data.resolve();
     drop(data);
     let source = source.map_err(|_| WITHHELD)?;
-    offer.receive(|index, file| open_contents(&source, index, file))
+    offer.receive(room, |index, file| open_contents(&source, index, file))
 }
 
 struct Medium(STGMEDIUM);

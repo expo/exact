@@ -219,7 +219,8 @@ component App:
     assert_eq!((host.pictures_held(), web.kept()), (0, 0));
 }
 
-/// All of them reach one window, which would answer a shared number with the first meaning.
+/// The window would answer a shared number with the first meaning. This reads the numbers written as
+/// `WM_APP + n`, in the files of the window itself and not of its child controls.
 #[test]
 fn each_message_of_the_window_has_its_own_number() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

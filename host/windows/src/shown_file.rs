@@ -96,9 +96,11 @@ fn name(path: &str, title: &str) -> Result<String, String> {
         candidate.push('.');
         candidate.push_str(ext);
     }
-    if !invalid_name(&candidate) {
+    // A file that shows only its extension has lost its name.
+    let usable = |name: &str| !name.starts_with('.') && !invalid_name(name);
+    if usable(&candidate) {
         Ok(candidate)
-    } else if !invalid_name(leaf) {
+    } else if usable(leaf) {
         Ok(leaf.to_owned())
     } else {
         Err("choose a valid Windows file name".into())
@@ -163,6 +165,7 @@ fn the_viewer_gets_only_a_granted_passive_copy() {
         "COM1",
         "plan/other",
         " .pdf",
+        ".pdf",
         &"x".repeat(256),
     ] {
         assert_eq!(name("sent.pdf", bad).unwrap(), "sent.pdf");

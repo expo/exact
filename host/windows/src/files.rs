@@ -172,6 +172,12 @@ impl Files {
         false
     }
 
+    /// The bytes that the app holds of this window's files.
+    #[cfg(feature = "drops")]
+    pub(crate) fn held(&self) -> u64 {
+        self.bytes
+    }
+
     /// Hold the copies that the app has, until the window closes.
     pub(crate) fn keep(&mut self, batch: Batch) {
         self.count += batch.entries.len();
@@ -344,34 +350,35 @@ fn fill(from: impl Read, copy: &mut File, room: u64) -> io::Result<Option<u64>> 
 }
 
 /// Keep the bytes of a file that has no path, until [`copy`] has read them. The system deletes the
-/// file when its handle closes. `None` stands for more than `room` bytes.
+/// file when its handle closes.
 #[cfg(feature = "drops")]
-pub(crate) fn hold(from: impl Read, room: u64) -> io::Result<Option<(File, u64)>> {
+pub(crate) fn hold(from: impl Read, room: u64) -> io::Result<(File, u64)> {
     let mut file = tempfile::tempfile()?;
-    let size = fill(from, &mut file, room)?;
+    let size = fill(from, &mut file, room)?.ok_or_else(|| too_large(room))?;
     file.rewind()?;
-    Ok(size.map(|size| (file, size)))
+    Ok((file, size))
+}
+
+pub(crate) fn too_large(room: u64) -> io::Error {
+    let why = format!(
+        "It is larger than the {} MiB that this window can still hold of its {} MiB.",
+        room >> 20,
+        MAX_BYTES >> 20
+    );
+    io::Error::new(io::ErrorKind::FileTooLarge, why)
 }
 
 /// Append a file of at most `room` bytes.
 fn append(file: File, copy: &mut File, room: u64) -> io::Result<u64> {
-    let large = || {
-        let why = format!(
-            "It is larger than the {} MiB that this window can still hold of its {} MiB.",
-            room >> 20,
-            MAX_BYTES >> 20
-        );
-        io::Error::new(io::ErrorKind::FileTooLarge, why)
-    };
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         let why = "It is a folder or a link, and not a file.";
         return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     }
     if metadata.len() > room {
-        return Err(large());
+        return Err(too_large(room));
     }
-    fill(file, copy, room)?.ok_or_else(large)
+    fill(file, copy, room)?.ok_or_else(|| too_large(room))
 }
 
 /// One unnamed file per selection. The page can name each slice only by its opaque path.

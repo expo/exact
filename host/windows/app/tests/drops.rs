@@ -588,6 +588,9 @@ fn group(files: &[Vec<u8>]) -> Vec<u8> {
     [&count[..], &files.concat()].concat()
 }
 
+/// What an empty window holds.
+const ROOM: u64 = 512 << 20;
+
 fn no_contents(_: usize, _: &Promised) -> std::io::Result<std::io::Empty> {
     panic!("nothing may be read")
 }
@@ -610,7 +613,7 @@ fn two_files_without_a_path_drop_as_files_with_one() {
 
     let mut received = stand
         .offer
-        .receive(|index, _| Ok(&bytes[index][..]))
+        .receive(ROOM, |index, _| Ok(&bytes[index][..]))
         .unwrap();
     for ((file, _), bytes) in received.iter_mut().zip(&bytes) {
         let mut copy = Vec::new();
@@ -642,22 +645,48 @@ fn a_file_without_a_path_is_refused_by_name_when_it_is_too_large() {
         described("a.png", Some(1), 0),
         described("film.png", Some(limit), 0),
     ];
-    let why = offer(&both).receive(no_contents).unwrap_err();
+    let why = offer(&both).receive(ROOM, no_contents).unwrap_err();
     assert!(
         why.contains("“film.png”") && why.contains("512 MiB"),
         "{why}"
     );
     // A source can say less than it sends.
     let small = offer(&[described("film.png", Some(1), 0)]);
-    let why = small.receive(|_, _| Ok(std::io::repeat(1))).unwrap_err();
+    let why = small
+        .receive(ROOM, |_, _| Ok(std::io::repeat(1)))
+        .unwrap_err();
     assert!(
         why.contains("“film.png”") && why.contains("512 MiB"),
         "{why}"
     );
     let why = small
-        .receive(|_, _| Err::<std::io::Empty, _>(std::io::Error::other("It is a storage.")))
+        .receive(ROOM, |_, _| {
+            Err::<std::io::Empty, _>(std::io::Error::other("It is a storage."))
+        })
         .unwrap_err();
     assert_eq!(why, "“film.png”: It is a storage.");
+}
+
+#[test]
+fn a_file_without_a_path_that_no_longer_fits_the_window_is_not_copied() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("held.png");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(1 << 20).unwrap();
+    let mut stand = Stand::new(PAGE);
+    let at = place(&stand.page, "pictures");
+    stand.carry_files(&[path]);
+    assert_eq!(stand.release(at), None);
+
+    let film = promised(&group(&[described("film.png", Some(512 << 20), 0)]), false);
+    stand.carry(film, false, false);
+    assert_eq!(stand.hold(at), Some("Files"));
+    let room = stand.targets().receives_drop(&stand.offer).unwrap();
+    let why = stand.offer.receive(room, no_contents).unwrap_err();
+    assert!(
+        why.contains("“film.png”") && why.contains("511 MiB"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -729,20 +758,20 @@ fn a_target_of_text_does_not_fetch_the_files_beside_it() {
 
     stand.carry(picture(), true, true);
     assert_eq!(stand.hold(plain), Some("text/plain"));
-    assert!(!stand.targets().receives_drop(&stand.offer));
+    assert!(stand.targets().receives_drop(&stand.offer).is_none());
     stand.release_text(plain, Some("Example"), Some(link));
     assert_eq!(stand.log(&mut seen), "words text/plain=Example");
 
     // The person releases on the pictures before the engine has seen the pointer there.
     stand.hold(plain);
-    assert!(!stand.targets().receives_drop(&stand.offer));
+    assert!(stand.targets().receives_drop(&stand.offer).is_none());
     stand.release_text(pictures, Some("Example"), Some(link));
     let heard = stand.log(&mut seen);
     assert!(heard.ends_with("copy-failed"), "{heard}");
 
     stand.carry(picture(), true, true);
     assert_eq!(stand.hold(pictures), Some("Files"));
-    assert!(stand.targets().receives_drop(&stand.offer));
+    assert!(stand.targets().receives_drop(&stand.offer).is_some());
 }
 
 #[test]
@@ -753,21 +782,21 @@ fn a_drag_that_comes_while_files_are_received_does_not_replace_them() {
     let picture = |name| promised(&group(&[described(name, Some(3), 0)]), false);
     stand.carry(picture("one.png"), false, false);
     assert_eq!(stand.hold(at), Some("Files"));
-    assert!(stand.targets().receives_drop(&stand.offer));
+    assert!(stand.targets().receives_drop(&stand.offer).is_some());
     stand.log(&mut seen);
 
     // The window thread hears of it while it waits for the first source.
     let first = stand.offer.clone();
     stand.carry(picture("two.png"), false, false);
     assert_eq!(stand.hold(at), None);
-    assert!(!stand.targets().receives_drop(&stand.offer));
+    assert!(stand.targets().receives_drop(&stand.offer).is_none());
     assert!(!stand.targets().drag_left());
     stand.turn();
     assert_eq!(stand.log(&mut seen), "", "the target keeps its preview");
 
     let second = std::mem::replace(&mut stand.offer, first);
     let (tx, opened) = mpsc::channel();
-    tx.send(stand.offer.receive(|_, _| Ok(&b"one"[..])))
+    tx.send(stand.offer.receive(ROOM, |_, _| Ok(&b"one"[..])))
         .unwrap();
     stand.let_go(at, Some(opened), None, None);
     stand.turn();

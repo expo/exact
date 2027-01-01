@@ -152,7 +152,8 @@ impl Target {
             files: if offer.has_files() {
                 Some(open(offer.clone()))
             } else {
-                (self.targets.receives_drop(&offer)).then(|| contents::receive(offer.clone(), data))
+                let room = self.targets.receives_drop(&offer);
+                room.map(|room| contents::receive(offer.clone(), room, data))
             },
         };
         self.turn(self.targets.dropped(&offer, at, data));
