@@ -7671,7 +7671,7 @@ font source `…` must stay under the app directory
 ### `lower-font-runtime-bundled`
 
 ```text
-a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font
+a runtime `font-family` string cannot select the bundled family `…`. Return a literal font list in every arm or use only installed and generic families
 ```
 
 ### `lower-font-unreadable`
@@ -11654,8 +11654,8 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`android` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
-`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
+`…` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`.
 ```
 
 ### `mouse-detail-target`
