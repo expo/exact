@@ -50,7 +50,7 @@ fn sounding(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
     Ok(world.with_audio_output(TONE.clone()))
 }
 
-fn until(what: &str, ready: impl Fn() -> bool) {
+fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !ready() {
         assert!(Instant::now() < end, "{what}");
@@ -71,7 +71,9 @@ fn a_game_is_heard_while_it_is_shown() {
         heard.display()
     );
     let file = folder.path().join("asound.conf");
-    std::fs::write(&file, settings).unwrap();
+    // At first this computer has no output.
+    let none = "pcm.!default { type hw card 99 }\nctl.!default { type hw card 99 }\n";
+    std::fs::write(&file, none).unwrap();
     std::env::set_var("ALSA_CONFIG_PATH", &file);
 
     let spec = BakeSpec {
@@ -102,7 +104,20 @@ fn a_game_is_heard_while_it_is_shown() {
     }]);
     let mut canvas = Canvas::open(rows, "arena", Arc::new(|| ())).unwrap();
     canvas.show(true).unwrap();
-    canvas.frame([320, 200], 1.0, PERIOD, PERIOD).unwrap();
+    let mut time = 0;
+    let mut frame = |canvas: &mut Canvas| {
+        time += PERIOD;
+        canvas.frame([320, 200], 1.0, time, PERIOD).unwrap();
+    };
+    for _ in 0..3 {
+        frame(&mut canvas);
+    }
+    assert_eq!(TONE.active_sample_rate(), 0, "an output opened");
+    std::fs::write(&file, settings).unwrap();
+    until("the game opens no output that comes later", || {
+        frame(&mut canvas);
+        TONE.active_sample_rate() != 0
+    });
     until("nothing is heard", || {
         std::fs::read(&heard).is_ok_and(|bytes| bytes.iter().filter(|b| **b != 0).count() > 1000)
     });

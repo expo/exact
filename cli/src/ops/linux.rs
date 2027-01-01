@@ -24,7 +24,7 @@ use images::compact_pngs;
 use images::refilter_png;
 #[cfg(test)]
 use package::recommends;
-use package::{debian, debian_dependencies};
+use package::{canvas_dependency, debian, debian_dependencies};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -992,6 +992,9 @@ fn stamp(
     }
     let package = release
         .map(|(version, depends)| {
+            if let Some(needed) = canvas_dependency(dir.path())? {
+                library.push_str(&format!(", {needed}"));
+            }
             let depends = format!("{depends}{library}");
             Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
         })

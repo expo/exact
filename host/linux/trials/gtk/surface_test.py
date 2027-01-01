@@ -289,13 +289,18 @@ JAPANESE = [
 ]
 
 
-def built(cli, folder):
-    """Builds the app in `folder` and answers its program."""
-    report = subprocess.run([cli, "build", "linux", "--json"], cwd=folder, text=True,
+def reported(cli, folder, *options):
+    """Builds the app in `folder` and answers what the build reports."""
+    report = subprocess.run([cli, "build", "linux", "--json", *options], cwd=folder, text=True,
                             stdout=subprocess.PIPE)
     answer = json.loads(report.stdout)
     assert report.returncode == 0, answer
-    return answer["result"]["product_path"]
+    return answer["result"]
+
+
+def built(cli, folder):
+    """Builds the app in `folder` and answers its program."""
+    return reported(cli, folder)["product_path"]
 
 
 def plays_sound(program):
@@ -1007,8 +1012,12 @@ pcm.!default {{
     file "|{sys.executable} {output} {heard}"
 }}
 """)
-        program = built(cli, folder)
+        report = reported(cli, folder, "--release")
+        program = report["product_path"]
         assert plays_sound(program)
+        depends = subprocess.run(["dpkg-deb", "--field", report["debian_package"], "Depends"],
+                                 check=True, text=True, stdout=subprocess.PIPE).stdout
+        assert "libasound2t64" in depends, depends
         env = {"XDG_DATA_HOME": str(folder / "data"), "ALSA_CONFIG_PATH": str(settings)}
         with Shown(program, "Kept", (560, 480), env) as shown:
             shown.get("At 0, art 7")
