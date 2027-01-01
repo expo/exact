@@ -393,7 +393,7 @@ component App:
 - A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
 - `sourceRect` and the text offsets do not work on Linux.
 
-Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. For one with a collection, add `origin` to the features. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 
