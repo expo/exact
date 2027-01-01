@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-3/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-4/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -19,11 +19,6 @@ pub fn build_public(
 ) -> exact_op::Envelope {
     if options.development || options.fragment.is_some() {
         return crate::usage("Use --request-server with a standalone web release");
-    }
-    if options.app.to_str().is_none() || options.out.to_str().is_none() {
-        return crate::usage(
-            "Use UTF-8 paths for the app and output directories with --request-server",
-        );
     }
     let mut census = Census::default();
     census.prepare_requests = Some(Preparation::for_export(sources));
@@ -55,6 +50,8 @@ pub(super) struct Pages {
     pub viewport: String,
     pub openers: native_route::Openers,
     pub keys: BTreeMap<String, crate::tab_keys::Selection>,
+    /// The documents whose scripts find each element by its component and row path.
+    pub row_paths: BTreeSet<String>,
 }
 
 impl Pages {
@@ -62,6 +59,7 @@ impl Pages {
         shared: &route_documents::Shared,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
+        row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
         Ok(Self {
             routes: shared.routes.to_vec(),
@@ -76,6 +74,7 @@ impl Pages {
             viewport: shared.viewport_meta.clone()?,
             openers,
             keys,
+            row_paths,
         })
     }
 }
@@ -227,9 +226,9 @@ impl Server {
             deferred_route_hrefs,
             // Inactive for a standalone release or refused by admission.
             agent_manifest, test_hooks, development, session_selection, web_auth, embed,
-            fragment, uniform,
+            fragment, uniform, drawings,
             // Compiler state, per-view outputs and flags set by the request renderer.
-            compile_session, offline, test_plan, drawings, surfaces, press_rules,
+            compile_session, offline, test_plan, surfaces, press_rules,
             layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
             view_outlet, emitted_component_defs, preemitted_arms, member_tables,
             region_view_code, row_markup, row_tables, covered, events_multiple, list_windows,

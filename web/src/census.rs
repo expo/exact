@@ -341,6 +341,7 @@ impl Census {
             self,
             agent_manifest,
             test_hooks,
+            drawings,
             worlds,
             uniform,
             tooltips,
