@@ -214,7 +214,7 @@ pub struct SolverRegistry {
     configured: Option<Box<ConfiguredFactory>>,
     configured_active: Option<Box<dyn Fn() -> bool>>,
     /// Whether a job takes the fast paths beside `configured`.
-    beside_fast_paths: bool,
+    pub(crate) beside_fast_paths: bool,
     leaf: Option<&'static LeafFactory>,
 }
 impl LayoutRefusal {
@@ -741,6 +741,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     pub fn cancel(&mut self) {
         self.state.deferred.collecting = None;
         self.state.deferred.resizes = false;
+        self.state.deferred.early = false;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)

@@ -12,11 +12,11 @@ internal object FrameDocumentTest {
         val host = ExactFrameHost(root, scene, canvas) { _, _, _, kind, value -> reports.add(kind to value) }
         fun taken() = reports.toList().also { reports.clear() }
         scene.videoTailHook = host
-        fun show(declared: String, veto: Boolean = false, flags: Int = 63) {
+        fun show(declared: String, veto: Boolean = false, flags: Int = 63, policy: Byte = 2) {
             val source = declared.toByteArray()
             val frame = java.nio.ByteBuffer.allocate(22 + source.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             frame.putInt(0x46575845).putInt(3).put((if (veto) 100 else flags).toByte()).putInt(source.size).put(source)
-            if (veto) frame.putInt(0).putInt(0).put(2)
+            if (veto) frame.putInt(0).putInt(0).put(policy)
             frame.flip()
             host(frame)
         }
@@ -73,13 +73,13 @@ internal object FrameDocumentTest {
         check(web.url == "https://example.com/slow")
         repeat(2) { command(3) }
         check(taken().single().second.contains("\nAbortError\nstopLoading\n"))
-        fun request(url: String, main: Boolean = true, pressed: Boolean = true, redirect: Boolean = false) =
+        fun request(url: String, main: Boolean = true, pressed: Boolean = true, redirect: Boolean = false, method: String = "GET") =
             object : android.webkit.WebResourceRequest {
                 override fun getUrl() = android.net.Uri.parse(url)
                 override fun isForMainFrame() = main
                 override fun hasGesture() = pressed
                 override fun isRedirect() = redirect
-                override fun getMethod() = "GET"
+                override fun getMethod() = method
                 override fun getRequestHeaders() = emptyMap<String, String>()
             }
         val missing = "https://example.com/missing"
@@ -160,6 +160,25 @@ internal object FrameDocumentTest {
         check(taken().single().second.contains("\ncrashed\nthe page's renderer ended\n"))
         command(1, url = next)
         check(inline.url == null && taken().isEmpty())
+        show(declared, veto = true)
+        host.sync()
+        val tab = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        val policyClient = tab.webViewClient
+        check(policyClient.shouldInterceptRequest(tab, request(next)) == null)
+        check(policyClient.shouldInterceptRequest(tab, request(next, main = false, method = "POST")) == null)
+        check(policyClient.shouldInterceptRequest(tab, request(next, method = "POST"))?.statusCode == 204)
+        check(taken() == listOf(line(1, 8, declared.trim(), "$next\n\n\n")))
+        check(!policyClient.shouldOverrideUrlLoading(tab, request(next, main = false)))
+        for ((bits, navigation) in listOf(
+            64 to request(next),
+            16 to request(next, pressed = false),
+            32 to request(next, redirect = true),
+        )) {
+            check(policyClient.shouldOverrideUrlLoading(tab, navigation))
+            check(taken() == listOf(line(1, bits, declared.trim(), "$next\n\n\n")))
+        }
+        command(1, url = next)
+        check(tab.url == next && taken().isEmpty())
         val message = "data:text/html,Message"
         show(message, veto = true)
         host.sync()
@@ -193,6 +212,19 @@ internal object FrameDocumentTest {
         }
         check(taken().isEmpty())
         check(!reader.settings.supportMultipleWindows())
+        show(message, veto = true, policy = 6)
+        host.sync()
+        val opted = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
+        for ((bits, navigation) in listOf(
+            16 to request(next, pressed = false),
+            32 to request(next, redirect = true),
+            64 to request(next),
+        )) {
+            check(opted.webViewClient.shouldOverrideUrlLoading(opted, navigation))
+            check(taken() == listOf(3 to "1\n$bits\nabout:blank\n$next\n\n\n\n$message"))
+        }
+        check(!opted.webViewClient.shouldOverrideUrlLoading(opted, request("${opted.url}#note")))
+        check(taken().isEmpty())
         for (scripts in 0..1) {
             show(message, flags = (2 shl FrameDocument.NAVIGATE) or scripts)
             host.sync()

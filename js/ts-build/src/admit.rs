@@ -36,7 +36,7 @@ const B64_LUT: [i8; 128] = {
     table
 };
 
-fn decode_segment(segment: &str, offsets: &mut [i64; 5]) -> Option<usize> {
+pub(crate) fn decode_segment(segment: &str, offsets: &mut [i64; 5]) -> Option<usize> {
     let (mut value, mut shift, mut field) = (0i64, 0, 0);
     for byte in segment.bytes() {
         if byte >= 128 {
@@ -176,6 +176,12 @@ fn decode_line_origins_compact<'a>(
         }
         let hint = hints.get_mut(line).ok_or_else(malformed_map)?;
         offsets[0] = 0;
+        // Bun starts a line with the place where the line before it ended.
+        let indent: usize = lines[line]
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .map(char::len_utf16)
+            .sum();
         for segment in segments.split(',') {
             let fields = decode_segment(segment, &mut offsets).ok_or_else(malformed_map)?;
             let origin = if fields == 1 {
@@ -189,7 +195,7 @@ fn decode_line_origins_compact<'a>(
             if *hint != Some(AppAuthored) {
                 *hint = Some(origin);
             }
-            if fields >= 4 && locs[line].is_none() {
+            if fields >= 4 && (locs[line].is_none() || offsets[0] <= indent as i64) {
                 locs[line] = Some((
                     offsets[1] as u32,
                     (offsets[2] as u32) + 1,
@@ -258,6 +264,7 @@ pub fn admit_bundle_with_origins(
         grants,
         &Default::default(),
         Publication::Shared,
+        false,
     )?;
     Ok((text, intl.used, counts))
 }
@@ -395,6 +402,7 @@ fn admit(
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
     publication: Publication,
+    system_locale: bool,
 ) -> Result<(String, Analysis, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
     let decoded = decode_line_origins_compact(sourcemap_json, &lines, immediate_inputs)?;
@@ -405,7 +413,7 @@ fn admit(
     };
     let mut out = String::with_capacity(bundle_mjs.len());
     let mut runtime_keys = BTreeMap::new();
-    let bundle = if publication.confined() && origins.contains(&ModuleOrigin::NodeModules) {
+    let bundle = if publication.confined() {
         Bundle::confined_native(bundle_mjs, publication.actor())
             .map_err(|why| BuildError::new("contract-ts-admission", why))?
     } else {
@@ -495,16 +503,21 @@ fn admit(
             }
         };
         for line in report.runtime_keys {
-            let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
-            let package =
-                node_module_pkg(&decoded.sources[source as usize].0).ok_or_else(malformed_map)?;
-            *runtime_keys
-                .entry(format!("node_modules/{package}"))
-                .or_default() += 1;
+            let owner = match origin {
+                ModuleOrigin::AppAuthored => "app".to_owned(),
+                ModuleOrigin::NodeModules => {
+                    let (source, _, _) =
+                        decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
+                    let package = node_module_pkg(&decoded.sources[source as usize].0)
+                        .ok_or_else(malformed_map)?;
+                    format!("node_modules/{package}")
+                }
+            };
+            *runtime_keys.entry(owner).or_default() += 1;
         }
         out.push_str(&admitted);
     }
-    let (used, required) = bundle.intl();
+    let (used, required) = bundle.intl_for_host(system_locale);
     let native = required.map(|f| raw_fail(origins[f.line - 1], f, 0, None));
     if !refused.is_empty() {
         // Bundling can join statements onto one line, so each takes the mapping at its column.
@@ -763,8 +776,10 @@ pub(crate) fn admit_and_format(
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
     publication: Publication,
+    system_locale: bool,
 ) -> Result<(BundleSource, bool, AdmitCounts), BuildError> {
-    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, publication)?;
+    let (bundle, intl, counts) =
+        admit(raw, map, inputs, grants, mounts, publication, system_locale)?;
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
     source.runtime_keys = intl.runtime_keys;

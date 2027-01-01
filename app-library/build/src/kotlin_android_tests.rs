@@ -43,21 +43,63 @@ fn compile_kt_jar(
         cp_parts.push(p.display().to_string());
     }
     let mut cmd = Command::new(&tools.java);
-    cmd.args(["-XX:TieredStopAtLevel=1", "-Xmx512m", "-cp"])
-        .arg(&tools.compiler_jar)
-        .args([
-            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-            "-no-stdlib",
-            "-no-reflect",
-            "-jvm-target",
-            "17",
-            "-cp",
-            &cp_parts.join(sep),
-            "-d",
-        ])
-        .arg(out_jar)
-        .args(sources);
+    cmd.args([
+        "-XX:TieredStopAtLevel=1",
+        "-XX:ReservedCodeCacheSize=256m",
+        "-Xmx512m",
+        "-cp",
+    ])
+    .arg(&tools.compiler_jar)
+    .args([
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-stdlib",
+        "-no-reflect",
+        "-jvm-target",
+        "17",
+        "-cp",
+        &cp_parts.join(sep),
+        "-d",
+    ])
+    .arg(out_jar)
+    .args(sources);
     run(cmd, "compile fixture Maven jar").unwrap();
+}
+
+/// The newest NDK's compiler for 64-bit ARM, or nothing where no NDK is installed.
+pub(crate) fn ndk_env(sdk: &Path) -> Vec<(String, String)> {
+    let mut env_owned: Vec<(String, String)> = Vec::new();
+    let ndk_host = if cfg!(target_os = "macos") {
+        "darwin-x86_64"
+    } else {
+        "linux-x86_64"
+    };
+    let mut ndks: Vec<PathBuf> = fs::read_dir(sdk.join("ndk"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            e.path()
+                .join("toolchains/llvm/prebuilt")
+                .join(ndk_host)
+                .join("bin")
+        })
+        .filter(|p| p.join("aarch64-linux-android29-clang").is_file())
+        .collect();
+    ndks.sort();
+    if let Some(ndk_bin) = ndks.pop() {
+        env_owned.push((
+            "CC_aarch64_linux_android".into(),
+            ndk_bin
+                .join("aarch64-linux-android29-clang")
+                .display()
+                .to_string(),
+        ));
+        env_owned.push((
+            "AR_aarch64_linux_android".into(),
+            ndk_bin.join("llvm-ar").display().to_string(),
+        ));
+    }
+    env_owned
 }
 
 #[test]
@@ -142,38 +184,7 @@ val exactApp = exactExport(::AndroidApp, "deviceInfo")
 
     let plans = simple_string_plans(&["deviceInfo"]);
     let work = dir.path().join("work");
-    let mut env_owned: Vec<(String, String)> = Vec::new();
-    let ndk_host = if cfg!(target_os = "macos") {
-        "darwin-x86_64"
-    } else {
-        "linux-x86_64"
-    };
-    let mut ndks: Vec<PathBuf> = fs::read_dir(sdk.join("ndk"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| {
-            e.path()
-                .join("toolchains/llvm/prebuilt")
-                .join(ndk_host)
-                .join("bin")
-        })
-        .filter(|p| p.join("aarch64-linux-android29-clang").is_file())
-        .collect();
-    ndks.sort();
-    if let Some(ndk_bin) = ndks.pop() {
-        env_owned.push((
-            "CC_aarch64_linux_android".into(),
-            ndk_bin
-                .join("aarch64-linux-android29-clang")
-                .display()
-                .to_string(),
-        ));
-        env_owned.push((
-            "AR_aarch64_linux_android".into(),
-            ndk_bin.join("llvm-ar").display().to_string(),
-        ));
-    }
+    let env_owned = ndk_env(&sdk);
     let env_refs: Vec<(&str, &str)> = env_owned
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))

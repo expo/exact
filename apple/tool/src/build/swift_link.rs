@@ -159,6 +159,7 @@ impl swift_hooks::SwiftHooks {
         sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
             || self.pointer_titles
+            || self.platform_paint
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
@@ -205,7 +206,7 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 // different font size.
 fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     use exact_core_link::parse_style;
-    use exact_core_plan::StyleValue::{Auto, Em, Factor, Length};
+    use exact_core_plan::StyleValue::{Auto, Em, Factor, Keyword, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
     let is_text = |node: &NodesRow| node.node_type == exact_schema::NodeType::Text as u8;
     let sized_run = plan.nodes.iter().any(|node| {
@@ -224,7 +225,7 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
         let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
         styles(LineHeight).any(|b| {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
-                Set(Auto) => Some(()),
+                Set(Auto | Keyword(1)) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
                 // Room between lines, which keep the height of their font.
                 Set(Length(room)) if room < 0 => Some(()),
@@ -405,6 +406,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
+            || self.control_events
             || self.alerts
             || self.hrefs
             || self.file_drops
@@ -489,6 +491,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_cuts, "video/VideoCuts");
     sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
@@ -521,11 +524,14 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
+        platform_paint: own.config.platform_paint,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
+        box_tilts: own.config.box_transforms && (reloadable || link::plan_uses_box_tilts(plan)),
         list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
@@ -589,14 +595,14 @@ pub(super) fn select_opt_in_hosts(
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
     let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
-    let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    hooks.field_suggestions = suggests(exact_core_plan::SuggestionKind::Text);
     sources.swift(hooks.date_picker.multiple, "calendar/MultipleDates");
     hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
     hooks.slider_marks = hooks.slider && suggests(exact_core_plan::SuggestionKind::Range);
-    hooks.suggestions = fields || hooks.date_suggestions || hooks.slider_marks;
+    hooks.suggestions = hooks.field_suggestions || hooks.date_suggestions || hooks.slider_marks;
     sources.swift(hooks.slider_marks, "scene/SliderMarks");
     sources.swift(hooks.slider_marks, "controls/SliderTicks");
-    sources.swift(fields, "search/FieldSuggestions");
+    sources.swift(hooks.field_suggestions, "search/FieldSuggestions");
     sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.checkbox, "checkbox/Checkbox");
@@ -623,7 +629,8 @@ pub(super) fn select_opt_in_hosts(
         hooks.file_picker && !hooks.file_folders,
         "scene/FileFoldersStub",
     );
-    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    hooks.file_photos =
+        hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan, true));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
@@ -641,6 +648,8 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let unions = reloadable || exact_core_plan::glass_unions(plan);
+    sources.swift(unions, "glass/GlassUnions");
     let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
@@ -674,8 +683,10 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
+        hooks.exits = reloadable || link::plan_uses_exits(plan);
+        sources.swift(hooks.exits, "motion/ExitReturn");
         sources.swift(
-            (reloadable || link::plan_uses_exits(plan))
+            hooks.exits
                 && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
             "motion/ShadowExit",
         );
@@ -701,11 +712,15 @@ pub(super) fn select_opt_in_hosts(
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
+    hooks.font_leading = reloadable || exact_core_plan::font_leading(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.button_metrics || selection::grouped_labels(plan),
+        hooks.text_size_limit
+            || hooks.font_leading
+            || own.config.uikit.button_metrics
+            || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
@@ -817,6 +832,7 @@ pub(super) fn presenter_bridge(
     hooks.link_dialog_fields(&mut bridge, sources);
     if hooks.box_transforms {
         bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(hooks.box_tilts, "tilt/BoxTilt");
         if hooks.list_transitions {
             bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
         }
@@ -912,6 +928,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub staged: &'a extensions::Staged,
     pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
@@ -974,29 +991,7 @@ pub(super) fn optimized_module(name: &str, version: &str, sdk: &str, triple: &st
     module_command(name, version, sdk, triple, [SWIFT_OPTIMIZATION.into()])
 }
 
-/// The archive worker needs the line tables before either image is stripped.
-pub(super) fn device_symbols(args: &mut Vec<String>, options: Options) -> Option<PathBuf> {
-    if options.simulator || options.development {
-        return None;
-    }
-    let path = std::env::var_os("EXACT_DEVICE_DSYM")?;
-    args.push("-gline-tables-only".into());
-    Some(path.into())
-}
-
-pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
-    let source = dsym_path(executable);
-    match fs::rename(&source, destination) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            fs::create_dir(destination)?;
-            resident::copy_dir(&source, destination, false)?;
-            fs::remove_dir_all(source)?;
-            Ok(())
-        }
-        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
-    }
-}
+pub(super) use product::{device_symbols, save_dsym};
 
 pub(super) fn module_runtime(triple: &str) -> Vec<PathBuf> {
     let runtime = root().join("modules/apple-runtime");
@@ -1114,8 +1109,14 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.packages.calls {
         bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
+        if ctx.origin.is_some_and(|o| o.account.is_some()) {
+            bridge.push_str("const uint8_t *exact_account_view_registration(void *, size_t *);\n");
+        }
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
@@ -1214,7 +1215,10 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
-        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
+        sources.swift(
+            hooks.ibex_carrier && hooks.has_script_background_handlers(),
+            "background/BackgroundIbex",
+        );
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
@@ -1351,10 +1355,9 @@ pub(super) fn compile_and_link(
         let geometry =
             ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
         sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
-        sources.swift(
-            hooks.scene_admission_acceptance,
-            "tool/tests/scene_admission/Read",
-        );
+        if hooks.scene_admission_acceptance {
+            sources.group("tool/tests/scene_admission", &["Read", "GlassUnion"]);
+        }
         sources.swift(
             hooks.dialog_access_fixture,
             "tool/tests/dialog_access/Witness",

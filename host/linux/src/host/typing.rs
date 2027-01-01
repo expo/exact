@@ -10,7 +10,7 @@ use crate::keymap;
 use crate::keys::{Held, Keys};
 use exact_core_engine::TerminalNodeMeta;
 use exact_engine_api::{Engine, Event};
-use exact_scene::Kind;
+use exact_scene::{Kind, Role};
 
 /// What the system's keyboard was asked for, until its text is typed or dropped.
 pub(super) struct Asked {
@@ -58,7 +58,8 @@ impl<
         }
     }
 
-    pub(super) fn accepts_text(&self, field: u32) -> bool {
+    /// Whether a person can change the text of `field` now.
+    pub fn accepts_text(&self, field: u32) -> bool {
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         self.enabled(field)
             && !self.inert(field)
@@ -537,7 +538,7 @@ impl<
     ///
     /// 1. A shown button whose `aria-keyshortcuts` names the chord takes it, and is
     ///    pressed unless it is disabled or the key is a repeat. While a field has focus,
-    ///    only Escape or a chord with Control or Meta can trigger a button shortcut.
+    ///    shortcuts still work for Escape, the refresh key and chords with Control or Meta.
     /// 2. The page's `keydown` handlers hear it, and one that calls `preventDefault()`
     ///    keeps it.
     /// 3. With reorder steps enabled, Ctrl+Up or Ctrl+Down moves a focused handle's row.
@@ -551,6 +552,10 @@ impl<
     pub fn stroke(&mut self, name: &str, mut held: Held, repeat: bool) -> Result<After, String> {
         // Lock keys belong to the record but do not change a shortcut or a navigation key.
         let locks = std::mem::take(&mut held.locks);
+        #[cfg(feature = "pointer-events")]
+        if name == "Escape" && held == Held::default() && self.escape_pan()? {
+            return Ok(self.after());
+        }
         #[cfg(feature = "slider")]
         if self.slider_key(name, held, repeat)? {
             return Ok(self.after());
@@ -561,10 +566,13 @@ impl<
         }
         let back = name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control);
         if (back || name == "Escape") && self.menu_back(repeat) {
+            self.settle()?;
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
-        let typed = field(self).is_some() && name != "Escape" && !(held.control || held.meta);
+        let refresh = cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default();
+        let typed =
+            field(self).is_some() && name != "Escape" && !refresh && !(held.control || held.meta);
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
@@ -602,6 +610,12 @@ impl<
             self.settle()?;
             return Ok(self.after());
         }
+        #[cfg(feature = "pull-refresh")]
+        if refresh && !repeat {
+            self.refresh_by_key()?;
+            self.settle()?;
+            return Ok(self.after());
+        }
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {
@@ -613,7 +627,15 @@ impl<
         } else if let Some(field) = field(self).filter(|_| held.types()) {
             self.edit(field, name);
         } else if matches!(name, "Enter" | " ") && held.types() {
-            if let Some(focus) = self.live_focus().filter(|_| !repeat) {
+            // Space presses a link on Windows, whose host has `text-links`, and not on Linux.
+            let skips = |node| {
+                name == " "
+                    && !cfg!(feature = "text-links")
+                    && self.kind(node) == Some(Kind::Box)
+                    && self.snapshot.role(node) == Some(Role::Link)
+            };
+            let focus = self.live_focus();
+            if let Some(focus) = focus.filter(|&node| !repeat && !skips(node)) {
                 self.press(focus)?;
             }
         } else if held.types() && !held.shift {

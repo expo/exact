@@ -53,11 +53,12 @@ impl First {
     /// The history entry of a page can record a router with another address or another stack than
     /// the markup shows, and a server can have rendered the markup. Nor does the markup know a reply
     /// that the browser kept, a parameter, a query, a fragment, or a path that was not found. A split
-    /// document compares its router instead.
+    /// document compares its router instead. `language` is the condition of `texts::redrawn`.
     pub fn new(
         plan: &Plan,
         boot: &mut crate::tx_lazy::Boot,
         [routed, kept, guards, answers]: [bool; 4],
+        language: &str,
     ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
@@ -69,7 +70,7 @@ impl First {
         let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
             let arrived = pick(answers, "arrived||");
-            format!("{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+            format!("{language}{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
         let shown = (routed && plan.facts.tx_split && crate::active::reached(plan).shows_stack())
             .then(|| shown_router(plan, boot.nav.is_some()));
@@ -160,7 +161,7 @@ pub(crate) fn wire_cold_patch(
     mut out: String,
     has_head: bool,
     route_keys: Option<(&str, &str)>,
-    artwork: bool,
+    (artwork, offsets): (bool, bool),
     fixed_buttons: Option<bool>,
     mount: &str,
     placement: &str,
@@ -259,6 +260,7 @@ pub(crate) fn wire_cold_patch(
     );
     // A retained scroller can have no input handlers. Mount it on adoption or
     // creation and record its enclosing frame before skipping passive rows.
+    let bound = pick(offsets, "&&!row.offsets");
     let frame = choose(mount.is_empty(), "", "&&row.scrollFrame===undefined");
     // Cold markup carries the static key. Focus and scroll paths also need
     // the repetition keys and the frame that owns the visit.
@@ -272,7 +274,7 @@ pub(crate) fn wire_cold_patch(
         "&&!row.decorations",
     );
     let loop_head_to = format!(
-        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}{paint}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
+        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}{paint}{bound}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
     );
     out.patch(&format!("{loop_head_from}{mount}"), &loop_head_to)?;
 

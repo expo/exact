@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import seeds from './saves-seeds.json';
 import awaited from './saves-awaited.json';
 import {mutateSeed} from './saves-browser.mjs';
+// Nothing here changes behind a page's back, so its observers have nothing to report.
+export class MutationObserver{observe(){}disconnect(){}takeRecords(){return[];}}
 export class Node {
   constructor(tag,document){this.tagName=tag;this.document=document;this.children=[];this.attrs={};this.dataset={};this.value='';this.selectionStart=0;this.selectionEnd=0;this.selectionDirection='none';}
   get isConnected(){return this===this.document.body||this.parentElement?.isConnected===true;}
@@ -59,7 +61,7 @@ export async function compare(payload,mutate=s=>s){
   const root=document.body=new Node('body',document);document.currentScript={parentNode:root,parentElement:root,replaceWith(){},remove(){}};
   document.querySelector=s=>root.querySelector(s);document.querySelectorAll=s=>root.querySelectorAll(s);
   const events=new Map(),tasks=new Map(),fetches=[],hooks=[];let taskId=0,clock=0;
-  const context=vm.createContext({document,console,crypto,AbortController,DOMException,structuredClone,
+  const context=vm.createContext({navigator:{onLine:true},document,console,crypto,AbortController,DOMException,structuredClone,
     exactClockNow:()=>clock,
     addEventListener(name,f){events.set(name,f)},
     setTimeout(f){const id=++taskId;tasks.set(id,f);return id},clearTimeout(id){tasks.delete(id)},

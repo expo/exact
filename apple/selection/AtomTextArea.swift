@@ -2,7 +2,7 @@ import UIKit
 
 /// A field that draws and edits each atom as one pill (LLP 1045.000 D5).
 class AtomTextArea: AtomTextAreaBase {
-  private let atoms = FieldAtoms()
+  fileprivate let atoms = FieldAtoms()
   private var placed = NSRange(location: 0, length: 0)
   private var placing = false
 
@@ -38,7 +38,12 @@ class AtomTextArea: AtomTextAreaBase {
       host.views[id] === self
     else { return }
     atoms.attach(host, self, textLayoutManager?.textContentManager as? NSTextContentStorage)
+    let hadAtoms = atoms.enabled
     atoms.read(scene, id)
+    if hadAtoms != atoms.enabled, let node = scene.node(id) {
+      textDragDelegate = atoms.enabled ? self : nil
+      host.syncFieldPaste(self, node.flags)
+    }
     markAtoms()
   }
 
@@ -109,4 +114,69 @@ class AtomTextArea: AtomTextAreaBase {
 
 @MainActor func editWhole(_ area: SceneTextArea, _ range: NSRange, _ text: String) -> Bool {
   (area as? AtomTextArea)?.editWhole(range, text) == true
+}
+
+@MainActor func acceptsAtomSource(_ input: TextInputView) -> Bool {
+  (input as? AtomTextArea)?.atoms.enabled == true
+}
+
+// A drop can name a range other than the current selection.
+@MainActor func pillPasteRange(_ input: TextInputView, _ range: NSRange) -> NSRange {
+  guard let area = input as? AtomTextArea, area.atoms.enabled, area.markedTextRange == nil else {
+    return range
+  }
+  return FieldAtoms.place(range, from: range, area.textStorage)
+}
+
+extension AtomTextArea: UITextDragDelegate {
+  private func transfer(_ range: NSRange) -> AtomTransfer? {
+    guard markedTextRange == nil, let labels = FieldAtoms.replacingPills(textStorage, range) else {
+      return nil
+    }
+    return AtomTransfer(labels.string, (textStorage.string as NSString).substring(with: range))
+  }
+
+  override func copy(_ sender: Any?) {
+    guard let selection = transfer(selectedRange) else { return super.copy(sender) }
+    _ = selection.write(to: .general)
+  }
+
+  override func cut(_ sender: Any?) {
+    guard let selection = transfer(selectedRange) else { return super.cut(sender) }
+    guard isEditable,
+      textInputHost?.textInputPermitsEdit(self, replacing: (selectedRange, "")) == true
+    else { return }
+    _ = selection.write(to: .general)
+    deleteBackward()
+  }
+
+  func textDraggableView(
+    _ textDraggableView: UIView & UITextDraggable, itemsForDrag request: any UITextDragRequest
+  ) -> [UIDragItem] {
+    let range = request.dragRange
+    let start = offset(from: beginningOfDocument, to: range.start)
+    let end = offset(from: beginningOfDocument, to: range.end)
+    guard let selection = transfer(NSRange(start..<end)) else { return request.suggestedItems }
+    return [selection.dragItem()]
+  }
+}
+
+extension SessionView {
+  func textPasteConfigurationSupporting(
+    _ field: any UITextPasteConfigurationSupporting, transform item: any UITextPasteItem
+  ) {
+    let provider = item.itemProvider
+    guard let area = field as? AtomTextArea, area.atoms.enabled,
+      provider.hasItemConformingToTypeIdentifier(AtomTransfer.type)
+    else { return item.setDefaultResult() }
+    provider.loadDataRepresentation(forTypeIdentifier: AtomTransfer.type) { data, _ in
+      DispatchQueue.main.async {
+        if let data, let source = String(data: data, encoding: .utf8) {
+          item.setResult(string: source)
+        } else {
+          item.setDefaultResult()
+        }
+      }
+    }
+  }
 }

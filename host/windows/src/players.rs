@@ -13,14 +13,18 @@ use std::{
 };
 
 #[derive(Clone, Copy, Default)]
-pub struct Video {
+pub struct Video<'a> {
+    pub cuts: Option<&'a str>,
     /// The video's box in pixels.
     pub room: (u32, u32),
     pub target: Target,
     pub part: Option<display::VideoPart>,
-    /// Whether the preferred first rendition should cover the box.
+    /// The `object-fit` of the picture.
     #[cfg(feature = "video-feed")]
-    pub best: Option<bool>,
+    pub fit: u32,
+    /// An HLS stream starts at the sharpest rendition that fits the box.
+    #[cfg(feature = "video-feed")]
+    pub best: bool,
 }
 
 pub struct Playback {
@@ -48,7 +52,7 @@ impl Playback {
         next: Option<&AudioTrack>,
         volume: Option<f64>,
         rate: Option<f64>,
-        video: Option<Video>,
+        video: Option<Video<'_>>,
         minimized: bool,
         admission: Option<&mut Turn<'_>>,
         idle: impl FnOnce() -> bool,
@@ -56,23 +60,42 @@ impl Playback {
         let mut state = self.state.lock().unwrap();
         state.video = video.is_some();
         #[cfg(feature = "video-feed")]
-        {
-            state.best = video.and_then(|v| v.best);
-        }
+        let resized = {
+            let Video {
+                room, fit, best, ..
+            } = video.unwrap_or_default();
+            state.best = best;
+            let resized = (state.room, state.fit) != (room, fit);
+            state.fit = fit;
+            resized
+        };
+        #[cfg(not(feature = "video-feed"))]
+        let resized = false;
         let Video {
-            room, target, part, ..
+            room,
+            target,
+            part,
+            cuts,
+            ..
         } = video.unwrap_or_default();
+        #[cfg(feature = "video-feed")]
+        let replaced = state.select_cuts(cuts);
+        #[cfg(not(feature = "video-feed"))]
+        let replaced = false;
         state.room = room;
         let moved = state.place(target);
         let restored = state.minimized && !minimized;
         state.minimized = minimized;
         let changed = state.request_rate(rate) | state.update_playback(next, volume);
         // A plan can drop both bounds from a running timeline.
-        let part = part.or_else(|| state.part.map(|_| display::VideoPart::default()));
+        let part = part
+            .or_else(|| (cuts.is_some() || state.part.is_some()).then(display::VideoPart::default));
         let selected = state.part != part;
         state.part = part;
-        if moved
+        if replaced
+            || moved
             || selected
+            || resized
             || restored
             || changed
             || state.ready()
@@ -203,15 +226,17 @@ impl Players {
                     Target::for_video(shown.filter(|v| v.node == node), display.grid())
                 };
                 Video {
+                    #[cfg(feature = "video-feed")]
+                    cuts: companion.videos.get(&node).and_then(|v| v.cuts.as_deref()),
+                    #[cfg(not(feature = "video-feed"))]
+                    cuts: None,
                     room,
                     target,
                     part: settings.and_then(|s| s.part),
                     #[cfg(feature = "video-feed")]
-                    best: companion
-                        .videos
-                        .get(&node)
-                        .filter(|v| v.best)
-                        .map(|_| companion.nodes[&node].object_fit == 3),
+                    fit: companion.nodes.get(&node).map_or(0, |n| n.object_fit),
+                    #[cfg(feature = "video-feed")]
+                    best: companion.videos.get(&node).is_some_and(|v| v.best),
                 }
             });
             let timed = C::MEDIA_TIME || C::MEDIA_RATE || video.is_some_and(|v| v.part.is_some());

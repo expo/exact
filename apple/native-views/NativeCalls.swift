@@ -3,6 +3,10 @@ import Foundation
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
 
+private func pullModuleStream(_: some AnyObject, _: UInt64, _: Int) -> Bool { false }
+
+@MainActor private func finishModuleStream<T>(_: T?, _: UInt64) {}
+
 @MainActor private func hearReminders(_: some AnyObject, _: ExactModule) {}
 
 extension ExactSDKHost: ModuleServiceLifetime {}
@@ -31,9 +35,10 @@ extension SessionView {
         raw, ticket, sessionID, generation, owner, gesture, node, mount, name, size, bytes, length
         in
         guard let raw, let name, let bytes else { return }
+        let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
+        if pullModuleStream(view, ticket, size) { return }
         let target = String(decoding: UnsafeBufferPointer(start: name, count: size), as: UTF8.self)
         let arguments = Data(bytes: bytes, count: length)
-        let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
         MainActor.assumeIsolated {
           #if os(macOS)
             let foreground = view.window != nil
@@ -97,7 +102,10 @@ extension SessionView {
       services.begin(context, wait: wait, resolve: resolve, live: live)
     #endif
     host.requests[id] = Task { @MainActor [weak self, weak host] in
-      defer { services.retire(id) }
+      defer {
+        finishModuleStream(host, id)
+        services.retire(id)
+      }
       guard let host, !Task.isCancelled else { return }
       // The engine may have retired a scheduled call before its cancellation
       // reaches this actor. Check again before starting any provider work.

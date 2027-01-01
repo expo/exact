@@ -40,6 +40,23 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_an_app_with_a_glass_union_builds_its_reader() {
+    let source = include_str!("../../tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../tests/scene_admission/glass-pair.contract");
+    for (source, selected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.glass_unions, selected);
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        let flags = product.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_glass_unions"), selected);
+    }
+}
+
+#[test]
 fn only_a_list_with_a_rotor_links_the_reader() {
     let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
     let plain = source.replace(
@@ -223,11 +240,19 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
                 .iter()
                 .any(|arg| arg.contains("exact_no_route_results")));
             assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_skipped_lists")));
+            assert!(args.iter().any(|arg| arg.contains("exact_no_code_shapes")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last two bits with the first 12 to bound the loop.
-    for mask in (1..528384).chain(1_048_576..1_052_672) {
+    // Pair each of the last four bits with the first 12 to bound the loop.
+    for mask in (1..528384)
+        .chain(1_048_576..1_052_672)
+        .chain(2_097_152..2_101_248)
+        .chain(4_194_304..4_198_400)
+    {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -240,6 +265,9 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             route_results: mask & 65536 != 0,
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
+            skipped_lists: mask & 2_097_152 != 0,
+            delivery_check: mask & 4 != 0,
+            code_shapes: mask & 1024 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
             app_services: Default::default(),
@@ -283,16 +311,22 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             pointer_titles: false,
             access_options: false,
             list_rotors: false,
+            combobox: false,
+            glass_unions: false,
             window_rotors: false,
             route_motion: false,
             accessibility_actions: false,
             access_focus: false,
             focus_pairs: false,
+            control_events: false,
             access_disabled: false,
+            choice_keys: mask & 4_194_304 != 0,
             press_detail: mask & 2048 != 0,
             pinch: false,
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
+            backdrop_colour: false,
+            platform_paint: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
@@ -309,6 +343,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            visible_visits: false,
             frame_counts: false,
             activities: mask & 32 != 0,
         };
@@ -354,6 +389,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         );
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
         assert_eq!(
+            flags.contains("exact_delivery_check"),
+            selected.delivery_check
+        );
+        assert_eq!(
             flags.contains("exact_update_script"),
             selected.update_script
         );
@@ -367,6 +406,14 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
+        );
+        assert_eq!(
+            flags.contains("exact_no_skipped_lists"),
+            !selected.skipped_lists
+        );
+        assert_eq!(
+            flags.contains("exact_no_code_shapes"),
+            !selected.code_shapes
         );
         assert_eq!(
             flags.contains("exact_no_system_spacing"),
@@ -423,6 +470,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_context_events"),
             selected.context_events
         );
+        assert_eq!(flags.contains("exact_choice_keys"), selected.choice_keys);
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(
             flags.contains("exact_layout_pan"),
@@ -527,18 +575,20 @@ fn the_session_and_image_archives_match_the_label_reader() {
 #[test]
 fn resident_rust_flags_match_the_uikit_host() {
     use crate::build::prebuilt::{Recipe, ResidentKind};
-    for kind in [
-        ResidentKind::Core,
-        ResidentKind::Calls,
-        ResidentKind::Canvas,
-        ResidentKind::CanvasCalls,
+    for recipe in [
+        Recipe::LIVE,
+        Recipe::new(ResidentKind::Core),
+        Recipe::new(ResidentKind::Calls),
+        Recipe::new(ResidentKind::Canvas),
+        Recipe::new(ResidentKind::CanvasCalls),
     ] {
-        let recipe = Recipe::new(kind);
+        let kind = recipe.kind;
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
             assert_eq!(flags.contains("exact_motion_results"), !kind.draws());
+            assert_eq!(flags.contains("exact_visible_visits"), !kind.draws());
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
@@ -551,6 +601,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_popovers"));
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
+            assert!(flags.contains("exact_control_events"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("exact_preview_clock"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
@@ -1226,5 +1277,85 @@ fn only_a_hover_pointer_reader_links_the_sample() {
             pointer,
             "{suffix}"
         );
+    }
+}
+
+#[test]
+fn combobox_reader_is_only_for_a_text_field_with_suggestions() {
+    for (field, needs) in [
+        ("input", false),
+        ("input role=\"combobox\"", true),
+        ("input role=(open ? \"combobox\" : \"textbox\")", true),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  state open = false\n  view:\n    column:\n      {field} aria-label=\"Fruit\"\n      select aria-label=\"Sort\":\n        option \"A\" value=\"a\"\n")).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (_, _, flags) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(
+            flags.iter().any(|s| s.contains("exact_mac_combobox")),
+            needs
+        );
+        let mut product = crate::build::core_product::Selected::default();
+        product
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap();
+        assert_eq!(
+            product
+                .config
+                .product_rustflags()
+                .contains(&"exact_mac_combobox"),
+            needs
+        );
+        assert_eq!(
+            crate::selection::element_access(&plan, false).contains(&"accessibility/Combobox"),
+            needs
+        );
+    }
+}
+
+#[test]
+fn embedded_combobox_links_the_option_reader() {
+    let plan = contract::compile(
+        "component App:\n  view:\n    input role=\"combobox\" aria-label=\"Command\"\n",
+    )
+    .unwrap();
+    assert!(crate::selection::native_hints(&plan));
+    let app = crate::build::native_session::Host::default()
+        .heading()
+        .field()
+        .accessibility()
+        .native_hints()
+        .command_drain()
+        .emit(&plan)
+        .unwrap();
+    assert!(app.required_cfgs.contains(&"exact_mac_combobox"));
+    assert!(app.header.contains("exact_snapshot_combo_reference"));
+    assert!(app
+        .required_sources
+        .iter()
+        .any(|p| p.ends_with("accessibility/Combobox.swift")));
+}
+
+#[test]
+fn session_archives_publish_pane_listeners_without_key_routes() {
+    for listener in ["", "focusin=enter"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = false
+  action enter:
+    active = true
+  view:
+    column {listener}:
+      button "Open" press=enter
+"#
+        ))
+        .unwrap();
+        let selected = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = selected.recipe("out", "aarch64-apple-ios", catalogue, "shown");
+            let flags = args.join(" ");
+            assert!(!flags.contains("exact_key_routes"));
+            assert_eq!(flags.contains("exact_control_events"), !listener.is_empty());
+            assert_eq!(flags.contains("-control-events"), !listener.is_empty());
+        }
     }
 }

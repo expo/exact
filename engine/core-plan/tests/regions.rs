@@ -324,12 +324,9 @@ fn each_host_windows_the_strips_that_it_presents() {
         assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
         assert!(!gaps.contains_key("list.window-policy"));
     }
-    for (source, expected) in [
-        (source.to_owned(), None),
-        (
-            source.replace("column:", r#"column direction="rtl":"#),
-            Some(1),
-        ),
+    for source in [
+        source.to_owned(),
+        source.replace("column:", r#"column direction="rtl":"#),
     ] {
         let plan = contract::compile(&source).unwrap();
         for (host, column) in [(Host::AppKit, Column::Mac), (Host::UIKit, Column::Ios)] {
@@ -338,10 +335,8 @@ fn each_host_windows_the_strips_that_it_presents() {
                 .admit_on(host, &plan, |_, _| {})
                 .unwrap()
                 .missing;
-            assert_eq!(gaps.get("list.window-axis").copied(), expected, "{gaps:?}");
-            if expected.is_none() {
-                assert!(!gaps.contains_key("list.window-policy"));
-            }
+            assert!(!gaps.contains_key("list.window-axis"), "{gaps:?}");
+            assert!(!gaps.contains_key("list.window-policy"));
         }
     }
     let windows = exact_core_plan::Links {
@@ -359,7 +354,7 @@ fn each_host_windows_the_strips_that_it_presents() {
 }
 
 #[test]
-fn a_host_that_does_not_mirror_a_strip_refuses_only_one_that_can_start_at_the_right() {
+fn each_strip_host_accepts_explicit_and_inherited_directions() {
     let windows = exact_core_plan::Links {
         native: Some(
             &const { exact_core_plan::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
@@ -405,17 +400,21 @@ fn a_host_that_does_not_mirror_a_strip_refuses_only_one_that_can_start_at_the_ri
         (app(ltr, rtl, "", false), true),
         (app(turned, "", "", false), true),
     ] {
-        for (links, column, host, mirrors) in [
-            (exact_core_link::DYNAMIC, Column::Web, Host::Gtk, false),
-            (exact_core_link::DYNAMIC, Column::Mac, Host::AppKit, false),
-            (exact_core_link::DYNAMIC, Column::Ios, Host::UIKit, false),
-            (windows, Column::Neutral, Host::Portable, true),
+        assert_eq!(exact_core_plan::lists::uses_rtl_strip(&plan), mirrored);
+        for (links, column, host) in [
+            (exact_core_link::DYNAMIC, Column::Web, Host::Gtk),
+            (exact_core_link::DYNAMIC, Column::Mac, Host::AppKit),
+            (exact_core_link::DYNAMIC, Column::Ios, Host::UIKit),
+            (exact_core_link::DYNAMIC, Column::Web, Host::AndroidHybrid),
+            (windows, Column::Neutral, Host::Portable),
         ] {
             let missing = (links.in_column(column).admit_on(host, &plan, |_, _| {}))
                 .unwrap()
                 .missing;
-            let refused = missing.contains_key("list.window-axis");
-            assert_eq!(refused, mirrored && !mirrors, "{column:?} {missing:?}");
+            assert!(
+                !missing.contains_key("list.window-axis"),
+                "{column:?} {missing:?}"
+            );
         }
     }
 }
@@ -484,11 +483,7 @@ fn window_start_requires_a_literal_and_a_presenter_that_places_the_end() {
     refused(&contract::compile(&source.replace(start, r#"scroll-restoration="manual""#)).unwrap());
     let pinned = contract::compile(&source.replace(start, "keep-mounted=[79]")).unwrap();
     let gaps = admit(&pinned).unwrap().missing;
-    assert_eq!(
-        gaps.contains_key("list.keep-mounted"),
-        !matches!(Host::CURRENT, Host::AppKit | Host::UIKit),
-        "{gaps:?}"
-    );
+    assert_eq!(gaps.contains_key("list.keep-mounted"), !places, "{gaps:?}");
 
     // Contract checks the start keyword and estimate axis before producing a plan.
     for value in [r#""block""#, r#"(rows.length > 0 ? "start" : "end")"#] {

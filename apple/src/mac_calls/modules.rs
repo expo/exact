@@ -29,6 +29,8 @@ impl Dispatch {
     pub(super) fn bind(self, worker: mpsc::Sender<Request>) -> Nested<Ticket> {
         let ticket = Interim::info(&self.capability).ticket;
         let id = self.request.id;
+        #[cfg(feature = "script-streams")]
+        let pull = self.request.operation == crate::app_modules::YIELD;
         #[cfg(feature = "data-actor")]
         let actor = self
             .actor
@@ -37,11 +39,16 @@ impl Dispatch {
             capability: self.capability,
             request: self.request,
             complete: crate::app_modules::Completion {
+                #[cfg(feature = "script-streams")]
+                id,
                 #[cfg(feature = "data-actor")]
                 actor: actor.as_ref().map(|(_, lease, _)| lease.clone()),
                 send: Box::new(move |result| {
                     let _ = worker.send(Request::Complete(Completion {
                         ticket,
+                        #[cfg(feature = "script-streams")]
+                        id: if pull { 0 } else { id },
+                        #[cfg(not(feature = "script-streams"))]
                         id,
                         result,
                         #[cfg(feature = "data-actor")]
@@ -119,6 +126,13 @@ impl Jobs {
         let Some((capability, mut job)) = self.live.remove(&done.ticket) else {
             return answers;
         };
+        // Request numbers start at one. A pull acknowledges a yield, not a promise.
+        #[cfg(feature = "script-streams")]
+        if done.id == 0 && done.result.is_some() {
+            job.pull();
+            self.resume(capability, job, &mut answers);
+            return answers;
+        }
         if done
             .result
             .is_some_and(|result| job.complete_reply(done.id, result).is_ok())
@@ -149,6 +163,20 @@ impl Jobs {
             {
                 return;
             }
+        }
+        #[cfg(feature = "script-streams")]
+        if let Some((sequence, value)) = job.take_value() {
+            let _ = self.dispatch.send(Dispatch {
+                #[cfg(feature = "data-actor")]
+                actor: None,
+                capability: capability.clone(),
+                request: exact_js_ibex::LocalRequest {
+                    id: sequence,
+                    package: String::new(),
+                    operation: crate::app_modules::YIELD.into(),
+                    args: value,
+                },
+            });
         }
         self.live.insert(ticket, (capability, job));
     }

@@ -2,21 +2,21 @@
 //! once into the runtime module.
 //!
 //! Each route module is its route's whole activation, and the control, resource, mutation and
-//! router machinery in it is the same in every route. A top-level function, or a declaration
-//! whose initializers run nothing (functions, literals, empty collections), whose text is the
-//! same in every route module moves into `regionLibrary`, a function of the runtime module:
-//! a constant when no code reassigns it, a `let` when no route destructures into it. A route
-//! module calls it first with `$c`, the explicit context of its own bindings that the moved
+//! router machinery in it is the same in every route. Top-level functions and declarations
+//! with identical text across routes can move into `regionLibrary` in the runtime module.
+//! A constant can move when no code reassigns it, a `let` when no route destructures into it.
+//! Each route first calls `regionLibrary` with `$c`, the context of its bindings that the moved
 //! code reads (a getter each, or the root or a hoisted function) or writes (a setter). It
 //! reads moved constants and accesses each moved `let` through the same handle, `$`.
 //! Moved code reads its siblings directly and its route only through `$c`. Moving a
-//! declaration ahead of the route body is safe because its initializer runs no code. An
+//! declaration ahead of the route body is safe when its initializer runs no app code. An
 //! initializer may name an earlier declaration (a decoder that two sources share) if that one
 //! moves as well and keeps its value.
+use super::derive_tables::{complete, functions, numbered, table, Table};
 use crate::chunk_api::CONTEXT;
 use oxc_ast::{ast, AstKind};
 use oxc_span::GetSpan;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The runtime's function that declares the shared code; a route module receives it.
 pub(super) const LIBRARY: &str = "regionLibrary";
@@ -47,6 +47,10 @@ pub(super) struct Statement {
     /// The bindings of a declaration whose initializers run nothing but read other bindings, and
     /// those it reads. `share` moves it after them.
     follows: Option<(Vec<String>, BTreeSet<String>)>,
+    /// Set when the statement declares derives that share a factory.
+    pub(super) table: Option<Table>,
+    /// The derives it reads by their number.
+    pub(super) numbered: Vec<String>,
 }
 
 /// One route module, with disjoint top-level statements in source order.
@@ -60,7 +64,24 @@ pub(super) struct Activation {
     /// The test and top-level callee of each conditional's first arm.
     pub(super) dispatches: Vec<(String, String)>,
     /// The name of every binding in the module, at any depth.
-    pub(super) symbols: BTreeSet<String>,
+    pub(super) symbols: HashSet<String>,
+}
+
+impl Statement {
+    /// Lets the statement move as the bindings that `follows` names.
+    pub(super) fn settle(&mut self) {
+        if let Some((names, _)) = &self.follows {
+            self.names = names.clone();
+        }
+    }
+
+    /// The code that a view brings with it. The rest of a table is there once for all entries.
+    pub(super) fn bytes(&self) -> usize {
+        match &self.table {
+            Some(table) => table.rows.iter().map(|row| row.len() + ",".len()).sum(),
+            None => self.end - self.start,
+        }
+    }
 }
 
 impl Activation {
@@ -120,9 +141,8 @@ pub(crate) fn word(text: &str, word: &str) -> bool {
     })
 }
 
-/// Whether evaluating `e` runs nothing: a function, a literal, an empty collection of a global
-/// constructor, one of the activation's bindings, or an array or object of those. `reads`
-/// receives the bindings.
+/// A fresh symbol or empty collection still belongs to one activation. Only global
+/// constructors and the global `Symbol()` qualify. Record any binding the initializer reads.
 fn inert(
     e: &ast::Expression,
     source: &str,
@@ -153,6 +173,11 @@ fn inert(
         E::UnaryExpression(u) => {
             matches!(u.operator, ast::UnaryOperator::UnaryNegation)
                 && matches!(u.argument, E::NumericLiteral(_) | E::BigIntLiteral(_))
+        }
+        E::CallExpression(call) => {
+            matches!(&call.callee, E::Identifier(id)
+                if id.name.as_str() == "Symbol" && !bound.contains("Symbol"))
+                && call.arguments.is_empty()
         }
         E::NewExpression(n) => {
             matches!(&n.callee, E::Identifier(id)
@@ -206,11 +231,13 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         .keys()
         .map(|n| n.as_str())
         .collect();
+    let functions = functions(&body.statements);
     let mut statements = Vec::with_capacity(body.statements.len());
     for statement in &body.statements {
         let span = statement.span();
         let (start, end) = (span.start as usize, span.end as usize);
         let mut reads = BTreeSet::new();
+        let mut entries = None;
         let mut declared: Vec<String> = match statement {
             ast::Statement::FunctionDeclaration(f) => {
                 f.id.iter().map(|id| id.name.to_string()).collect()
@@ -236,6 +263,18 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
                 });
                 inert.collect::<Option<Vec<_>>>().unwrap_or_default()
             }
+            ast::Statement::VariableDeclaration(d)
+                if d.kind == ast::VariableDeclarationKind::Var =>
+            {
+                match table(d, &functions, source) {
+                    Some((names, needed, table)) => {
+                        reads = needed;
+                        entries = Some(table);
+                        names
+                    }
+                    None => vec![],
+                }
+            }
             _ => vec![],
         };
         let follows = (!declared.is_empty() && !reads.is_empty())
@@ -248,6 +287,8 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             live: matches!(statement, ast::Statement::VariableDeclaration(d)
                 if d.kind == ast::VariableDeclarationKind::Let),
             follows,
+            table: entries,
+            numbered: numbered(statement, &functions),
         });
     }
     let nodes = semantic.nodes();
@@ -273,11 +314,13 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         }
         bound.insert(name.to_string(), uses);
     }
+
     let globals = scoping
         .root_unresolved_references()
         .iter()
         .flat_map(|(name, ids)| ids.iter().map(move |&id| (name.to_string(), at(id))))
         .collect();
+
     let mut dispatches = vec![];
     for node in nodes.iter() {
         let AstKind::ConditionalExpression(c) = node.kind() else {
@@ -301,6 +344,7 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             ));
         }
     }
+
     Ok(Activation {
         source: source.to_owned(),
         body: (body.span.start as usize + 1, body.span.end as usize - 1),
@@ -308,16 +352,21 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         bound,
         globals,
         dispatches,
-        symbols: scoping.symbol_names().map(str::to_owned).collect(),
+        symbols: (scoping.symbol_names().collect::<HashSet<_>>().into_iter())
+            .map(str::to_owned)
+            .collect(),
     })
 }
 
 /// The shared library and each route's module with what it shares removed, or `None` when
 /// nothing is the same in all of them. A client shell has one activation for all routes. `reserved` names
-/// the runtime module's own bindings, which moved code may not read as globals.
+/// the runtime module's own bindings, which moved code may not read as globals. With `tables` the
+/// derives of a table move as well, each in a statement of its own. The caller checks that the
+/// library parses.
 pub(super) fn share<'a>(
     modules: &BTreeMap<&'a str, String>,
     reserved: &[&str],
+    tables: bool,
 ) -> Result<Option<(String, BTreeMap<&'a str, String>)>, String> {
     if modules.is_empty() {
         return Ok(None);
@@ -340,8 +389,8 @@ pub(super) fn share<'a>(
             .globals
             .retain(|(g, _)| reserved.contains(&g.as_str()));
         for statement in &mut activation.statements {
-            if let Some((names, _)) = &statement.follows {
-                statement.names = names.clone();
+            if tables || statement.table.is_none() {
+                statement.settle();
             }
         }
         read_all.push((*route, activation));
@@ -403,13 +452,14 @@ pub(super) fn share<'a>(
                 continue 'candidates;
             }
         }
-        if statement.follows.is_some() {
-            eprintln!("FOLLOWS {} {}", text.len(), &text[..text.len().min(300)]);
-        }
         shared.extend(statement.names.iter().cloned());
         if !statement.live {
             settled.extend(statement.names.iter().map(String::as_str));
         }
+    }
+    let mut each = indexed.iter();
+    if tables && !each.all(|(_, a, _, refs)| complete(a, refs, &shared)) {
+        return share(modules, reserved, false);
     }
     let moves = |s: &Statement| !s.names.is_empty() && s.names.iter().all(|n| shared.contains(n));
     if shared.is_empty() {
@@ -430,12 +480,20 @@ pub(super) fn share<'a>(
             *context.entry(name.to_owned()).or_insert(false) |= u.write;
             points.extend(through(CONTEXT, name, u));
         }
-        library.push_str(&splice(
-            &first.source,
-            statement.start..statement.end,
-            &points,
-            &[],
-        ));
+        let written = |range: std::ops::Range<usize>| {
+            let mut points = points.clone();
+            points.retain(|(at, _)| range.contains(at));
+            splice(&first.source, range, &points, &[])
+        };
+        if let Some(table) = &statement.table {
+            let head = written(table.head.clone());
+            for (name, row) in statement.names.iter().zip(&table.rows) {
+                let row = written(row.clone());
+                library.push_str(&format!("var [{name}]{head}{row}]);"));
+            }
+            continue;
+        }
+        library.push_str(&written(statement.start..statement.end));
         if !library.ends_with([';', '}']) {
             library.push(';');
         }
@@ -445,11 +503,8 @@ pub(super) fn share<'a>(
     for (route, activation, declarations, _) in &indexed {
         let fields = activation.context_fields(declarations, &context);
         let binding = format!("{LIBRARY}({{{fields}}})");
-        let moved = |at| {
-            activation
-                .within(at)
-                .is_some_and(|i| moves(&activation.statements[i]))
-        };
+        let moving: Vec<bool> = activation.statements.iter().map(moves).collect();
+        let moved = |at| activation.within(at).is_some_and(|i| moving[i]);
         let mut points = Vec::new();
         for name in &shared {
             for u in activation.bound[name].iter().filter(|u| !moved(u.at)) {
@@ -470,10 +525,11 @@ pub(super) fn share<'a>(
         let cuts: Vec<_> = activation
             .statements
             .iter()
-            .map(|s| {
+            .zip(&moving)
+            .map(|(s, moves)| {
                 let rest = &activation.source[s.end..];
                 let after = s.end + rest.len() - rest.trim_start_matches('\n').len();
-                if moves(s) {
+                if *moves {
                     s.start..after
                 } else {
                     after.min(s.end + 1)..after
@@ -487,7 +543,7 @@ pub(super) fn share<'a>(
             &cuts,
         );
         let module = format!("export default function(r,{LIBRARY}){{{head}{body}}}");
-        let kept = activation.statements.iter().filter(|s| !moves(s)).count();
+        let kept = moving.iter().filter(|moves| !**moves).count();
         if read(&module)?.statements.len() != kept + usize::from(!head.is_empty()) {
             return Err(format!(
                 "The {route} module's statements merge without the library"
@@ -495,12 +551,12 @@ pub(super) fn share<'a>(
         }
         split.insert(*route, module);
     }
+
     let returned: Vec<String> = returned
         .into_iter()
         .chain(accessors.iter().map(accessor))
         .collect();
     library.push_str(&format!("return{{{}}}}}", returned.join(",")));
-    read(&format!("export default function(){{{library}}}"))?;
     Ok(Some((library, split)))
 }
 

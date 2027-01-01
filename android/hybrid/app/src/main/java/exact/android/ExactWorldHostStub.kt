@@ -26,7 +26,6 @@ internal class ExactWorldHost {
         onWake: () -> Unit = {},
     ) {}
 
-    fun latestRecord(): String? = null
     fun postMessage(target: String, text: String): Int = POST_ACCEPTED
     fun onStart() {}
     fun onStop() {}
@@ -39,6 +38,16 @@ internal class ExactWorldHost {
     fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = false
 }
 
+internal class ExactWorldPostQueue {
+    fun isNotEmpty() = false
+    fun clearRetryScheduled() {}
+    fun drainOnOwner(sessionHandle: Long, worldHost: ExactWorldHost, scheduleRetry: () -> Unit) {
+        while (takeWorldPost(sessionHandle) != null) {
+            // A shared page can send a post on a host without a world.
+        }
+    }
+}
+
 internal const val APP_SURFACES = false
 internal const val SURFACE_KEYBOARD = false
 internal fun SurfaceCanvas.blurSurface(id: Int) {}
@@ -48,6 +57,7 @@ typealias SurfaceCanvas = KeyCanvas
 internal fun SurfaceCanvas.cancelSurfaces() {}
 internal fun SurfaceCanvas.recheckSurfaces() {}
 internal fun SurfaceCanvas.hasSurface(node: SceneNode) = false
+internal fun SurfaceCanvas.hasCanvas() = false
 internal fun SurfaceCanvas.describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
 internal fun SurfaceCanvas.hasSurfaceDescendant(id: Int) = false
 internal fun SurfaceCanvas.drawSurface(node: SceneNode, canvas: android.graphics.Canvas, width: Float, height: Float, corners: android.graphics.Path?) {}

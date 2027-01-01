@@ -365,6 +365,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<ViewportGeometry>,
     ) -> Result<(), super::ActionError> {
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+        let previous = self
+            .state
+            .as_mut()
+            .and_then(|s| s.live_times.as_mut())
+            .map(|t| t.preferences(viewport_sample.preferences));
         let result = self.resize_with(
             roots,
             space,
@@ -380,9 +386,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             },
         );
         #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
-        if result.is_ok() {
-            if let Some(times) = self.state.as_mut().and_then(|s| s.live_times.as_mut()) {
-                times.preferences(viewport_sample.preferences);
+        if result.is_err() {
+            if let Some((times, bits)) = self
+                .state
+                .as_mut()
+                .and_then(|s| s.live_times.as_mut())
+                .zip(previous)
+            {
+                times.preferences(bits);
             }
         }
         result
@@ -398,12 +409,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         change: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
     ) -> Result<(), super::ActionError> {
         let body = self.state.effective(host)?;
-        let edit = move |turn: &mut Turn<'_>| {
-            change(turn)?;
-            turn.set_body_font(roots, body)?;
+        // Before every other edit: a page that no edit has reached since its first layout then takes
+        // its new size without the work that its first edit asks for (LLP 1186.006).
+        let size = |turn: &mut Turn<'_>| {
             roots
                 .iter()
                 .try_for_each(|&id| turn.constrain_root(id, space))
+        };
+        let edit = move |turn: &mut Turn<'_>| {
+            change(turn)?;
+            turn.set_body_font(roots, body)
         };
         let prev_split_geom = if self.plan.router.is_some() {
             split_geom.and_then(|next_geom| {
@@ -429,18 +444,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let pane_before = prev_split_geom
                 .as_ref()
                 .and_then(|_| state_ref.as_deref().map(|s| s.split_saved_styles.clone()));
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+            let mut finished = None;
             let result = self
                 .core
                 .turn(|turn| {
+                    size(turn)?;
                     edit(turn)?;
                     if let (Some(state), Some((_, geom))) =
                         (state_ref.as_deref_mut(), prev_split_geom)
                     {
                         super::splits::apply_column_styles(plan, state, None, turn, geom)?;
                     }
+                    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+                    if let Some(state) = state_ref.as_deref() {
+                        if let Some(times) = &state.live_times {
+                            finished = times.finish_reduced(turn, state.now_ms)?;
+                        }
+                    }
                     Ok(())
                 })
                 .map_err(super::ActionError::Core);
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+            if result.is_ok() {
+                if let Some((times, next)) =
+                    state_ref.and_then(|s| s.live_times.as_mut()).zip(finished)
+                {
+                    **times = next;
+                }
+            }
             if result.is_err() {
                 if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
                     state.split_geometry = prev;
@@ -456,7 +488,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let result = self.settle(
             &Default::default(),
-            |_, state| {
+            |_, state, turn| {
+                let refused = |fault| CoreVerdict::Refused(RefusalCause::Fault(fault));
+                size(turn).map_err(|fault| super::ActionError::Core(refused(fault)))?;
                 let data = state.data.as_ref().expect("viewport source");
                 Ok(refresh_rows(data.sampled_rows()))
             },
@@ -505,13 +539,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         intents: ActionIntents,
     ) -> Result<Vec<SlotsId>, super::ActionError> {
-        self.settle(&Default::default(), |_, _| Ok(intents), |_, _| Ok(()))
+        self.settle(&Default::default(), |_, _, _| Ok(intents), |_, _| Ok(()))
     }
 
     /// Requests what the guards wait for after a `reset`, when no mutation runs any more. The turn
     /// before has `asked` for some of it.
     pub(super) fn ask_guards(&mut self, reset: bool, asked: &[usize]) {
         let sending = self.data().is_some_and(|data| data.sending());
+        if reset && sending {
+            // The server may not know of the sign-out yet, so these answers can be the last
+            // person's.
+            let next = self.next_ticket();
+            if let Some(state) = self.state.as_mut() {
+                state.kept_from = next;
+            }
+        }
         let Some(state) = self.state.as_mut().filter(|s| s.guards_ask && !sending) else {
             return;
         };
@@ -557,6 +599,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Current host-owned facts held by the session's data book, when linked.
     pub fn host_facts(&self) -> Option<&HostFacts> {
         self.data()?.host_facts()
+    }
+
+    /// A pane change refreshes just the subscribed surfaces. Roll back on refusal.
+    #[cfg(exact_visible_visits)]
+    pub fn set_presented_visits(
+        &mut self,
+        next: alloc::vec::Vec<crate::host_facts::RouteAllocation>,
+    ) -> Result<bool, super::ActionError> {
+        use crate::host_facts::{is_surface, NAVIGATION_SURFACE};
+        let Some(facts) = self.host_facts() else {
+            return Ok(false);
+        };
+        if facts.navigation.as_deref() == Some(&next[..]) {
+            return Ok(false);
+        }
+        self.update_host_value(
+            ActionIntents::default(),
+            false,
+            Some(next.into()),
+            |plan, row| is_surface(plan, row, NAVIGATION_SURFACE),
+            |facts, next| core::mem::replace(&mut facts.navigation, next),
+        )
     }
 
     /// Change only the subscribed page rows. Large surface answers stay in place.

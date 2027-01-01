@@ -396,10 +396,12 @@ test "a time limit that changes after the send":
   expect text "done" == "x" // wrong
 test "a socket that the app opens itself":
   answer fetch "https://api.test/" with 200 "kept"
+  answer socket "wss://api.test/room" with [at 0 "hello"]
   tap "socket"
-  expect text "done" == "0"
-  expect fetch "wss://api.test/room" times == 1
-  expect text "done" == "x" // wrong
+  expect text "done" == "1"
+test "a socket that nothing answers":
+  answer fetch "https://api.test/" with 200 "kept"
+  tap "socket" // wrong
 test "a synchronous XHR":
   tap "sync"
   expect text "done" == "lost"

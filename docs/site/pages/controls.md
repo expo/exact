@@ -34,7 +34,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A colour button opens a `GtkColorDialog`. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring. Press a [file button](platforms/windows.md#what-windows-shows) to open the system file dialog. A colour button opens the [Windows colour dialog](https://learn.microsoft.com/en-us/windows/win32/dlgbox/color-dialog-box).
 
-On iOS, macOS, Android, Linux and Windows, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order.
+On iOS, macOS, Android, Linux and Windows, you can open the file picker from your own button. Keep the filters and handlers on the input. Give it an accessible name even when `display="none"` keeps it out of the focus order. On the web, Linux and Windows, an input with `visibility="hidden"` opens too. iOS, macOS and Android refuse `visibility` on an input, so use `display="none"` in an app for every host.
 
 ```contract
 component App:
@@ -52,20 +52,41 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down also works except on Linux and Windows. For other pickers, call `showPicker` directly in the press handler.
+For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down counts too, also when a held key repeats. Escape does not count. A Linux app with a collection cannot use `keydown`.
+
+For other pickers, call `showPicker` directly in the press handler. On Linux and Windows a `keydown` action can open them too. On Windows a `color` input and a `select` open this way, but not while they have `display="none"`.
+
+```contract
+component App:
+  state tint = "#336699"
+  state status = "Press O to import or C for a color"
+  action choose(value: string):
+    tint = value
+  action hear(key: string):
+    if key == "o":
+      showPicker("notes")
+    if key == "c":
+      showPicker("tint")
+  action receive(files: Picked[]):
+    status = files.length.toString() + " selected"
+  view:
+    column keydown=hear:
+      text status
+      input id="tint" type="color" value=tint change=choose aria-label="Tint"
+      input id="notes" type="file" change=receive display="none" aria-label="Import notes"
+```
+
+A choice in the menu of a [panel icon on Linux](platforms/linux.md#put-an-icon-in-the-panel) or a [notification area icon on Windows](platforms/windows.md#put-an-icon-in-the-notification-area) brings the window to the front before the picker opens. The choice can remove its own row from the menu in the same action.
 
 A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. On Windows, using a shortcut leaves focus on the control that had it.
 
 On every host you can [set `accept` from state](contract-grammar.md#records-and-lists). Use `webkitdirectory=true` to choose a folder.
 
-On iOS and macOS, a literal `accept="image/*"` opens the files, not the photos. The photo picker needs a condition in `accept` that returns the literal, as [the rules for `accept`](contract-grammar.md#records-and-lists) say. Android refuses a condition there and shows photos for the literal, so an app for both phones has two inputs:
+On iOS and Android, `accept="image/*"` opens the photo picker and `accept="video/*"` offers videos in it. [Any other list](contract-grammar.md#records-and-lists) opens the files.
 
 ```contract
-type Page = { platform: string }
 component App:
-  state photos = true
   state name = ""
-  resource page = exactPage() as shape Page
   action choose:
     showPicker("photo")
   action receive(files: Picked[]):
@@ -73,14 +94,11 @@ component App:
   view:
     column:
       button "Add a photo" press=choose
-      if page.platform == "ios":
-        input id="photo" type="file" accept=(photos ? "image/*" : "") change=receive display="none" aria-label="Photo"
-      else:
-        input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
+      input id="photo" type="file" accept="image/*" change=receive display="none" aria-label="Photo"
       text name
 ```
 
-On macOS and Windows, `showPicker` opens only file inputs. On macOS the panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
+On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again.
 
@@ -214,7 +232,7 @@ component App:
 - iOS shows [UIKit's own spinner](https://developer.apple.com/documentation/uikit/uibutton/configuration-swift.struct/showsactivityindicator) in the place of the symbol, and macOS a small `NSProgressIndicator`. The title stays, and the button is still one element with the system's disabled look.
 - VoiceOver reads the title and then the `aria-label`. Without an `aria-label`, the system says that the button is in progress. In a browser, the words become part of the button's name.
 - A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
-- In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
+- In a navigation bar or a toolbar, the spinner stands alone and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
 
 A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
@@ -225,7 +243,7 @@ A native button without a width is as wide as its title. In a narrower one, the 
 | macOS | It keeps one line, as an [AppKit push button](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/push) does, and ends with an ellipsis. With `white-space="normal"` on the button, it wraps and the button grows. |
 | Android, Linux | It keeps one line and ends with an ellipsis. |
 
-A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
+A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android and Linux. For one line on iOS and Windows too, write `white-space="nowrap"` on the button. Windows refuses `line-clamp` there and takes it on a `text` inside the button. A `height` of your own stays as it is and can cut the title off, so write `min-height` instead. For a title that wraps on every host, use `appearance="none"`.
 
 On iOS and macOS, `text-fit` lets a title of one line shrink before it ends with an ellipsis. The button needs a `buttonStyle` or `appearance="auto"`, and a literal `white-space="nowrap"`:
 
@@ -373,23 +391,23 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS an `input` without a `height` keeps the line of its own font whatever it holds, as in a browser, so the page does not move while a person types. Thai vowel and tone marks, stacked Tibetan letters and Arabic with vowel marks can be taller than that line. The field shows them past its line, in the text and in the placeholder. Give it a `padding` to keep them inside its border:
+On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. A larger `::placeholder` shares the input’s baseline. Give the field enough `padding` to keep both the placeholder and the typed text inside its border.
+
+On iOS, use `input type="search"` on the page for a query with tall marks. It keeps the native magnifier and clear button. A search field in a system bar can cut off the top of a stack of marks.
 
 ```contract
 component App:
   state name = ""
-  action typeName(v: string):
-    name = v
   view:
     column padding=16:
-      input value=name input=typeName placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
+      input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
 On iOS, give each editing role a stable name so UIKit can remember the keyboard the user chose. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.
 
-`exact check` refuses `-exact-keyboard-context` for the web, Android, macOS, Linux and Windows. For an app that also runs there, write the field with the attribute under `if page.platform == "ios":` and one without it in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+You can share the same field between iOS and the web. The web build omits the keyboard role from the page and its scripts. For Android, macOS, Linux and Windows, write the field with the attribute under `if page.platform == "ios":` and one without it in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
@@ -463,15 +481,42 @@ On iOS and macOS, add `-exact-find=true` to search a long note with the system F
 ```contract
 component App:
   state note = "first match\nsecond match"
+  action findNote:
+    openFind("body")
   view:
-    textarea bind=note -exact-find=true aria-label="Note" height=120
+    column:
+      button "Find" press=findNote
+      textarea id="body" bind=note -exact-find=true aria-label="Note" height=120
 ```
 
-Focus the note, press ⌘F and type `match`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
+For the button, build a standalone app from source. In a collection or an iOS Canvas or world app, omit the button and its action and use ⌘F in the focused editor.
+
+Tap Find or focus the note and press ⌘F. Type `match`. With several editors on screen, `openFind("body")` searches only the editor with `id="body"`. Use ⌘G for the next match and ⇧⌘G for the previous one. Moving between matches leaves the note and its undo history unchanged. Close Find with Escape or the close button. The last match stays selected, so typing replaces it. When focus moves to the list, the page’s ⌘F shortcut works again.
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
-With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. On iOS and macOS this applies to a plain text area in a custom font with a line gap, and only the line that holds the taller letter grows. Set `line-height` to reserve the same height for every line.
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
+
+On iOS and macOS, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+
+```contract
+component App:
+  state name = "بَّْٰٓ"
+  state note = "ปู่ฎุ๋  بَّْٰٓ  Tiếng Việt  🧩"
+  view:
+    column gap=24 padding=24:
+      input bind=name aria-label="Name" font-size=40 padding=24
+      textarea bind=note aria-label="Note" font-size=16 height=24 padding=4
+```
+
+A fixed text area scrolls inside its box. Even when the padding leaves less room than one line needs, you can scroll to see its highest and lowest marks. To see them all at once, increase the height or use `field-sizing="content"`. With Poppins loaded, the emoji can make the middle line taller here.
+
+```contract
+component App:
+  state note = "One\n🧩\nthree"
+  view:
+    textarea bind=note aria-label="Note" font-family="Poppins" font-size=16 height=72
+```
 
 On Android, iOS and macOS, `textarea markup="markdown" bind=body` keeps the Markdown source in `body`. The editor shows syntax in a secondary color in the caret’s paragraph. For a selection, it shows syntax from the first selected paragraph through the last. With separate selection ranges, iOS also reveals the paragraphs between them, while macOS reveals only the first range. When the editor loses focus, it hides the marks throughout the draft. Some stay visible, such as the numbers of a numbered list and the `|` of a table.
 
@@ -562,7 +607,7 @@ The field accepts the selected locale’s digits and decimal separator, ASCII di
 
 On blur or submit, the field shows ASCII digits with the locale’s decimal separator (a comma for French and a point for English). It omits grouping and trailing fractional zeros and shows `-0` as `0`. If the number would print with an exponent, the field keeps the digits of the last valid edit instead. As with `formatNumber`, `{}` in `strings/fr.json` supplies French formats.
 
-For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row. Windows cannot report `blur`, so it refuses numeric `bind`. There, bind a string and call `parseNumber` when the user presses an Apply button.
+For your own `blur` or `submit` action, use an explicit `value` and `input` handler. Inside a `for` loop use those attributes with a separate string draft per row.
 
 ### Read an amount of money
 
@@ -1053,16 +1098,50 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
-Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
+On the web, macOS and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. On the Apple hosts, use buttons or give each item a `press` action so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+
+```contract
+component App:
+  state selected = "Bold"
+  action pick(name: string):
+    selected = name
+  view:
+    column role="listbox" aria-label="Formatting":
+      for name in ["Bold", "Italic", "Underline", "Code"] key=name:
+        text name role="option" aria-selected=(selected == name) press=pick(name)
+```
+
+For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A listbox with `aria-orientation="horizontal"` uses Left and Right instead of Up and Down.
+
+```contract
+component App:
+  state opened = false
+  state selected = ""
+  action toggle:
+    opened = !opened
+  action pick(name: string):
+    selected = name
+  view:
+    column role="tree" aria-label="Files":
+      button "Folder" role="treeitem" aria-expanded=opened press=toggle
+      if opened:
+        column role="group" padding-left=16:
+          button "Notes" role="treeitem" aria-selected=(selected == "Notes") press=pick("Notes")
+      button "Readme" role="treeitem" aria-selected=(selected == "Readme") press=pick("Readme")
+```
+
+On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
+
+Write the keys yourself on Linux, Windows and Android, for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 
-On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. The formatting row below uses `role="group"` on iOS. Each button keeps its own Tab stop there.
+On iPad with a keyboard, macOS, Android, Linux, Windows and the web, a `role="toolbar"` and a `role="grid"` are each one Tab stop. The arrows move focus inside the group. Use the same row on iPhone. For a native bar at the bottom of an iOS page, add [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom).
+
+To visit each enabled action in order with Tab and in reverse order with Shift+Tab, use `role="group"`. On Android this also works when the buttons are native views.
 
 ```contract
-type Page = { platform: string }
 component App:
-  resource page = exactPage() as shape Page
   state bold = false
   state day = 2
   action embolden:
@@ -1071,7 +1150,7 @@ component App:
     day = n
   view:
     column gap=8 padding=16:
-      row role=(page.platform == "ios" ? "group" : "toolbar") aria-label="Format" gap=4:
+      row role="toolbar" aria-label="Format" gap=4:
         button "Bold" aria-pressed=bold press=embolden
         button "Plain" disabled=(!bold) press=embolden
         link "Help" href="https://example.com/help"
@@ -1094,7 +1173,7 @@ A `keydown`, `keycapture` or `keyup` action on the group supplies its own naviga
 
 On iPad, the Days grid above starts each row on the right. From day 2, Left moves to day 3 and Right returns to day 2. Home reaches day 1. Set `direction="rtl"` on the grid or on a column around it. If your language picker [changes the layout direction](styles.md#spacing-that-follows-text-direction), the next arrow follows the new order.
 
-On macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
+On iPad and macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
 
 ```contract
 component App:
@@ -1111,7 +1190,7 @@ On macOS, the one stop of a group follows the [Keyboard Navigation setting](acce
 
 On iPad with a keyboard, removing or disabling the focused button, link, checkbox or switch gives focus to the next available control in the row. If none follows, focus goes back. In a `role="group"` row you can wrap each button in a layout column. In a grid, if the row disappears, Exact tries the same column below and then above. Focus stays inside an open sheet or dialog. To choose another control, call `focus("id")` in the same action. If that control is disabled, Exact still tries the nearest available one. Keyboard recovery leaves VoiceOver focus alone.
 
-In this example, removing Underline gives Code the focus. Removing Code then gives Italic the focus.
+In this example, Tab enters at Bold. Press Right twice to reach Underline. If another control follows the toolbar, Tab moves to that control and Shift-Tab returns to Underline. Press Space or Return on iPad to remove Underline. Code gets the focus. Remove Code and Italic gets the focus.
 
 ```contract
 component App:
@@ -1119,20 +1198,37 @@ component App:
   action drop(name: string):
     tools = tools.filter(tool => tool != name)
   view:
-    row role="group" aria-label="Formatting":
+    row role="toolbar" aria-label="Formatting":
       for tool in tools key=tool:
         button tool press=drop(tool)
 ```
 
-On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
+On the web, a modal dialog can remove the focused toolbar button that opened it. When the dialog closes, the next available button gets focus. If you removed the last button, focus moves back one. In this example, press Enter on Italic and then on Remove. Underline gets focus. Choose Keep instead to return to Italic. To send focus elsewhere, call `focus(id)` after `close("confirm")` in the action.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      row role="toolbar" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
+        button "Remove" press=remove
+        button "Keep" commandfor="confirm" command="close"
+```
 
 On Android, Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 
 On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. In a button’s `keydown` action, call `preventDefault()` to cancel an arrow move or to stop Enter or Space from pressing the button. This works with or without `tabindex`. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.
 
 On Android, Linux and Windows, removing, disabling or setting `aria-hidden=true` on the focused control moves focus to the next available control in the old row, or the preceding one if none follows. If the row disappears, the grid tries the same position in the cell below, then above, then the first surviving control. This works even when a `keydown` action supplies the keys. Calling `focus(id)` in the action overrides this choice when that element is present and enabled.
-
-iOS accepts `role="toolbar"` only with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For a toolbar that also ships on iOS, write `role=(page.platform == "ios" ? "group" : "toolbar")`, with `resource page = exactPage() as shape Page`.
 
 ## Press a widget on the web
 
@@ -1157,11 +1253,36 @@ component App:
       text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
 ```
 
-Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+With your own key handler, you manage [focus within the group](accessibility.md#focus) for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
 
 In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
 
 Enter clicks the focused widget after your `keydown` actions. Space does too unless its role is `link`. Call `preventDefault()` if your action already handles the key. The click has `detail` 0. Holding the key, composing text, or holding Control, Alt or Meta adds no click.
+
+## Press a widget on Linux and Windows
+
+On Linux and Windows, a `row`, `column` or `box` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
+
+```contract
+component App:
+  state online = true
+  state deck = "Verbs"
+  action turn:
+    online = !online
+  action pick(name: string):
+    deck = name
+  view:
+    column gap=12 padding=16:
+      row role="switch" aria-checked=online press=turn gap=8 padding=8:
+        text "Study offline"
+        text (online ? "On" : "Off") aria-hidden=true
+      column role="listbox" aria-label="Decks":
+        for name in ["Verbs", "Nouns"] key=name:
+          row role="option" aria-selected=(deck == name) press=pick(name) padding=8:
+            text name
+```
+
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Windows, a `treeitem`, `menuitemcheckbox` or `menuitemradio` is a plain button without its state, so say the state in the name there. On Linux, Space does not press a `link`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
 
 ## Sliders and progress
 
@@ -1315,17 +1436,23 @@ On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts need a title there, or an `-exact-fallback-title`. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required`, `aria-disabled`, `aria-valuetext` and `aria-activedescendant`. Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
+Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required` and `aria-disabled`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 
 | Roles | Refused on |
 | --- | --- |
-| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
+| `banner`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
 | `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
-| `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
+| `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | iOS and macOS |
 | `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
+
+For a search field with suggestions, follow the [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md). Give the field `role="combobox" aria-controls="options"` and the list `id="options" role="listbox"`. Set `aria-expanded` while the list is open and `aria-activedescendant` to the active option’s id. Clear the id when the list closes.
+
+On iOS and macOS the field keeps keyboard focus. If `aria-controls` names several elements, Exact uses the first visible listbox in that order. On iOS the field reports the number of results and announces the [active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus). For a command palette, put the same field and list in a `dialog` and handle Escape in the field only while the list is open. A native `select` already has its role and needs no extra attributes.
+
+We checked the field, list and active option through the accessibility interfaces of UIKit and AppKit. We haven’t checked what VoiceOver says.
 
 To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
 
@@ -1346,9 +1473,15 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 ## Accent colour on controls
 
-An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider.
 
-Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. Without an accent from the app, text, fills, borders and symbols take the desktop's accent on Linux, and change when a person picks another one in the desktop's settings. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG. `AccentColorText` is then black or white, whichever has more contrast with it.
+On Linux and Windows, painted checkboxes, radio buttons, switches, sliders, progress bars and links use the nearest `accent-color`, then the design’s `AccentColor`, then the desktop accent. An inner `accent-color="auto"` skips the surrounding accent and returns to the design or desktop. A Windows contrast theme supplies its own highlight and link colours. When it ends, the controls and links return to the current accent.
+
+The text cursor takes the accent on iOS only. Elsewhere, set `caret-color`, described below.
+
+When a host keeps its own accent on a control, `exact check` warns `forma-unreachable`. It checks the hosts listed under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. On Linux and Windows, a box whose design sets `AccentColor` keeps the design’s colour inside a local `accent-color`. Without an accent from the app, text, fills, borders and symbols follow changes to the desktop accent. Unless the design sets `AccentColorText`, the painter chooses black or white for contrast with the accent. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG.
 
 The design's `AccentColor` can [follow a dial](forma.md#let-a-person-change-a-dial), so that a person picks the colour of the controls. In a native app, `accent-color="auto"` inside an element with another accent returns to the design's accent at the current hue. On the web, `auto` asks the browser to choose the accent. On iOS, when the design's accent follows a dial, the window takes the root element's accent. Setting `accent-color` on that element also tints alerts, menus and tab bars.
 

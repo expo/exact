@@ -41,7 +41,21 @@ pub(super) fn check(
     receipt: Option<&[u8]>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
+    check_with_extra(found, receipt, None, needed)
+}
+
+pub(super) fn check_with_extra(
+    found: &BTreeMap<&str, &[u8]>,
+    receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
+    needed: impl Fn(&str, &[u8]) -> Result<String>,
+) -> Result<()> {
     let mut approved = native_views::packaged(receipt, false)?;
+    if let Some(more) = extra {
+        for (k, v) in more {
+            approved.insert(k.clone(), v.clone());
+        }
+    }
     for (name, data) in found {
         let digest = approved.remove(*name);
         reject_if!(digest != Some(format!("{:x}", Sha256::digest(data))) =>
@@ -67,24 +81,37 @@ pub(super) fn check_stage(
     receipt: Option<&[u8]>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
-    let error = |e: std::io::Error| format!("Cannot read {DIR}: {e}");
+    let lib_root = stage.join("lib");
+    let error = |e: std::io::Error| format!("Cannot read lib/: {e}");
+    let own_libs = [
+        HYBRID_LIB,
+        SURFACE_LIB,
+        delivery::LIB,
+        uniform::LIB,
+        sounds::LIB,
+        widgets::LIB,
+        crate::app_code::LIB,
+    ];
     let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(stage.join(DIR)).map_err(error)? {
-        let entry = entry.map_err(error)?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let path = format!("{DIR}{name}");
-        let own = [
-            HYBRID_LIB,
-            SURFACE_LIB,
-            delivery::LIB,
-            uniform::LIB,
-            sounds::LIB,
-            widgets::LIB,
-            crate::app_code::LIB,
-        ]
-        .contains(&path.as_str());
-        if !own && !library::is_library(&path) {
-            files.insert(name, std::fs::read(entry.path()).map_err(error)?);
+    for abi_entry in std::fs::read_dir(&lib_root).map_err(error)? {
+        let abi_entry = abi_entry.map_err(error)?;
+        if !abi_entry.file_type().map_err(error)?.is_dir() {
+            continue;
+        }
+        let abi = abi_entry.file_name().to_string_lossy().into_owned();
+        for entry in std::fs::read_dir(abi_entry.path()).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let canonical = format!("{DIR}{name}");
+            let path = format!("lib/{abi}/{name}");
+            let own = own_libs.contains(&canonical.as_str());
+            if !own && !library::is_library(&canonical) {
+                if abi == "arm64-v8a" {
+                    files.insert(name, std::fs::read(entry.path()).map_err(error)?);
+                } else {
+                    bail!("{path} is not a native library that Play multi-ABI builds approve.");
+                }
+            }
         }
     }
     let found = files

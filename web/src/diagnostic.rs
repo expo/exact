@@ -145,6 +145,14 @@ impl Refused {
         }
     }
 
+    /// Changes what an author reads about the app. A fault of the tools stays as it is.
+    pub(crate) fn app(self, text: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::App(why) => Self::App(text(why)),
+            tools => tools,
+        }
+    }
+
     pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
         match self {
             Self::App(why) => app(why),
@@ -220,20 +228,6 @@ pub(crate) fn compiler_refusal(
             let mut diagnostic = refusal(INPUT, &error.message, &error.message);
             diagnostic.id = error.id;
             diagnostic
-        }
-        "lower-collection-port" if exact_library_build::file(app).is_some() => {
-            let file = exact_library_build::detect_all(app)
-                .ok()
-                .and_then(|v| v.into_iter().next())
-                .map(|(lang, _)| lang.file_name())
-                .unwrap_or(exact_library_build::FILE);
-            refusal(
-                STATIC,
-                format!(
-                    "An app with {file} cannot use collections yet; remove the collection from app.contract or remove {file}."
-                ),
-                format!("Remove the collection declaration or remove {file}"),
-            )
         }
         id => {
             // These messages end with the sentence that says what to write.

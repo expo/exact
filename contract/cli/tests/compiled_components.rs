@@ -28,6 +28,8 @@ mod framed_bodies;
 mod icons;
 #[path = "compiled_components/if_roots.rs"]
 mod if_roots;
+#[path = "compiled_components/image_roots.rs"]
+mod image_roots;
 #[path = "compiled_components/page_components.rs"]
 mod page_components;
 #[path = "compiled_components/placed_cards.rs"]
@@ -440,6 +442,15 @@ fn passive(step: &contract_syntax::Step) -> bool {
         )
 }
 
+/// Whether a test needs an address or replies that the driver's host does not have.
+fn needs_a_host(test: &contract_syntax::TestDecl) -> bool {
+    use contract_syntax::Step;
+    test.steps.iter().any(|step| match step {
+        Step::At { location, .. } => location != "/",
+        step => step.kind().ends_with("Fetch") && !passive(step),
+    })
+}
+
 fn view_of(
     a: &Runner<StubData>,
     b: &Runner<StubData>,
@@ -569,7 +580,8 @@ fn explore(label: &str, compiled: Plan, inline: Plan) -> Result<usize, String> {
 
 /// The parity check for one program: one-sided outcomes fail; a compile with no component
 /// tables must be the inline plan byte for byte; one with them replays every authored test
-/// (or, with none, presses through the tree). Returns the steps replayed.
+/// that the driver's host can run (or, with none, presses through the tree). Returns the steps
+/// replayed.
 fn compare(
     label: &str,
     outcomes: (Outcome, Outcome),
@@ -604,7 +616,8 @@ fn compare(
     if decoded.encode() != bytes {
         return Err(format!("{label}: wire round-trip not canonical"));
     }
-    if tests.is_empty() {
+    let mut tests = tests.iter().filter(|test| !needs_a_host(test)).peekable();
+    if tests.peek().is_none() {
         return explore(label, decoded, inline);
     }
     let mut replayed = 0;

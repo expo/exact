@@ -29,6 +29,7 @@ class Elem {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.localName = tag.toLowerCase();
+    this.nodeType = 1;
     this.children = [];
     this.attributes = new Map();
     this.dataset = {};
@@ -79,7 +80,13 @@ class Elem {
 const root = new Elem('div');
 const cur = new Elem('script');
 root.appendChild(cur);
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 globalThis.document = {
+  getSelection: () => null,
   // A script can remove itself, and the next one is in the root again.
   get currentScript() { if (!cur.parentElement) root.appendChild(cur); return cur; },
   head: new Elem('head'),

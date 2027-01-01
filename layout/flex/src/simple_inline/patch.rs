@@ -82,7 +82,7 @@ pub(super) fn resolve_flex_child_container(
         // Kept even when an earlier turn has the answer below: a later resize that leaves
         // this width as it is asks the item's content height again.
         cold.keep_layout(ch, it.child_display.child_solver(), id);
-        cold.note_measured(id, it.obs_serial);
+        cold.note_measured(ctx.tree, id, it.obs_serial);
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {
@@ -335,6 +335,7 @@ fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
         && cs.writing == Writing::default()
         && cs.block.is_none()
         && cs.aspect_ratio.is_none()
+        && cs.flex_item_keywords == FlexItemKeywords::default()
         && cs.max_size[1].is_auto()
         && !cs.margin.contains(&LengthValue::Auto)
         && holds_boxes(cs, info)

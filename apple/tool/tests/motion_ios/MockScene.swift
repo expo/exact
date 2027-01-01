@@ -1,3 +1,5 @@
+typealias PlatformBox = UIView
+
 enum SceneTable: UInt32 {
   case paint = 1
   case effect = 2
@@ -19,6 +21,9 @@ struct ExactSceneNode {
   var width: Float
   var height: Float
 }
+
+// The probe supplies resolved colors, as in a host without platform fills.
+func applyPlatformFill(_: SessionView, _: Snapshot?, _: UInt32, _: inout ExactScenePaint) {}
 
 struct ExactScenePaint {
   var node: UInt32 = 0
@@ -236,6 +241,8 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var session: SessionView? { self }
+  var exitTime = 0.0
+  var exitPresentation: (CALayer) -> CALayer? = { $0.presentation() }
   var clockOrigin = hostNow() - 4_294_967_296
   var snapshot: Snapshot?
   var entryByNode: [UInt32: ExactSceneEntry] = [:]

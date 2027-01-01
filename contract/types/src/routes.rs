@@ -7,8 +7,8 @@ use contract_syntax::RouteParamKindAst;
 mod reserved;
 use reserved::Pattern;
 pub use reserved::{
-    capture_admits, check_reserved_paths, conflict, listed_table, reservations, shared_urls,
-    shares_pages, Reservation,
+    capture_admits, check_reserved_paths, conflict, listed_table, origin, reservations,
+    shared_urls, shares_pages, Reservation,
 };
 #[path = "routes_guards.rs"]
 mod guards;
@@ -21,7 +21,7 @@ pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_params.rs"]
 mod params;
 pub use params::expand_absolute_path;
-pub(super) use params::{check_params, check_path, mistyped_rows, MISTYPED};
+pub(super) use params::{check_params, check_path, mistyped_rows, MISTYPED, UNKNOWN_VARIANT};
 #[path = "routes_pages.rs"]
 mod pages;
 pub(super) use pages::pages_source;
@@ -45,6 +45,7 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation.as_deref() == Some("peer"),
                 allowed_values: None,
             })
             .collect(),
@@ -297,6 +298,16 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             shapes
                 .route_splits
                 .insert(row.name.clone(), shapes.route_splits.len());
+            if row.presentation.as_deref() == Some("peer") {
+                return err(
+                    "route-split-modal",
+                    format!(
+                        "`split` on route `{}` cannot be combined with `peer`. Remove one of them, or put `split` on a route under the peer",
+                        row.name
+                    ),
+                    row.span,
+                );
+            }
             if row.notfound || row.presentation.is_some() {
                 return err(
                     "route-split-modal",
@@ -332,7 +343,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         parent_min_pane = split_min_panes[p];
                     }
                 }
-                cur = routes.rows[p].parent;
+                // A peer replaces its tab's first screen, so no split above it is open.
+                cur = routes.rows[p]
+                    .parent
+                    .filter(|_| routes.rows[p].presentation.as_deref() != Some("peer"));
             }
             if split_ancestors >= 2 {
                 return err(
@@ -659,6 +673,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: None,
             tab: false,
             notfound: true,
+            peer: false,
             allowed_values: None,
         });
     }
@@ -939,7 +954,9 @@ fn accepts_route_value(kind: &RouteParamKindAst, ty: &Ty) -> bool {
             Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
         ),
         RouteParamKindAst::Bool => *ty == Ty::Bool,
-        RouteParamKindAst::Enum(_) => ty.is_string(),
+        RouteParamKindAst::Enum(ename) => {
+            ty.is_string() || matches!(ty, Ty::TaggedEnum(got) if got == ename)
+        }
     }
 }
 
@@ -1141,17 +1158,9 @@ fn path_parts<'a>(
             let arg = values.next().expect("arity checked");
             let arg_ty = infer(arg, scope, shapes)?;
             let kind = path_kind(shapes, &route.name, param_name);
-            if !accepts_route_value(kind, &arg_ty) {
-                let message = match kind {
-                    RouteParamKindAst::Text => format!(
-                        "`path()` expects a string, number, or `Id<T>`, given `{arg_ty}`"
-                    ),
-                    _ => format!(
-                        "`path(\"{name}\", ...)` parameter `:{param_name}` expects `{kind}`, given `{arg_ty}`"
-                    ),
-                };
-                return err("type-argument", message, arg.span());
-            }
+            params::check_route_value(kind, arg, &arg_ty, shapes, || {
+                format!("`path(\"{name}\", ...)` parameter `:{param_name}`")
+            })?;
             parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Segment(arg));
         } else {
@@ -1197,16 +1206,9 @@ fn path_parts<'a>(
                         qspan,
                     );
                 };
-                if !accepts_route_value(declared_kind, &arg_ty) {
-                    return err(
-                        "type-argument",
-                        format!(
-                            "`path(\"{}\", ...)` query parameter `{qname}` expects `{declared_kind}`, given `{arg_ty}`",
-                            route.name
-                        ),
-                        qval.span(),
-                    );
-                }
+                params::check_route_value(declared_kind, qval, &arg_ty, shapes, || {
+                    format!("`path(\"{}\", ...)` query parameter `{qname}`", route.name)
+                })?;
             }
             text.push(if idx == 0 { '?' } else { '&' });
             text.push_str(qname);

@@ -1,6 +1,6 @@
 import UIKit
 
-private final class DialogBackdropView: UIVisualEffectView {
+private final class DialogBackdropView: DialogMaterial {
   var blur = false
 
   override func didMoveToWindow() {
@@ -55,6 +55,7 @@ private final class DialogBackdropView: UIVisualEffectView {
   if content.overrideUserInterfaceStyle != style { content.overrideUserInterfaceStyle = style }
   view.blur = row.backdrop_flags & 2 != 0
   view.refreshMaterial()
+  if paintBackdropColour(view, snapshot, row.node, host) { return }
   view.contentView.backgroundColor =
     row.backdrop_flags & 1 == 0
     ? dim : host.dynamicColor(row.backdrop_light, row.backdrop_dark)

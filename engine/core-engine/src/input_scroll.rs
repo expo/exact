@@ -70,6 +70,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mounted.is_some_and(|(session, id)| session.window_position(id).is_some())
     }
 
+    /// Whether a scroller keeps vertical gestures from the scrollers around it
+    /// (`overscroll-behavior-y`).
+    pub fn contains_scroll(&self, node: u32) -> bool {
+        let extended = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.core().reader_extended(id));
+        extended.is_some_and(|e| e.overscroll_y() != 0)
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
@@ -79,7 +88,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        if self.reads_offsets() || session.moves_visible_rows(id) {
+        if self.reads_offsets(node) || session.moves_visible_rows(id) {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -356,6 +365,46 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.list_rows(id)
     }
 
+    /// The node around each mounted row of the lists that select their rows, and its place.
+    #[cfg(exact_list_text)]
+    pub fn row_places(&self) -> impl Iterator<Item = (u32, usize)> + '_ {
+        self.session.iter().flat_map(|session| {
+            let reader = session.reader();
+            session
+                .row_places()
+                .into_iter()
+                .filter_map(move |(slot, at)| Some((reader.number(slot)?, at)))
+        })
+    }
+
+    /// The paragraphs of some rows, mounted or not (LLP 1252.000 D4).
+    #[cfg(exact_list_text)]
+    pub fn row_words(
+        &self,
+        list: u32,
+        rows: core::ops::Range<usize>,
+        found: &mut dyn FnMut(usize, Vec<exact_core_plan::RowText>),
+    ) -> bool {
+        self.mounted_node(list)
+            .and_then(|(session, list)| session.row_words(list, rows, found))
+            .is_some()
+    }
+
+    /// Starts to watch the rows of a list for a selection, or with None ends that.
+    #[cfg(exact_list_text)]
+    pub fn hold_rows(&mut self, list: Option<u32>) {
+        self.held_rows = list
+            .and_then(|node| self.mounted_node(node))
+            .and_then(|(session, list)| session.hold_rows(list));
+    }
+
+    /// Whether the held rows still have their items, or None without any.
+    #[cfg(exact_list_text)]
+    pub fn holds_rows(&mut self) -> Option<bool> {
+        let held = self.held_rows.as_mut()?;
+        Some(self.session.as_ref().is_some_and(|s| s.holds_rows(held)))
+    }
+
     /// Mark whether subsequent scroll reports come from active user interaction.
     pub fn set_scroll_interactive(&mut self, _active: bool) {
         #[cfg(exact_native)]
@@ -515,7 +564,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || session.handler(id, Scrollend).is_some()
                     || session.handler(id, EventKind::Scrollsnapchange).is_some()
                     || Self::swipe_toggle(session, id).is_some());
-            listens || self.reads_offsets() || session.moves_visible_rows(id)
+            listens || self.reads_offsets(node) || session.moves_visible_rows(id)
         })
     }
 
@@ -603,7 +652,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     Ok(())
                 };
-                if let Some(id) = self.scrollend_target(node, generation, true) {
+                // A host with `scroll-rests` sends `scrollend` itself, once its movement rests.
+                let rests = cfg!(feature = "scroll-rests") && !command && !self.authored_test();
+                let target = self.scrollend_target(node, generation, true);
+                if let Some(id) = target.filter(|_| !rests) {
                     let verdict = self.deliver_action(id, Scrollend, None, writes);
                     settle(self, verdict, writes)?;
                 }
@@ -687,14 +739,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        #[cfg(all(exact_native, exact_core_product))]
-        let outcome = |position, _, _| ScrollOutcome { position };
-        #[cfg(any(not(exact_native), not(exact_core_product)))]
-        let outcome = |position, moved, prior_action| ScrollOutcome {
-            position,
-            scrollend: scrollend_generation
-                .filter(|_| moved)
-                .map(|g| (g, prior_action)),
+        let outcome = |_engine: &mut Self, position, _moved: bool, _prior_action| {
+            #[cfg(exact_visible_visits)]
+            if _moved && _engine.scrolls_pane(node) {
+                _engine.publish_route_allocations();
+            }
+            ScrollOutcome {
+                position,
+                #[cfg(any(not(exact_native), not(exact_core_product)))]
+                scrollend: scrollend_generation
+                    .filter(|_| _moved)
+                    .map(|g| (g, _prior_action)),
+            }
         };
         #[cfg(test)]
         if self.tests.seed == Seed::ChildWalk {
@@ -735,7 +791,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
-                            || self.reads_offsets()
+                            || self.reads_offsets(node)
                     })
                     .map(|(limit, _, revision)| {
                         let maximum = if across {
@@ -760,7 +816,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .observe_native_offset(id, shown.offset);
                     self.view.forget_frames();
                     let dispatched = self.scroll_action(id, offset, shown, 0., axis, writes)?;
-                    return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
+                    let moved = shown.offset != offset;
+                    return Ok(Some(outcome(self, shown, moved, dispatched)));
                 }
                 if let Some(position) = native {
                     at = position.offset;
@@ -856,7 +913,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.view.forget_frames();
                 }
                 let dispatched = self.scroll_action(id, offset, shown, drawn, axis, writes)?;
-                return Ok(Some(outcome(position, shown.offset != offset, dispatched)));
+                let moved = shown.offset != offset;
+                return Ok(Some(outcome(self, position, moved, dispatched)));
             }
         }
         let core = session.core();
@@ -888,6 +946,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let extent = Self::children_end(session, id, &port, horizontal);
             (extent + padding - f64::from(client)).max(0.)
         };
+        #[cfg(exact_engine_development)]
+        let bottom = self.authored_test().then(|| {
+            Self::authored_bottom(session, id, if horizontal { port.maximum } else { maximum })
+        });
+        #[cfg(exact_engine_development)]
+        let maximum = match bottom {
+            Some((_, end)) if native_maximum.is_none() && !horizontal => end,
+            _ => maximum,
+        };
         // Hosts count from the left edge of the content. The engine keeps the distance from the
         // start, which is the right edge where the content continues to the left.
         let left = horizontal && style.scrolls_left();
@@ -912,9 +979,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             offset
         };
         #[cfg(exact_engine_development)]
-        if let Some(dev) = self.inspect.dev.as_mut().filter(|d| d.authored) {
+        if let (Some(dev), Some((document, end))) = (self.inspect.dev.as_mut(), bottom) {
             // The action can resize the content before the next layout.
-            dev.drag_axes.insert(id, horizontal);
+            let down = if horizontal {
+                self.view.numbers.crossed(id)
+            } else {
+                offset
+            };
+            dev.drag_axes.insert(
+                id,
+                crate::development::authored_scroll::Drag::new(horizontal, document, down, end),
+            );
         }
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
@@ -940,7 +1015,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A drag along the other axis alone leaves the last report unset.
         let crossed = cfg!(not(exact_core_product)) && last_reported.is_nan();
         let moved = previous != offset || crossed;
-        Ok(Some(outcome(position, moved, prior_action)))
+        Ok(Some(outcome(self, position, moved, prior_action)))
     }
 
     /// Where the children of a scroller end, from the start of its port.

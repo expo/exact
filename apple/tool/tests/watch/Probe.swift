@@ -26,5 +26,7 @@ final class ProbeModule: ExactModule {
     }
   }
 
+  func silent(context: CallContext) -> AsyncStream<Int64> { AsyncStream { $0.finish() } }
+
   override func destroy() { print("destroy") }
 }

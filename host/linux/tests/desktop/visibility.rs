@@ -1039,6 +1039,8 @@ fn seeded_dialog_gives_its_first_focus_to_the_control_that_a_browser_picks() {
         button("want", "") + &input("other", ""),
         input("other", hidden) + &input("want", ""),
         button("other", "") + &input("want", auto),
+        button("other", " tabindex=-1") + &button("want", ""),
+        button("other", "") + &button("want", " tabindex=-1 autofocus=true"),
         input("other", &format!("{auto}{hidden}")) + &button("x", "") + &input("want", auto),
         format!("column{hidden}:\n  {}", input("other", auto))
             + &button("x", "")
@@ -1065,6 +1067,7 @@ fn seeded_dialog_gives_its_first_focus_to_the_control_that_a_browser_picks() {
         link("other", hidden),
         input("other", hidden),
         format!("column{hidden}:\n  {}", button("other", "")),
+        button("other", " tabindex=-1"),
     ] {
         let (stage, find) = dialog("", &content);
         let focus = gtk4::prelude::GtkWindowExt::focus(&stage.state.window);

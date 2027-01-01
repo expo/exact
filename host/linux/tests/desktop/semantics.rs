@@ -802,9 +802,14 @@ fn seeded_list_item_joins_with_its_pressable() {
     child.meta.popover = Some(Box::new(exact_core_engine::terminal_menus::Popover {
         panel: None,
         system_menu: false,
+        anchored: false,
         site: 1,
         target: None,
         hide: false,
+        #[cfg(feature = "popover-commands")]
+        show: false,
+        #[cfg(feature = "popover-commands")]
+        toggle: false,
         area: Default::default(),
         anchor: None,
     }));
@@ -1209,7 +1214,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
-        groups: Default::default(),
+        groups: crate::desktop::groups::Keys::attach(&window, &root),
         motion: None,
         reorder: None,
         receipt: Rc::default(),
@@ -1220,7 +1225,13 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         game_output: None,
         fixed,
         pins: Default::default(),
-        layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
+        layers: layers::Display::new(
+            &root,
+            &window,
+            input.clone(),
+            Default::default(),
+            Rc::default(),
+        ),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         #[cfg(feature = "custom-sidebar")]
@@ -1238,6 +1249,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         parked: Default::default(),
         details: Default::default(),
         actions: Default::default(),
+        active: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),

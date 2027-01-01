@@ -1,5 +1,9 @@
+mod actor;
 mod notebook;
+mod ranges;
+mod refresh;
 mod reminders;
+mod sounds;
 mod videos;
 
 use super::Path;
@@ -134,6 +138,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Script,
         MotionWindow(Window::Script),
         ScriptHttp,
+        ScriptActor,
         AppCode,
         AppCodeHttp,
         ScriptAppCode,
@@ -154,6 +159,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         AccountScript,
         OriginScript,
         OriginScriptHttp,
+        OriginScriptActor,
         Account,
         Providers,
         Documents,
@@ -168,7 +174,6 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         Motion,
         Local,
         Reads,
-        CachedReads,
         Sends,
         LocalCommands,
         ReadsCommands,
@@ -826,6 +831,14 @@ fn with(source: &str, extra: &str) -> String {
             "input id=\"probe\" aria-label=\"Probe\" value=\"a\"\n@button \"Select\" press=probe\n",
         ),
         "context menu" => (count, "text `More ${probes}` contextmenu=probe\n"),
+        "panel" => (
+            "",
+            "button \"More\" popovertarget=\"probe\"\n@column id=\"probe\" popover=\"auto\":\n@  text \"Panel\"\n",
+        ),
+        "popover action" => (
+            "  action probe:\n    showPopover(\"probe\", source=\"more\")\n",
+            "button \"More\" id=\"more\" press=probe\n@column id=\"probe\" popover=\"auto\":\n@  text \"Panel\"\n",
+        ),
         "field action" => (count, "input aria-label=\"Probe\" value=\"a\" focus=probe\n"),
         "drag" => (
             "",
@@ -843,6 +856,14 @@ fn with(source: &str, extra: &str) -> String {
                 &source,
                 "  resource frames = exactFrames() as shape Frames\n",
                 "text `Late ${frames.late}`\n",
+            );
+        }
+        "ranges" => {
+            let source = format!("decoration comment color=\"#15803d\"\n{source}");
+            return shown_with(
+                &source,
+                "  state probe = \"\"\n  action probed(next: string):\n    probe = next\n",
+                "textarea aria-label=\"Probe\" value=probe input=probed decorations=TextDecorations(value=probe, spans=[])\n",
             );
         }
         "fade" => (
@@ -891,6 +912,7 @@ pub(super) fn open(
         ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
             api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
+        ScriptActor => api::script::decode_actor(&bytes).map(drop),
         AppCode | AppCodeHttp => api::app_code::decode_window::<true>(&bytes, provider).map(drop),
         ScriptAppCode => {
             api::app_code::decode_script_window::<true>(&bytes, provider, false).map(drop)
@@ -901,8 +923,9 @@ pub(super) fn open(
         DataTransfer(DataWindow::Script) => {
             api::script::decode_window::<false>(&bytes, provider).map(drop)
         }
-        Local | Reads | CachedReads | Sends | LocalCommands | ReadsCommands | SendsCommands
-        | DataTransfer(_) => api::decode_desktop::<false, true>(&bytes).map(drop),
+        Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
+            api::decode_desktop::<false, true>(&bytes).map(drop)
+        }
         MotionWindow(Window::Local | Window::Reads | Window::Sends) => {
             api::decode_desktop::<true, true>(&bytes).map(drop)
         }
@@ -917,6 +940,7 @@ pub(super) fn open(
         Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
+        OriginScriptActor => api::origin::decode_actor(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
         Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
             api::account::decode(&bytes).map(drop)
@@ -976,6 +1000,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     let twice = "export const twice = (s: string): number => 2 * s.length;";
     let ask = "  mutation reply as shape string\n  action go:\n    send reply = ask()\n";
     let sends = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\nexport const ask = (): string => String(fetch(\"https://a.test/\", {}).status);";
+    let keeps = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\nexport const ask = async (): Promise<string> => String((await fetch(\"https://a.test/\", {})).status);";
     let trip = "host/linux/trials/gtk/departure";
     let tracked = read(&format!("{trip}/app.contract"));
     let queried = tracked
@@ -1008,10 +1033,19 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             )
     };
     let (origin, account) = ("apps/notes/fixtures/local", "apps/notes/release");
+    let asking = read(&format!("{origin}/app.contract"))
+        .replace(
+            "  resource wall",
+            "  mutation reply as shape string\n  resource wall",
+        )
+        .replace(
+            "  action add:",
+            "  action go:\n    send reply = ask()\n  action add:",
+        );
     let rows = [
         ("exact-linux-reads", loads(""), "", ""),
         (
-            "exact-linux-picture-cache",
+            "kept pictures",
             format!(
                 "source thumb(token: string) -> Image:\n  url \"https://a.test/thumb\"\n  header \"Authorization\" \"Bearer {{token}}\"\n{}",
                 app("  state userId = \"one\"\n  resource cover = thumb(\"demo\")\n")
@@ -1090,6 +1124,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ),
         ("exact-linux-script", app(count), "", twice),
         ("exact-linux-script-http", app(ask), "", sends),
+        ("exact-linux-script-actor", app(ask), "", keeps),
         (
             "exact-linux-origin-script",
             with_script(origin),
@@ -1098,18 +1133,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ),
         (
             "exact-linux-origin-script-http",
-            read(&format!("{origin}/app.contract"))
-                .replace(
-                    "  resource wall",
-                    "  mutation reply as shape string\n  resource wall",
-                )
-                .replace(
-                    "  action add:",
-                    "  action go:\n    send reply = ask()\n  action add:",
-                ),
+            asking.clone(),
             origin,
             sends,
         ),
+        ("exact-linux-origin-script-actor", asking, "", keeps),
         (
             "exact-linux-account-script",
             with_script(account),
@@ -1122,11 +1150,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         build_number: None,
     };
     let opened = std::sync::Mutex::new(std::collections::BTreeSet::new());
-    let check = |(runner, source, sample, script): (&str, String, &str, &str)| {
+    let check = |(row, source, sample, script): (&str, String, &str, &str)| {
+        let kept = row == "kept pictures";
+        let runner = if kept { "exact-linux-reads" } else { row };
         for extra in [
             "nothing",
             "text command",
             "context menu",
+            "panel",
+            "popover action",
             "field action",
             "drag",
             "swipe",
@@ -1134,6 +1166,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "translation",
             "sidebar",
             "fade",
+            "ranges",
             "frame counts",
         ] {
             let dir = tempfile::tempdir().unwrap();
@@ -1143,10 +1176,13 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             write("app.contract", &with(&source, extra));
             write(
                 "app.json",
-                match runner {
+                match row {
                     "exact-linux-provider" => MODULE,
-                    "exact-linux-picture-cache" => {
+                    "kept pictures" => {
                         r#"{"app":{"id":"org.example.probe","name":"Probe"},"host":{"linux":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#
+                    }
+                    "exact-linux-script-actor" | "exact-linux-origin-script-actor" => {
+                        r#"{"app":{"id":"org.example.probe","name":"Probe"},"dataActor":{"scope":"session-reset","sources":["ask"]}}"#
                     }
                     _ => NAMED,
                 },
@@ -1211,21 +1247,26 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
                     if extra == "frame counts" {
-                        // The policy of a linked region admits one pinned document, and a cache of
-                        // pictures one kind of window.
+                        // The policy of a linked region admits one pinned document.
                         let cause = match runner {
                             "exact-linux-regions" => "",
-                            "exact-linux-picture-cache" => "host.linux.pictureCache",
                             _ => "A Linux game cannot read `exactFrames()`",
                         };
                         assert!(reason.contains(cause), "{runner}: {reason}");
                     }
-                    if extra == "fade" {
-                        let cause = if runner == "exact-linux-picture-cache" {
-                            "host.linux.pictureCache"
-                        } else {
-                            "The Linux window of an app with"
+                    if extra == "popover action" {
+                        // These windows refuse every command but a few.
+                        let cause = match runner {
+                            "exact-linux-activities" | "exact-linux-activity-queries" => {
+                                "A Linux app with live activities has no"
+                            }
+                            "exact-linux-drawing-activities" => "In a Linux app with a drawing",
+                            _ => "popover",
                         };
+                        assert!(reason.contains(cause), "{runner}: {reason}");
+                    }
+                    if extra == "fade" {
+                        let cause = "The Linux window of an app with";
                         assert!(reason.contains(cause), "{runner}: {reason}");
                     }
                     continue;
@@ -1240,6 +1281,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
+            assert_eq!(
+                parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)),
+                kept,
+                "{row}, {extra}"
+            );
             let named = parts.contains(&(api::CONTEXT, api::CONTEXT_REPAIR));
             let optional = matches!(
                 runner,
@@ -1247,22 +1293,38 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             );
             assert_eq!(
                 named,
-                optional && extra == "context menu",
+                optional && matches!(extra, "context menu" | "panel" | "popover action"),
                 "{runner}, {extra}"
             );
+            let named = parts.contains(&(api::POPOVERS, api::POPOVERS_REPAIR));
+            assert_eq!(named, extra == "popover action", "{runner}, {extra}");
+            // The build names the first part that a presenter lacks. This one brings the other.
+            let menus = |(part, _): &super::Part| [api::CONTEXT, api::POPOVERS].contains(part);
+            let first = parts.iter().copied().find(menus);
+            assert!(!named || first == Some((api::POPOVERS, api::POPOVERS_REPAIR)));
             let named = parts.contains(&(api::SIDEBAR, api::SIDEBAR_REPAIR));
             assert_eq!(
                 named,
                 extra == "sidebar" && !PAGED.iter().any(|kind| runner.contains(kind)),
                 "{runner}, {extra}"
             );
+            let named = parts.contains(&(api::DECORATIONS, api::DECORATIONS_REPAIR));
+            assert_eq!(
+                named,
+                extra == "ranges"
+                    && ["activit", "updates"]
+                        .iter()
+                        .any(|kind| runner.contains(kind)),
+                "{runner}, {extra}"
+            );
             if extra == "sidebar" {
                 assert_eq!(app.provider(&plan).runner(), runner);
             }
-            opened
-                .lock()
-                .unwrap()
-                .insert((app.provider(&plan).runner(), extra));
+            let window = match kept {
+                true => "kept pictures",
+                false => app.provider(&plan).runner(),
+            };
+            opened.lock().unwrap().insert((window, extra));
         }
     };
     let tools = exact_js_ts_build::Tools::resolve().is_ok();
@@ -1278,10 +1340,22 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-account", "translation"),
         ("exact-linux-activities", "sidebar"),
         ("exact-linux-activity-queries", "sidebar"),
+        ("exact-linux-activities", "ranges"),
+        ("exact-linux-activity-queries", "ranges"),
+        ("exact-linux-commands", "ranges"),
         ("exact-linux-commands", "context menu"),
+        ("exact-linux-commands", "panel"),
+        ("exact-linux-commands", "popover action"),
+        ("exact-linux-query-commands", "popover action"),
+        ("exact-linux-script", "popover action"),
+        ("exact-linux-origin-commands", "panel"),
+        ("exact-linux-queries", "panel"),
+        ("exact-linux-query-commands", "panel"),
+        ("exact-linux-script", "panel"),
         ("exact-linux-commands", "text command"),
         ("exact-linux-commands-motion", "swipe and a text command"),
         ("exact-linux-documents", "context menu"),
+        ("exact-linux-drawing-activities", "ranges"),
         ("exact-linux-desktop", "sidebar"),
         ("exact-linux-documents", "sidebar"),
         ("exact-linux-documents", "text command"),
@@ -1291,6 +1365,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-motion", "fade"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-origin-script-actor", "text command"),
         ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "sidebar"),
         ("exact-linux-provider", "translation"),
@@ -1307,6 +1382,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),
         ("exact-linux-script", "translation"),
+        ("exact-linux-script-actor", "context menu"),
+        ("exact-linux-script-actor", "swipe and a text command"),
+        ("exact-linux-script-actor", "translation"),
         ("exact-linux-script-http", "context menu"),
         ("exact-linux-script-http", "sidebar"),
         ("exact-linux-script-http", "text command"),
@@ -1314,6 +1392,15 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-script-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
         ("exact-linux-timed-queries", "context menu"),
+        ("kept pictures", "context menu"),
+        ("kept pictures", "drag"),
+        ("kept pictures", "fade"),
+        ("kept pictures", "field action"),
+        ("kept pictures", "sidebar"),
+        ("kept pictures", "swipe and a text command"),
+        ("kept pictures", "text command"),
+        ("kept pictures", "translation"),
+        ("exact-linux-updates", "ranges"),
         ("exact-linux-updates", "translation"),
     ] {
         assert!(opened.contains(&wanted) || !runs(wanted.0), "{wanted:?}");
@@ -1350,6 +1437,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         surfaces: None,
         app_code: None,
         streams: String::new(),
+        data_actor: Vec::new(),
         drag_reads: String::new(),
         regions: None,
         workspace: None,
@@ -1364,6 +1452,7 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         vectors: Default::default(),
         hint_delays: Default::default(),
         uniform: false,
+        updated_ranges: false,
     };
     let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();

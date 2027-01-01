@@ -36,6 +36,26 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
+    pub(super) fn swiped_rows(
+        &self,
+        children: &[Node],
+        cells: bool,
+        cards: impl FnOnce() -> bool,
+    ) -> Option<Vec<Node>> {
+        if !children.iter().any(swipe_rows::says) {
+            None
+        } else if cells {
+            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
+        } else if cards() {
+            let class =
+                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
+            let card = |node: &Node| swipe_rows::card(node, &class);
+            Some(swipe_rows::in_swipes(children, &card))
+        } else {
+            None
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -122,6 +142,10 @@ impl Lowerer<'_> {
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
         let children = bar_children.as_ref().unwrap_or(children);
+        let (menu_attrs, menu_children) =
+            self.menu_look(tag, attrs, children, *span, scope).unzip();
+        let attrs = menu_attrs.as_ref().unwrap_or(attrs);
+        let children = menu_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
         // only the case nothing on the path can bound is refused.
@@ -132,10 +156,14 @@ impl Lowerer<'_> {
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
         let mut grouped_heading = false;
+        let mut wrapper = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
+            wrapper = attrs
+                .iter()
+                .any(|a| a.name == crate::system_spacing::WRAPPER);
             grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
             if grouped_heading {
                 // The section supplies the font even when the title is a heading.
@@ -451,7 +479,14 @@ impl Lowerer<'_> {
             expanded,
             self.animates_transform(expanded),
         ) {
-            Ok(rows) => (rows, class_len),
+            Ok(rows) => {
+                if rows.is_some() {
+                    if let Some(a) = expanded.iter().find(|a| a.name == "transform") {
+                        self.check_slot_transform(a, *span);
+                    }
+                }
+                (rows, class_len)
+            }
             Err(error) => {
                 self.errors.push(native::name_the_fix(n, error));
                 let refused = |a: &Attr| a.name == "transform" && !native::leftover(tag, a);
@@ -469,6 +504,7 @@ impl Lowerer<'_> {
             self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
+        self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
@@ -576,6 +612,8 @@ impl Lowerer<'_> {
         let sheet =
             scroll_bounds::sheet_column((tag, expanded), children, &self.file.components, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
+        let version = self.parents.scroll_version(tag, expanded, *span);
+        let expanded = version.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its
@@ -629,23 +667,15 @@ impl Lowerer<'_> {
             origin.list_pitch(expanded, children);
         }
         // @ref LLP 1115.000 D16 — whether this list's rows are cells.
-        let cells = cells::rows(tag, expanded, children, grouped_list);
+        let cells = cells::rows(tag, expanded, children, grouped_list)
+            && !(self.components.sectioned_fill && matches!(children, [Node::Children { .. }]));
         // A cell's row is no state part's target (LLP 1121 D8).
         // @ref LLP 1116.020 D1 — a cell's `delete=`, its swipe.
         // A grouped list's section, and the column that holds the section's rows.
         let holds_rows = self.row_depth == GROUPED || self.row_depth == 2 && tag == "column";
-        let swiped = if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if !holds_rows && cells::cards(tag, expanded) {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        };
+        let swiped = self.swiped_rows(children, cells, || {
+            !holds_rows && cells::cards(tag, expanded)
+        });
         // A row list is a flex item of its column like any carousel;
         // CSS's own fix keeps its spacers' extent from widening that
         // column: `min-width: 0`, unless the author set one (LLP 1070
@@ -704,8 +734,10 @@ impl Lowerer<'_> {
         crate::scroll_zoom::check(tag, expanded, children, *span)?;
         crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
+        let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
-        let spaced = crate::system_spacing::lower(tag, expanded, site)?;
+        let spaced = crate::system_spacing::lower(tag, expanded, self.cx.shortcut_platform, site)?;
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
@@ -1091,6 +1123,8 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            let choices = self.placeholder_choices(tag, expanded, a)?;
+            let a = choices.as_ref().unwrap_or(a);
             let scoped = self.hint_ids.scoped(a, *instance, arm);
             if let Err(e) = self.attr(
                 tag,
@@ -1153,7 +1187,10 @@ impl Lowerer<'_> {
         }
         checks::check_hit_slop(tag, &t, native_button, expanded)?;
         crate::attrs::check_owner_clearance(expanded)?;
-        crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_layout_pan(
+            expanded,
+            native_button || matches!(t.node_type, NodeType::View | NodeType::Pressable),
+        )?;
         crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.
@@ -1185,7 +1222,15 @@ impl Lowerer<'_> {
                 }
             }
         }
-        self.data_row(tag, expanded, scope, locals, &mut bindings, &mut origins);
+        self.data_row(
+            tag,
+            expanded,
+            class_len,
+            scope,
+            locals,
+            &mut bindings,
+            &mut origins,
+        );
         // Two bindings for one row — a style's and the node's own, a
         // tag's fixed row and an attribute — the last one wins.
         let competing = crate::class::dedup_bindings(
@@ -1337,7 +1382,7 @@ impl Lowerer<'_> {
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)
         {
             std::borrow::Cow::Owned(bodies)
-        } else if let Some(children) = bar_children {
+        } else if let Some(children) = menu_children.or(bar_children) {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])

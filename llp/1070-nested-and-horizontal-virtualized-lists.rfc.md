@@ -12,7 +12,7 @@
 |---|---|---|---|
 | `1070/strip-window` | A strip of 2,000 items mounts fewer than 20 of them at its start, middle and end, each where a strip that builds them all puts it (H2). | `cargo test -p exact-core-plan --lib a_strip_mounts_only_the_items_near_the_port` | holds |
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
-| `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
+| `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus. A strip that starts at the right mirrors this, and a change of direction keeps the first card in view (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
 | `1070/strip-windows` | In the window code of the packaged Windows program, a strip of 1,000 items mounts fewer than 30. The arrow keys reach the last one and return to the first. A measured, inserted or widened item leaves the first visible one in place, and the focused item keeps the focus. A strip that a wider window moved to its end returns when the window shrinks (H6). | `cargo test -p exact-windows-app --features web,modules --test scrollers` | holds |
 | `1070/strip-mirror` | A strip that starts at the right mounts the same items as one that starts at the left, each at the mirrored place, after the same scrolls, keyed reveals, insertions and new item widths. A change of direction keeps the first visible item (H2, H3). | `cargo test -p exact-core-plan --lib across_tests && cargo test -p exact-windows-app --features web,modules --test scrollers a_strip_from_the_right && bun test --timeout 60000 web/tests/leftward-list-browser.test.mjs` | holds |
 | `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
@@ -40,6 +40,15 @@ of corrections and distances.
 An item can take `100%` of the port width. Other percentages have no fixed
 basis because the wrapper fits the item.
 
+On native hosts, `estimated-item-width="fit(N)"` makes the wrapper and the
+index use the same width. For a positive integer N, subtract the inline padding
+and N − 1 gaps from the port width, divide by N and round down to a layout
+unit, with a minimum of one unit. A child of width `100%` fills that wrapper.
+Each key reserves its slot even when its child is hidden. A change of width
+or gap replaces even the measured widths and preserves the first visible key.
+If the leading edge falls in a gap, keep the following card at the same
+distance from that edge, up to the new gap. The web requires a numeric estimate.
+
 ## H3. One window for both axes
 
 The size index is a list of extents along the scroll, whichever axis that is.
@@ -56,7 +65,10 @@ distance from the document's right edge to the clip's right edge and the
 saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
-names the edge of a vertical list. On the web, a reveal first builds the item and
+names the edge of a vertical list. A reveal keeps clear the scroll padding of the list and
+the scroll margin of the item. On native hosts and in the test runner a key names the
+box that the window puts around an item, and the margin is read from the item inside it.
+On the web, a reveal first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with
 the arguments that the app gave, so scroll padding, scroll margins and the
 scrollers around the strip count as for any element.
@@ -86,7 +98,8 @@ gets the same script with each vertical property replaced by the list's own
 (`ACROSS` in `web/src/list_window.rs`). Other pages keep the script they had.
 
 A page where a strip can start at the right also gets the replacements of
-`LEFTWARD`. They read the list's computed direction and measure from its start
+`LEFTWARD`. In an app built with `--embed` or `--fragment`, that includes each strip
+without a written direction, which takes the direction of the page around it. They read the list's computed direction and measure from its start
 edge. There [`scrollLeft`](https://drafts.csswg.org/cssom-view/#dom-element-scrollleft)
 counts down from 0. An empty element that has a width in one direction only lets a
 `ResizeObserver` hear a change of direction before the page is painted. A script's
@@ -116,11 +129,15 @@ preserves its position and its editor.
 
 `lists::can_run_left` tells whether a strip can start at the right: its own
 `direction` or the nearest one around it can be `rtl`, or neither is written and
-the app has a strings table for a right-to-left language. The web, the test
-runner and Windows apps window such a strip, and so do iOS and macOS when it has
-`reorderdrop` (LLP 1215.004 D4). The other hosts report `list.window-axis` for it
-until each has been checked in that direction. A `direction` elsewhere in the app
+the app has a strings table for a right-to-left language. Every host that windows a strip
+accepts either direction, including UIKit and AppKit with or without
+`reorderdrop` (LLP 1215.004 D4). A `direction` elsewhere in the app
 counts only if the app uses components, whose content can stand inside it.
+
+A reveal by element measures the target from the start of its card and the
+card from the start of the content. In a strip that starts at the right,
+both distances run from the right edge. The size index already counts from
+that edge.
 
 The native hosts use the axis of the published scroll extent
 for placement, and UIKit includes the leading and trailing insets. Only list
@@ -132,13 +149,18 @@ right, emit the last key first and exchange start and end alignment.
 
 An Android build compiles the horizontal axis into its scroll code
 (`placement/ListStrip.kt`) only for a plan with a horizontal window. Other
-builds get `ListStripStub.kt`, whose constant removes it.
+builds get `ListStripStub.kt`, whose constant removes it. Only a plan with a
+strip that can run left selects `placement/RtlStrip.kt`. During a drag the
+host measures a surviving card from the right edge of the viewport, including
+when the viewport changes width in the same update as the cards.
 
 On Linux, GTK shows every plan with a horizontal window, and the presenter that
 draws straight to a Wayland surface leaves such a plan to GTK. One GTK scroller
 serves both axes. `Port::across` names the axis along which it holds the mounted
 items in view until the next ones arrive, applies the anchor's shift and reports
-the offset. A keyed reveal reads the same axis from `RowAim::across`. Snap
+the offset. A keyed reveal reads the same axis from `RowAim::across`. GTK counts
+from the left. A strip that starts at the right therefore keeps its distance from
+the right edge when the content grows, and the anchor's shift adds to that distance. Snap
 targets come from the mounted items only. The strip settles once its scroll has
 been still for 120 ms, usually after the items there arrive. A strip with
 `reorderdrop` reports `list.window-axis`.
@@ -213,8 +235,8 @@ exact. Three more lists keep them, because slots would draw their items elsewher
   the larger of the two margins between items.
 - a vertical list with a margin inside an item that [collapses](https://www.w3.org/TR/CSS22/box.html#collapsing-margins)
   through the item. A slot stops that margin, and the item then rests beside its mark.
-- a strip of measured items in an app built with `--embed` or `--fragment`. The page
-  around the app can run from right to left, and slots run from the left.
+- a strip of measured items that can start at the right, since marks at measured places
+  assume a left start.
 
 A list whose items have no `scroll-snap-align` or the value `none`, or whose
 `scroll-snap-type` is `none`, has no marks.

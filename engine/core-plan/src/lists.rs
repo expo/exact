@@ -18,12 +18,16 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 use crate::code::{Scan, Value as Literal};
 use crate::vocab::{NodeType, PropId, StyleId};
 use crate::{AdmissionHost, AdmissionSite};
-use alloc::{collections::BTreeSet, rc::Rc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use core::cell::OnceCell;
 use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
 mod geometry;
-use geometry::{box_shape, row_geometry, single_row_template};
+use geometry::{box_shape, each_row, row_geometry};
 pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
@@ -186,7 +190,7 @@ pub fn scrolls_left(p: &Plan) -> bool {
         (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
             || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
     };
-    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+    p.locales.iter().any(|table| table.rtl) || p.bindings.unique_iter().any(turns)
 }
 
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
@@ -289,16 +293,22 @@ pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
 /// Whether the row element of this loop can be disabled.
 #[cfg(exact_list_selection)]
 pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
-    let list = p.regions[region as usize].parent;
+    let list = loop_list(p, &p.regions[region as usize]);
+    let arm = p.regions[region as usize].arms.start;
     let refuses =
         |(_, b): (_, BindingsRow)| option(&b, PropId::Disabled) || option(&b, PropId::Inert);
-    (0..p.nodes.len() as u32)
-        .map(NodesId)
-        .any(|id| crate::sites::enclosing(p, id) == list && binding_sites(p, id).any(refuses))
+    (0..p.nodes.len() as u32).map(NodesId).any(|id| {
+        let around = crate::sites::enclosing(p, id);
+        // The rows of a call have no element of its own around them.
+        let row = around.map_or(p.node(id).arm == Some(ArmsId(arm)), |_| around == list);
+        row && binding_sites(p, id).any(refuses)
+    })
 }
 
 pub fn uses_window(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| sets_virtualized(p, &b, true))
+    p.bindings
+        .unique_iter()
+        .any(|b| sets_virtualized(p, &b, true))
 }
 
 fn sets_virtualized(p: &Plan, b: &BindingsRow, value: bool) -> bool {
@@ -367,8 +377,7 @@ fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
 
 /// Whether a list can keep the rows that it names mounted outside its window.
 fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
-    cfg!(exact_list_pins)
-        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || on_desktop(host, links))
+    cfg!(exact_list_pins) && (has_placement(host) || on_desktop(host, links))
 }
 
 /// Whether this build can window a horizontal list.
@@ -378,6 +387,12 @@ pub fn uses_strip(p: &Plan) -> bool {
     (0..p.nodes.len() as u32)
         .map(NodesId)
         .any(|id| enabled(p, id) && runs_across(p, id))
+}
+
+pub fn uses_rtl_strip(p: &Plan) -> bool {
+    (0..p.nodes.len() as u32)
+        .map(NodesId)
+        .any(|id| enabled(p, id) && runs_across(p, id) && can_run_left(p, id))
 }
 
 /// Whether a windowed list is one row of items that keeps the order of
@@ -397,25 +412,34 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
 /// Whether a strip can start at the right edge: its own direction or the nearest one around it
 /// can be other than `ltr`, or none is written and the app has a right-to-left strings table.
 pub fn can_run_left(p: &Plan, id: NodesId) -> bool {
+    written_leftward(p, id).unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
+}
+
+/// Whether the direction that the app writes for a strip can be other than `ltr`. None if the app
+/// writes none, so that its language or the page around it decides.
+pub fn written_leftward(p: &Plan, id: NodesId) -> Option<bool> {
     let turns = |b: &BindingsRow| !every_value(p, b, |v| v.as_str() == Some("ltr"));
     let written = |id| bindings(p, id).filter(|b| b.is_style(StyleId::Direction));
     if let Some(own) = written(id).map(|b| turns(&b)).reduce(|a, b| a || b) {
-        return own;
+        return Some(own);
     }
     // The elements around a component's content are those of its callers and of its slots.
     if !p.component_uses.is_empty()
-        && (p.bindings.iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
+        && (p.bindings.unique_iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
     {
-        return true;
+        return Some(true);
     }
-    let around =
-        ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b));
-    around.unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
+    ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b))
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
 fn orders_rows(p: &Plan, id: NodesId) -> bool {
-    single_row_template(p, id).is_ok_and(|(_, row)| style(p, row, StyleId::Order).is_some())
+    let mut ordered = false;
+    each_row::<true>(p, id, |row| {
+        ordered |= style(p, row, StyleId::Order).is_some()
+    })
+    .is_ok()
+        && ordered
 }
 
 /// What a windowed list declares that its host does not window. A host without horizontal
@@ -435,14 +459,9 @@ fn window_gap<'a>(
     };
     let end = end || desktop;
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
-    // The other hosts take only a strip that always starts at the left (LLP 1070 H6).
-    let mirrors = links.regions.is_some_and(|r| r.hostless_lists())
-        || host == AdmissionHost::Portable
-        || crate::handles(p, &p.node(id), EventKind::Reorderdrop);
-    let unsupported = across && !(windows_across && (mirrors || !can_run_left(p, id)));
     let padding = places_vertical_padding(host, links);
     move |b| {
-        if unsupported {
+        if across && !windows_across {
             return b.is_style(StyleId::Display).then_some("list.window-axis");
         }
         if !across && unsupported_window_inset(p, b, padding) {
@@ -473,6 +492,7 @@ fn window_option(b: &BindingsRow) -> Option<&'static str> {
     (b.kind == BindingKind::Prop)
         .then(|| match PropId::from_wire(b.id) {
             Some(PropId::Virtualized) => Some("virtualized"),
+            Some(PropId::EstimatedItemWidth) => Some("estimatedItemWidth"),
             Some(PropId::InitialItemCount) => Some("initialItemCount"),
             Some(PropId::ReachMargin) => Some("reachMargin"),
             Some(PropId::KeepMounted) => Some("keepMounted"),
@@ -651,7 +671,7 @@ pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
 /// Whether `region` repeats the rows of a section and its list windows them.
 pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
     section_rows(p, region)
-        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .and_then(|(list, _)| loop_list(p, &p.regions[list as usize]))
         .is_some_and(|list| enabled(p, list) && has_style(p, list))
 }
 
@@ -707,6 +727,8 @@ pub(crate) struct PolicyReader {
     pub follow: Option<Rc<[exact_core_eval::Step]>>,
     #[cfg(any(not(exact_core_product), exact_list_strip))]
     pub width: Option<Rc<[exact_core_eval::Step]>>,
+    #[cfg(any(not(exact_core_product), exact_list_strip))]
+    pub fit: Option<core::num::NonZeroU16>,
     #[cfg(exact_list_pins)]
     pub pins: Option<ListPins>,
     pub reads: BTreeSet<usize>,
@@ -757,6 +779,14 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 }
 
 impl Options {
+    pub fn fit_count(&self) -> Option<f64> {
+        #[cfg(any(not(exact_core_product), exact_list_strip))]
+        if self.across() {
+            return self.policy.as_ref()?.fit.map(|n| f64::from(n.get()));
+        }
+        None
+    }
+
     pub fn across(&self) -> bool {
         ACROSS && self.horizontal
     }
@@ -770,6 +800,22 @@ impl Options {
         }
     }
 
+    /// Read how the rows of a mounted window take their size. Admission checks them separately.
+    pub fn read_rows(&mut self, p: &Plan, region: u32) {
+        let size = if self.across() {
+            StyleId::Width
+        } else {
+            StyleId::Height
+        };
+        let arm = ArmsId(p.regions[region as usize].arms.start);
+        self.percentage_height = (0..p.nodes.len() as u32)
+            .map(NodesId)
+            .find(|&id| p.node(id).parent.is_none() && p.node(id).arm == Some(arm))
+            .and_then(|row| unique_style_binding(p, row, size))
+            .and_then(|b| unthemed_literal(p, &b))
+            .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%')));
+    }
+
     pub fn read(
         p: &Plan,
         id: NodesId,
@@ -781,22 +827,16 @@ impl Options {
             ScrollFollowEnd, ScrollStart,
         };
         let horizontal = ACROSS && runs_across(p, id);
-        let (size, estimated) = if horizontal {
-            (StyleId::Width, EstimatedItemWidth)
+        let estimated = if horizontal {
+            EstimatedItemWidth
         } else {
-            (StyleId::Height, EstimatedItemHeight)
+            EstimatedItemHeight
         };
 
         let mut opt = Self {
             estimate: 32.0,
             horizontal,
-            // Only a mounted window sizes its rows. Admission checks the template separately.
-            percentage_height: matches!(follow, Follow::Mount(_))
-                && single_row_template(p, id)
-                    .ok()
-                    .and_then(|(_, row)| unique_style_binding(p, row, size))
-                    .and_then(|b| unthemed_literal(p, &b))
-                    .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
+            percentage_height: false,
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -846,6 +886,17 @@ impl Options {
                         return Err("list.estimate-precision");
                     }
                     opt.estimate = n;
+                }
+                #[cfg(any(not(exact_core_product), exact_list_strip))]
+                (EstimatedItemWidth, Ok(Literal::Str(s))) if horizontal => {
+                    let count = p
+                        .str(s)
+                        .strip_prefix("fit(")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("list.estimate")?;
+                    let reader = opt.policy.get_or_insert_with(Default::default);
+                    Rc::make_mut(reader).fit = Some(count);
                 }
                 #[cfg(any(not(exact_core_product), exact_list_strip))]
                 (EstimatedItemWidth, Err(_)) if horizontal => match follow {
@@ -935,14 +986,48 @@ fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsR
     values.next().filter(|_| values.next().is_none())
 }
 
+/// The list around each loop: the element that holds it, or for the loop in the `children` of a
+/// call, the virtualized list that holds them in the body. A body draws such `children` once.
+pub fn loop_lists(p: &Plan) -> impl Fn(&exact_plan::RegionsRow) -> Option<NodesId> + '_ {
+    let lists = move || {
+        let mut fills = BTreeMap::new();
+        for slot in &p.component_slots {
+            let Some(list) = slot.parent.filter(|&id| enabled(p, id)) else {
+                continue;
+            };
+            for frame in &p.component_use_frames {
+                if let Some(fill) = frame.slot_arm {
+                    if p.component_use(frame.use_id).def == slot.def {
+                        fills.insert(fill, list);
+                    }
+                }
+            }
+        }
+        fills
+    };
+    // A plan whose loops all stand in elements looks at no slot.
+    let fills = OnceCell::new();
+    move |row| {
+        let filled = || row.arm.filter(|_| row.kind == RegionKind::Each);
+        let list = || fills.get_or_init(lists).get(&filled()?).copied();
+        row.parent.or_else(list)
+    }
+}
+
+/// [`loop_lists`] for one loop.
+pub(crate) fn loop_list(p: &Plan, row: &exact_plan::RegionsRow) -> Option<NodesId> {
+    row.parent.or_else(|| loop_lists(p)(row))
+}
+
 /// The keyed regions for which mount installs a window renderer.
 pub(crate) fn window_regions<'a>(
     p: &'a Plan,
     links: &'a crate::Links,
 ) -> impl Iterator<Item = (u32, NodesId)> + 'a {
     let contextual = crate::theme::contextual(*links);
+    let list = loop_lists(p);
     p.regions.iter().enumerate().filter_map(move |(i, row)| {
-        let id = row.parent?;
+        let id = list(row)?;
         (enabled(p, id) && !(contextual && fallback_eager(p, id, links))).then_some((i as u32, id))
     })
 }
@@ -1070,8 +1155,10 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     let row_err = if links.regions.is_none_or(|r| r.kept.is_none()) {
         Some("list.window-content")
+    } else if const { SELECT & crate::COMPONENTS != 0 } {
+        each_row::<true>(p, id, |_| ()).err()
     } else {
-        single_row_template(p, id).err()
+        each_row::<false>(p, id, |_| ()).err()
     };
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
@@ -1240,17 +1327,18 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order. If the app can run from right to left, the strip also needs `direction=\"ltr\"` on iOS, macOS, Android and Linux, unless it has `reorderdrop` on iOS or macOS"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state"),
+        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),
         ("list.follow-end", "Use a boolean expression on macOS or Windows, or a literal boolean on any virtualized list"),
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
+        ("value.prop.estimatedItemWidth", "Set `estimated-item-width` on a horizontal virtualized list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),
         ("value.prop.keepMounted", "Set `keep-mounted` on a virtualized list"),

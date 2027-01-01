@@ -633,6 +633,12 @@ impl<'a> Rewriter<'a> {
         }
         for m in mutations {
             self.ty(&mut m.shape)?;
+            if let Some(owner) = m.keep.as_mut().and_then(|k| k.owner.as_mut()) {
+                self.expr(owner)?;
+            }
+            if let Some(close) = &m.closes {
+                self.source(&close.source, close.span);
+            }
         }
         for a in &mut *actions {
             self.params(&mut a.params)?;
@@ -731,6 +737,10 @@ impl<'a> Rewriter<'a> {
         for ((mut owner, field), most) in std::mem::take(&mut vn.byte_bounds) {
             self.scope.rename(Kind::Call, &mut owner, Span::default())?;
             vn.byte_bounds.insert((owner, field), most);
+        }
+        for ((mut owner, field), span) in std::mem::take(&mut vn.skipped_fields) {
+            self.scope.rename(Kind::Call, &mut owner, span)?;
+            vn.skipped_fields.insert((owner, field), span);
         }
         for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;

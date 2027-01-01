@@ -13,6 +13,9 @@ macro_rules! desktop_main {
     ($launch:expr) => {
         #[cfg(target_os = "linux")]
         fn main() -> Result<(), String> {
+            if $crate::desktop::try_headless_background()? {
+                return Ok(());
+            }
             $launch
         }
 
@@ -28,12 +31,16 @@ mod address;
 pub mod answer;
 #[cfg(feature = "app-code")]
 pub mod app_code;
+#[cfg(feature = "app-code")]
+pub mod app_code_services;
 #[cfg(feature = "app-http")]
 pub mod app_files;
 #[cfg(feature = "app-http")]
 pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
+#[cfg(feature = "data-actor")]
+pub mod data_actor;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
 #[cfg(feature = "event-streams")]
@@ -56,6 +63,8 @@ pub mod host;
     all(target_os = "linux", feature = "http-tls")
 ))]
 mod http_agent;
+#[cfg(all(test, feature = "web-writes"))]
+mod http_tests;
 #[cfg(any(test, feature = "script-worker"))]
 mod idle;
 pub mod keymap;
@@ -86,12 +95,16 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
+#[cfg(feature = "sound-turns")]
+mod sounds;
 #[cfg(any(
     feature = "app-surfaces",
     all(target_os = "linux", feature = "surfaces")
 ))]
 #[path = "desktop/surface/thread.rs"]
 pub mod surface_worker;
+#[cfg(any(feature = "pull-refresh", feature = "gtk-refresh"))]
+mod travel;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]
@@ -106,6 +119,8 @@ pub mod place;
 ))]
 pub mod record;
 pub mod remote;
+#[cfg(all(target_os = "linux", feature = "region-provider"))]
+pub mod samples;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
 #[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
@@ -124,6 +139,7 @@ pub use exact_core_engine::EditorCommand;
 pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
+pub use exact_engine_api::PointerType;
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub use host::frames;
@@ -140,5 +156,34 @@ fn end_at_once(animations: &mut exact_motion::Animations) {
     animations.0.retain(|a| a.end_time().is_finite());
     for animation in &mut animations.0 {
         (animation.duration, animation.delay) = (0., 0.);
+    }
+}
+
+/// A state change can draw the same revision again with a new target.
+#[cfg(any(
+    test,
+    feature = "motion",
+    all(target_os = "linux", feature = "desktop")
+))]
+fn skip_transitions(companion: &exact_core_engine::TerminalCompanion, previous: u64) -> bool {
+    companion.revision != previous && companion.still_transitions()
+}
+
+/// Timing during projection and, for a drawn control, the list to restore afterwards.
+/// The uniform renderer can change a hover or focus target without another projection.
+#[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
+fn desktop_transitions(
+    declared: &exact_motion::Transitions,
+    skip: bool,
+    drawn: bool,
+) -> (exact_motion::Transitions, Option<exact_motion::Transitions>) {
+    if skip && !declared.0.is_empty() {
+        // The initial list keeps existing targets covered but starts no new transitions.
+        (
+            exact_motion::Transitions::initial(),
+            drawn.then(|| declared.clone()),
+        )
+    } else {
+        (declared.clone(), None)
     }
 }

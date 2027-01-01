@@ -22,6 +22,8 @@ impl Colour {
     fn of(ink: StyleValue) -> Option<Self> {
         Some(match ink {
             StyleValue::Color(c) => Self::Pair([c; 2]),
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            StyleValue::PlatformColor(_, pair) => Self::Pair(pair),
             StyleValue::ColorPair(pair) => Self::Pair(pair),
             StyleValue::ColorRole(role) => Self::Role(role),
             _ => return None,
@@ -125,7 +127,8 @@ fn outline(plan: &Plan, row: &exact_plan::LooksRow) -> Option<Outline> {
                     text if text.eq_ignore_ascii_case("currentcolor") => {
                         Some(Some(Colour::Current))
                     }
-                    text => crate::backdrops::backdrop_color(plan, text)
+                    text => crate::backdrops::colour(plan, text)
+                        .and_then(crate::colour_text)
                         .map(Colour::Pair)
                         .map(Some),
                 }
@@ -254,7 +257,12 @@ impl Looks {
                 let b = p.binding(id);
                 let value = crate::literal_value(p, &b);
                 let declaration = value.and_then(|v| {
-                    literal_declaration(p, &v, literal_token(p, &v), |v| parse(p, &b, v))
+                    let read = |v: &_| parse(p, &b, v);
+                    literal_declaration(p, &v, literal_token(p, &v), read).or_else(|| {
+                        // A text reads a plain colour as it mounts, so a product links no parser for it.
+                        let ink = v.as_str().filter(|_| b.is_style(StyleId::TextColor))?;
+                        crate::computed::literal_colour(p, ink).map(Declaration::Set)
+                    })
                 });
                 let Some(declaration) = declaration else {
                     continue;
@@ -382,6 +390,8 @@ impl Look {
             _ => return,
         };
         let colour = match op.value {
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            PaintValue::Platform(_, pair) => Some(Colour::Pair(pair)),
             PaintValue::Pair(pair) | PaintValue::Accent(pair) => Some(Colour::Pair(pair)),
             PaintValue::Role(role) => Some(Colour::Role(role)),
             PaintValue::Current => Some(Colour::Current),
@@ -401,11 +411,12 @@ impl Look {
     }
 }
 
-#[cfg(all(test, exact_dials))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// All mounts of a node share the looks that one step computes.
+    #[cfg(exact_dials)]
     #[test]
     fn a_look_is_computed_once_for_each_value_of_the_dial() {
         let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  surface.bar = oklch(0.6 0.1 hue)\n";
@@ -430,5 +441,33 @@ mod tests {
         assert_eq!(filled(295.), first);
         let next = filled(120.);
         assert!(next.0 != first.0 && next.1 != first.1);
+    }
+
+    #[test]
+    fn a_product_without_a_parser_for_a_plain_text_colour_has_it_in_a_look() {
+        let source = r##"theme
+  loud="#b00020"
+component App:
+  view:
+    column:
+      row:
+        :hover:
+          color="#d1fae5"
+        text "Plain"
+      row:
+        :hover:
+          color="loud"
+        text "Token"
+"##;
+        let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+        let looks = StateLooks::new(&plan, |_, _, _| None).unwrap().hover;
+        let inks = |looks: Looks| {
+            looks
+                .by_node
+                .into_values()
+                .filter_map(|held| held.looks[0].ink)
+        };
+        let inks: Vec<_> = looks.into_iter().flat_map(inks).collect();
+        assert_eq!(inks, [0xd1fa_e5ff, 0xb000_20ff].map(StyleValue::Color));
     }
 }

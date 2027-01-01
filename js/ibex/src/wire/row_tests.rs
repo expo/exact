@@ -231,3 +231,68 @@ fn a_refused_reply_changes_no_rows_and_the_limit_counts_copied_bytes() {
         }))
     ));
 }
+
+/// A list that leaves an item out keeps no bytes of the rows inside it (LLP 1016.005).
+#[test]
+fn a_group_that_is_left_out_takes_its_rows_with_it() {
+    use exact_plan::{builder::PlanBuilder, TypeKind};
+    let mut b = PlanBuilder::new(0, 0);
+    let (string, number) = (b.primitive(TypeKind::String), b.primitive(TypeKind::Number));
+    let (note, tags) = (b.option(string), b.list(number));
+    let row = [
+        ("id", string),
+        ("n", number),
+        ("note", note),
+        ("tags", tags),
+    ];
+    let row = b.record("Row", &row);
+    let rows = b.list(row);
+    let group = b.record("Group", &[("rows", rows), ("n", number)]);
+    let groups = b.list(group);
+    let page = b.record("Page", &[("groups", groups)]);
+    let field = b.plan().type_(page).fields.iter().next();
+    b.skip_invalid(field, None);
+    let source = b.source("page", &[], page);
+    let plan = b.finish().unwrap();
+    let shape = exact_js_value::PlanShapes::answers(&plan)
+        .answer(plan.source(source))
+        .unwrap();
+
+    let mut realm = Realm::new(&format!(
+        r#"{ROW}
+        const page = (...groups) => ({{ groups }});
+        const other = [row(50, 5), row(51, 6)];
+        export const good = () => page({{ rows, n: 1 }});
+        export const bad = () => page({{ rows, n: "1" }});
+        export const mixed = () => page({{ rows, n: "1" }}, {{ rows: other, n: 2 }}, {{ rows, n: 3 }});
+        export const both = () => page({{ rows, n: 1 }}, {{ rows: other, n: 2 }});
+        export const thrown = () => page({{ rows, n: "1" }}, {{ get rows() {{ throw new Error("app"); }} }});
+    "#
+    ));
+    for (name, copied, left_out) in [
+        ("good", 0, 0),
+        ("good", 0, 0),
+        ("good", 40, 0),
+        // The rows of the first group are copied, and then left out with it.
+        ("mixed", 80, 1),
+        // Rows that were left out are examined again.
+        ("both", 0, 0),
+        ("both", 42, 0),
+        ("bad", 40, 1),
+        ("both", 0, 0),
+        ("both", 40, 0),
+        ("both", 42, 0),
+    ] {
+        assert_eq!(realm.copied("groups", name, &shape), copied, "{name}");
+        assert_eq!(shape.take_skipped().len(), left_out, "{name}");
+    }
+    // A warning counts the items received, also when the answer fails after it left one out.
+    let val = realm.call("thrown");
+    let thrown = realm
+        .rows
+        .encode(&mut realm.vm, "groups", val, &shape, 1 << 20);
+    assert!(matches!(thrown, Err(ReplyDecodeErr::Fault(_))));
+    let lines = shape.take_skipped();
+    let start = "Page.groups left out 1 of 2 items. The first was item 0: ";
+    assert!(lines[0].starts_with(start), "{lines:?}");
+}

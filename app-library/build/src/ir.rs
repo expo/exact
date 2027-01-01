@@ -167,6 +167,20 @@ pub struct SourceParamIr {
     pub kind: SourceParamKind,
 }
 
+/// Mode of a Contract stream handler detected in `app.rs` (`Stream<T>` vs `EveryStream<T>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamMode {
+    Latest,
+    Every,
+}
+
+/// Stream metadata for an exported source whose Rust method takes a trailing `Stream<T, Mode>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamSourceIr {
+    pub mode: StreamMode,
+    pub is_bytes: bool,
+}
+
 /// One Contract app source (active on this host, pruned on this host, or extra exported).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceIr {
@@ -182,6 +196,8 @@ pub struct SourceIr {
     pub ret: Option<TypeRef>,
     /// Present when the return type is a list of flat Contract records (`Table<R>`).
     pub ret_table: Option<TableIr>,
+    /// Present when the Rust handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
+    pub stream: Option<StreamSourceIr>,
     pub scalar_count: usize,
     pub table_count: usize,
 }
@@ -217,6 +233,8 @@ pub enum DirectReturnIr {
         stride: usize,
         has_null_mask: bool,
     },
+    Unit,
+    String,
 }
 
 /// One exported synchronous direct function (`exact:app`).
@@ -422,9 +440,19 @@ pub fn build(
                 true,
                 exported,
                 whole_map.contains_key(name),
+                decl.stream_sources.get(name).copied(),
             )?);
         } else if let Some(&row) = whole_map.get(name) {
-            sources.push(build_source(whole, &ctx, name, row, false, exported, true)?);
+            sources.push(build_source(
+                whole,
+                &ctx,
+                name,
+                row,
+                false,
+                exported,
+                true,
+                decl.stream_sources.get(name).copied(),
+            )?);
         } else {
             sources.push(SourceIr {
                 name: name.to_owned(),
@@ -434,6 +462,7 @@ pub fn build(
                 params: Vec::new(),
                 ret: None,
                 ret_table: None,
+                stream: decl.stream_sources.get(name).copied(),
                 scalar_count: 0,
                 table_count: 0,
             });
@@ -494,6 +523,8 @@ pub fn build(
                     has_null_mask: laid.has_null_mask,
                 }
             }
+            DirectReturn::Unit => DirectReturnIr::Unit,
+            DirectReturn::String => DirectReturnIr::String,
         };
         direct_functions.push(DirectFnIr {
             name: func.name.clone(),
@@ -825,6 +856,7 @@ fn build_source(
     active: bool,
     exported: bool,
     in_whole_plan: bool,
+    stream: Option<StreamSourceIr>,
 ) -> Result<SourceIr, String> {
     let mut params = Vec::with_capacity(row.params.len as usize);
     let mut scalar_count = 0usize;
@@ -854,6 +886,12 @@ fn build_source(
         }
     }
     let ret = Some(ctx.type_ref(plan, row.ty)?);
+    if stream.is_some_and(|s| s.is_bytes) && ret.as_ref() != Some(&TypeRef::String) {
+        return Err(format!(
+            "stream source `{name}` uses `Stream<Bytes>`, which requires Contract return type `string` (standard padded base64), not {:?}",
+            ret
+        ));
+    }
     let ret_table = if flat_list_layout(plan, row.ty).is_some() {
         let elem = plan.type_(row.ty).elem.ok_or("flat list missing elem")?;
         let rec_name = plan.str(plan.type_(elem).name).to_owned();
@@ -869,6 +907,7 @@ fn build_source(
         params,
         ret,
         ret_table,
+        stream,
         scalar_count,
         table_count,
     })

@@ -205,7 +205,7 @@ fn one_declaration_is_one_line_naming_its_hosts() {
     let line = &said[0];
     assert!(
         line.starts_with(
-            "accent-color on iOS, macOS, the web, Linux and Windows: the platform's look stands on "
+            "The web ignores `buttonStyle`: a prominent button is the browser's plain grey button there. accent-color on iOS, macOS, the web, Linux and Windows: the platform's look stands on "
         ),
         "{line}"
     );
@@ -225,6 +225,17 @@ fn one_declaration_is_one_line_naming_its_hosts() {
         line.ends_with("; not shipping one? removing `linux` from `app.json` removes linux; otherwise delete its keys"),
         "{line}"
     );
+}
+
+/// An enabled prominent button loses its look on the web too, so the line starts with that.
+#[test]
+fn a_prominent_button_on_the_web_is_said_first() {
+    let view = "component App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    column accent-color=\"accent.brand\"\n      button \"Post\" buttonStyle=\"bordered-prominent\" press=go\n";
+    let said = |targets| unreachable(&app(targets, "  accent.brand = #e0218a\n", view));
+    let web = said("\"web\": {}");
+    let first = "The web ignores `buttonStyle`: a prominent button is the browser's plain grey button there. accent-color on the web's prominent buttons";
+    assert!(web.len() == 1 && web[0].starts_with(first), "{web:?}");
+    assert_eq!(said("\"ios\": {}"), Vec::<String>::new());
 }
 
 /// `accent-color="auto"` is the platform's accent, no override; the node's own `buttonStyle`
@@ -1029,5 +1040,58 @@ fn a_selection_action_follows_the_editor_it_names() {
             8,
             "`status`, `selection` or `selection only` alone",
         );
+    }
+}
+
+#[test]
+fn shortcut_only_needs_an_ios_button_with_a_binding() {
+    let source = r#"component App:
+  state changed = true
+  action undo:
+    changed = false
+  view:
+    column:
+      button "Undo" -exact-menu="shortcut only" aria-keyshortcuts="Meta+z" disabled=(!changed) press=undo
+      text (changed ? "Changed" : "Restored")
+"#;
+    let path = app("", "", source);
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let refused = |host: &str, fix: &str| {
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e.id == "lower-menu-placement"
+                && e.message.contains("shortcut only")
+                && e.message.contains(fix)),
+            "{host}: {errors:?}"
+        );
+    };
+    for host in ["android", "linux", "macos", "web", "windows"] {
+        refused(host, "requires iOS");
+    }
+    for (attr, replacement, fix) in [
+        (r#"aria-keyshortcuts="Meta+z""#, "", "aria-keyshortcuts"),
+        ("Meta+z", "", "aria-keyshortcuts"),
+        ("Meta+z", "   ", "aria-keyshortcuts"),
+        ("press=undo", "", "press="),
+        ("disabled=(!changed)", r#"display="none""#, "display"),
+        (
+            "disabled=(!changed)",
+            r#"popovertarget="tip""#,
+            "popovertarget",
+        ),
+        ("disabled=(!changed)", r#"command="close""#, "command"),
+        ("disabled=(!changed)", r#"commandfor="tip""#, "commandfor"),
+        (
+            "disabled=(!changed)",
+            r#"toolbarPlacement="bottom""#,
+            "toolbarPlacement",
+        ),
+        ("shortcut only", " shortcut only ", "shortcut only"),
+        ("shortcut only", "unknown", "shortcut only"),
+    ] {
+        std::fs::write(&path, source.replace(attr, replacement)).unwrap();
+        refused("ios", fix);
     }
 }

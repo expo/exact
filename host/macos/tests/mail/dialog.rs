@@ -200,6 +200,17 @@ fn recycled_transforms() {
 }
 
 #[test]
+#[ignore = "drags a card in an AppKit window"]
+fn tilt_card() {
+    exercise_list_fixture(
+        false,
+        "Tilt",
+        include_str!("tilt.contract"),
+        include_str!("TiltWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "unfolds a row in the list of an AppKit window"]
 fn unfolded_row() {
     for worker in [false, true] {
@@ -351,4 +362,155 @@ fn list_rotor_seeks_unmounted_rows() {
     for worker in [false, true] {
         exercise_list_fixture(worker, "FarRotor", &source, include_str!("FarRotor.swift"));
     }
+}
+
+#[test]
+#[ignore = "asks a running AppKit window to close and its app to quit"]
+fn beforeunload_reviews_close_and_quit() {
+    exercise_list_fixture(
+        false,
+        "Unload",
+        include_str!("unload.contract"),
+        include_str!("UnloadWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "asks a kept AppKit window to close and its app to quit"]
+fn beforeunload_kept_window() {
+    exercise_list_fixture(
+        false,
+        "UnloadKept",
+        &include_str!("unload.contract").replace("    cancelClose()\n", ""),
+        include_str!("UnloadWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "saves over HTTP while AppKit waits for a quit reply"]
+fn beforeunload_kept_http() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "POST /edited HTTP/1.1");
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Type: application/json\r\n\r\ntrue").unwrap();
+    });
+    let contract = include_str!("unload.contract")
+        .replace(
+            "component App:",
+            &format!(
+                r#"source write(value: string) -> bool:
+  url "http://{address}/{{value}}"
+  method "POST"
+
+component App:
+  mutation saved as shape bool then stay
+  action upload:
+    send saved = write(draft)"#
+            ),
+        )
+        .replace(
+            "      if leaving:",
+            "      if leaving:\n        button \"Upload\" testId=\"upload\" press=upload",
+        );
+    exercise_list_fixture(
+        false,
+        "UnloadHTTP",
+        &contract,
+        include_str!("UnloadWindow.swift"),
+    );
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "reads the active suggestion through AppKit while the field keeps focus"]
+fn combobox() {
+    exercise_list_fixture(
+        false,
+        "Combobox",
+        combobox_recipe(),
+        include_str!("ComboboxWindow.swift"),
+    );
+}
+
+fn combobox_recipe() -> &'static str {
+    include_str!("../../../../contract/reference/docs/recipes/combobox.md")
+        .split_once("```contract\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+}
+
+#[test]
+#[ignore = "checks a command palette in a dialog after a reply drops the active option"]
+fn combobox_palette() {
+    let (actions, view) = combobox_recipe().split_once("  view:\n").unwrap();
+    let body = view
+        .replace(
+            "for name, i in hits key=name:",
+            "for name, i in hits.filter(n => !removed || n != \"Apple\") key=name:",
+        )
+        .lines()
+        .map(|line| format!("    {line}\n"))
+        .collect::<String>();
+    let palette = format!(
+        r#"{actions}  state removed = false
+  action reply:
+    removed = true
+  view:
+    column:
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+{body}          button "Reply" testId="reply" retainFocus=true press=reply
+"#
+    );
+    exercise_list_fixture(
+        true,
+        "ComboboxPalette",
+        &palette,
+        include_str!("ComboboxWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "checks mounted comboboxes across dialog presentation without editing the fields"]
+fn combobox_references() {
+    exercise_list_fixture(
+        false,
+        "ComboboxReferences",
+        r#"component App:
+  state label = "Save"
+  action rename:
+    label = "Save as"
+  view:
+    column:
+      select aria-label="Folder" testId="folder":
+        option "Inbox" value="in"
+        option "Sent" value="out"
+      input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="options" aria-activedescendant="apple" testId="fruit"
+      column role="listbox" id="options" testId="options":
+        button "Apple" role="option" id="apple" testId="apple"
+      button "Search" commandfor="search" command="show-modal"
+      dialog id="search" aria-label="Search":
+        input role="combobox" aria-label="Search" aria-expanded=false aria-controls="options" testId="hidden"
+      input role="combobox" aria-label="Colour" aria-expanded=true aria-controls="  status   colours " aria-activedescendant="blue" testId="colour"
+      text "Results" id="status"
+      column role="listbox" id="colours" testId="colours":
+        button "Blue" role="option" id="blue" testId="blue"
+      button "Open" commandfor="palette" command="show-modal" testId="open"
+      dialog id="palette" aria-label="Commands":
+        column:
+          input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant="save" testId="command"
+          column role="listbox" id="commands" testId="commands":
+            button label role="option" id="save" testId="save" press=rename
+          button "Close" commandfor="palette" command="close" testId="close"
+"#,
+        include_str!("ComboboxReferences.swift"),
+    );
 }

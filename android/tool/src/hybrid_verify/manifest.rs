@@ -177,12 +177,17 @@ pub(super) fn playback_tree(tree: &str) -> Result<String> {
 
 const LIBRARY_BG_SERVICE: &str = "exact.android.LibraryBackgroundService";
 const LIBRARY_BG_BOOT_PERMISSION: &str = "android.permission.RECEIVE_BOOT_COMPLETED";
+const LIBRARY_TRANSFER_SERVICE: &str = "exact.android.LibraryTransferService";
+const LIBRARY_TRANSFER_UIDT_PERMISSION: &str = "android.permission.RUN_USER_INITIATED_JOBS";
 
-/// Remove the JobService and boot-completed permission added for compiled app-code background
-/// tasks after the library manifest preview, validating exact attributes (`P13`).
-pub(crate) fn library_background_tree(tree: &str) -> Result<String> {
+fn strip_library_job_service_and_permission(
+    tree: &str,
+    service_name: &str,
+    permission_name: &str,
+    label: &str,
+) -> Result<String> {
     let mut seen_service = false;
-    let mut seen_boot = false;
+    let mut seen_perm = false;
     let mut rest = String::new();
     let mut lines = tree.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
@@ -208,30 +213,52 @@ pub(crate) fn library_background_tree(tree: &str) -> Result<String> {
             continue;
         };
         let name = verify::quoted(value).unwrap_or_default();
-        if service && name == LIBRARY_BG_SERVICE {
+        if service && name == service_name {
             let perm = attr("permission(0x01010006)")
                 .and_then(|v| v.first().and_then(|s| verify::quoted(s)).map(str::to_owned));
             let valid = block.lines().count() == 4
                 && attr("exported(0x01010010)") == Some(vec!["false"])
                 && perm.as_deref() == Some("android.permission.BIND_JOB_SERVICE");
-            reject_if!(!valid => "Unexpected library background service declaration. Rebuild the APK.");
-            reject_if!(seen_service => "Duplicate library background service declaration. Rebuild the APK.");
+            reject_if!(!valid => "Unexpected library {label} service declaration. Rebuild the APK.");
+            reject_if!(seen_service => "Duplicate library {label} service declaration. Rebuild the APK.");
             seen_service = true;
             continue;
         }
-        if !service && name == LIBRARY_BG_BOOT_PERMISSION {
+        if !service && name == permission_name {
             reject_if!(block.lines().count() != 2 =>
-                "Unexpected RECEIVE_BOOT_COMPLETED permission declaration. Rebuild the APK.");
-            reject_if!(seen_boot =>
-                "Duplicate RECEIVE_BOOT_COMPLETED permission declaration. Rebuild the APK.");
-            seen_boot = true;
+                "Unexpected {permission_name} permission declaration. Rebuild the APK.");
+            reject_if!(seen_perm =>
+                "Duplicate {permission_name} permission declaration. Rebuild the APK.");
+            seen_perm = true;
             continue;
         }
         rest.push_str(&block);
     }
-    reject_if!(!seen_service || !seen_boot =>
-        "Missing library background service or RECEIVE_BOOT_COMPLETED declaration. Rebuild the APK.");
+    reject_if!(!seen_service || !seen_perm =>
+        "Missing library {label} service or {permission_name} declaration. Rebuild the APK.");
     Ok(rest)
+}
+
+/// Remove the JobService and boot-completed permission added for compiled app-code background
+/// tasks after the library manifest preview, validating exact attributes (`P13`).
+pub(crate) fn library_background_tree(tree: &str) -> Result<String> {
+    strip_library_job_service_and_permission(
+        tree,
+        LIBRARY_BG_SERVICE,
+        LIBRARY_BG_BOOT_PERMISSION,
+        "background",
+    )
+}
+
+/// Remove the JobService and user-initiated-jobs permission added for compiled app-code
+/// background HTTP transfers (`P13`).
+pub(crate) fn library_transfer_tree(tree: &str) -> Result<String> {
+    strip_library_job_service_and_permission(
+        tree,
+        LIBRARY_TRANSFER_SERVICE,
+        LIBRARY_TRANSFER_UIDT_PERMISSION,
+        "transfer",
+    )
 }
 
 /// Holds an app that draws with Vulkan to the one row that tells a store so.

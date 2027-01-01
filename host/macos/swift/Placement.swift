@@ -129,6 +129,9 @@ extension SessionView {
           fullDesired.append(carrier)
         }
         if let background = fieldMaterials[nid] { fullDesired.append(background) }
+        if let glass = macGlassUnion(self, before: nid), glass.superview === parent {
+          fullDesired.append(glass)
+        }
         fullDesired.append(v)
       }
       if current.elementsEqual(fullDesired, by: ===) { continue }
@@ -153,6 +156,14 @@ extension SessionView {
     }
   }
 
+  func macTier(_ snapshot: Snapshot, _ node: ExactSceneNode) -> SceneTier {
+    let tier = snapshot.tier(node)
+    let isDrawn =
+      tier != .nothing
+      && (macDrawsBoxAlone(self, snapshot, node) || macDrawsImageAlone(self, snapshot, node))
+    return isDrawn ? .nothing : tier
+  }
+
   // The session owns the scene roots. Only layout-only nodes flatten into their parent.
   private func orderedDirectChildren(
     of parent: NSView, in snapshot: Snapshot, revision: Revision
@@ -170,6 +181,7 @@ extension SessionView {
     } else if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent)
       ?? (parent as? MacBoxContent)?.owner?.nodeId
     {
+      if let known = macChildViews(self, snapshot, owner, in: parent) { return known }
       snapshot.withChildren(owner) { $0.forEach(collect) }
     } else {
       for id in snapshot.all {
@@ -180,4 +192,16 @@ extension SessionView {
   }
 }
 
+/// The texts and images that have a view although the renderer draws them.
+struct MacTextMounts {
+  var all = false, nodes = Set<UInt32>()
+  /// What was found of each paragraph of the scene that is shown.
+  var alone: [UInt32: Bool] = [:]
+  /// The texts without views that had a link when they were last looked at.
+  var linked: Set<UInt32> = []
+  /// Whether Tab was used, which goes through the links.
+  var stops = false
+}
+
 @inline(__always) func nativeSlot<T>(_: T, _: UInt32, _: NSView, _: inout CGRect) -> NSView? { nil }
+@inline(__always) private func macGlassUnion<T>(_: T, before _: UInt32) -> NSView? { nil }

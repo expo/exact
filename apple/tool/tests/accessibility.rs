@@ -2,6 +2,8 @@
 //! equal a hand-built UIKit screen of the same content before and after each state change.
 #[path = "accessibility/banner.rs"]
 mod banner;
+#[path = "accessibility/combobox.rs"]
+mod combobox;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
@@ -1373,6 +1375,27 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
 }
 
 #[test]
+#[ignore = "sends hardware keys to focused controls in a release app on an iPad simulator"]
+fn focused_button_keys_on_ipad() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "button-keys",
+        &root().join("apple/tool/tests/accessibility/button-keys.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ipad-space-activates-button")?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let test =
+        include_str!("accessibility/ButtonKeys.swift").replace("BUNDLE_ID", &product.identifier);
+    let out = tempfile::tempdir()?;
+    inline_observer::observe(&device.id, out.path(), &test, "ButtonKeys")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
 fn keyboard_focus_on_ipad() -> Result<()> {
     let app = "keyboard-focus";
@@ -1385,7 +1408,7 @@ fn keyboard_focus_on_ipad() -> Result<()> {
         app,
         &root().join("apple/tool/tests/accessibility/keyboard-focus.contract"),
     )?;
-    let mut device = Simulator::pad("f3-ipad-rtl-grid-keys")?;
+    let mut device = Simulator::pad("f4-toolbar-keys-ipad-focus")?;
     device.install(&product)?;
     let report = device.launch_once(
         &product,
@@ -1395,7 +1418,7 @@ fn keyboard_focus_on_ipad() -> Result<()> {
     device.delete()?;
     eprintln!("{report}");
     assert_eq!(report["failures"], serde_json::json!([]));
-    assert_eq!(report["steps"].as_array().unwrap().len(), 33);
+    assert_eq!(report["steps"].as_array().unwrap().len(), 65);
     assert_eq!(report["steps"][0]["focused"], "Code");
     assert_eq!(report["announcements"], serde_json::json!([]));
     Ok(())
@@ -1407,6 +1430,8 @@ fn keyboard_recovery_does_not_post_to_voiceover() {
     for source in [
         include_str!("../../keyboard/ControlFocus.swift"),
         include_str!("../../keyboard/GridKeys.swift"),
+        include_str!("../../keyboard/ToolbarKeys.swift"),
+        include_str!("../../keyboard/ToolbarGates.swift"),
     ] {
         assert!(!source.contains("UIAccessibility"));
         assert!(!source.contains("AccessibilityNotification"));

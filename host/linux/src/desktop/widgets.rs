@@ -6,7 +6,7 @@ pub(super) fn drawing_area(widget: &Widget) -> DrawingArea {
     if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
         return overlay.child().and_downcast().unwrap();
     }
-    if let Some(button) = widget.downcast_ref::<Button>() {
+    if let Some(button) = native::button(widget) {
         button
             .child()
             .and_downcast::<DrawingArea>()
@@ -46,15 +46,6 @@ impl WindowState {
             None if _sidebar => &self.sidebar.as_ref().unwrap().fixed,
             None => &self.fixed,
         }
-    }
-
-    pub(super) fn roots(&self, dialog: bool) -> places::Roots {
-        #[cfg(feature = "custom-sidebar")]
-        let sidebar = self.sidebar.as_ref().map(|sidebar| sidebar.fixed.clone());
-        #[cfg(not(feature = "custom-sidebar"))]
-        let sidebar = None;
-        let card = dialog.then(|| self.card.popup().clone());
-        [Some(self.fixed.clone()), card, sidebar]
     }
 
     /// Hand over the boxes that play an exit: the outermost ones gone from a page still shown.

@@ -155,7 +155,7 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
 pub(super) fn provider(_app: &App, _plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
     if exact_core_plan::native_tables::plan_uses_transfers(_plan)
-        || presenter::needs_commands(_plan)
+        || presenter::needs_commands(_plan, &interactions(_plan, false))
         || cfg!(feature = "tray") && status_item(_plan)
         || interactions(_plan, false).motion
         || transport(_app, _plan) != Transport::Offline
@@ -319,6 +319,23 @@ pub fn product(
     services(p, drawers, false, false, installed.as_ref())?;
     let payload = Payload::Queries(Receipt::new(package, installed));
     super::describe_inner(root, p, dev, Some(payload))
+}
+
+#[cfg(feature = "app-code")]
+pub fn product_with_app_code(
+    root: &Path,
+    p: &Plan,
+    dev: bool,
+    package: &str,
+    code: app_code::AppCode,
+    release: Option<delivery::Release<'_>>,
+) -> Result<App, Refusals> {
+    let installed = delivery::read(root, p, release)?;
+    let surfaces = surfaces::Surfaces::declared(&manifest(root)?, p);
+    let drawers = Drawers::of(surfaces.as_ref());
+    services(p, drawers, false, false, installed.as_ref())?;
+    let payload = Payload::Queries(Receipt::new(package, installed));
+    super::describe_with_app_code(root, p, dev, Some(payload), Some(code))
 }
 
 fn fingerprint(

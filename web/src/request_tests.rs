@@ -217,14 +217,14 @@ fn refused_delivery_is_a_server_error() {
     engine
         .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
         .unwrap();
-    let work = engine.take_work();
+    let work = Request::Get(engine.take_work().remove(0));
     assert!(server
         .request
         .as_ref()
         .unwrap()
         .project(&engine, &BTreeSet::new())
         .is_err());
-    let error = deliver(&mut engine, &work[0], Reply::Called(Ok(vec![]))).unwrap_err();
+    let error = deliver(&mut engine, &work, Reply::Called(Ok(vec![]))).unwrap_err();
     assert_eq!(error.status, 500);
     assert!(error.refusal.unwrap().contains("ReplyRefused"));
 }
@@ -485,7 +485,9 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL, false) else {
+    let Policy::Render(Guards { inputs, .. }, _) =
+        policy(&Plan::new(&raw), routes.tables(), DETAIL, None)
+    else {
         panic!("walk the guard on the destination row");
     };
     assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
@@ -533,7 +535,8 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
         &BTreeSet::new(),
         budget,
         &never,
-        &mut None
+        &mut None,
+        &mut Vec::new(),
     )
     .unwrap_err()
     .refusal
@@ -592,8 +595,8 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         // Contract admits only ungated guard roots. Seed the prerequisite in the plan.
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
-        match policy(&Plan::new(&raw), routes.tables(), DETAIL, false) {
-            Policy::Render(inputs) => {
+        match policy(&Plan::new(&raw), routes.tables(), DETAIL, None) {
+            Policy::Render(Guards { inputs, .. }, _) => {
                 assert_eq!(source, http);
                 assert_eq!(
                     inputs,
@@ -832,6 +835,7 @@ fn browser_inputs_refuse_before_work() {
                 &mut Budget::new(LIMITS, &Instant::now),
                 &never,
                 &mut None,
+                &mut Vec::new(),
             )
             .unwrap_err();
             assert!(error.refusal.unwrap().contains("app calls"));
@@ -910,7 +914,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         fragment: None,
     };
     let mut census = Census::default();
-    census.prepare_requests = true;
+    census.prepare_requests = Some(BTreeSet::new());
     let mut prepared = crate::prepare_recorded(&build, &mut census).unwrap();
     let server = prepared.server.take().unwrap();
     let static_html = String::from_utf8(prepared.files["routes/1.html"].clone()).unwrap();
@@ -937,7 +941,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "#345678",
         "#abcdef",
         "--exact-template:#654321",
-        "<image href=",
+        "fill=\"var(--exact-template,transparent)\"",
         &assets[0],
         &assets[1],
     ] {
@@ -947,6 +951,8 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
             "request lacks {part}: {answer:?}"
         );
     }
+    assert!(!static_html.contains("<image href="));
+    assert!(!answer.html.contains("<image href="));
 }
 
 #[test]
@@ -983,7 +989,8 @@ fn changing_destinations_cannot_reset_limits() {
         );
         for id in 1..=3 {
             request.url = format!("https://requests.example/api/item/{id}");
-            let result = budget.wave(&engine, std::slice::from_ref(&request), &|get| {
+            let request = Request::Get(request.clone());
+            let result = budget.wave(&engine, &[request], &|get| {
                 assert!(id < 3, "unexpected GET {}", get.url);
                 ok("value")
             });
@@ -1045,6 +1052,7 @@ fn the_page_can_handle_a_fetch_timeout_before_the_render_deadline() {
                     EXTRA => answers(EXTRA),
                     _ => never(get),
                 },
+                None,
                 || *clock.lock().unwrap(),
                 false,
             )
@@ -1109,6 +1117,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
                         body: Stream(&seconds),
                     })
                 },
+                None,
                 || start + Duration::from_secs(seconds.load(Relaxed)),
                 false,
             )
@@ -1134,10 +1143,12 @@ fn only_encoded_single_hop_destinations_reach_transport() {
     let server = server(FIXTURE);
     let mut engine = open_detail(&server);
     let mut work = engine.take_work();
+    let gets =
+        |work: &[Work<Capability>]| -> Vec<_> { work.iter().cloned().map(Request::Get).collect() };
     // A label change must leave the capability's declared origin intact.
     work[0].target = "member[a]".into();
     Budget::new(LIMITS, &Instant::now)
-        .wave(&engine, &work, &|get| answers(get.url))
+        .wave(&engine, &gets(&work), &|get| answers(get.url))
         .unwrap();
     for url in [
         "https://other.example/7",
@@ -1146,14 +1157,14 @@ fn only_encoded_single_hop_destinations_reach_transport() {
     ] {
         work[0].url = url.into();
         let mut budget = Budget::new(LIMITS, &Instant::now);
-        assert!(budget.wave(&engine, &work, &never).is_err());
+        assert!(budget.wave(&engine, &gets(&work), &never).is_err());
     }
     work[0].url = ITEM.into();
     work[0]
         .headers
         .push(("test".into(), "x\r\nInjected: yes".into()));
     assert!(Budget::new(LIMITS, &Instant::now)
-        .wave(&engine, &work, &never)
+        .wave(&engine, &gets(&work), &never)
         .is_err());
     let (answer, asked) = serve(&server, DETAIL, LIMITS, |_| {
         Ok(Upstream {
@@ -1406,7 +1417,7 @@ component App:
     let work = engine.take_work().remove(0);
     deliver(
         &mut engine,
-        &work,
+        &Request::Get(work),
         Reply::Failed {
             kind: exact_engine_api::FailureKind::Network,
             message: "offline".into(),
@@ -1431,4 +1442,23 @@ component App:
             Value::str(""),
         ])))
     );
+}
+
+#[test]
+fn request_document_styles_the_atom_icon() {
+    let source = edit(
+        r#"text id testId="detail""#,
+        r#"text "Hi @ada there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]"#,
+    );
+    let server = server(&format!("atom mention prefix=\"@\"\n{source}"));
+    let (answer, _) = serve(&server, DETAIL, LIMITS, answers);
+    assert!(
+        answer.html.contains(r#"data-exact-icon="symbol:person""#),
+        "{}",
+        answer.html
+    );
+    assert!(answer
+        .html
+        .contains(r#"[data-exact-icon="symbol:person"]::before"#));
+    assert!(answer.html.contains("[data-exact-atom]{border-radius"));
 }

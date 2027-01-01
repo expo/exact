@@ -54,7 +54,7 @@ pub(crate) fn find_msvc_tool(target: &str, tool: &str) -> Result<cc::Tool, Strin
     })
 }
 
-fn c_compiler(
+pub(crate) fn c_compiler(
     target: &str,
     env: &[(&str, &str)],
     scratch: &Path,
@@ -191,6 +191,9 @@ impl Package<'_> {
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
         let header = c_types_source(self.app, plans)?;
         write_changed(&types_dir.join("exact_types.h"), &header)?;
+        let used_pkgs = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let pkg_header = crate::codegen_packages::render_packages_c(&used_pkgs)?;
+        write_changed(&types_dir.join("exact_packages.h"), &pkg_header)?;
         Ok(types_dir)
     }
 
@@ -400,6 +403,8 @@ impl Package<'_> {
                 library,
                 files,
                 link_flags,
+                resource_bundles: Vec::new(),
+                frameworks: Vec::new(),
             });
         }
 
@@ -425,7 +430,7 @@ impl Package<'_> {
                 cc.arg(if release { "-O2" } else { "-O0" });
             } else {
                 cc.args(if release {
-                    &["-O2"][..]
+                    &["-O2", "-g1"][..]
                 } else {
                     &["-O0", "-g1"][..]
                 });
@@ -549,6 +554,8 @@ impl Package<'_> {
             library,
             files,
             link_flags,
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 }

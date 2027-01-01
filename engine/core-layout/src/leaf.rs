@@ -6,8 +6,9 @@ use alloc::{boxed::Box, format, string::String};
 use core::cell::{Cell, RefCell};
 use exact_core::{
     layout_seam::{
-        font_size, form_control_size, native_button_size, FontSize, LayoutDriver, LayoutKind,
-        MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES, SIZING_TITLES,
+        collapses, font_size, form_control_size, native_button_size, FontSize, LayoutDriver,
+        LayoutKind, MeasureFont, Measurement, OwnedTextRun, TextSource, BUTTON_SUBTITLES,
+        SIZING_TITLES,
     },
     style_ir::{ComputedStyle, TypographyRows},
     CoreFault, SlotId,
@@ -43,6 +44,12 @@ pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
     if style.text.face.numeric & 6 != 0 {
         return true;
     }
+    // Layout reads these only with UIKit's button metrics; a test asks without them.
+    let written = if cfg!(exact_button_metrics) {
+        ComputedStyle::authored
+    } else {
+        ComputedStyle::written
+    };
     [
         P::FONT_SIZE,
         P::WEIGHT,
@@ -56,7 +63,7 @@ pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
         P::TEXT_ALIGN,
     ]
     .iter()
-    .any(|&p| style.written(p))
+    .any(|&p| written(style, p))
 }
 
 #[test]
@@ -227,6 +234,38 @@ impl CoreLeaf {
             // The box does not tell how far a wider line reaches.
             .filter(|(w, m)| m.width <= w.saturating_add(1))
             .map(|(w, m)| [w, m.height, m.baseline].map(LayoutUnit::from_raw)))
+    }
+
+    /// A props edit replaces the leaf. Reuse a fit only for the same offer on this leaf.
+    #[cfg(exact_native_measure)]
+    fn native_fit(&self, width: Option<LayoutUnit>) -> Option<Measurement> {
+        let width = width.filter(|w| w.raw() > 0)?;
+        if let Some((_, fit)) = self.at_width.get().filter(|(w, _)| *w == width.raw()) {
+            // A declined offer has no positive width. Keep using the reported size.
+            return (fit.width > 0).then_some(fit);
+        }
+        let measure = self.measurer.borrow().native_measure?;
+        let tag = self.reservation()?;
+        self.asked.host.set(self.asked.host.get() + 1);
+        let Some((height, baseline)) = measure(tag, &self.text, width.to_f64() as f32) else {
+            self.at_width
+                .set(Some((width.raw(), Measurement::default())));
+            return None;
+        };
+        let units = |p: f32| {
+            LayoutUnit::from_f64(f64::from(p), Rounding::NearestAway)
+                .ok()
+                .map(LayoutUnit::raw)
+        };
+        let fit = Measurement {
+            width: width.raw(),
+            height: units(height)?,
+            baseline: baseline
+                .and_then(units)
+                .unwrap_or(exact_core::layout_seam::BASELINE_NOT_KNOWN),
+        };
+        self.at_width.set(Some((fit.width, fit)));
+        Some(fit)
     }
 
     fn measure_with(
@@ -420,6 +459,15 @@ impl CoreLeaf {
             }
             LayoutKind::Svg | LayoutKind::Video | LayoutKind::WebView | LayoutKind::NativeView => {
                 let native = self.kind == LayoutKind::NativeView;
+                #[cfg(exact_native_measure)]
+                if native {
+                    if let Some(fit) = self.native_fit(known[0]) {
+                        let mut m = constrained(u(fit.width), u(fit.height));
+                        m.contributions[0].min_content = LayoutUnit::ZERO;
+                        m.baseline = (fit.baseline >= 0).then(|| u(fit.baseline).min(m.size[1]));
+                        return Ok(m);
+                    }
+                }
                 // An `svg`'s `viewBox` gives it a ratio and no size.
                 let natural = self.natural().filter(|_| self.kind != LayoutKind::Svg);
                 let (w, h) = natural.unwrap_or(if native { (0., 0.) } else { (300., 150.) });
@@ -653,8 +701,13 @@ impl super::NodeMeta {
 }
 
 impl super::CoreLayoutDriver {
-    #[cfg(any(exact_text_fit, not(exact_core_product), exact_geometry_observers))]
-    fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
+    #[cfg(any(
+        exact_text_fit,
+        not(exact_core_product),
+        exact_geometry_observers,
+        exact_view_that_fits
+    ))]
+    pub(crate) fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
         let fragment = self.job.accepted_fragment(key)?;
         Some(self.job.arena().with(fragment, |f| {
             let (p, b) = (&f.padding, &f.border);
@@ -704,6 +757,29 @@ impl super::CoreLayoutDriver {
                 kind,
                 Button | Progress | ProgressBar | Image | Svg | WebView | Video | NativeView
             )
+    }
+
+    /// What measures a box, if it has anything to measure. A text without words is an empty box:
+    /// it has no line, and margins collapse through it (CSS 2.2 §8.3.1).
+    pub(crate) fn leaf_of(
+        &self,
+        id: SlotId,
+        kind: LayoutKind,
+        style: &ComputedStyle,
+        text: &DriverText,
+        markdown: bool,
+    ) -> Option<Rc<dyn MeasureLeaf>> {
+        let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            && match self.text_runs.get(&id) {
+                // Padding or a border beside a run keeps its line (CSS 2.2 §9.4.2).
+                Some(runs) => {
+                    (runs.iter()).all(|r| r.room == [0.; 2] && collapses(&r.text, r.whitespace))
+                }
+                None => {
+                    text.trim_ascii().is_empty() && collapses(text, style.typography().whitespace)
+                }
+            };
+        (!empty).then(|| self.make_leaf(id, kind, style, text, markdown))
     }
 
     pub(crate) fn make_leaf(
@@ -818,6 +894,15 @@ impl super::CoreLayoutDriver {
             } else {
                 (kind, text, reservation)
             };
+        let measurer = &self.measurer;
+        #[cfg(exact_text_fit)]
+        let measurer = style
+            .text_fit()
+            // The platform draws the text of a field.
+            .filter(|_| label)
+            .and(self.inline.as_ref())
+            .and_then(|inline| inline.fits_by.as_ref())
+            .unwrap_or(measurer);
         let mut leaf = CoreLeaf::with_natural(
             measured_kind,
             text,
@@ -825,7 +910,7 @@ impl super::CoreLayoutDriver {
             font,
             natural,
             None,
-            self.measurer.clone(),
+            measurer.clone(),
             self.asked.clone(),
         );
         #[cfg(all(exact_button_metrics, exact_select_control))]
@@ -868,7 +953,9 @@ impl super::CoreLayoutDriver {
             .filter_map(|(_, meta)| {
                 let key = meta.key?;
                 let kind = meta.kind;
+                let native = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
                 if !ALL
+                    && !native
                     && kind != LayoutKind::Button
                     && !(cfg!(exact_date_metrics) && kind == LayoutKind::Date)
                     && !(cfg!(exact_checkbox_control) && kind == LayoutKind::Checkbox)
@@ -878,7 +965,10 @@ impl super::CoreLayoutDriver {
                 }
                 if meta.is_caption
                     || !self.uses_measured_leaf(kind, &meta.style)
-                    || !(kind.is_text() || kind.is_form_control() || kind == LayoutKind::Button)
+                    || !(native
+                        || kind.is_text()
+                        || kind.is_form_control()
+                        || kind == LayoutKind::Button)
                 {
                     return None;
                 }
@@ -897,8 +987,8 @@ impl super::CoreLayoutDriver {
     pub(crate) fn refresh_leaf(&mut self, id: SlotId, key: NodeKey) {
         self.save_meta(id);
         let meta = self.nodes.find(&super::slot_key(id)).unwrap();
-        let leaf = self.make_leaf(id, meta.kind, &meta.style, &meta.text, meta.markdown);
-        self.job.txn_set_leaf(key, Some(leaf));
+        let leaf = self.leaf_of(id, meta.kind, &meta.style, &meta.text, meta.markdown);
+        self.job.txn_set_leaf(key, leaf);
         let meta = self.nodes.find_mut(&super::slot_key(id)).unwrap();
         meta.leaf_stale = false;
         self.releafed.push(id);
@@ -929,7 +1019,7 @@ impl super::CoreLayoutDriver {
             .map(|boxed| {
                 let valid = |r: &OwnedTextRun| {
                     r.size.is_finite()
-                        && r.size > 0.
+                        && r.size >= 0.
                         && r.leading.is_none_or(f32::is_finite)
                         && r.letter_spacing.is_finite()
                 };
@@ -1069,7 +1159,7 @@ impl super::CoreLayoutDriver {
             let key = meta.key.ok_or(CoreFault::StaleSlot)?;
             Some((
                 key,
-                self.make_leaf(id, meta.kind, &meta.style, &changed, meta.markdown),
+                self.leaf_of(id, meta.kind, &meta.style, &changed, meta.markdown),
             ))
         } else {
             None
@@ -1090,7 +1180,7 @@ impl super::CoreLayoutDriver {
         }
         meta.text = changed;
         if let Some((key, leaf)) = leaf {
-            self.job.txn_set_leaf(key, Some(leaf));
+            self.job.txn_set_leaf(key, leaf);
             meta.leaf_stale = false;
             self.releafed.push(id);
         } else if fixed_text {

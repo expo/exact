@@ -106,7 +106,7 @@ fn release(tools: &Tools, deps: &Path, name: &str, source: &str, entry: Option<&
             let stage = cmd.get_current_dir().unwrap();
             let raw = fs::read_to_string(stage.join(crate::BUNDLE_FILENAME))?;
             let map = fs::read_to_string(stage.join("app.bundle.mjs.map"))?;
-            let meta = crate::checked_metafile(stage).unwrap();
+            let meta = crate::checked_metafile(stage, tools.bundles_with_bun()).unwrap();
             let inputs = meta.inputs.keys().map(String::as_str).collect::<Vec<_>>();
             let digest = crate::sha256_hex(raw.as_bytes());
             if let (Some(_), Some(dir)) = (entry, env::var_os("SDK_RELEASE_BUNDLES")) {
@@ -420,7 +420,7 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
         "signIn",
         "signOut",
     ];
-    let kept = entry("Keep the Convex sign-in on iOS and macOS");
+    let kept = entry("Keep the Convex sign-in on Linux, iOS and macOS");
     write("app.ts", &kept);
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
 

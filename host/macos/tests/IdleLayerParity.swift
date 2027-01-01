@@ -39,6 +39,7 @@ struct ExactSceneMeasureRun {
 typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 
 struct ExactSceneMeasureParagraph {
+  var direction: UInt32 = 0
   var trim: UInt32 = 0
   var edge: UInt32 = 0
   var strut = ExactSceneTextStyle()
@@ -92,6 +93,7 @@ struct MacGroupedLines {
 }
 
 struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var takesDrag = false
   var hits = false
 }
@@ -116,6 +118,20 @@ struct ExactSceneLinearGradient {
 }
 
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct ExactTextStroke {
+  let node: UInt32
+  let width: Float
+  let light, dark: UInt32
+}
+func exact_revision_text_strokes(
+  _: UnsafePointer<ExactTextLineInk>, _ count: inout Int
+) -> UnsafePointer<ExactTextStroke>? {
+  count = 0
+  return nil
+}
+func exact_snapshot_text_stroke(
+  _: UnsafePointer<ExactTextLineInk>?, _: UInt32
+) -> UnsafePointer<ExactTextStroke>? { nil }
 struct ExactTextLineInk {
   let node: UInt32 = 1
   let lines: UInt32 = 3
@@ -153,6 +169,13 @@ struct MacInlineHits {
   mutating func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
 
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}

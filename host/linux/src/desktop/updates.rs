@@ -45,6 +45,8 @@ pub struct Installation {
     config: HostConfig,
     presenter: api::Provider,
     installed: DeliveryFacts,
+    #[cfg(feature = "app-code")]
+    installed_app_code: Option<[u8; 32]>,
     #[cfg(feature = "signed-live")]
     name: String,
     #[cfg(feature = "signed-live")]
@@ -60,6 +62,9 @@ struct Content {
 
 fn decode(bytes: &[u8], presenter: api::Provider, id: &str) -> Result<Content, String> {
     let (app, plan) = package::decode(bytes, presenter, id)?;
+    if api::sounds::used(&plan) {
+        return Err(api::sounds::UPDATES.into());
+    }
     let catalogue = vector::decode(&app)?;
     vector::symbols(&app.images)?;
     let facts = api::delivery::installed(&app)
@@ -116,6 +121,14 @@ impl Installation {
         let config = Self::configuration(&boot, embedded, directory, presenter)?;
         let data = read_embedded(&config)?;
         let embedded = decode(&data, presenter, &boot.domain)?;
+        #[cfg(feature = "app-code")]
+        let installed_app_code = if let Some(code) = &embedded.app.app_code {
+            let lib = directory.join(api::app_code::FILE);
+            code.check(&lib)?;
+            Some(code.digest_bytes()?)
+        } else {
+            None
+        };
         Ok(Self {
             entry: LaunchUrl::default(),
             #[cfg(feature = "signed-network")]
@@ -125,6 +138,8 @@ impl Installation {
             config,
             presenter,
             installed: embedded.facts,
+            #[cfg(feature = "app-code")]
+            installed_app_code,
             #[cfg(feature = "signed-live")]
             name: embedded.app.name,
             #[cfg(feature = "signed-live")]
@@ -147,7 +162,7 @@ impl Installation {
         Ok(boot.into_host_config(root, directory.to_owned(), SCHEMA, assets))
     }
 
-    fn validate(&self, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn validate(&self, bytes: &[u8]) -> Result<(), String> {
         #[cfg(all(feature = "vulkan-canvas", feature = "signed-network"))]
         if self.presenter == api::Provider::DrawingActivities {
             return self.drawing(bytes).map(drop);
@@ -163,6 +178,10 @@ impl Installation {
             return Err(
                 "Keep the installed version and build number in a Linux content update.".into(),
             );
+        }
+        #[cfg(feature = "app-code")]
+        if content.app.app_code.is_some() != self.installed_app_code.is_some() {
+            return Err("Keep compiled app code matching the installed Linux binary.".into());
         }
         Ok(content)
     }
@@ -370,14 +389,17 @@ fn read_embedded(config: &HostConfig) -> Result<Vec<u8>, String> {
 pub(super) mod tests;
 
 /// The installed image is the authority for the bootstrap, including its origin.
-#[cfg(all(feature = "signed-live", feature = "signed-network"))]
+#[cfg(feature = "signed-network")]
 pub fn run_installed() -> Result<(), String> {
     use std::env;
     let args = env::args_os().skip(1).collect::<Vec<_>>();
     let (entry, args) = LaunchUrl::split(&args)?;
     let verify = match args {
         [arg] if arg == "--protocol" => {
+            #[cfg(feature = "signed-live")]
             println!("{}", entry::linked(package::protocol(), None));
+            #[cfg(not(feature = "signed-live"))]
+            println!("{}", entry::linked("linux-x86_64/updates-v1".into(), None));
             return Ok(());
         }
         [arg] if arg == "--verify" => true,
@@ -401,10 +423,7 @@ pub fn run_installed() -> Result<(), String> {
     installation.private()?.run_online()
 }
 
-#[cfg(all(
-    feature = "signed-network",
-    any(feature = "signed-live", feature = "vulkan-canvas")
-))]
+#[cfg(feature = "signed-network")]
 impl Installation {
     fn private(self) -> Result<Self, String> {
         use std::{env, os::unix::fs::DirBuilderExt, path::PathBuf};

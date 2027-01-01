@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "../../packages/age-range/src/schema.rs"]
+pub mod age_range;
 #[path = "../../packages/background/src/identity.rs"]
 pub mod background;
 #[path = "../../packages/bluetooth/src/schema.rs"]
@@ -244,6 +246,19 @@ pub fn slug(id: &str) -> Result<&str, String> {
 /// Only a Finder viewer can receive a document in its launch window.
 pub fn permits_launch_file(manifest: &Value) -> bool {
     manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
+}
+
+/// A path grant can constrain a host operation, but Swift writes directly as the app.
+pub fn check_macos_write(manifest: &Value, id: &str) -> Result<(), String> {
+    if grant_lines(manifest).any(|line| line == "fs.write") {
+        return Ok(());
+    }
+    Err(format!(
+        "Add `fs.write` without a path to grants in app.json for `{id}`. \
+         Exact cannot restrict a macOS provider’s own writes to a path. \
+         To release a picked file, replace `requires fs.write` with `requires fs.read`, \
+         grant `fs.read app:/tmp` and call `releasePickedFile`."
+    ))
 }
 
 /// Whether an app grants its provider access to the session's temporary files.
@@ -713,7 +728,6 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "status" | "permission" => "Use iOS, macOS, Android or the web to check or request permission. Linux and Windows show a reminder without a prompt.",
             "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android, Linux and Windows support it.",
             "badge" => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
@@ -729,6 +743,8 @@ impl ModuleSchema {
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_ACTIONS: &str = "actions";
+/// Recorded beside `actions` when a button takes text. No option has this name.
+pub const REMINDER_REPLIES: &str = "replies";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -805,6 +821,11 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
 }
 
+/// Whether some of the app's reminders have a time.
+pub fn timed_reminders(plan: &exact_plan::Plan) -> bool {
+    REMINDER_TIMES.iter().any(|time| reminds_with(plan, time))
+}
+
 /// Whether a click on one of the app's reminders opens a page or runs an action.
 pub fn answers_reminders(plan: &exact_plan::Plan) -> bool {
     routed_reminders(plan) || notification_clicks(plan)
@@ -832,6 +853,13 @@ pub const SUBSCRIBE: &str = "subscribePush";
 pub const PUSH_SUBSCRIPTION: &str = "pushSubscription";
 pub const STATUS: &str = "notificationStatus";
 pub const REQUEST_PERMISSION: &str = "requestNotificationPermission";
+
+/// Whether the app that this schema was selected for reads or requests permission.
+pub fn asks_permission(schema: &ModuleSchema) -> bool {
+    let mut calls = schema.operations.iter();
+    calls.any(|op| matches!(&*op.name, STATUS | REQUEST_PERMISSION))
+}
+
 const UNSUBSCRIBE: &str = "unsubscribePush";
 const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
@@ -861,6 +889,7 @@ pub fn provider_interface(id: &str) -> &str {
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
             | vision::PACKAGE_ID
+            | age_range::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -961,6 +990,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | calls::PACKAGE_ID
             | login_item::PACKAGE_ID
             | vision::PACKAGE_ID
+            | age_range::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -1000,6 +1030,16 @@ pub fn standalone_ios_refusals(
                 format!("Use {name} without collections, Canvas drawers or worlds."),
             )
         })
+}
+
+/// Whether an Apple app links the provider of this package beside its collection. Every provider
+/// of a Linux app can run there.
+pub fn runs_beside_collection(package: &str, target: &str) -> bool {
+    match target {
+        "ios" => package == calls::PACKAGE_ID,
+        "macos" => package == login_item::PACKAGE_ID,
+        _ => false,
+    }
 }
 
 /// Send a standard package's call to its linked provider.
@@ -1100,20 +1140,22 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos" | "android" | "web"),
         (login_item::PACKAGE_ID, _, _) => matches!(target, "macos" | "windows" | "linux"),
-        (calls::PACKAGE_ID, _, _) => target == "ios",
+        (age_range::PACKAGE_ID, "play", _) => target == "android",
+        (age_range::PACKAGE_ID | calls::PACKAGE_ID, _, _) => target == "ios",
         (vision::PACKAGE_ID | dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
-        (NOTIFICATIONS, "local", SCHEDULE) | (NOTIFICATIONS, "dismiss", CANCEL) => {
+        (NOTIFICATIONS, "local", SCHEDULE)
+        | (NOTIFICATIONS, "dismiss", CANCEL)
+        | (NOTIFICATIONS, "status", STATUS)
+        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
             matches!(target, "ios" | "macos" | "android" | "linux" | "windows")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE | PUSH_SUBSCRIPTION) => {
             matches!(target, "ios" | "android")
         }
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS)
-        | (NOTIFICATIONS, "status", STATUS)
-        | (NOTIFICATIONS, "permission", REQUEST_PERMISSION) => {
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
             matches!(target, "ios" | "macos" | "android")
         }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {

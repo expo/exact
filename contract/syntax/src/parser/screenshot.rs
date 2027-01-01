@@ -19,13 +19,38 @@ impl Parser<'_> {
         } else {
             Some(0)
         };
+        let except = if compare && self.at_ident("except") {
+            self.next();
+            self.share()?
+        } else {
+            0
+        };
         Ok(Step::ScreenshotRegion {
             target,
             rect: [x, y, width, height],
             name,
             within,
+            except,
             span,
         })
+    }
+
+    /// A percentage as hundredths of a percent. `100%` would accept any picture.
+    fn share(&mut self) -> R<u16> {
+        if let TokenKind::Number(n) = *self.peek_kind() {
+            let end = self.peek().span.end_col;
+            let hundredths = (n * 100.0).round();
+            if (0.0..10_000.0).contains(&hundredths) && (n * 100.0 - hundredths).abs() < 1e-6 {
+                self.next();
+                if self.peek().span.col == end && self.eat_punct("%") {
+                    return Ok(hundredths as u16);
+                }
+            }
+        }
+        self.err(
+            "syntax-expected-step",
+            "use a percentage from 0% to 99.99%, with at most two decimals, for the pixels that may differ: `except 5%`",
+        )
     }
 
     fn pixel(&mut self, label: &str, min: u32, max: u32) -> R<u32> {

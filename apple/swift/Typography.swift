@@ -38,6 +38,10 @@ func wholeLines(_ total: CGFloat, _ line: CGFloat, _ gap: CGFloat) -> CGFloat {
   max(1, ((total + gap) / (line + gap)).rounded()) * (line + gap) - gap
 }
 
+@inline(__always) func fontLine<T>(_ height: T, _: @autoclosure () -> CTFont)
+  -> (pitch: CGFloat, first: CGFloat, height: CGFloat)?
+{ nil }
+
 func lineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment,
   _ mode: NSLineBreakMode = .byWordWrapping, _ spacing: CGFloat = 0,
@@ -53,10 +57,14 @@ func lineAttributes(
   ]
   p.allowsDefaultTighteningForTruncation = tightening
   p.lineSpacing = lineRoom(height)
-  if let height = fixedLine(height) {
-    (p.minimumLineHeight, p.maximumLineHeight) = (height, height)
+  let leading = fontLine(height, font)
+  if let height = leading?.pitch ?? fixedLine(height) {
+    let line = min(height, leading?.height ?? height)
+    if let leading { p.lineSpacing = leading.pitch - line }
+    (p.minimumLineHeight, p.maximumLineHeight) = (line, line)
     // UIKit places the baseline one unrounded descent above the line bottom.
-    attributes[.baselineOffset] = height + font.descender - typographyBaseline(font, height)
+    attributes[.baselineOffset] =
+      line + font.descender - (leading?.first ?? typographyBaseline(font, height))
   }
   p.lineBreakStrategy = section ? .standard : []
   if hyphenate { p.hyphenationFactor = 1 }
@@ -69,7 +77,7 @@ func lineAttributes(
 func editorLineAttributes(
   _ font: UIFont, _ height: CGFloat?, _ alignment: NSTextAlignment, _ spacing: CGFloat
 ) -> [NSAttributedString.Key: Any] {
-  guard height != nil, fixedLine(height) == nil, let line = normalLineHeight(font)
+  guard lineRoom(height) > 0, fixedLine(height) == nil, let line = normalLineHeight(font)
   else { return lineAttributes(font, height, alignment, .byWordWrapping, spacing) }
   let attributes = lineAttributes(font, line, alignment, .byWordWrapping, spacing)
   (attributes[.paragraphStyle] as? NSMutableParagraphStyle)?.lineSpacing = lineRoom(height)
@@ -216,6 +224,9 @@ extension SessionView {
   -> ((NSAttributedString) -> NSAttributedString)?
 { nil }
 
+@inline(__always) private func strokeLabel<T>(_: T, _: UILabel) -> UILabel? { nil }
+@inline(__always) private func hasTextStroke<T>(_: T, _: UInt32) -> Bool { false }
+
 class PlainTypographyLabel: UILabel {
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
   var textContentBounds: CGRect { bounds }
@@ -235,6 +246,9 @@ class PlainTypographyLabel: UILabel {
     alignTail(shown, &rect)
     if let lines = normalLines(self, shown, rect.width) {
       drawInlinePills(self, 0)
+      if let stroke = strokeLabel(shown, self) {
+        normalLines(self, stroke, rect.width)?.draw(rect.origin)
+      }
       return lines.draw(rect.origin)
     }
     let offset = fitParagraph(shown, &rect)
@@ -245,6 +259,7 @@ class PlainTypographyLabel: UILabel {
       context.translateBy(x: 0, y: offset)
     }
     defer { context?.restoreGState() }
+    strokeLabel(shown, self)?.drawText(in: rect)
     if let projected {
       projected.drawText(in: rect)
     } else {
@@ -394,7 +409,7 @@ extension SessionView {
     applyTightening(label, row?.numeric ?? 0)
     let authored = row.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     let gap = lineRoom(authored)
-    let height = fixedLine(authored)
+    let height = gap > 0 ? fixedLine(authored) : authored
     let (text, white) = (rawText ?? label.text ?? "", row?.whitespace ?? 0)
     let (lines, mode) = paragraphSettings(row?.clamp ?? 0, row?.overflow ?? 0, white)
     if label.numberOfLines != lines { label.numberOfLines = lines }
@@ -455,6 +470,7 @@ extension SessionView {
     let line = height ?? (section ? nil : normalLineHeight(label.font, text))
     let platform =
       highlight == nil && line == nil && (section || normalLineHeight(label.font) == nil)
+      && !hasTextStroke(self, id)
     if !hyphenate && platform && gap == 0 && spacing == 0 && dec == 0 && dir == .natural
       && typo?.projectsText != true && !hasLanguage(self, id) && !text.contains("\t")
       && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: white)!)

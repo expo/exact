@@ -48,6 +48,33 @@ The video's `pictureinpictureerror` handler receives the browser's error name, `
 
 Omit `disablepictureinpicture` to allow a request. Set it to `true` to ask the browser to prevent one.
 
+### Float a video when the viewer leaves the page
+
+Set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video. When the viewer goes to another tab, the video floats and plays on. It returns to the page when they come back. The same attribute works in [Android and iOS apps](../modules/BUILTINS.md#play-video-and-audio).
+
+```contract
+component App
+  state status = "On the page"
+  action entered
+    status = "Floating"
+  action left
+    status = "On the page"
+  view
+    column
+      video "/film.mp4" controls=true playsinline=true width=320 height=180 canStartPictureInPictureAutomaticallyFromInline=true enterpictureinpicture=entered leavepictureinpicture=left
+      text status
+```
+
+[Chrome does this on desktop from version 134](https://developer.chrome.com/blog/automatic-picture-in-picture-media-playback), and so can other browsers built on Chromium, such as Edge. It uses the [`enterpictureinpicture` action](https://w3c.github.io/mediasession/#dom-mediasessionaction-enterpictureinpicture) of the Media Session API. In other browsers, such as Firefox and Safari, the attribute does nothing: the video pauses when the page is hidden, so keep a button that calls `requestPictureInPicture(id)`.
+
+Chrome decides each time whether to open the window. It does so only for:
+
+- a page on `https` that is not in a frame of another page,
+- a video that plays with sound,
+- a site on which the viewer often plays media, or for which they allowed automatic picture in picture in the site settings.
+
+The video must also be in view. If several qualify, the last one in the page floats. While Chrome decides, the video plays on for about a second. If no window opens, it then pauses, and no action hears of a refusal. `disablepictureinpicture=true` prevents automatic entry too.
+
 ### Float a video in an app
 
 The same commands, events and `disablepictureinpicture` work in Android apps and in standalone iOS and macOS apps.
@@ -71,7 +98,7 @@ On iOS, the film plays on behind other apps, so add the `audio` background mode 
 { "host": { "ios": { "backgroundModes": ["audio"] } } }
 ```
 
-On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there and on the web.
+On iOS, set `canStartPictureInPictureAutomaticallyFromInline=true` on the main video to let it float when the viewer goes Home. This works with or without controls. The video must be visible and playing, and the viewer must allow automatic entry. macOS has no automatic entry from inline video. Omit the attribute there.
 
 The system's own button appears on a video with `controls=true`, unless you set `disablepictureinpicture=true`. On iOS it needs the background mode above. On macOS it needs one of the commands or events in the app, or `disablepictureinpicture=false` on the video.
 
@@ -330,6 +357,8 @@ iframe src="/embed/card" sandbox="allow-scripts" title="Card preview"
 
 A literal path works without a manifest setting. For a bound path, set `"web_previews": {"origin": "'self'"}` in `app.json`. If you already list preview servers, add `"'self'"` to `origins` for either kind of path. Omit `allow-same-origin` on every frame because the page's frame policy applies to all of them.
 
+A frame without `allow-same-origin` has no origin of its own, so it can show a simple page but not an app that loads modules and fonts. For those, [use a separate origin](#preview-your-own-pages-at-several-sizes).
+
 For a bound server URL or a frame with `allow-same-origin`, declare the preview server in `app.json`, for example `"web_previews": {"origin": "http://localhost:4911"}`. For multiple servers, use `"web_previews": {"origins": ["http://localhost:4911", "http://localhost:4912"]}`. Publish again to change the list.
 
 Serve the editor on a different port. Use HTTPS in deployment. An HTTP preview that retains its origin also needs an HTTP editor.
@@ -352,3 +381,42 @@ window.addEventListener("message", event => {
 The Contract `ready` action receives the string from that frame. Navigating to a new URL or removing a frame retires its previous document.
 
 A preview can finish loading before the page's script runs. Exact then keeps the frame's messages and delivers them in order once the `message` action is attached, after `load`. It keeps the latest 32 messages of a frame, up to 64 KiB of text in all, so it drops a longer message. A development build reports in the console how many it dropped. A frame that navigates, changes its `src` or leaves the page loses the messages kept for it.
+
+### Preview your own pages at several sizes
+
+A gallery can show one page of the app in frames of different widths. Set `web_previews.paths` in `app.json` to load every frame `src` that is a path from the site root from a second origin.
+
+```json
+{"web_previews": {"paths": "https://stories.example.com"}}
+```
+
+```contract
+routes nav:
+  gallery "/" ?theme: string = "light" Gallery
+  story "/story" ?theme: string = "light" Story
+
+component App:
+  view:
+    main:
+      outlet
+
+component Gallery(theme: string):
+  action dark:
+    nav = replace(nav, path("gallery", theme="dark"))
+  view:
+    column:
+      button "Dark" press=dark
+      row:
+        for width in [360, 745] key=width:
+          iframe src=path("story", theme=theme) title=`Preview ${width}` sandbox="allow-scripts allow-same-origin" width=width height=600
+
+component Story(theme: string):
+  view:
+    text `A ${theme} story`
+```
+
+`allow-same-origin` lets a frame keep the second origin, so its modules, fonts and storage work. It cannot reach the gallery's document, which has another origin. Exact refuses these frames without the token, and `"'self'"` beside `paths`. If `app.json` also lists other origins, a bound `src` may name one of them, so the build admits the frame without the token. The frame then stays empty while its `src` is a path.
+
+- **While you edit.** `exact dev web` serves the site on a second port too, prints that port, and uses it in place of the origin in `app.json`. The host is the one in the browser's address. With `--lan`, a phone that opens port 8765 of your computer's address loads the frames from port 8766 of that address. Every save reloads the gallery and its frames. Keep the chosen theme and language in the gallery's address, as above, so that they survive the reload. Behind a reverse proxy, [set `EXACT_DEV_PREVIEW_URL`](REFERENCE.md#preview-through-a-reverse-proxy).
+- **When you publish.** Serve the same files at the origin in `paths`, over HTTPS. It must differ from the origin of the gallery. A subdomain works, but it receives the cookies that the site sets for its whole domain.
+- **Only for development.** Set `paths` to `"dev"` if you do not publish the gallery. `exact dev web` works as above. `exact build web` refuses a page with such a frame.

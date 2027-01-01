@@ -8,7 +8,7 @@ use exact_apple_tool::swift_sources;
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
 /// is left out too: an installed app without it runs the update as before.
 const BUILD_ONLY: &str =
-    "core.development core.debug_info styled_measure keep_running hidden_title hide_buttons window_background accessory automatic_activation launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
+    "core.development core.debug_info styled_measure keep_running ideal_window_size auto_hide_toolbar hidden_title hide_buttons window_background accessory automatic_activation launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
 
 /// The final selection's features that a delivered plan can need, the engine's native tables,
 /// which the core link emits only for a build with native hints, and the files that the plan's
@@ -140,12 +140,16 @@ pub(crate) fn record_host(
     (plan, bytes): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
     update: bool,
+    app_code_digest: Option<&str>,
 ) -> Result<Option<Vec<u8>>, String> {
     let Some(json) = bootstrap else {
         return Ok(None);
     };
     let mut linked = host_features(selected, plan);
     linked.extend(evaluator_features(selected, plan, update)?);
+    if let Some(digest) = app_code_digest {
+        linked.push(format!("app-code#{digest}"));
+    }
     let names = linked.iter().map(String::as_str);
     delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors)
         .map(Some)
@@ -171,17 +175,11 @@ pub(super) fn emit_workspace_check(
         return;
     }
     header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+    swift.push_str(include_str!(
+        "../../../apple/delivery/swift/StageCheck.swift"
+    ));
     swift.push_str(
-        r#"func deliveryAdmitsStage(_ host: UnsafeMutableRawPointer, _ sequence: UInt64,
-  _ digest: UnsafeBufferPointer<UInt8>) -> Bool {
-  exact_delivery_check_mac_plan(host, sequence, digest.baseAddress, digest.count) { bytes, count in
-    guard let bytes else { return false }
-    let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count, deallocator: .none)
-    guard let reason = deliverySessionRefusal(data) else { return true }
-    NSLog("ExactDelivery: session refused the update: %@", reason)
-    return false
-  }
-}
+        r#"func deliveryStageRefusal(_ plan: Data) -> String? { deliverySessionRefusal(plan) }
 func deliverySessionRefusal(_ plan: Data) -> String? {
   var message = [UInt8](repeating: 0, count: 1024)
   guard let count = withDecodedPlanBytes(plan, { bytes in
@@ -256,7 +254,45 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
-    if delivery && selected.archive_plan.update_refusals {
+    let relaunch = delivery && selected.archive_plan.mac_relaunch;
+    crate::links_window::emit_window_records(selected, relaunch, header, swift);
+    if relaunch {
+        swift.push_str(include_str!("../swift/Relaunch.swift"));
+        swift_sources!(swift; selected.multi_window => [r#"
+@MainActor private func relaunchSettingsRoot(_ host: SessionView) -> String? {
+  (host.window?.delegate as? MacWindowRegistry)?.settingsRoot(host.sessionId)
+}
+@MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) -> ExactWindow? {
+  guard let handle = app.appHandle else { return nil }
+  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+  app.windowRegistryStorage = registry
+  registry.appHandle = handle
+  return registry.openAuxiliaryWindow(
+    planData: app.planData, url: saved.settingsRoot ?? app.defaultStartURL,
+    title: macAppName, size: saved.frame.size,
+    targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
+    reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
+}
+"#] else r#"
+private func relaunchSettingsRoot(_: SessionView) -> String? { nil }
+private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) -> ExactWindow? { nil }
+"#);
+    } else {
+        swift.push_str(
+            r#"
+@inline(__always) func requestMacRelaunch(_: SessionView) {}
+@inline(__always) func macQuitReply(_: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply) -> NSApplication.TerminateReply { reply }
+let macRestoringUpdate = false
+@inline(__always) func reopenMacUpdate(_: ExactMacAppDelegate) -> Bool { false }
+@inline(__always) func macRelaunchAfterQuit(_: ExactMacAppDelegate) -> (() -> Void)? { nil }
+"#,
+        );
+    }
+    if delivery
+        && (selected.staged_update
+            || selected.archive_plan.mac_delivery_check
+            || selected.archive_plan.update_refusals)
+    {
         selected
             .archive_plan
             .link_checks(selected.session_prefix(), header, swift);
@@ -279,6 +315,7 @@ extension SessionView {
     } else {
         swift.push_str(
             r#"
+@inline(__always) func drainDeliveryChecks(_: SessionView) {}
 @inline(__always) func observeMacUpdates(_: SessionView) {}
 @inline(__always) func stopMacUpdates(_: SessionView) {}
 "#,
@@ -427,9 +464,109 @@ fn recorded_host(plan: &exact_plan::Plan, selected: &super::SelectedPlan, update
         (plan, &bytes),
         &delivery::NO_VECTORS,
         update,
+        None,
     );
     let json: serde_json::Value = serde_json::from_slice(&json.unwrap().unwrap()).unwrap();
     serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
+}
+
+#[test]
+fn seeded_mac_updates_keep_compiled_app_code_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let manifest_text = r#"{"app":{"id":"com.example.macota","name":"MacOta"}}"#;
+    write("app.json", manifest_text);
+    write(
+        "app.rs",
+        "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v1\".into()) } }\n",
+    );
+    write(
+        "app.ts",
+        "export function subtitle(): string { return \"ts-v1\"; }\n",
+    );
+    let contract_v1 = r#"component App:
+  resource g = greet() as shape string
+  resource s = subtitle() as shape string
+  view:
+    column:
+      text g
+      text s
+      text "Label v1"
+"#;
+    write("app.contract", contract_v1);
+    let plan_v1 = contract::compile_path(&app.join("app.contract")).unwrap();
+    let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
+    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v1, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    let record = |plan: &exact_plan::Plan, digest: Option<&str>| -> Names {
+        let mut fixture = signed::Fixture::new();
+        fixture.root.expires_at = u64::from(u32::MAX);
+        let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
+        let bootstrap = serde_json::json!({
+            "domain": fixture.root.domain, "channel": fixture.root.channel,
+            "origin": "https://example.com", "root_version": 1, "root_text": root,
+            "target": "macos-arm64", "runtime_abi": 1, "plan_format": 1, "schema_version": 1
+        });
+        let selected = crate::select::select_for_plan(
+            plan,
+            &crate::MacosAppConfig::defaults_for("MacOta"),
+            false,
+        );
+        let bytes = plan.encode();
+        let json = record_host(
+            Some(bootstrap.to_string().into_bytes()),
+            &selected,
+            fixture.dir.path(),
+            (plan, &bytes),
+            &delivery::NO_VECTORS,
+            false,
+            digest,
+        )
+        .unwrap()
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
+    };
+    let installed = record(&plan_v1, Some(&digest_v1));
+    assert!(
+        installed
+            .iter()
+            .any(|c| c == &format!("{}{digest_v1}", exact_delivery::MAC_APP_CODE)),
+        "{installed:?}"
+    );
+
+    // Updating only Contract UI and app.ts keeps the compiled app-code digest unchanged: accepted.
+    write(
+        "app.ts",
+        "export function subtitle(): string { return \"ts-v2\"; }\n",
+    );
+    write("app.contract", &contract_v1.replace("Label v1", "Label v2"));
+    let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
+    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    assert_eq!(digest_v1, digest_v2);
+    assert_eq!(
+        stage(&installed, record(&plan_v2, Some(&digest_v2))),
+        "staged"
+    );
+
+    // Changing app.rs changes the digest and is refused by exact-delivery (LLP 1172.014 E7).
+    write(
+        "app.rs",
+        "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v2\".into()) } }\n",
+    );
+    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
+        .unwrap()
+        .expect("app.rs digest");
+    assert_ne!(digest_v1, digest_v3);
+    let refused = stage(&installed, record(&plan_v2, Some(&digest_v3)));
+    assert!(
+        refused.contains("compiled app code, which only a new binary can change"),
+        "{refused}"
+    );
 }
 
 /// What an app with the list `installed` says to an update with the list `listed`.
@@ -729,6 +866,51 @@ fn only_a_mac_app_reading_refusals_links_and_admits_the_reader() {
         );
         if reads {
             assert!(stage(&installed, update).contains("update_refusals"));
+        }
+    }
+}
+
+#[test]
+fn relaunch_requires_the_installed_command_even_with_other_window_commands() {
+    let source = r#"component App:
+  action restart:
+    relaunch()
+  view:
+    button "Restart" press=restart
+"#;
+    let config = crate::MacosAppConfig::defaults_for("reader");
+    let feature = "host.macos.v1.core.mac_relaunch";
+    let update = recorded(source, false);
+    let mut installed = update.clone();
+    assert!(installed.remove(feature));
+    assert!(stage(&installed, update).contains(feature));
+    for (source, enabled, router) in [
+        (source.to_owned(), true, false),
+        (source.replace("relaunch", "focus"), false, false),
+        (format!("routes nav:\n  home \"/\"\n{source}"), true, true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        assert!(selected.window_commands && !selected.archive_plan.restoration_state);
+        assert_eq!(selected.router, router);
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_mac_relaunch")),
+            enabled
+        );
+        for delivery in [false, true] {
+            let (_, swift) = super::emit_with_updates(&selected, delivery, false, false);
+            assert_eq!(swift.contains("let next = Process()"), enabled && delivery);
+            for entry in [
+                "let exportMacRecord =",
+                "let restoreMacRecord =",
+                "class MacWindowRecord:",
+            ] {
+                assert_eq!(
+                    swift.contains(entry),
+                    router && delivery,
+                    "{entry}, delivery={delivery}, router={router}"
+                );
+            }
         }
     }
 }

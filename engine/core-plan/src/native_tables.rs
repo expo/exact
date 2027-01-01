@@ -5,6 +5,15 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Whether a field's input handler takes a record after its bound arguments and value.
+pub fn takes_input_record(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.iter().any(|id| {
+        let handler = plan.handler(id);
+        handler.event == EventKind::Input
+            && plan.takes_record(core::iter::once(handler), 1, |_| true)
+    })
+}
+
 /// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
 pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
     plan.resources
@@ -198,6 +207,11 @@ pub fn plan_uses_named_windows(plan: &Plan) -> bool {
     window_links(plan, true, appkit_window_name)
 }
 
+/// A computed target can name any window. Only Settings has an implicit target.
+pub fn plan_links_to_window(plan: &Plan, name: &str) -> bool {
+    window_links(plan, name == "settings", |target| target == name)
+}
+
 /// Android sends a press, so Core resolves the window target before root navigation.
 pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
     window_links(plan, false, new_window_target)
@@ -213,7 +227,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
 
 // Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool {
+fn window_links(plan: &Plan, include_settings: bool, opens: impl Fn(&str) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
@@ -224,7 +238,7 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
             } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(&opens));
-            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
+            } else if include_settings && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -374,7 +388,10 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
 #[cfg(any(
-    all(exact_native, any(exact_invokers, exact_popover_anchor)),
+    all(
+        exact_native,
+        any(exact_invokers, exact_popover_anchor, exact_list_selection)
+    ),
     not(exact_core_no_std)
 ))]
 pub fn invocation_scope(
@@ -441,15 +458,8 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-/// A reserved dataset key selects the field reader even on a plain textarea.
-#[cfg(not(exact_core_no_std))]
-pub fn editor_find(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == "exact-find")
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
-        })
-}
+mod field_keys;
+pub use field_keys::*;
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
@@ -461,7 +471,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan) || hint_choices(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
@@ -666,17 +676,20 @@ macro_rules! native_readers {
 
 native_readers! {
     features {
-        "desktop-audio" => [desktop_audio, desktop_video, video_parts, media_time, media_seek, media_volume, media_rate],
+        "desktop-audio" => [desktop_audio, desktop_video, video_parts, video_cuts, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
+        "share-panel" => [share_panel],
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
+        "popover-commands" => [popover_commands],
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
         "gtk-video" => [gtk_video],
+        "window-sounds" => [window_sounds],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -693,84 +706,6 @@ native_readers! {
 }
 
 impl NativeTables {
-    pub const fn with_windows_display(mut self, forms: bool) -> Self {
-        self.windows_display = Some(forms);
-        self
-    }
-
-    pub const fn with_uniform_renderer(mut self, draws: bool) -> Self {
-        self.uniform_renderer = draws;
-        self
-    }
-
-    /// Standalone Apple windows can replace their session in place.
-    pub const UIKIT_WINDOW: Self = Self::DYNAMIC.with_session_restart().with_vertical_text();
-    pub const APPKIT_WINDOW: Self = Self::UIKIT_WINDOW;
-
-    /// Select only when the window owner can install a fresh engine and provider graph.
-    pub const fn with_session_restart(mut self) -> Self {
-        self.restart_session = true;
-        self
-    }
-
-    pub const DYNAMIC: Self = Self::select::<{ u8::MAX }>()
-        .with_selection(true, true)
-        .with_sheet_headers();
-
-    /// The hostless style reader observes authored values through DevStyleSnapshot.
-    pub const STYLE_SNAPSHOT: Self = Self {
-        style_snapshot: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A portable development session records commands without a presenter.
-    pub const PREVIEW: Self = Self {
-        preview: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A session that a test or a walk drives also accepts styles that only a presenter reads.
-    pub const UNPAINTED: Self = Self {
-        unpainted: true,
-        ..Self::PREVIEW
-    };
-
-    pub const fn with_vertical_text(mut self) -> Self {
-        self.vertical_text = true;
-        self
-    }
-
-    pub const fn with_sheet_headers(mut self) -> Self {
-        self.sheet_headers = Some(crate::tags::prepare_headers);
-        self
-    }
-
-    pub const fn with_selection(mut self, paragraphs: bool, groups: bool) -> Self {
-        self.selectable_paragraphs = paragraphs;
-        self.selection_groups = groups;
-        self
-    }
-
-    /// The semantics comparison reads committed commands without an output device.
-    pub const COMMAND_OBSERVER: Self = Self {
-        record_commands: true,
-        ..Self::DYNAMIC
-    };
-
-    /// A portable command observer that also schedules one sequence's sounds.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const SEQUENCE_OBSERVER: Self = Self::COMMAND_OBSERVER.silent();
-
-    /// A resident UIKit session observes commands but cannot replace its listener.
-    pub const UIKIT_OBSERVER: Self = Self::COMMAND_OBSERVER.with_vertical_text();
-
-    /// A resident UIKit session whose page schedules one sequence's sounds.
-    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    pub const UIKIT_SEQUENCE_OBSERVER: Self = Self {
-        sequence_observer: true,
-        ..Self::UIKIT_OBSERVER
-    };
-
     pub(super) fn portable_metadata(&self, key: &str) -> bool {
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         if self.sequence_metadata(key) {
@@ -790,6 +725,8 @@ impl NativeTables {
             "command.fastSeek" if self.gtk_video => true,
             #[cfg(feature = "gtk-video")]
             _ if self.gtk_video && PLAYER_EVENTS.iter().any(|row| row.1 == key) => true,
+            #[cfg(feature = "window-sounds")]
+            _ if self.window_sounds && crate::support::sound(key) => true,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
@@ -812,21 +749,34 @@ impl NativeTables {
             "command.saveFile.text" => self.text_export,
             #[cfg(feature = "web-links")]
             "command.openURL" => self.web_links,
+            #[cfg(feature = "share-panel")]
+            "command.share" | "send.@share" | "completion.@share" => self.share_panel,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "full-screen")]
             "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
+            #[cfg(feature = "popover-commands")]
+            "command.showPopover"
+            | "command.hidePopover"
+            | "command.togglePopover"
+            | "handlers.event.toggle" => self.popover_commands,
             #[cfg(feature = "pointer-events")]
             "handlers.event.pointerdown"
             | "handlers.event.pointermove"
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "pointer-events")]
+            "handlers.event.pan" | "handlers.event.pancancel" => {
+                self.pointer_events && self.windows_display == Some(true)
+            }
             #[cfg(feature = "intersections")]
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "intersections")]
             "handlers.event.truncationchange" if self.intersections => true,
-            // Every display of the Windows host reports it.
-            "handlers.event.truncationchange" => self.windows_display.is_some(),
+            // Every display of the Windows host reports them.
+            "handlers.event.scrollsnapchange" | "handlers.event.truncationchange" => {
+                self.windows_display.is_some()
+            }
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -858,6 +808,13 @@ impl NativeTables {
         self.desktop_audio = true;
         self.desktop_video = true;
         self.video_parts = true;
+        self
+    }
+
+    /// The presenter joins cuts of a local video on one clock.
+    #[cfg(feature = "desktop-audio")]
+    pub const fn with_video_cuts(mut self) -> Self {
+        self.video_cuts = self.video_parts;
         self
     }
 
@@ -932,10 +889,24 @@ impl NativeTables {
         self
     }
 
+    /// A portable presenter that opens the system's share panel and reports how it ended.
+    #[cfg(feature = "share-panel")]
+    pub const fn with_share_panel(mut self) -> Self {
+        self.share_panel = true;
+        self
+    }
+
     /// A portable presenter whose app can go on without its window.
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose actions open and close popovers.
+    #[cfg(feature = "popover-commands")]
+    pub const fn with_popover_commands(mut self) -> Self {
+        self.popover_commands = true;
         self
     }
 
@@ -972,6 +943,13 @@ impl NativeTables {
     #[cfg(feature = "gtk-video")]
     pub const fn with_gtk_video(mut self) -> Self {
         self.gtk_video = true;
+        self
+    }
+
+    /// A presenter that plays the declared sounds.
+    #[cfg(feature = "window-sounds")]
+    pub const fn with_sounds(mut self) -> Self {
+        self.window_sounds = true;
         self
     }
 
@@ -1380,6 +1358,7 @@ mod popovers;
 pub use popovers::*;
 #[cfg(exact_native)]
 mod rows;
+mod selections;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 mod workspace;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
@@ -1456,47 +1435,4 @@ pub fn binding_is_refreshing(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
     b.is_prop(crate::vocab::PropId::Refreshing)
         && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
-}
-
-/// Whether the host must read the size of a file: for a `load` action that takes it, or for layout.
-/// An intrinsic bound can need the image ratio even with two definite dimensions.
-#[inline]
-pub fn uses_image_sizes(plan: &Plan) -> bool {
-    use crate::Declaration::Set;
-    use exact_core::style_ir::{image_needs_measurement, specifies_image_size, StyleValue};
-    use exact_schema::StyleId::*;
-    let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
-    plan.nodes.iter().any(|node| {
-        if crate::sites::takes_load_size(plan, &node) {
-            return true;
-        }
-        let last = |key| {
-            node_bindings(plan, &node)
-                .filter(|b| b.is_style(key))
-                .last()
-        };
-        let specified = |key| {
-            if key == Height {
-                return crate::style_selection::definite_image_height(plan, node);
-            }
-            last(key).is_some_and(|b| {
-                // A numeric ratio can be zero.
-                key == Width && !crate::may_return_unit(plan, &b, "")
-                    || crate::lists::every_value(plan, &b, |v| {
-                        let parsed = crate::parse_scalar_open(plan, &b, v);
-                        matches!(parsed, Some(Set(v)) if specifies_image_size(v))
-                    })
-            })
-        };
-        let intrinsic_bound = |b: BindingsRow| {
-            crate::may_return_unit(plan, &b, "-content")
-                && !crate::lists::every_value(plan, &b, |v| {
-                    let parsed = crate::parse_scalar_open(plan, &b, v);
-                    !matches!(parsed, Some(Set(StyleValue::Keyword(_))))
-                })
-        };
-        node.node_type == NodeType::Image as u8
-            && (image_needs_measurement([Width, Height, AspectRatio].map(specified))
-                || bounds.into_iter().filter_map(last).any(intrinsic_bound))
-    })
 }

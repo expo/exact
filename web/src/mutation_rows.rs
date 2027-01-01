@@ -2,6 +2,7 @@
 use super::*;
 use crate::active::events;
 use crate::control_emission::RowHooks;
+use crate::projection::props;
 use crate::regions::Edit;
 use exact_plan::EventKind as E;
 
@@ -71,10 +72,8 @@ pub(super) fn hooks(
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
     );
     if offsets {
-        row_hooks
-            .attrs
-            .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
-        row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
+        row_hooks.attrs.insert_str(0, props::SKIP_OFFSETS);
+        row_hooks.record.push_str(props::PLACE_OFFSETS);
     }
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;
@@ -89,7 +88,8 @@ pub(super) fn hooks(
     row_hooks.window_scroll = census.list_windows.scroll;
     let list =
         crate::list_window::document_lists(plan).any(|node| crate::page_scroll::hears(plan, &node));
-    row_hooks.page_events = crate::page_scroll::events(plan, list, after_scroll);
+    row_hooks.page_events = crate::page_scroll::events(plan, list, after_scroll)
+        .map(|(source, test)| (crate::page_scroll::presented(plan, source), test));
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.exits = census.motion.leaves_copies();
@@ -129,15 +129,21 @@ pub(super) fn hooks(
     }
     let split = routed && crate::routes::split::active(plan, census);
     let media = plan.facts.media.enabled();
-    if split || media {
+    let presenter = routed && !split && crate::page_scroll::modal_presenter(plan);
+    if split || media || presenter {
         row_hooks.after_patch =
-            crate::media::after_patch(!row_hooks.after_patch.is_empty(), split, media);
+            crate::media::after_patch(!row_hooks.after_patch.is_empty(), split, media, presenter);
     }
     let routes = if census.split_regions {
         &mut *head
     } else {
         &mut *js
     };
+    if presenter {
+        routes.push_str(&crate::page_scroll::presenter_runtime(
+            row_hooks.holds_leaving,
+        ));
+    }
     row_hooks.hold = optional(panes, || crate::output::hold_size(plan, split));
     let (guard, mut inert) = panes
         .then(|| crate::output::inert_patch(plan, controls.change, split))
@@ -207,6 +213,7 @@ pub(super) fn hooks(
     let mount = crate::projection::props::idref::field::mount(plan);
     row_hooks.hosted = mount.hosted;
     row_hooks.embedded = mount.embedded;
+    row_hooks.styled_markdown = mount.styled_markdown;
     row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);

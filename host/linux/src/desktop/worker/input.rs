@@ -19,7 +19,7 @@ pub(in crate::desktop) struct Port {
     pub snap: [scroll::Stops; 2],
 }
 
-/// What a scroller does at the end of its axis.
+/// What a scroller does at the ends of its axis.
 #[derive(Clone, Copy, Default)]
 pub(in crate::desktop) struct End {
     /// It opens there: a list once its rows are there, and a sideways `scroll` each time its
@@ -27,6 +27,11 @@ pub(in crate::desktop) struct End {
     pub opens: bool,
     /// A reader at the end of a list stays there.
     pub follows: bool,
+    /// Vertical gestures stay with it (`overscroll-behavior-y`).
+    pub contains: bool,
+    /// A person can pull it from its top to refresh it.
+    #[cfg(feature = "gtk-refresh")]
+    pub pull: exact_core_engine::PullState,
     /// The length of the box, which GTK has yet to measure when a window opens.
     pub page: i32,
 }
@@ -115,6 +120,33 @@ pub(in crate::desktop) struct Jump {
     pub completion: std::sync::Arc<std::sync::OnceLock<Option<Target>>>,
 }
 
+/// Send the arrow keys of [`Action::Spin`], each with its release.
+pub(super) fn spin(host: &mut impl Backend, target: Target, to: f64) -> Result<(), String> {
+    let focus = Some((target.node, target.generation));
+    exact_core_engine::spin_to(to, |key| {
+        if let Some(key) = key {
+            let stroke = keydown::Stroke {
+                code: 0,
+                name: key.into(),
+                held: crate::Held::NONE,
+                repeat: false,
+                locks: 0,
+            };
+            let (answer, _) = futures_channel::oneshot::channel();
+            host.input(Action::Key(target.visit, focus, stroke.clone(), answer))?;
+            host.input(Action::Release(keydown::Down {
+                focus,
+                dialog: None,
+                stroke,
+            }))?;
+        }
+        let surface = host.surface();
+        let live = surface.engine.node_generation(target.node) == Some(target.generation)
+            && !surface.inert(target.node);
+        Ok(surface.engine.spin_value(target.node).filter(|_| live))
+    })
+}
+
 impl Action {
     pub(super) fn activates(&self) -> bool {
         #[cfg(feature = "commands")]
@@ -185,7 +217,7 @@ pub(in crate::desktop) enum Action {
     Drawn(Box<surface::Event>),
     #[cfg(feature = "videos")]
     Played(Box<video::Event>),
-    #[cfg(feature = "commands")]
+    #[cfg(any(feature = "commands", feature = "app-code-life"))]
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),
@@ -232,6 +264,8 @@ pub(in crate::desktop) enum Action {
     Scrolled(Target, Option<[f32; 2]>),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    /// Assistive technology asks for this value of the app's own spinbutton.
+    Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
@@ -242,12 +276,12 @@ pub(in crate::desktop) enum Action {
         Option<exact_engine_api::MouseRelease>,
     ),
     Dismiss(u64, u64, usize),
-    /// Ask for the context menu of a control, from this place in the window. The answer
-    /// says whether the text there can open the menu that GTK gives it.
+    /// Ask for the context menu of a control. The answer says whether the text there can open the
+    /// menu that GTK gives it.
     #[cfg(feature = "context-menus")]
     Context(
         Target,
-        [i32; 4],
+        Box<crate::host::shortcut::Ask>,
         Option<futures_channel::oneshot::Sender<bool>>,
     ),
     /// Show the hint of a button, or none.
@@ -306,6 +340,11 @@ pub(in crate::desktop) enum Action {
     Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
+    /// A person pulled this scroller from its top, or pressed F5.
+    #[cfg(feature = "gtk-refresh")]
+    Refresh(Target),
+    #[cfg(feature = "app-code")]
+    StreamFrame,
     RequestClose,
     End,
 }
@@ -455,6 +494,18 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
     })
 }
 
+/// Whether the element that shows as `kind` is a button, or a box with a press of its own.
+pub(super) fn takes_press(surface: &Surface<'_>, t: Target, kind: Option<Kind>) -> bool {
+    match kind {
+        Some(Kind::Button | Kind::Pressable) => true,
+        Some(Kind::Box) => {
+            let meta = surface.view.companion.node(t.node);
+            meta.is_some_and(|m| m.has_press)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn intercept_press(
     surface: &Surface<'_>,
     t: Target,
@@ -483,4 +534,29 @@ pub(super) fn intercept_press(
     }
     open_web(url.to_owned());
     true
+}
+
+/// The elements that a fixed box is written in and that hear of the pointer over it. GTK tells only
+/// those whose widgets hold the box.
+pub(in crate::desktop) struct Around {
+    #[cfg(feature = "commands")]
+    pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    #[cfg(feature = "context-menus")]
+    pub context: Option<Target>,
+    /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
+    pub hovers: Vec<(Target, bool)>,
+}
+
+impl Around {
+    pub(super) fn hears(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if self.pointer.is_some() {
+            return true;
+        }
+        #[cfg(feature = "context-menus")]
+        if self.context.is_some() {
+            return true;
+        }
+        !self.hovers.is_empty()
+    }
 }

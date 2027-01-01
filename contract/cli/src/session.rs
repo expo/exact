@@ -209,6 +209,7 @@ impl CompileSession {
             contract_overlays: self.contract_overlays.clone(),
             design_overlay: self.design_overlay.clone(),
             preview: None,
+            as_written: false,
             design_app: None,
             policy: self
                 .workspace_policy
@@ -230,6 +231,7 @@ impl CompileSession {
             refuse_whole: self.refuse_whole,
             took_whole: false,
             target_warnings: Vec::new(),
+            signatures: None,
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };

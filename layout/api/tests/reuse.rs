@@ -393,3 +393,39 @@ fn intrinsic_grid_keys_keep_stretch_room_separate_from_percentage_padding() {
     assert_eq!(measured.stretch_fit[0], Some(u(140)));
     assert_eq!(measured.padding_basis(), Some(u(200)));
 }
+
+/// A part of a box in a column keeps the key of the whole layout.
+#[test]
+fn a_part_of_a_box_is_neither_its_layout_nor_one_to_patch() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let node = tree.insert(Some(root), BoxStyle::default());
+    let arena = FragmentArena::default();
+    let asked = ConstraintSpace::default();
+    let info = tree.node_info(node);
+    let space = arena.intern_space_for(&asked, info.deps, info.hints);
+    for (cut, epoch) in [(false, 0), (false, 1), (true, 0), (true, 1)] {
+        let key = (space, Epoch(info.epoch.0 + epoch));
+        let child = arena.insert(Fragment {
+            node,
+            key,
+            provisional: cut.then_some(EstimateRevision::PART),
+            ..Default::default()
+        });
+        let placed = PlacedChild {
+            fragment: child,
+            offset: LayoutPoint::default(),
+        };
+        let parent = arena.insert(Fragment {
+            node: root,
+            children: vec![placed].into(),
+            ..Default::default()
+        });
+        let earlier = (!cut).then_some((child, key.1));
+        assert_eq!(arena.prev_child_at(parent, 0, node), earlier);
+        let stands = !cut && epoch == 0;
+        let expected = stands.then_some(child).ok_or(earlier.map(|e| e.0));
+        let found = arena.reuse_child_at(parent, 0, (node, &info), &asked);
+        assert_eq!(found, expected);
+    }
+}

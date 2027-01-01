@@ -1,3 +1,5 @@
+use super::*;
+
 #[test]
 #[ignore = "checks multiline input records on both session owners"]
 fn multiline_input_on_appkit() {
@@ -612,40 +614,121 @@ fn select_across_paragraphs_on_appkit() {
     super::exercise_list_fixture(
         false,
         "SelectionGroup",
-        r#"component App:
-  state last = "The second paragraph."
-  state visible = true
-  state clicked = false
-  action inspect:
-    preventDefault()
-    clicked = true
-  action hide:
-    visible = false
-  action replace:
-    last = "Updated"
-  view:
-    column padding=24 gap=12 user-select="text":
-      text "The first paragraph." testId="first"
-      text "Excluded" user-select="none"
-      row user-select="text":
-        text "Nested" testId="nested"
-        text "group"
-      text "Independent" user-select="text" testId="own"
-      column:
-        if visible:
-          text last testId="last"
-      button "Replace" testId="replace" press=replace
-      button "Hide" testId="hide" press=hide
-      column user-select="text":
-        text testId="runs":
-          text "One"
-          text "Two" font-weight=700
-        text "[Read a paragraph](https://example.org)" width=84 markup="markdown" data-markdown-links="true" testId="markdown"
-        text "Actions" contextmenu=inspect testId="actions"
-      if clicked:
-        text "Opened" testId="opened" user-select="none"
-"#,
+        include_str!("selection-group.contract"),
         include_str!("SelectionGroupWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "selects text in an AppKit window"]
+fn a_paragraph_paints_its_selection() {
+    super::exercise_list_fixture(
+        false,
+        "PaintedSelection",
+        include_str!("painted-selection.contract"),
+        include_str!("PaintedSelectionWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "selects text in an AppKit window"]
+fn one_selection_goes_through_the_rows_of_a_list() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "ListText",
+            include_str!("list-text.contract"),
+            include_str!("ListTextWindow.swift"),
+        );
+    }
+}
+
+/// The rule in `Links.swift` that a fixture of this name breaks, and what it reads instead.
+pub(in super::super) fn seed(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "SelectStaleRows" => Some((
+            "guard !isList || holdsRows(host), bind(mounted) else",
+            "guard bind(mounted) else",
+        )),
+        "SelectMissingRows" => Some((
+            "guard let words = rowWords(host, owner, row..<end) else { return nil }",
+            "let words = [[String]](repeating: [], count: end - row)",
+        )),
+        "SelectLaysOutAll" => Some((
+            "backgroundLayoutEnabled = false",
+            "backgroundLayoutEnabled = true",
+        )),
+        "SelectWaits" => Some(("while quiet < 8 {", "while quiet < 400 {")),
+        "SelectOldWords" => Some((
+            "macSameUTF8(part.text, paragraph.view.selectionWords)",
+            "true",
+        )),
+        "SelectNextLetter" => Some((
+            "return part.range.location + view.selectionIndex(",
+            "return 1 + part.range.location + view.selectionIndex(",
+        )),
+        "SelectAlone" => Some((
+            "(scrolls || !crossed) ? current : nil",
+            "false ? current : nil",
+        )),
+        _ => None,
+    }
+}
+
+fn refuse(contract: &str, window: &str, seeds: &[(&str, &str)]) {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.contract"), contract).unwrap();
+    let manifest = r#"{"lang":"en","data":["markdown-links"],"app":{"name":"Select","id":"org.example.select"},"host":{"macos":{"workerEngine":false}}}"#;
+    fs::write(app.path().join("app.json"), manifest).unwrap();
+    let window = format!("private let expectsWorker = false\n{window}");
+    for &(name, refusal) in seeds {
+        let out = workspace_root().join(format!("target/macos-{}", name.to_lowercase()));
+        let home = build_window_fixture(app.path(), &out, name, &window, WindowMode::Offscreen);
+        let root = home.path().canonicalize().unwrap();
+        let result = launch_window(&root, name, ["--exact-background"]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && stderr.contains(refusal),
+            "{name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "selects text in AppKit windows"]
+fn seeded_a_selection_in_a_list_reads_each_row_as_it_is() {
+    refuse(
+        include_str!("list-text.contract"),
+        include_str!("ListTextWindow.swift"),
+        &[
+            ("SelectStaleRows", "waiting for the end of the selection"),
+            ("SelectMissingRows", "a Shift-click"),
+            ("SelectLaysOutAll", "words that nothing shows are laid out"),
+            ("SelectWaits", "a press without a release"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "selects text in AppKit windows"]
+fn seeded_a_painted_selection_follows_the_words_and_the_pointer() {
+    refuse(
+        include_str!("painted-selection.contract"),
+        include_str!("PaintedSelectionWindow.swift"),
+        &[
+            ("SelectOldWords", "a selection of replaced words"),
+            ("SelectNextLetter", "a double click"),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "selects text in an AppKit window"]
+fn seeded_a_selection_goes_on_in_the_next_paragraph() {
+    refuse(
+        include_str!("selection-group.contract"),
+        include_str!("SelectionGroupWindow.swift"),
+        &[("SelectAlone", "copied first paragraph., expected")],
     );
 }
 

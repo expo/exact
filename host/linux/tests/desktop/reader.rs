@@ -32,6 +32,9 @@ fn moving(handlers: &str, moves: bool) -> exact_plan::Plan {
     seen = seen + 1
   action stopped:
     preventDefault()
+  action late:
+    if seen > 1:
+      preventDefault()
   action send:
     postMessage("Hi", "page")
   action again:
@@ -66,6 +69,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         (format!(r#""{data}" sandbox="""#), 0),
         (format!(r#""{data}" sandbox="" navigate=moved"#), 0),
         (r#""/note.html" sandbox="" navigate=stopped"#.into(), 1),
+        (format!(r#""{data}" sandbox="" navigate=stopped -exact-navigation="all""#), 0),
         (
             r#""/note.html" sandbox="allow-scripts" navigate=stopped"#.into(),
             1,
@@ -87,6 +91,14 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             0,
         ),
         (
+            r#""https://example.invalid/" sandbox="" navigate=stopped"#.into(),
+            0,
+        ),
+        (
+            r#""https://example.invalid/" sandbox="" navigate=late"#.into(),
+            0,
+        ),
+        (
             r#""https://example.invalid/" sandbox="allow-scripts allow-same-origin""#.into(),
             0,
         ),
@@ -97,10 +109,46 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     ] {
         let plan = moving(&handlers, handlers.contains("https:"));
         let app = describe(root, &plan, false).unwrap_or_else(|e| panic!("{handlers}: {e}"));
+        let package = encode(&app, &plan).unwrap();
+        // A presenter that cannot stop a web page refuses the marked package.
+        let decides = handlers.contains("https:")
+            && handlers.contains("navigate=stopped");
+        let marked = package.windows(8).any(|text| text == b"-decides");
+        assert_eq!(marked, decides, "{handlers}");
+        assert_eq!(package.windows(10).any(|text| text == b"-automatic"), handlers.contains("-exact-navigation"));
         // The files travel with the app.
-        let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let (app, _) = decode(&package).unwrap();
         let shipped: Vec<_> = app.images.documents.into_values().collect();
         assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
+    }
+}
+
+/// A presenter that can only refuse every step would let the page of `late` go without asking, also
+/// beside one that it can stop.
+#[test]
+fn seeded_a_page_that_waits_for_the_app_marks_the_package() {
+    let root = tempfile::tempdir().unwrap();
+    let web =
+        |handler: &str| format!(r#""https://example.invalid/" sandbox="" navigate={handler}"#);
+    let both = format!(
+        "{} height=200\n      iframe {}",
+        web("late"),
+        web("stopped")
+    );
+    for (handlers, stops, waits) in [
+        (web("moved"), false, false),
+        (web("stopped"), true, false),
+        (web("late"), false, true),
+        (both, true, true),
+    ] {
+        let plan = moving(&handlers, false);
+        let package = encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        let marked = |mark: &[u8]| package.windows(mark.len()).any(|text| text == mark);
+        assert_eq!(
+            (marked(b"-decides"), marked(b"-waits")),
+            (stops, waits),
+            "{handlers}"
+        );
     }
 }
 
@@ -174,8 +222,10 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         refused(&plan, &format!("`{event}=` only of a web page"));
     }
     refused(&moving(note, true), "This app has none");
-    let stops = check(&format!(r#""{web}" sandbox="" navigate=stopped"#));
-    refused(&stops, "Remove `preventDefault()`");
+    let decides = |handler: &str| check(&format!(r#""{web}" sandbox="" navigate={handler}"#));
+    for handler in ["stopped", "late"] {
+        describe(root, &decides(handler), false).unwrap();
+    }
     fs::write(root.join("delivery.json"), "{}").unwrap();
     refused(&file, "delivery.json");
     fs::remove_file(root.join("delivery.json")).unwrap();

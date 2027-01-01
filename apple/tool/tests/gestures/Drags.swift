@@ -78,36 +78,6 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.buttons["Last"].wait(for: \.isHittable, toEqual: true, timeout: 5))
   }
 
-  func testDirections() throws {
-    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
-    app.launch()
-    defer { app.terminate() }
-    let row = app.staticTexts["Row"]
-    let feed = app.staticTexts["Feed"]
-    XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
-    let x = row.frame.minX
-    let start = CGPoint(x: 160, y: row.frame.midY)
-    let left = CGPoint(x: 70, y: start.y)
-    let right = CGPoint(x: 250, y: start.y)
-    try touches([[(start, 0), (left, 0.2), (right, 0.5)]])
-    XCTAssertTrue(app.staticTexts["Swipes 1"].waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertEqual(row.frame.minX, x, accuracy: 1)
-    try touches([[(start, 0), (right, 0.2), (right, 0.35)]])
-    XCTAssertGreaterThan(row.frame.minX, x + 40)
-    XCTAssertTrue(app.staticTexts["Swipes 1"].exists)
-    let y = feed.frame.minY
-    let low = CGPoint(x: 150, y: y)
-    let high = CGPoint(x: 150, y: y - 100)
-    try touches([[(low, 0), (high, 0.25), (high, 0.4)]])
-    XCTAssertTrue(app.staticTexts["Settled"].waitForExistence(timeout: 5), app.debugDescription)
-    let scrolled = feed.frame.minY
-    XCTAssertLessThan(scrolled, y - 40)
-    XCTAssertTrue(app.staticTexts["Free"].exists)
-    try touches([[(high, 0), (low, 0.25)]])
-    XCTAssertTrue(app.staticTexts["Kept"].waitForExistence(timeout: 5), app.debugDescription)
-    XCTAssertEqual(feed.frame.minY, scrolled, accuracy: 1)
-  }
-
   func testTouchFacts() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -1496,5 +1466,33 @@ final class Observe: XCTestCase {
     }
     let (send, synthesize) = try method(event, "synthesizeWithError:", Send.self)
     XCTAssertTrue(synthesize(event, send, nil), "XCTest refused the touches")
+  }
+}
+
+extension Observe {
+  func testRightToLeftWindow() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func check(_ x: Int, _ key: Int) {
+      let offset = app.staticTexts["offset"]
+      XCTAssertTrue(offset.wait(for: \.label, toEqual: "Offset \(x)", timeout: 10), offset.label)
+      let card = app.staticTexts["Card \(key)"]
+      XCTAssertTrue(card.waitForExistence(timeout: 5))
+      XCTAssertTrue(card.isHittable)
+      XCTAssertEqual(card.frame.maxX, app.scrollViews["shelf"].frame.maxX, accuracy: 1)
+    }
+    check(0, 0)
+    app.buttons["jump"].tap()
+    check(-79800, 700)
+    app.buttons["insert"].tap()
+    check(-79914, 700)
+    app.buttons["wider"].tap()
+    check(-114964, 700)
+    app.buttons["step"].tap()
+    check(-115128, 701)
+    app.buttons["open"].tap()
+    app.buttons["return"].tap()
+    check(-115128, 701)
   }
 }

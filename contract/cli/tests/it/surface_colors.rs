@@ -204,6 +204,8 @@ fn a_colour_that_the_platform_looks_up_passes_where_a_colour_does() {
         "-exact-platform-color(ios systemRedColor, web var(--ink), light-dark(#ff0000, #aa0000))";
     for value in [
         platform.to_owned(),
+        "-exact-platform-color(ios systemTealColor, macos systemTealColor, web CanvasText, light-dark(#30b0c7, #40c8e0))".into(),
+        "-exact-platform-color(ios named:Brand, web rgb(1, 2, 3), macos controlAccentColor, #123456)".into(),
         format!("#336699\n    when density=compact: {platform}"),
     ] {
         let design = format!(
@@ -250,4 +252,152 @@ fn a_role_that_the_design_gives_a_wide_colour_has_it_in_srgb() {
     assert_eq!(colours(&plan), [&*accent, srgb, srgb, "LinkText"]);
     let entry = std::path::Path::new("app.contract");
     contract::check_plan_target(&plan, "android", Some(&map), entry).unwrap();
+}
+
+#[test]
+fn apple_colour_names_are_checked_on_the_platform_that_declares_them() {
+    let source =
+        "component App:\n  view:\n    canvas surface=board(dot=color(\"board.dot\")) height=8\n";
+    for (host, wrong, right) in [
+        ("ios", "systemTelColor", "systemTealColor"),
+        ("ios", "controlAccentColor", "macos controlAccentColor"),
+        (
+            "macos",
+            "systemBackgroundColor",
+            "ios systemBackgroundColor",
+        ),
+        ("macos", "controlAccntColor", "controlAccentColor"),
+    ] {
+        let value = format!("-exact-platform-color(web rgb(1, 2, 3), {host} {wrong}, #123456)");
+        let design = DESIGN.replace("#336699", &value);
+        let why = App::new(&design, source).refusal();
+        assert!(why.contains(wrong) && why.contains(right), "{why}");
+        let inline = format!("component App:\n  view:\n    text \"dot\" color=\"{value}\"\n");
+        let why = App::new(DESIGN, &inline).refusal();
+        assert!(why.contains(wrong) && why.contains(right), "{why}");
+    }
+}
+
+#[test]
+fn a_bad_apple_colour_in_a_mode_points_to_the_variant() {
+    let design = "forma t
+
+axes
+  density = cozy | compact
+
+theme
+  board.dot = #336699
+    when density=compact: -exact-platform-color(ios systemTelColor, #123456)
+";
+    let source =
+        "component App:\n  view:\n    canvas surface=board(dot=color(\"board.dot\")) height=8\n";
+    let app = App::new(design, source);
+    let errors = contract::compile_path_all_warned(&app.entry(), false)
+        .0
+        .err()
+        .expect("bad mode colour");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].span.line, 8);
+    assert!(errors[0].message.contains("systemTealColor"), "{errors:?}");
+}
+
+#[test]
+fn a_platform_colour_in_a_gradient_ends_before_the_next_stop() {
+    let refusal = |stop: &str| {
+        let source = format!("component App:\n  view:\n    view background-image=\"linear-gradient({stop}, rgb(1, 2, 3))\"\n");
+        App::new(DESIGN, &source).refusal()
+    };
+    for stop in [
+        "-exact-platform-color(ios systemTelColor)",
+        "-exact-platform-color(ios systemTelColor, )",
+        "-exact-platform-color(ios bogus, #000)",
+    ] {
+        let why = refusal(stop);
+        assert!(
+            why.contains("background-image") && !why.contains("Unknown UIColor"),
+            "{why}"
+        );
+    }
+    let why = refusal("-exact-platform-color(ios labelColor, #000), -exact-platform-color(ios systemTelColor, #fff)");
+    assert!(
+        why.contains("systemTelColor") && why.contains("systemTealColor"),
+        "{why}"
+    );
+}
+
+/// The checks hold one `Chart` for both places of the fill, and lowering gives each its own.
+#[test]
+fn a_canvas_in_a_repeated_fill_keeps_its_argument_types() {
+    let source = "component App:
+  state wide = false
+  view:
+    column:
+      Tile(name=\"a\")
+      Tile(name=\"b\")
+      Tile(name=\"c\")
+      Frame(wide=wide):
+        Chart(size=2)
+component Tile(name: string):
+  view:
+    row:
+      text name
+      text \"tile\"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        children
+    else:
+      column:
+        children
+component Chart(size: number):
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button \"turn\" press=turn
+      canvas surface=board(size, on) height=8
+";
+    let (plan, map) = App::new(DESIGN, source).compile();
+    assert!(!plan.surfaces.is_empty());
+    for id in 0..plan.surfaces.len() as u32 {
+        let types = map.surface_signature(SurfacesId(id)).unwrap();
+        assert_eq!(types, [SurfaceType::Number, SurfaceType::Bool], "{id}");
+    }
+}
+
+/// Without the excluded `Note`, `Chart` has another number than in the checked page.
+#[test]
+fn a_canvas_after_an_excluded_call_keeps_its_argument_types() {
+    let source = "component App:
+  view:
+    column:
+      Gate(show=false)
+      Chart(size=2)
+component Gate(show: bool):
+  view:
+    column:
+      if show:
+        Note()
+component Note:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    button \"note\" press=flip
+component Chart(size: number):
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button \"turn\" press=turn
+      canvas surface=board(size, on) height=8
+";
+    let (plan, map) = App::new(DESIGN, source).compile();
+    assert_eq!(plan.surfaces.len(), 1);
+    let types = map.surface_signature(SurfacesId(0)).unwrap();
+    assert_eq!(types, [SurfaceType::Number, SurfaceType::Bool]);
 }

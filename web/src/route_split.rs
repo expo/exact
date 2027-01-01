@@ -432,8 +432,10 @@ fn can_open_fullscreen(plan: &Plan) -> bool {
 
 /// Whether a declared route opens as anything other than a pushed page.
 pub(crate) fn has_presentation(plan: &Plan) -> bool {
-    let push = exact_plan::RoutePresentation::Push;
-    plan.routes.iter().any(|route| route.presentation != push)
+    use exact_plan::RoutePresentation::{Peer, Push};
+    plan.routes
+        .iter()
+        .any(|route| !matches!(route.presentation, Push | Peer))
 }
 
 pub(crate) fn declared_sheets(plan: &Plan) -> bool {
@@ -1459,6 +1461,7 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        ("split-editor", editor(plan)),
         ("split-field", field),
         ("split-covered", covered),
         ("split-columns", plan.reads_split() || field || covered),

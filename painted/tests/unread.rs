@@ -60,6 +60,39 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
     let still = "column width=20 height=20 transition=\"translate 1s\"";
     assert_eq!(unread(still), [""; 0]);
+    let curved = "column width=20 height=20 border-radius=8 corner-shape=\"squircle\"";
+    assert_eq!(unread(curved), [""; 0]);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_box_is_in_its_place_until_its_exit_plays() {
+    let shown = |motion: &str| {
+        let page = support::source(&format!(
+            "keyframes fade:\n  to opacity=0\n\ncomponent Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {motion}=\"fade 1s\"\n"
+        ));
+        let read = read(page.snapshot()).unwrap();
+        let unread = read.display.iter().filter_map(|drawing| drawing.unread);
+        (
+            unread.collect::<Vec<_>>(),
+            exact_painted::movers(page.snapshot()).count(),
+        )
+    };
+    assert_eq!(shown("-exact-exit-animation"), (vec![], 0));
+    assert_eq!(shown("animation"), (vec!["an animation"], 1));
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
+    let movers = |shown: &str| {
+        let page = support::source(&format!(
+            "component Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {shown}\n"
+        ));
+        exact_painted::movers(page.snapshot()).count()
+    };
+    assert_eq!(movers("transition=\"translate 1s\""), 0);
+    assert_eq!(movers("transition=\"translate 1s\" translate=\"4px 0\""), 1);
 }
 
 /// The lines of a Markdown text say how each run looks.
@@ -86,6 +119,26 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("One"), [0.5]);
     assert_eq!(opacities("Two"), [0.25, 0.5]);
     assert_eq!(opacities("Three"), [0.; 0]);
+}
+
+/// Only the hosts that can share one have the row that says what it is.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_template_is_drawn_for_its_picture_and_on_no_page() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\"\n      template id=\"report\" width=360 scale=2:\n        text \"Two\" testId=\"two\"\n",
+    );
+    let scene = page.snapshot();
+    let words = |read: Read| -> Vec<_> {
+        let drawn = read.display.into_iter().filter_map(|it| it.text);
+        drawn.map(|text| text.to_string()).collect()
+    };
+    assert_eq!(words(read(scene).unwrap()), ["One"]);
+    let part = Part {
+        top: scene.parent(page.find("two")),
+        ..Part::default()
+    };
+    assert_eq!(words(read_part(scene, part).unwrap()), ["Two"]);
 }
 
 /// The page of a host whose windows the uniform renderer draws.
@@ -283,6 +336,49 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert!(text.faded.is_none() && text.within.is_none());
 }
 
+/// UIKit's view of a navigation covers the whole outlet, also where the pages have no box.
+#[test]
+fn a_page_can_be_under_the_rest_of_its_outlet() {
+    let page = support::source(
+        r#"routes nav:
+  tab home "/" Home
+  tab more "/more" Home
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text "Behind" position="absolute" z-index=-1
+      column position="relative":
+        outlet
+        text "Beside"
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home"):
+          text "Tabs"
+
+component Home:
+  view:
+    text "Page"
+"#,
+    );
+    let s = page.snapshot();
+    let mut entries = s.rows::<exact_scene::Entry>().values();
+    let apart = [entries.next().unwrap().0.node];
+    let faces = |pages_under| {
+        let part = Part {
+            apart: &apart,
+            pages_under,
+            ..Part::default()
+        };
+        let read = read_part(s, part).unwrap();
+        let face = |d: &Drawing| d.unread.or(d.text.as_deref()).map(str::to_owned);
+        read.display.iter().filter_map(face).collect::<Vec<_>>()
+    };
+    assert_eq!(faces(false), ["Behind", "Tabs", "Beside", APART]);
+    assert_eq!(faces(true), ["Behind", APART, "Beside", "Tabs"]);
+}
+
 /// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.
 #[test]
 fn a_turned_box_stands_in_its_place_with_its_opacity() {
@@ -377,12 +473,13 @@ fn the_view_of_a_part_moves_and_fades_it() {
         .all(|d| d.unread.is_none() && d.faded.is_none()));
 }
 
-/// The words of a run are in the glyph lines of its paragraph, whatever is behind them.
+/// The words of a run are in the glyph lines of its paragraph. The scene says apart where what is behind
+/// them is.
 #[cfg(exact_tier2_text)]
 #[test]
-fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
+fn a_run_with_a_background_has_a_box_in_the_drawing_of_its_paragraph() {
     use exact_scene::exgl::{encode_base64, encode_v3, ExglDocument};
-    use exact_scene::{GlyphLines, Producer};
+    use exact_scene::{run_boxes, GlyphLines, Producer};
     let page = support::source(
         "component Page:\n  view:\n    column width=200 height=200:\n      text testId=\"whole\":\n        text \"Some \"\n        text \"marked\" background-color=\"#ffd60a\" testId=\"run\"\n        text \" words\"\n      text \"After\"\n",
     );
@@ -394,13 +491,43 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
     }));
     let row = GlyphLines::new(whole, 0);
     tables.sides.glyph_lines.insert(whole.into(), (row, lines));
-    let mut scene = exact_scene::Snapshot::default();
-    let all = Producer::new(1, 1).unwrap().walked(tables);
-    scene.apply(&all.unwrap().unwrap()).unwrap();
-    let read = read(&scene).unwrap();
-    let named = read.display.iter().filter(|d| d.unread.is_some());
-    let named: Vec<_> = named.map(|d| (d.node, d.unread.unwrap())).collect();
-    assert_eq!(named, [(run, exact_painted::RUN)]);
+    let read = |tables| {
+        let mut scene = exact_scene::Snapshot::default();
+        let all = Producer::new(1, 1).unwrap().walked(tables);
+        scene.apply(&all.unwrap().unwrap()).unwrap();
+        read(&scene).unwrap()
+    };
+    let named = |read: &Read| {
+        let named = read.display.iter().filter(|d| d.unread.is_some());
+        named
+            .map(|d| (d.node, d.unread.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let without = read(tables.clone());
+    assert_eq!(named(&without), [(run, exact_painted::RUN)]);
+
+    // On two lines, the first with its start.
+    let pieces = vec![
+        [320, 0, 640, 1280, run_boxes::START],
+        [0, 1280, 96, 1280, run_boxes::END],
+    ];
+    let (_, wire) = tables.sides.glyph_lines.get_mut(&whole.into()).unwrap();
+    run_boxes::append(wire, &[(run, pieces)]);
+    let read = read(tables);
+    assert_eq!(named(&read), []);
+    let decor = read.display.iter().find_map(|d| d.decor.as_ref()).unwrap();
+    let [marked] = &decor.runs[..] else {
+        panic!("{decor:?}")
+    };
+    assert_eq!(
+        (marked.node, marked.paint.background_light),
+        (run, 0xffd60aff)
+    );
+    let places = [
+        ([5., 0., 10., 20.], [true, false]),
+        ([0., 20., 1.5, 20.], [false, true]),
+    ];
+    assert_eq!(marked.pieces, places);
     assert!(read.owned.contains(&(run, whole)));
     let texts = read.display.iter().filter_map(|d| d.glyphs.as_deref());
     let texts: Vec<_> = texts.map(|lines| lines.source_text.as_str()).collect();
@@ -409,6 +536,80 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
         .display
         .iter()
         .any(|d| d.text.as_deref() == Some("After")));
+}
+
+/// Where no view has a material, the page has a colour for it, and never over one of the author's.
+#[cfg(exact_native)]
+#[test]
+fn a_material_is_a_translucent_colour_or_that_of_its_view() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      row testId=\"glass\" border-radius=4 box-shadow=\"0 2px 4px #000000\" backgroundMaterial=\"glass\":\n        text \"In\"\n      row testId=\"own\" background-color=\"#112233\" backgroundMaterial=\"thin\"\n",
+    );
+    let s = page.snapshot();
+    let [glass, own] = ["glass", "own"].map(|name| page.find(name));
+    let of = |read: &Read, node| {
+        read.display
+            .iter()
+            .find(|it| it.node == node)
+            .unwrap()
+            .clone()
+    };
+    let shadows = |it: &Drawing| it.decor.as_ref().map_or(0, |decor| decor.shadows.len());
+
+    let whole = read(s).unwrap();
+    let part = Part {
+        top: Some(glass),
+        ..Part::default()
+    };
+    for read in [&whole, &read_part(s, part).unwrap()] {
+        let drawn = of(read, glass);
+        let paint = drawn.paint.unwrap();
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, 1));
+        assert_eq!(
+            [paint.background_light, paint.background_dark],
+            [0xffff_ffb3, 0x2626_29b3]
+        );
+        assert_eq!([paint.top, paint.left], [0.5; 2]);
+        assert_eq!(
+            [paint.top_light, paint.top_dark],
+            [0x0000_001f, 0xffff_ff2e]
+        );
+    }
+    let paint = of(&whole, own).paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top.to_bits()],
+        [0x1122_33ff, 0]
+    );
+
+    // A sheet or a box that moves keeps its shadow. The page has that of any other box, under its view.
+    for (stay, left) in [(&[][..], 1), (&[glass], 0)] {
+        let materials = Some(stay);
+        let drawn = of(&read_part(s, Part { materials, ..part }).unwrap(), glass);
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, left));
+        let paint = drawn.paint.unwrap();
+        assert_eq!([paint.background_light, paint.top.to_bits()], [0; 2]);
+    }
+    let around = Part {
+        apart: &[glass],
+        materials: Some(&[glass]),
+        ..Part::default()
+    };
+    let around = read_part(s, around).unwrap();
+    let stands: Vec<_> = around
+        .display
+        .iter()
+        .filter(|it| it.node == glass)
+        .collect();
+    let [shadow, view] = stands[..] else {
+        panic!("{stands:?}")
+    };
+    assert_eq!((shadow.unread, shadows(shadow)), (None, 1));
+    let paint = shadow.paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top_left_x.to_bits()],
+        [0, 4f32.to_bits()]
+    );
+    assert_eq!(view.unread, Some(APART));
 }
 
 #[test]
@@ -426,6 +627,22 @@ fn what_is_not_displayed_has_no_place_on_the_page() {
         assert_eq!(faces, ["Shown"], "{style}");
         assert_eq!(read.hidden.len(), 2);
     }
+}
+
+/// AppKit shows the button in the menu bar.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_button_of_the_menu_bar_is_not_on_the_page() {
+    let page = support::source(
+        "component Page:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    column width=200 height=200:\n      button -exact-menu=\"status\" aria-label=\"Tools\" press=add:\n        text \"Up there\"\n      button -exact-menu=\"file\" press=add:\n        text \"In both\"\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let faces: Vec<_> = read
+        .display
+        .iter()
+        .filter_map(|d| d.text.as_deref())
+        .collect();
+    assert_eq!(faces, ["In both"]);
 }
 
 /// A commanded dialog inside a covered page or native bar is omitted as a layer on the page walk,

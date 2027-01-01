@@ -1,6 +1,8 @@
 //! The window thread owns the STA and posts input, including during native
 //! move and resize loops. It neither calls the engine nor borrows its state.
-use crate::{Animation, Display, Frame, Held, Input, Message, Program, Quad, Targets, TextLayer};
+use crate::{
+    Animation, Display, Frame, Held, Input, Message, PointerType, Program, Quad, Targets, TextLayer,
+};
 #[cfg(feature = "tray")]
 use display::keymap::Value;
 use exact_plan::Plan;
@@ -36,6 +38,8 @@ mod keys;
 pub(super) mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
+#[cfg(feature = "sounds")]
+mod speaker;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
@@ -94,6 +98,8 @@ use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
+#[cfg(feature = "app-code")]
+const PLATFORM_MAIN: u32 = WM_APP + 55;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -106,8 +112,12 @@ mod incoming;
 pub(super) mod playback;
 #[cfg(feature = "outside")]
 mod preview;
+#[cfg(feature = "pull-refresh")]
+mod pull;
 #[cfg(feature = "text-export")]
 pub(crate) mod save;
+#[cfg(feature = "share")]
+pub(crate) mod share;
 #[cfg(feature = "player")]
 mod transport;
 #[cfg(feature = "semantics")]
@@ -165,11 +175,17 @@ fn error(operation: &str) -> String {
 
 #[cfg(feature = "warp")]
 mod composition;
+#[cfg(feature = "app-code")]
+mod main_queue;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
 mod start;
+#[cfg(feature = "app-code")]
+use main_queue::Win32MainQueue;
 pub use start::*;
+#[cfg(feature = "storage")]
+mod wake;
 
 #[cfg(any(feature = "warp", feature = "motion"))]
 mod alarm;
@@ -335,6 +351,12 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "storage")]
+    kept_mutations: bool,
+    #[cfg(feature = "app-code")]
+    platform_main: Win32MainQueue,
+    #[cfg(feature = "appearance")]
+    settings: Option<windows::UI::ViewManagement::UISettings>,
     #[cfg(feature = "taskbar-badge")]
     taskbar: taskbar::Taskbar,
     #[cfg(feature = "surfaces")]
@@ -349,6 +371,8 @@ struct Port {
     bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
     moved: shell::Moves,
+    #[cfg(feature = "pull-refresh")]
+    pans: Option<pull::Pans>,
     #[cfg(feature = "global-shortcuts")]
     hotkey: Option<hotkey::Hotkey>,
     #[cfg(feature = "full-screen")]
@@ -404,6 +428,8 @@ impl Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        #[cfg(feature = "app-code")]
+        self.platform_main.close();
         // Free the chord first, while the window can still answer it.
         #[cfg(feature = "global-shortcuts")]
         drop(self.hotkey.take());
@@ -534,7 +560,21 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let (guard, decisions) = closing::pair(app.program.guarded);
     #[cfg(feature = "global-shortcuts")]
     let mut app = app;
+    #[cfg(feature = "app-code")]
+    let platform_main = {
+        let queue = Win32MainQueue::new(hwnd);
+        app.calls.attach_platform_main(queue.hook());
+        queue
+    };
+    #[cfg(feature = "system-theme")]
+    let settings = theme::settings().ok();
     let port = Box::new(Port {
+        #[cfg(feature = "storage")]
+        kept_mutations: app.program.app.plan().has_kept_mutations(),
+        #[cfg(feature = "app-code")]
+        platform_main,
+        #[cfg(feature = "appearance")]
+        settings: settings.clone(),
         #[cfg(feature = "taskbar-badge")]
         taskbar: taskbar::Taskbar::new(hwnd)?,
         #[cfg(feature = "surfaces")]
@@ -553,6 +593,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
+        #[cfg(feature = "pull-refresh")]
+        pans: pull::Pans::of(app.program.app.plan()),
         #[cfg(feature = "global-shortcuts")]
         hotkey: C::GLOBAL_SHORTCUT
             .map(|key| {
@@ -635,9 +677,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "system-theme")]
-    let _theme = theme::watch(targets.clone(), sender.clone().unwrap());
+    let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
     let _look = targets.look.watch(
+        settings,
         hwnd,
         exact_core_plan::plan_reads_orientation(app.program.app.plan()),
     );
@@ -790,7 +833,7 @@ unsafe fn message_keys() -> Held {
         meta: down(VK_LWIN) || down(VK_RWIN),
         locks: 0,
     };
-    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK))
+    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
 }
 
 unsafe fn modifiers() -> Held {
@@ -856,9 +899,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
+        #[cfg(feature = "pull-refresh")]
+        if let Some(result) = pull::handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
         if let Some(result) = shell::handle(&*sender, message, wparam, lparam) {
             return result;
         }
+    }
+    #[cfg(feature = "share")]
+    if hwnd == (*sender).hwnd && share::handle(&*sender, message, wparam) {
+        return 0;
     }
     #[cfg(feature = "text-drag")]
     if hwnd == (*sender).hwnd {
@@ -1044,6 +1095,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     let post = |input| {
         let event = targets.capture(input);
+        #[cfg(feature = "pointers")]
+        let event = match input {
+            Input::MouseUp(x, y, _) => {
+                event.with_speed((*sender).moved.speed((x, y), targets.look.dpi(hwnd)))
+            }
+            _ => event,
+        };
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
@@ -1069,6 +1127,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(2);
         }
     };
+    #[cfg(feature = "storage")]
+    if hwnd == (*sender).hwnd && (*sender).kept_mutations && wake::wakes(message, wparam) {
+        post(Input::Tick);
+    }
     #[cfg(feature = "dialog-blur")]
     if hwnd == (*sender).hwnd {
         if let Some(result) =
@@ -1083,7 +1145,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
     }
     #[cfg(feature = "appearance")]
-    if hwnd == (*sender).hwnd && targets.look.message(hwnd, message, wparam) {
+    if hwnd == (*sender).hwnd
+        && targets
+            .look
+            .message(hwnd, message, wparam, (*sender).settings.as_ref())
+    {
         post(Input::Tick);
     }
     let x = lparam as i16 as i32;
@@ -1098,12 +1164,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
+        #[cfg(feature = "app-code")]
+        PLATFORM_MAIN => {
+            (*sender).platform_main.drain(hwnd);
+            return 0;
+        }
         STOPPED => {
             // The loop of an open menu does not end with the thread's own.
             EndMenu();
             PostQuitMessage(0);
         }
         WM_NCDESTROY => {
+            #[cfg(feature = "app-code")]
+            (*sender).platform_main.close();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
@@ -1206,7 +1279,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_CONTEXTMENU if wparam == hwnd as usize => {
             if (x, y) == (-1, -1) {
-                post(Input::Context(None));
+                post(Input::Context(None, message_keys(), PointerType::Mouse));
             } else {
                 let mut point = POINT { x, y };
                 let mut client = RECT::default();
@@ -1216,7 +1289,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 {
                     return DefWindowProcW(hwnd, message, wparam, lparam);
                 }
-                post(Input::Context(Some((point.x, point.y))));
+                let pointer = crate::turns::pointer(GetMessageExtraInfo() as u32);
+                post(Input::Context(
+                    Some((point.x, point.y)),
+                    message_keys(),
+                    pointer,
+                ));
             }
         }
         WM_MOUSEWHEEL => {

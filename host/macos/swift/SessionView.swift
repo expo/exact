@@ -46,6 +46,7 @@ final class SessionView: SessionViewBase {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var testIdSlots: [UInt32: UInt32] = [:]
   var testIds: [UInt32: String] = [:]
   var identifierCursor: OpaquePointer?
@@ -60,6 +61,7 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var comboboxes = MacComboboxes()
   var accessDetails = MacAccessDetails()
   var spokenText = MacSpokenText()
   var press = MacPress()
@@ -160,6 +162,7 @@ final class SessionView: SessionViewBase {
     self.isPrimaryWindow = isPrimary
     self.rootedWindow = rooted
     super.init(frame: frame)
+    observePlatformPaint(self)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
@@ -171,6 +174,7 @@ final class SessionView: SessionViewBase {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    retireMacUnload(self)
     windowPage.stop()
     stopMacURLQueries(self)
     viewport.stop()
@@ -227,6 +231,7 @@ final class SessionView: SessionViewBase {
     idleTrim?.invalidate()
     idleTrim = nil
     retiredViews = MacRetiredViews()
+    closeMacGlassUnions(self)
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
     closeMacUniform(self)
@@ -418,6 +423,7 @@ final class SessionView: SessionViewBase {
     attachRangeReader(self, raw)
     enableAppListPlacement(self, raw)
     updateWindowTextScale()
+    guard startMacCalls(self, planData) else { return }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }
@@ -500,6 +506,7 @@ final class SessionView: SessionViewBase {
 
   func take() {
     guard !retired, let session, !routeSheets.deferTake() else { return }
+    guard !waitingForRecords(self, session) else { return }
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
@@ -531,6 +538,7 @@ final class SessionView: SessionViewBase {
     saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -575,6 +583,7 @@ final class SessionView: SessionViewBase {
       MacImageResults.begin(self)
       // Commit the selected row and its immediate scroll in the same frame.
       do {
+        joinRunLoopTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -595,6 +604,7 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          comboboxes.applied(self, revision)
           accessDetails.applied(self, revision)
           spokenText.applied(self, revision)
           defaultFocus.offer(self)
@@ -606,6 +616,7 @@ final class SessionView: SessionViewBase {
           if routeDividers.restore() || fit { take() }
         }
       }
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -619,7 +630,7 @@ final class SessionView: SessionViewBase {
       // Hover can reenter take() once the revision is acknowledged.
       refreshPointerTarget()
       if firstFrameTime == nil {
-        if isPrimaryWindow { macDeliveryFirstFrame() }
+        macDeliveryFirstFrame()
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
         openingKeys.ready(self)
         prepareMacShortcutEditor(self)
@@ -697,7 +708,7 @@ final class SessionView: SessionViewBase {
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
     case 2, 60:
-      if routeSheets.holdFocus(self, arg, selectAll: kind == 60) { return }
+      if routeSheets.holdFocus(self, arg, kind: kind) { return }
       if kind == 60 {
         selectMacFieldText(self, arg)
       } else {
@@ -705,6 +716,7 @@ final class SessionView: SessionViewBase {
       }
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
+    case 103 where macOpenEditorFind(self, arg): return
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default:
@@ -734,7 +746,7 @@ final class SessionView: SessionViewBase {
   @discardableResult func focusMacNodeById(_ nodeId: UInt32, notifyEngine: Bool) -> Bool {
     if let focused = focusAppSearchField(self, nodeId, notifyEngine) { return focused }
     guard let snapshot, let node = snapshot.node(nodeId),
-      acceptsMacEditor(node, snapshot), let v = views[nodeId]
+      acceptsMacEditor(node, snapshot), let v = mountedMacView(self, nodeId)
     else { return false }
     let responderView =
       macTabKeyView(v.superview) ?? macNativeKeyView(v) ?? macFocusTargetView(v)
@@ -1124,7 +1136,8 @@ final class SessionView: SessionViewBase {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(self, target, value, snapshot) else { return false }
+    let text = limitedText(appSearchField(self, nodeId) ?? views[nodeId], value)
+    guard postAppText(self, target, text, snapshot) else { return false }
     take()
     return true
   }
@@ -1462,6 +1475,12 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func closeMacGlassUnions<T>(_: T) {}
+@inline(__always) func settleMacGlassUnions<T>(
+  _: T, _: Revision, _: Snapshot, _: Set<UInt32>, _: [UInt32]
+) {}
+@inline(__always) func macSharesGlass<T>(_: T, _: UInt32) -> Bool { false }
+
 @inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
 
@@ -1470,3 +1489,12 @@ final class SessionView: SessionViewBase {
 @inline(__always) private func restartWindow<T>(_: some NSView, _: T) -> Bool { false }
 
 @MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}
+
+/// Opens the run loop's own transaction, which ends with this turn of it. A transaction that begins
+/// now is inside it, so a frame commits once. By itself it would commit at its end, and what is
+/// changed after it would be a second commit of the same frame.
+@MainActor func joinRunLoopTransaction() {
+  CATransaction.setValue(true, forKey: "exactJoins")
+}
+
+@inline(__always) private func observePlatformPaint<T>(_: T) {}

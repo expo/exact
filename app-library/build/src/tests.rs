@@ -475,7 +475,7 @@ fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
 }
 
 #[test]
-fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
+fn app_code_combines_on_the_desktop_and_a_source_without_an_owner_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let sources = vec!["notes".to_owned(), "addNote".to_owned()];
@@ -483,47 +483,31 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     fs::write(app.join("app.rs"), APP).unwrap();
 
     for host in [Host::Linux, Host::Windows] {
-        let info = check_desktop(app, host, &empty_manifest, &sources, false)
+        let info = check_desktop(app, host, &empty_manifest, &sources)
             .unwrap()
             .unwrap();
         assert!(info.used);
         assert_eq!(info.owned, ["notes", "addNote"]);
         assert!(info.script_sources.is_empty());
 
-        let coll = check_desktop(app, host, &empty_manifest, &sources, true).unwrap_err();
-        assert!(
-            coll.contains("app.rs") && coll.contains("collection"),
-            "{coll}"
-        );
-
         fs::write(app.join("delivery.json"), "{}").unwrap();
-        let del = check_desktop(app, host, &empty_manifest, &sources, false).unwrap_err();
-        assert!(
-            del.contains("app.rs") && del.contains("delivery.json"),
-            "{del}"
-        );
+        for manifest in [
+            empty_manifest.clone(),
+            serde_json::json!({"rust":{"module":{"package":"notes-logic"}}}),
+            serde_json::json!({"dataActor":{"sources":["notes"]}}),
+        ] {
+            let beside = check_desktop(app, host, &manifest, &sources)
+                .unwrap()
+                .unwrap();
+            assert_eq!(beside.owned, ["notes", "addNote"], "{manifest}");
+        }
         fs::remove_file(app.join("delivery.json")).unwrap();
-
-        let rust_pkg = serde_json::json!({"rust":{"module":{"package":"notes-logic"}}});
-        let legacy = check_desktop(app, host, &rust_pkg, &sources, false).unwrap_err();
-        assert!(
-            legacy.contains("app.rs") && legacy.contains("rust.module.package"),
-            "{legacy}"
-        );
-
-        let actor = serde_json::json!({"dataActor":{"sources":["notes"]}});
-        let actor_err = check_desktop(app, host, &actor, &sources, false).unwrap_err();
-        assert!(
-            actor_err.contains("app.rs") && actor_err.contains("dataActor"),
-            "{actor_err}"
-        );
 
         let missing = check_desktop(
             app,
             host,
             &empty_manifest,
             &["notes".to_owned(), "other".to_owned()],
-            false,
         )
         .unwrap_err();
         assert!(
@@ -538,7 +522,7 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
         "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["listNotes"] } } }
     });
     let split_sources = vec!["listNotes".to_owned(), "notes".to_owned()];
-    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources, false)
+    let store_ok = check_desktop(app, Host::Linux, &store, &split_sources)
         .unwrap()
         .unwrap();
     assert_eq!(store_ok.owned, vec!["notes".to_owned()]);
@@ -547,7 +531,7 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     let overlap_store = serde_json::json!({
         "host": { "linux": { "store": { "adapter": "fieldbook", "version": 1, "sources": ["notes"] } } }
     });
-    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources, false).unwrap_err();
+    let overlap_err = check_desktop(app, Host::Linux, &overlap_store, &sources).unwrap_err();
     assert!(
         overlap_err.contains("app.rs")
             && overlap_err.contains("host.linux.store")
@@ -556,20 +540,9 @@ fn check_desktop_refuses_unsupported_combinations_and_names_the_file() {
     );
 
     let updates = serde_json::json!({"host":{"linux":{"updates":{"url":"https://a.test"}}}});
-    let upd_err = check_desktop(app, Host::Linux, &updates, &sources, false).unwrap_err();
-    assert!(
-        upd_err.contains("app.rs") && upd_err.contains("host.linux.updates"),
-        "{upd_err}"
-    );
-
-    // Non-Rust file names app.c in every refusal.
-    fs::remove_file(app.join("app.rs")).unwrap();
-    fs::write(app.join("app.c"), APP_C).unwrap();
-    let coll_c = check_desktop(app, Host::Windows, &empty_manifest, &sources, true).unwrap_err();
-    assert!(
-        coll_c.contains("app.c") && coll_c.contains("collection"),
-        "{coll_c}"
-    );
+    assert!(check_desktop(app, Host::Linux, &updates, &sources)
+        .unwrap()
+        .is_some());
 }
 
 #[test]
@@ -1289,4 +1262,130 @@ fun editedAppCode(context: Context): String? = null
         .compile_dex(app.path(), &plans, 29, &dex_dir)
         .unwrap();
     assert!(dex2.is_file());
+}
+
+#[test]
+fn services_need_is_empty_when_compiled_code_uses_no_service() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("Cargo.toml"),
+        "[dependencies]\nitoa = \"1\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(app.path().join("assets")).unwrap();
+    fs::write(app.path().join("assets/logo.txt"), "hello").unwrap();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function tsRefresh() { return 'ok'; }\n",
+    )
+    .unwrap();
+    // Comments and string literals mentioning services must not pull any host service in.
+    fs::write(
+        app.path().join("app.rs"),
+        r##"use exact_app::Error;
+
+// secrets::read("tok") files::dirs() sleep(1) background::register("x") life::state()
+/* exact_app::life() EXACT_SECRET_READ */
+exact_app::export!(PureApp: greet);
+
+#[derive(Default)]
+struct PureApp;
+
+impl PureApp {
+    async fn greet(&self) -> Result<String, Error> {
+        let _note = "secrets::read files::dirs sleep(1) background::register life::state";
+        let _raw = r#"exact_app::secrets exact_app::background"#;
+        Ok("plain".into())
+    }
+}
+"##,
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app": { "id": "dev.exact.pure", "name": "Pure" },
+        "grants": ["secret.keep ts_token", "background.sync"],
+        "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "tsRefresh" }]
+    });
+    assert_eq!(
+        services_need(app.path(), &manifest),
+        ServicesNeed::default()
+    );
+    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Ios)).unwrap();
+    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Android)).unwrap();
+    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Web)).unwrap();
+}
+
+#[test]
+fn services_need_detects_each_service_precisely_across_languages() {
+    let manifest = serde_json::json!({});
+
+    // Rust helper module under src/ activates only the service it calls.
+    let rs = tempfile::tempdir().unwrap();
+    fs::write(
+        rs.path().join("app.rs"),
+        "mod helper;\nexact_app::export!(A: ping);\n#[derive(Default)] struct A;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(rs.path().join("src")).unwrap();
+    fs::write(
+        rs.path().join("src/helper.rs"),
+        "pub async fn go() { let _ = exact_app::files::dirs().await; }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(rs.path(), &manifest),
+        ServicesNeed {
+            files: true,
+            ..Default::default()
+        }
+    );
+
+    // Exported background_tasks handler activates background even without calling background::*.
+    let bg_manifest = serde_json::json!({
+        "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "ping" }]
+    });
+    assert!(services_need(rs.path(), &bg_manifest).background);
+
+    // C, Swift, and Kotlin each activate only the service they use.
+    let c = tempfile::tempdir().unwrap();
+    fs::write(
+        c.path().join("app.c"),
+        "/* EXACT_SECRET_READ */\nEXACT_EXPORT(a, b, c, d, \"t\")\nint f() { return EXACT_TIMER_SET; }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(c.path(), &manifest),
+        ServicesNeed {
+            timers: true,
+            ..Default::default()
+        }
+    );
+
+    let swift = tempfile::tempdir().unwrap();
+    fs::write(
+        swift.path().join("app.swift"),
+        "let exactApp = exactExport(A.self, \"s\")\nfunc f() async throws { _ = try await Secrets.read(\"k\") }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(swift.path(), &manifest),
+        ServicesNeed {
+            secrets: true,
+            ..Default::default()
+        }
+    );
+
+    let kt = tempfile::tempdir().unwrap();
+    fs::write(
+        kt.path().join("app.kt"),
+        "val exactApp = exactExport(::A, \"l\")\nsuspend fun f() { Life.state() }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(kt.path(), &manifest),
+        ServicesNeed {
+            life: true,
+            ..Default::default()
+        }
+    );
 }

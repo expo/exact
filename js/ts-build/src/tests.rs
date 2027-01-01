@@ -311,6 +311,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         GrantedCapabilities::default(),
         &Default::default(),
         native::Publication::Shared,
+        false,
     )
     .unwrap();
     let export_range = bundle_mjs.export().map(|c| c.range.clone());
@@ -917,8 +918,9 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     let refusal = |source: &str| {
         fs::write(root.join("app.ts"), source).unwrap();
         let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-        let declared = env.declarations(&snapshot.work.env_reads, "");
-        declared.expect_err(source).message
+        env.check(root, "app.ts", &snapshot.work.env_reads)
+            .expect_err(source)
+            .message
     };
     for expr in [
         "import.meta.env",
@@ -946,6 +948,36 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
     );
+    let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+    for entry in ["share.ts", "watchos.ts"] {
+        let path = root.join(entry);
+        fs::write(&path, "export const base = import.meta.env.TEST_BASE;").unwrap();
+        assert!(
+            env.check(root, "app.ts", &snapshot.work.env_reads).is_ok(),
+            "a setting that only {entry} reads is used"
+        );
+        fs::write(&path, "export const = ;\n//# sourceMappingURL=x").unwrap();
+        let broken = env
+            .check(root, "app.ts", &snapshot.work.env_reads)
+            .unwrap_err();
+        assert!(broken.message.starts_with(entry), "{broken}");
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn only_the_staged_share_source_can_read_a_setting_for_its_build() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let path = root.join("share.ts");
+    fs::write(&path, "export {}").unwrap();
+    let snapshot = snapshot::stage(root, "share.ts", None, None, None).unwrap();
+    fs::write(path, "export const base = import.meta.env.LATE").unwrap();
+    let env = PublicEnv::for_app(BTreeMap::from([("LATE".into(), None)]), []);
+    let error = env
+        .check(root, "share.ts", &snapshot.work.env_reads)
+        .unwrap_err();
+    assert!(error.message.contains("Remove unused LATE"), "{error}");
 }
 
 #[test]
@@ -1129,4 +1161,223 @@ fn the_convex_package_names_what_the_app_lacks() {
     assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
     assert!(misfit.contains("\n@exact/convex("), "{misfit}");
     assert!(!misfit.contains("node_modules/@exact"), "{misfit}");
+}
+
+#[test]
+fn seeded_bun_validates_each_pass_before_using_its_imports() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export {}").unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let snapshot = snapshot::copy(&req).unwrap();
+    let tools = Tools {
+        bundler: "bun".into(),
+        checker: "bun".into(),
+    };
+    let run = |snapshot: &snapshot::Snapshot, source: &str, extra: &str, map: bool| {
+        let output = |cmd: &mut Command| {
+            let stage = cmd.get_current_dir().unwrap();
+            let mut meta = serde_json::json!({
+                "inputs": {"app.ts": {}},
+                "outputs": {"./app.bundle.mjs": {"imports": [], "exports": [], "inputs": {}}}
+            });
+            if !extra.is_empty() {
+                meta["outputs"][extra] = serde_json::json!({});
+            }
+            fs::write(stage.join("meta.json"), meta.to_string())?;
+            fs::write(stage.join(BUNDLE_FILENAME), source)?;
+            if map {
+                fs::write(stage.join(MAP), "{}")?;
+            }
+            Ok(ProcessOutput {
+                status: Default::default(),
+                stdout: vec![],
+                stderr: vec![],
+            })
+        };
+        run_bundler(
+            &tools,
+            snapshot,
+            &req,
+            req.entry_file,
+            &PublicEnv::default(),
+            &output,
+            false,
+        )
+        .map(|_| ())
+    };
+    run(&snapshot, "export {}", "", true).unwrap();
+    for (source, extra, map, reason) in [
+        ("export {}", "", false, "source map"),
+        ("export {}", BUNDLE_FILENAME, true, "duplicate"),
+        ("export {}", "app.css", true, "expected only"),
+        ("import('x')", "", true, "dynamic import"),
+        ("import 'x'", "", true, "forbidden external"),
+        ("export {", "", true, "invalid JavaScript"),
+    ] {
+        let error = run(&snapshot, source, extra, map).unwrap_err();
+        assert!(error.message.contains(reason), "{reason}: {error}");
+    }
+}
+
+#[test]
+fn an_import_that_the_checker_names_is_left_out_of_buns_errors() {
+    let block =
+        |at: &str| format!("1 | import \"gone\";\nerror: Could not resolve: \"gone\"\n    at {at}");
+    let checked = "/stage/src/app.ts(1,8) TS2307: Cannot find module 'gone'";
+    for at in ["/stage/src/app.ts:1:8", r"C:\stage\src\app.ts:1:8"] {
+        assert!(unnamed(bundle_error(block(at)), checked).is_none(), "{at}");
+        let both = format!("{}\n\n{}", block(at), block("/stage/src/b.ts:2:8"));
+        let kept = unnamed(bundle_error(both), checked).unwrap().message;
+        assert!(kept.contains("b.ts") && !kept.contains("app.ts"), "{kept}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn seeded_workspace_link_respects_mounts_and_member_boundaries() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("apps/demo");
+    let env = root.join("common/env");
+    let helpers = root.join("common/helpers");
+    let scope = root.join("node_modules/@workspace");
+    for dir in [&app, &helpers, &scope, &env.join(".generated")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(app.join("app.ts"), "import './helpers/price'").unwrap();
+    fs::write(
+        helpers.join("price.ts"),
+        "import { PRICE_TIERS } from '@workspace/env/.generated/pricing.generated'",
+    )
+    .unwrap();
+    let exports =
+        r#"{"exports":{"./.generated/pricing.generated":"./.generated/pricing.generated.ts"}}"#;
+    fs::write(env.join("package.json"), exports).unwrap();
+    symlink("../../common/env", scope.join("env")).unwrap();
+    let table = env.join(".generated/pricing.generated.ts");
+    fs::write(&table, "export const PRICE_TIERS = [19]").unwrap();
+    let mount = |extra: &str| {
+        fs::write(
+            app.join("app.json"),
+            format!(
+                r#"{{"typescript":{{"sources":{{"helpers":"../../common/helpers"{extra}}}}}}}"#
+            ),
+        )
+        .unwrap();
+    };
+    let stage = || snapshot::stage(&app, "app.ts", None, Some(&mut Default::default()), None);
+    let refused = || {
+        assert!(stage()
+            .unwrap_err()
+            .message
+            .contains("escapes its source root"))
+    };
+    mount("");
+    refused();
+    mount(r#","tables":"../../common/env/.generated""#);
+    let rel = "node_modules/@workspace/env/.generated/pricing.generated.ts";
+    let staged = stage().unwrap();
+    assert!(staged.path().join(rel).is_file());
+    let package = staged.path().join("node_modules/@workspace/env");
+    assert_eq!(
+        fs::read_to_string(package.join("package.json")).unwrap(),
+        exports
+    );
+
+    fs::write(helpers.join("other.ts"), "export {}").unwrap();
+    symlink("../helpers/other.ts", env.join("other.ts")).unwrap();
+    fs::write(&table, "import '../other'").unwrap();
+    refused();
+    fs::write(env.join("private.ts"), "export {}").unwrap();
+    fs::write(&table, "import '../private'").unwrap();
+    refused();
+
+    mount("");
+    let manifest = root.join("package.json");
+    fs::write(&manifest, r#"{"workspaces":["common/*","!common/env"]}"#).unwrap();
+    refused();
+    fs::write(&manifest, r#"{"workspaces":["common/*"]}"#).unwrap();
+    assert!(stage().unwrap().path().join(rel).is_file());
+    assert!(watch_hoisted_inputs(&app, "app.ts").contains(&manifest));
+    fs::write(root.join("outside.ts"), "export {}").unwrap();
+    symlink("../../outside.ts", env.join("outside.ts")).unwrap();
+    fs::write(&table, "import '../outside'").unwrap();
+    refused();
+}
+
+#[test]
+fn a_kept_stage_has_the_files_of_a_new_one() {
+    fn tree(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                tree(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_owned();
+                out.insert(rel, fs::read_to_string(path).unwrap());
+            }
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| {
+        fs::create_dir_all(app.join(name).parent().unwrap()).unwrap();
+        fs::write(app.join(name), text).unwrap();
+    };
+    let mut cache = snapshot::StageCache::default();
+    let mut stage = || {
+        let fresh = snapshot::stage(app, "app.ts", None, None, None).unwrap();
+        let kept = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
+        let [mut expected, mut found] = [BTreeMap::new(), BTreeMap::new()];
+        tree(fresh.path(), fresh.path(), &mut expected);
+        tree(kept.path(), kept.path(), &mut found);
+        assert_eq!(found, expected);
+        // What the tools leave must not reach the next build.
+        fs::create_dir(kept.path().join("__exact_web")).unwrap();
+        fs::write(kept.path().join("__exact_web/index.mjs"), "").unwrap();
+        let path = kept.path().to_owned();
+        let files = kept.digests.clone();
+        cache.keep(kept, files);
+        path
+    };
+    write(
+        "app.ts",
+        "export { word } from './word';\nimport './data.json';\n",
+    );
+    write("word.js", "export const word = 'one';\n");
+    write("data.json", "{}");
+    let path = stage();
+    let written = |name: &str| fs::metadata(path.join(name)).unwrap().modified().unwrap();
+    let before = written("data.json");
+    write("word.js", "export const word = 'two';\n");
+    assert_eq!(stage(), path);
+    assert_eq!(written("data.json"), before, "an unchanged file stays");
+    // This source now answers the import in place of the other.
+    write("word.ts", "export const word = 'three';\n");
+    stage();
+    fs::remove_file(app.join("word.js")).unwrap();
+    stage();
+    // The system cleared its folder for temporary files.
+    fs::remove_file(path.join("word.ts")).unwrap();
+    assert_eq!(stage(), path);
+    // A file system can take both names for one file.
+    fs::rename(app.join("word.ts"), app.join("Word.ts")).unwrap();
+    write("app.ts", "export { word } from './Word';\n");
+    stage();
+    // A folder takes the name of a file.
+    write("lib", "");
+    write("app.ts", "import './lib';\n");
+    stage();
+    fs::remove_file(app.join("lib")).unwrap();
+    write("lib/index.ts", "export {};\n");
+    stage();
 }

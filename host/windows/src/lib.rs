@@ -9,6 +9,8 @@ pub fn launched_at_login() -> bool {
         .is_some_and(|arg| arg == LOGIN_ARGUMENT)
 }
 
+#[cfg(feature = "pull-refresh")]
+pub use display::host::pull::Puller;
 #[cfg(feature = "pointers")]
 pub use display::host::Button;
 use display::host::ExactApp;
@@ -29,7 +31,7 @@ pub use display::{
     sends::{Notice, Sends, Service},
     Http,
 };
-pub use display::{Answer, Calls, Frame, Held};
+pub use display::{Answer, Calls, Frame, Held, PointerType};
 #[cfg(feature = "player")]
 pub use display::{AudioEvent, AudioTrack};
 #[cfg(feature = "forms")]
@@ -43,6 +45,8 @@ pub type Script<S = ()> = display::worker::Worker<false, S>;
 pub use display::app_code::ScriptWithAppCode;
 #[cfg(feature = "app-code")]
 pub use display::app_code::{self, AppCode};
+#[cfg(feature = "app-code")]
+pub use display::app_code_services;
 #[cfg(feature = "script-http")]
 pub use display::{app_files::AppFiles, worker::Requests};
 use exact_core_plan::{
@@ -115,6 +119,12 @@ pub mod shape;
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(all(feature = "appearance", any(windows, test)))]
+mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
+#[cfg(feature = "pull-refresh")]
+pub mod pull;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -189,8 +199,12 @@ mod motion;
 #[cfg(feature = "own-pictures")]
 mod own_pictures;
 mod reads;
+#[cfg(all(feature = "sounds", any(windows, test)))]
+mod sound;
 mod sources;
 pub use reads::Host;
+#[cfg(feature = "sounds")]
+pub use sources::SoundFiles;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
@@ -304,189 +318,18 @@ impl<C: Sources> Animation<C> {
     }
 }
 
-const fn forms<C: Sources>() -> bool {
-    #[cfg(feature = "forms")]
-    {
-        C::FORMS
-    }
-    #[cfg(not(feature = "forms"))]
-    {
-        false
-    }
-}
-
-#[cfg(feature = "pointers")]
-const fn cursor_columns(base: Links) -> exact_core_plan::ColumnLink {
-    exact_core_plan::ColumnLink {
-        windows_cursor: true,
-        ..*base.columns.unwrap()
-    }
-}
-
-const LINKS: Links = Links {
-    #[cfg(feature = "pointers")]
-    columns: Some(&cursor_columns(exact_core_link::dynamic(
-        StyleColumn::Neutral,
-    ))),
-    data: None,
-    fetches: None,
-    ..exact_core_link::dynamic(StyleColumn::Neutral)
-};
-
-const fn window_tables<C: Sources>(tables: NativeTables) -> NativeTables {
-    tables
-        .with_windows_display(forms::<C>())
-        .with_uniform_renderer(cfg!(feature = "uniform"))
-}
-
-#[cfg(any(
-    feature = "range-text",
-    all(feature = "text-export", not(feature = "outside")),
-    feature = "before-unload"
-))]
-const fn display_tables<C: Sources>() -> NativeTables {
-    let tables = window_tables::<C>(NativeTables::DYNAMIC);
-    #[cfg(feature = "before-unload")]
-    let tables = tables.with_before_unload();
-    #[cfg(feature = "range-text")]
-    let tables = tables.with_range_text();
-    tables
-}
-
-#[cfg(feature = "player")]
-const fn media_tables<C: Sources>(tables: NativeTables) -> NativeTables {
-    #[cfg(feature = "before-unload")]
-    let tables = tables.with_before_unload();
-    let tables = window_tables::<C>(tables)
-        .with_pointer_events()
-        .with_media_time(C::MEDIA_TIME)
-        .with_media_seek(C::MEDIA_SEEK)
-        .with_media_rate(C::MEDIA_RATE)
-        .with_media_volume(C::MEDIA_VOLUME);
-    if C::TEXT_EXPORT {
-        tables.with_text_export()
-    } else {
-        tables
-    }
-}
-
+mod links;
+use links::*;
 #[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
-fn open_selection(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    #[cfg(not(windows))]
-    return std::fs::File::open(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::{fs::*, io::*};
-        use windows::Win32::{
-            Foundation::{GENERIC_READ, HANDLE},
-            Storage::FileSystem::*,
-        };
-        let mut options = std::fs::File::options();
-        options.read(true);
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-        let file = options.open(path)?;
-        let metadata = file.metadata()?;
-        let elsewhere = FILE_ATTRIBUTE_REPARSE_POINT
-            | FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN
-            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
-        if !metadata.is_file() || metadata.file_attributes() & elsewhere.0 == 0 {
-            return Ok(file);
-        }
-        // This is a file, not a link. The flag above also turns off the filter that downloads its
-        // contents, so open the same file again without the flag.
-        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-        let flags = FILE_FLAGS_AND_ATTRIBUTES(0);
-        let again =
-            unsafe { ReOpenFile(HANDLE(file.as_raw_handle()), GENERIC_READ.0, share, flags) };
-        let again =
-            again.map_err(|why| std::io::Error::from_raw_os_error(why.code().0 & 0xffff))?;
-        Ok(unsafe { std::fs::File::from_raw_handle(again.0) })
-    }
-}
-
-/// Read the selected regular file once, including a bound on concurrent growth.
-#[cfg(any(feature = "script-file", feature = "player"))]
-pub fn snapshot(path: &std::path::Path, limit: u64, too_large: &str) -> Result<Vec<u8>, String> {
-    bounded_snapshot(path, limit)?.ok_or_else(|| too_large.to_owned())
-}
-
-/// Return None only when the regular file exceeds the snapshot budget.
-#[cfg(any(feature = "script-file", feature = "player"))]
-pub fn bounded_snapshot(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
-    use std::io::Read;
-    let file = open_selection(path).map_err(|e| e.to_string())?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_file() {
-        return Err("Choose a regular file.".into());
-    }
-    if metadata.len() > limit {
-        return Ok(None);
-    }
-    let mut bytes = Vec::new();
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Ok(None);
-    }
-    Ok(Some(bytes))
-}
-
-#[cfg(feature = "player")]
-pub struct AudioFile {
-    pub mime: &'static str,
-    pub bytes: Box<[u8]>,
-}
-
-/// A window can play only these snapshots, addressed by opaque source IDs.
-#[cfg(feature = "player")]
-pub type AudioFiles = Arc<HashMap<String, AudioFile>>;
+mod selection;
+#[cfg(any(feature = "controls", feature = "script-file", feature = "player"))]
+pub use selection::*;
 
 #[cfg(all(windows, feature = "player"))]
 #[path = "win32/stream.rs"]
 mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
-
-/// The player can open only the snapshots, handles or network addresses the window grants.
-#[cfg(feature = "player")]
-#[derive(Clone)]
-pub enum MediaFiles {
-    Snapshots(AudioFiles),
-    #[cfg(feature = "video-feed")]
-    Online(
-        AudioFiles,
-        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
-    ),
-    #[cfg(windows)]
-    Selected(Arc<HashMap<String, LocalTrack>>),
-}
-
-#[cfg(feature = "player")]
-impl MediaFiles {
-    /// Whether the player supplies the pictures of `key`.
-    #[cfg(feature = "video-feed")]
-    pub fn movie(&self, key: &str) -> bool {
-        key.starts_with("\0video/")
-    }
-
-    #[cfg(not(feature = "video-feed"))]
-    pub fn movie(&self, key: &str) -> bool {
-        let mime = match self {
-            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
-            #[cfg(windows)]
-            Self::Selected(files) => files.get(key).map(|file| file.mime),
-        };
-        mime == Some("video/mp4")
-    }
-
-    /// Whether the window may open `source` as a network address.
-    #[cfg(feature = "video-feed")]
-    pub fn remote(&self, source: &str) -> bool {
-        matches!(self, Self::Online(_, permit) if permit(source))
-    }
-}
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
 fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String> {
@@ -501,6 +344,8 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 pub struct Program {
     app: Arc<ExactApp>,
     needs_wake: bool,
+    #[cfg(feature = "storage")]
+    kept_ready: std::sync::OnceLock<()>,
     admitted: Admitted<true, { u32::MAX }>,
     #[cfg(all(windows, feature = "before-unload"))]
     guarded: bool,
@@ -525,6 +370,20 @@ impl Program {
         (platform_events || self.needs_wake).then(|| Arc::new(tx.clone()))
     }
 
+    #[cfg(feature = "storage")]
+    fn prepare_kept<C: Sources>(&self, calls: &C) {
+        if self.app.plan().has_kept_mutations() {
+            self.kept_ready.get_or_init(|| match calls.kept_folder() {
+                Ok(folder) => self.app.set_kept_folder(folder),
+                Err(error) => {
+                    eprintln!("Kept operations storage: {error}");
+                    self.app
+                        .set_kept_store(Box::new(exact_kept_store::Unavailable));
+                }
+            });
+        }
+    }
+
     pub fn decode(bytes: &[u8], url: &str) -> Result<Self, String> {
         Self::admit(preview::decode(bytes)?, url)
     }
@@ -536,7 +395,7 @@ impl Program {
         self
     }
 
-    pub fn app(&self) -> &ExactApp {
+    pub fn app(&self) -> &Arc<ExactApp> {
         &self.app
     }
 
@@ -557,6 +416,15 @@ impl Program {
         #[cfg(feature = "artwork")]
         if let Some(artwork) = _calls.artwork() {
             artwork.covers(&plan)?;
+        }
+        #[cfg(feature = "sounds")]
+        for name in exact_sounds::files(&plan) {
+            if !_calls
+                .sounds()
+                .is_some_and(|files| files.contains_key(&name))
+            {
+                return Err(format!("The app's package has no sound `{name}`."));
+            }
         }
         let offline = reads::offline(&plan, _calls);
         #[cfg(feature = "post-attention")]
@@ -622,6 +490,10 @@ impl Program {
         };
         #[cfg(not(feature = "copy-text"))]
         let writer = false;
+        #[cfg(feature = "motion")]
+        {
+            links.styles = exact_linux_api::desktop_links().styles;
+        }
         let links = links.with_clipboard_writer(writer);
         #[cfg(feature = "surfaces")]
         let links = links.with_surface_errors(!plan.surfaces.is_empty());
@@ -662,12 +534,10 @@ impl Program {
                     "saveFile with text requires the fs.write doc:/ grant in app.json".into(),
                 );
             }
-            #[cfg(not(feature = "outside"))]
-            let links = Links {
+            Links {
                 native: Some(&const { display_tables::<C>().with_text_export() }),
                 ..links
-            };
-            links
+            }
         } else {
             links
         };
@@ -711,6 +581,9 @@ impl Program {
         }
         if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
+        if !cfg!(feature = "shell") && exact_core_plan::snap_changes(&plan) {
+            return Err("This display does not rest on elements. Build exact-windows with --features shell, or remove scrollsnapchange from the scroll.".into());
         }
         let mut caption = false;
         for node in plan.nodes.iter() {
@@ -807,6 +680,8 @@ impl Program {
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
+            #[cfg(feature = "tray")]
+            ("showPopover" | "togglePopover", 2) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -817,8 +692,11 @@ impl Program {
             (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
+            #[cfg(feature = "share")]
+            // Admission refuses a `preview=`, the sixth argument, that this window could reach.
+            ("share", 4..=6) if C::OUTSIDE => false,
             #[cfg(feature = "outside")]
-            ("openURL" | "setScheme", 1) | ("blur", 0) if C::OUTSIDE => false,
+            ("openURL" | "setScheme", 1) | ("blur", 0 | 1) if C::OUTSIDE => false,
             #[cfg(feature = "player")]
             ("fastSeek", 2) if C::MEDIA_SEEK && C::MEDIA_TIME => false,
             #[cfg(feature = "text-export")]
@@ -831,8 +709,12 @@ impl Program {
             ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            // With no player every change already takes effect at once.
+            ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
+            #[cfg(feature = "sounds")]
+            (name, _) if exact_plan::SOUND_COMMANDS.contains(&name) => false,
             // It does nothing in an app without an `iframe`.
             ("reload", 2) => false,
             _ => {
@@ -866,6 +748,8 @@ impl Program {
         Ok(Self {
             app,
             needs_wake,
+            #[cfg(feature = "storage")]
+            kept_ready: std::sync::OnceLock::new(),
             admitted,
             #[cfg(all(windows, feature = "before-unload"))]
             guarded,
@@ -916,10 +800,14 @@ pub enum Input {
     Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
-    /// Secondary press at a client point, or on the focused control.
-    Context(Option<(i32, i32)>),
+    /// Secondary press at a client point, or on the focused control, with the keys held and what
+    /// made it.
+    Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
     Wheel(i32, i32, f32),
+    /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
+    #[cfg(feature = "pull-refresh")]
+    Pull(i32, i32, f32, Puller),
     Stroke(&'static str, Held, bool),
     #[cfg(feature = "surfaces")]
     Physical(display::surface_worker::Key),
@@ -958,7 +846,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]
@@ -971,6 +859,8 @@ pub struct Targets {
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
     reports: frames::Reports,
+    #[cfg(feature = "pull-refresh")]
+    pulls: pull::Slot,
     version: Arc<AtomicU64>,
     /// Counts the frames of a page that moves.
     #[cfg(feature = "motion")]
@@ -979,6 +869,8 @@ pub struct Targets {
     cursor: Arc<std::sync::atomic::AtomicU8>,
     #[cfg(all(windows, feature = "copy-text"))]
     copies: Arc<std::sync::Mutex<win32::copies::Pending>>,
+    #[cfg(all(windows, feature = "share"))]
+    share: Arc<win32::share::Panel>,
     #[cfg(all(windows, feature = "controls"))]
     options: Arc<std::sync::Mutex<win32::options::Pending>>,
     #[cfg(all(windows, feature = "hints"))]
@@ -1029,6 +921,9 @@ pub struct Message {
     popover: Option<win32::popover::Closed>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
+    /// How fast the pointer was at a release.
+    #[cfg(feature = "pointers")]
+    speed: [f32; 2],
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1177,6 +1072,8 @@ impl<C: Sources> Display<C> {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let size = layout(pixels, dpi)?;
+        #[cfg(feature = "storage")]
+        program.prepare_kept(&calls);
         #[cfg(feature = "web")]
         let frames = frames::Frames::new(calls.web().cloned());
         let id = program.next.fetch_add(1, Ordering::Relaxed);
@@ -1189,7 +1086,7 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "forms"))]
         let labels = labels.map(|labels| labels.with_fonts(calls.fonts().cloned()));
         // A standalone display has no window thread to watch the settings.
-        #[cfg(all(windows, feature = "dialog-blur", not(feature = "uniform")))]
+        #[cfg(all(windows, feature = "dialog-blur"))]
         if !targets.look.blur.active() && exact_core_plan::backdrops::has_blur(program.app.plan()) {
             targets.look.blur.update(win32::appearance::read_effects());
         }
@@ -1204,10 +1101,22 @@ impl<C: Sources> Display<C> {
         #[cfg(all(windows, feature = "uniform"))]
         let prepare = {
             let fonts = calls.fonts().cloned();
-            move |engine: &mut _| uniform::measure(engine, fonts)
+            move |engine: &mut _| uniform::prepare(engine, fonts)
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        #[cfg(feature = "share")]
+        let prepare = {
+            let share = exact_core_plan::share_required(program.app.plan());
+            let files = calls.preview_files();
+            let files = files.is_some_and(|(_, grants)| !grants.is_empty());
+            move |engine: &mut _| {
+                prepare(engine);
+                if share {
+                    display::host::can_share(engine, files);
+                }
+            }
+        };
         // The first requests of the page can depend on the turn of the display, and on the
         // person's wish for less motion.
         #[cfg(all(windows, feature = "appearance"))]
@@ -1348,6 +1257,13 @@ impl<C: Sources> Display<C> {
         })
     }
 
+    /// Tell the page whether its window has the keyboard. The next frame reports what a field
+    /// gains or loses with it.
+    #[cfg(feature = "forms")]
+    pub fn follow_keyboard(&mut self, here: bool) {
+        self.view.forms.away = !here;
+    }
+
     /// The editor that the shown frame needs, and the fields that keep a draft.
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {
@@ -1401,6 +1317,10 @@ impl<C: Sources> Display<C> {
 
     fn read(&mut self, message: Message) -> Result<Option<Input>, String> {
         let input = self.view.accept_for::<C>(&message);
+        #[cfg(feature = "pointers")]
+        if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
+            self.host.pointer_speed(message.speed);
+        }
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;
@@ -1451,5 +1371,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(all(feature = "share", any(windows, test)))]
+mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]
 mod shown_file;

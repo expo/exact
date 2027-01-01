@@ -18,12 +18,85 @@ root.addEventListener('beforetoggle',({target:p,newState})=>{
     }
 },true);/*}else{*//*}menus*/
 /*widgets{*/
-const supplied=p=>p.hasAttribute('data-exact-arrows');
+const supplied=p=>p.hasAttribute('data-exact-arrows')/*popups{*/&&!(choice(p)&&p.id&&
+    doc.querySelector(`[aria-controls~="${CSS.escape(p.id)}"],[data-exact-ref-aria-controls~="${CSS.escape(p.id)}"]`))/*}else{*//*}popups*/;
 const widgets='button,a[href],summary,input[type=checkbox],[data-exact-press]:not([aria-hidden=true])';
 const inside=(n,p)=>[...n.querySelectorAll(widgets)].filter(w=>w.closest('[popover],dialog,'+groups)===p);
 /*}else{*//*}widgets*/
 /*grid{*//*grid-keys*//*}else{*//*}grid*/
+/*choices{*/
+const choice=p=>p?.role==='listbox'||p?.role==='tree';
+let prefix='',typedAt=0,typedOn;
+function navigate(e,p,n,i){
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.keyCode===229||
+        e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||n!==doc.activeElement||n.isContentEditable)return;
+    const letter=i<0&&e.key!==' '&&[...e.key].length===1;
+    if(!letter&&(i<0||i>5||e.shiftKey))return;
+    const items=p._options||members(p),at=items.indexOf(n);
+    if(at<0||!eligible(n))return;
+    /*claim{*/e.exactTabs=1;/*}else{*//*}claim*/
+    const focus=item=>{
+        if(!item||!eligible(item))return;
+        if(p._options&&!item.hasAttribute('tabindex'))item.tabIndex=-1;
+        e.preventDefault();
+        item.focus();
+        item.scrollIntoView({block:'nearest'});
+        return true;
+    };
+    let step=1,start=at+1;
+    if(letter){
+        const key=e.key.toLocaleLowerCase();
+        const more=typedOn===n&&e.timeStamp-typedAt<700&&prefix!==key;
+        prefix=more?prefix+key:key;
+        typedAt=e.timeStamp;
+        typedOn=n;
+        if(more)start=at;
+    }else{
+        typedOn=null;
+        if(i>3){
+            step=i===4?1:-1;
+            start=i===4?0:items.length-1;
+        }else /*tree{*/if(p.role==='tree'&&i%2){
+            const open=(i===3)!==(getComputedStyle(p).direction==='rtl');
+            const expanded=n.getAttribute('aria-expanded');
+            if(expanded===String(!open)){
+                e.preventDefault();
+                if(!e.repeat)n.click();
+                return;
+            }
+            const parent=k=>{
+                const group=items[k].parentElement.closest('[role=group],[role=treeitem]');
+                if(group?.role==='treeitem')return group;
+                if(!group||!p.contains(group))return;
+                do k--;while(k>=0&&!(items[k].compareDocumentPosition(group)&4));
+                const up=items[k];
+                return up&&(up.ariaExpanded==='true'||up===group.previousElementSibling)?up:
+                    group.parentElement.closest('[role=treeitem]');
+            };
+            if(open&&expanded==='true')focus(items.find((item,k)=>k>at&&parent(k)===n&&eligible(item)));
+            const up=parent(at);
+            if(!open&&items.includes(up))focus(up);
+            return;
+        }else /*}else{*//*}tree*/{
+            if((p.ariaOrientation==='horizontal')!==!!(i%2))return;
+            if((i<2)!==!!(i%2&&getComputedStyle(p).direction==='rtl'))step=-1;
+            start=at+step;
+        }
+    }
+    for(let j=0;j<items.length;j++){
+        const index=letter?(start+j)%items.length:start+j*step;
+        if(index<0||index>=items.length)return;
+        const item=p._options?items.item(index,letter&&prefix):items[index];
+        if(letter&&!p._options&&!(item.ariaLabel||item.textContent).trim().toLocaleLowerCase().startsWith(prefix))continue;
+        if(focus(item)){
+            if(letter)typedOn=item;
+            return;
+        }
+    }
+}
+/*}else{*//*}choices*/
 function members(p){
+    /*choices{*/if(choice(p))return [...p.querySelectorAll(rules[p.role].selector)].filter(n=>group(n)===p);/*}else{*//*}choices*/
     /*widgets{*/if(supplied(p))return inside(p,p);/*}else{*//*}widgets*/
     const {selector,direct}=rules[p.role];
     return [...p.querySelectorAll('button,a[href]')].filter(n=>
@@ -50,9 +123,28 @@ function uniquePanel(all,stop){
 /*}else{*//*}replace*/
 const state=new WeakMap();
 let focused=doc.activeElement;
+/*returns{*/
+const openers=new WeakMap();
+root.addEventListener('beforetoggle',({target:d,newState})=>{
+    if(!d.matches('dialog'))return;
+    if(newState==='closed'){
+        const opener=openers.get(d);
+        if(opener)opener.modal=d.matches(':modal');
+        return;
+    }
+    const n=doc.activeElement,p=group(n);
+    if(p&&/*choices{*/!choice(p)&&/*}else{*//*}choices*/supplied(p)&&state.get(p)?.stop===n)openers.set(d,{p,n});
+    else openers.delete(d);
+},true);
+/*}else{*//*}returns*/
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
+    /*popups{*/if(choice(p)&&state.has(p)&&!supplied(p)){
+        for(const n of [p,...state.get(p).all])n.removeAttribute('tabindex');
+        state.delete(p);
+    }/*}else{*//*}popups*/
+    if(!p?.isConnected||/*choices{*/choice(p)&&!supplied(p)||/*}else{*//*}choices*/!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
+    /*choices{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}else{*//*}choices*/
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.all:/*}else{*//*}grid*/members(p)/*}panels*/;
     const active=doc.activeElement;
@@ -72,7 +164,7 @@ function update(p){
     const take=lost&&(active===old||/*fragment{*/document.activeElement===document.body/*}else{*/active===doc.body/*}fragment*/);
     const {entry}=rules[p.role];
     let stop=live(active)?active:null;
-    /*panels{*//*}else{*/if(!stop&&p.role==='toolbar'/*widgets{*/&&(!old||!supplied(p))/*}else{*//*}widgets*/)stop=all.find(n=>n.tabIndex===0&&eligible(n));/*}panels*/
+    /*toolbar{*/if(!stop&&p.role==='toolbar'/*widgets{*/&&(!old||!supplied(p))/*}else{*//*}widgets*/)stop=all.find(n=>n.tabIndex===0&&eligible(n));/*}else{*//*}toolbar*/
     const chosen=!stop&&entry&&all.find(n=>/*grid{*/{
         const item=p.role==='grid'?n.closest(`[${entry}]`):n;
         return p.contains(item)&&item.getAttribute(entry)==='true'&&eligible(n);
@@ -135,6 +227,7 @@ function scan(node,add){
 const visibility=['role','disabled','aria-disabled','inert','open','hidden','style','class'];
 new MutationObserver(records=>{
     const dirty=new Set(),add=p=>dirty.add(p);
+    /*returns{*/let restore;/*}else{*//*}returns*/
     /*panels{*/
     const panel='[role=tabpanel]';
     if(records.some(({target,attributeName:a,addedNodes,removedNodes})=>a?
@@ -142,8 +235,22 @@ new MutationObserver(records=>{
         [...addedNodes,...removedNodes].some(n=>n.matches?.(panel)||n.querySelector?.(panel))))
         root.querySelectorAll('[role=tablist]').forEach(add);
     /*}else{*//*}panels*/
+    /*popups{*/
+    const field='[aria-controls],[data-exact-ref-aria-controls]';
+    if(records.some(({attributeName:a,addedNodes,removedNodes})=>a?/^id$|controls$/.test(a):
+        [...addedNodes,...removedNodes].some(n=>n.matches?.(field)||n.querySelector?.(field))))
+        root.querySelectorAll('[role=listbox],[role=tree]').forEach(add);
+    /*}else{*//*}popups*/
     for(const /*grid{*/record of records){
         const {target,addedNodes,attributeName}=record;/*}else{*/{target,addedNodes,attributeName} of records){/*}grid*/
+        /*returns{*/
+        if(attributeName==='open'&&!target.open&&openers.has(target)){
+            const {p,n,modal}=openers.get(target);
+            openers.delete(target);
+            if(modal&&(target.contains(doc.activeElement)||document.activeElement===document.body)&&!eligible(n))
+                restore=p;
+        }
+        /*}else{*//*}returns*/
         const p=group(target);
         /*grid{*/if(p?.role==='grid'&&settled(p,record))continue;/*}else{*//*}grid*/
         if(p)add(p);
@@ -151,8 +258,12 @@ new MutationObserver(records=>{
         if(target.childElementCount&&visibility.includes(attributeName))scan(target,add);
     }
     dirty.forEach(update);
+    /*returns{*/
+    if(restore)state.get(restore)?.stop?.focus();
+    /*}else{*//*}returns*/
 }).observe(root,{subtree:true,childList:true,attributeFilter:[
     /*replace{*/'aria-controls','data-exact-ref-aria-controls',/*}else{*//*}replace*/
+    /*popups{*/'id','aria-controls','data-exact-ref-aria-controls',/*}else{*//*}popups*/
     ...visibility,'aria-selected',/*panels{*/'aria-controls','id'/*}else{*/'aria-checked'/*}panels*/,'tabindex'/*grid{*/,'aria-colindex','colspan'/*}else{*//*}grid*/]});
 root.addEventListener('toggle',({target:p,newState})=>{
     /*menus{*/if(p===opened)opened=null;

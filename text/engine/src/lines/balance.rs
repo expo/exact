@@ -97,6 +97,14 @@ impl BalancedLines {
                 }
                 self.breaks_read = end;
             }
+            // The padding of an inline can end a line before the space at its start, where no break is listed.
+            for end in self.greedy.iter().map(|line| line.bytes.end) {
+                if let Err(at) = self.candidates.binary_search_by_key(&end, |b| b.byte()) {
+                    let added = BreakPoint::new(end, BreakKind::Soft);
+                    self.candidates.insert(at, added);
+                    self.forced.insert(at, self.forced[at]);
+                }
+            }
             let candidates = &self.candidates;
             let forced = &self.forced;
             let search = self.search.get_or_insert_with(|| {
@@ -194,7 +202,7 @@ impl BalancedLines {
         let Poll::Ready((line, _)) = job.poll(p.as_ref(), shaper, budget) else {
             return Poll::Pending;
         };
-        self.block = self.block.add(line.height);
+        self.block = self.block.add(line.height).add(p.as_ref().line_room());
         self.start = p.flow.index(b.byte());
         self.paint = None;
         self.chosen = None;

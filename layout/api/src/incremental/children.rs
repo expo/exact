@@ -3,7 +3,7 @@
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
 use super::AsWide;
-use super::{Missed, ObservedNode};
+use super::{observe::has_no_record, Missed, ObservedNode};
 use crate::natural::keeps_content_width;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -11,6 +11,8 @@ use crate::no_std_prelude::*;
 use crate::pages::Pages;
 use crate::*;
 use alloc::collections::BTreeSet;
+
+mod lines;
 
 pub(crate) struct Bookmark {
     pub fragment: FragmentId,
@@ -58,6 +60,9 @@ impl<M: Marks + ?Sized> Marked<M> {
 /// What one call reads of a bookmark's overlays: so many of them, the first in each
 /// chunk of the list, which may be the write that copies it, counting as five.
 const OVERLAYS: usize = 256;
+
+/// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
+const RESIZED_ROWS: usize = CHUNK_SIZE * 64;
 
 /// The placements a kept layout saved, as they are read: its fragment's list, with the
 /// current layout of each retained overlay before `next` in its place.
@@ -254,6 +259,8 @@ pub struct ChildResume<'a> {
     /// The unchanged prefix, and the end of the edited range in the new list.
     pub first: usize,
     pub end: usize,
+    /// Of a scroll container, what its rows extended it to, but for the end of the flow.
+    pub scroll: Option<ScrollContent>,
 }
 
 /// A completed child layout can be kept when its solver proved independence.
@@ -364,6 +371,7 @@ impl crate::job::JobState {
             || replacement.is_some_and(|(live, _)| *live != mark.fragment)
             || mark.first != usize::MAX
             || !mark.overlays.is_empty()
+            || tree.children(node).len() > RESIZED_ROWS
         {
             return None;
         }
@@ -403,6 +411,53 @@ impl crate::job::JobState {
         self.rows_at(tree, mark, node, &next).is_some()
     }
 
+    /// Whether the general solver answers `space` for a scroll container with the rows it saved
+    /// and those that an edit changed since.
+    pub(crate) fn keeps_other_rows(
+        &self,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        let mark = self.bookmarks.get(&node);
+        mark.filter(|mark| mark.scroll.is_some())
+            .is_some_and(|mark| {
+                let next = space.normalize_for(info.deps, info.hints);
+                self.was_edited(mark, node, |last| self.arena.space(last) == next)
+            })
+    }
+
+    /// What the rows of a scroll container extended it to, for those to replace that changed.
+    /// `None` where its padding changed too, which moves every row, or where a row reaches past the
+    /// scrollport sideways.
+    fn other_rows(&self, mark: &Bookmark) -> Option<ScrollContent> {
+        let rows = mark.scroll.as_deref()?;
+        let edge = self.arena.with(mark.fragment, |f| {
+            (rows.epoch == f.key.1).then(|| f.size.width - f.border.right)
+        })?;
+        rows.content.without_end(edge)
+    }
+
+    /// Whether `mark` is of the accepted layout of `node`, made in the same space, and an edit
+    /// changed children of it since. The others can stay.
+    fn was_edited(
+        &self,
+        mark: &Bookmark,
+        node: NodeKey,
+        same_space: impl FnOnce(SpaceId) -> bool,
+    ) -> bool {
+        // Only a scroll container is asked while a newer record of it can wait.
+        let recorded = match mark.scroll {
+            Some(_) => self.written(node),
+            None => self.caches.observation(&node),
+        };
+        mark.first != usize::MAX
+            && recorded.is_some_and(|obs| {
+                obs.accepted() == Some(mark.fragment) && obs.run_serial == mark.serial
+            })
+            && same_space(self.arena.with(mark.fragment, |f| f.key.0))
+            && (mark.scroll.is_none() || self.other_rows(mark).is_some())
+    }
+
     /// Whether `node` is asked again at the width that it saved its rows at.
     pub(crate) fn asks_for_rows(&self, node: NodeKey, kind: &crate::job::QuestionKind) -> bool {
         let (Some(mark), crate::job::QuestionKind::Layout(next)) =
@@ -415,6 +470,21 @@ impl crate::job::JobState {
         }
         let last = (self.arena).space(self.arena.with(mark.fragment, |f| f.key.0));
         (last.fixed[0], last.available[0]) == (next.fixed[0], next.available[0])
+    }
+}
+
+impl ColdContext<'_> {
+    /// Whether the general solver places the rows of a long scrolled list as they are, but for those
+    /// that an edit changed.
+    pub fn keeps_rows(
+        &self,
+        tree: &dyn LayoutTree,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        let rows = info.children.len();
+        rows >= 16 && self.state.keeps_rows(tree, (node, info), space)
+            || rows >= 8 && self.state.keeps_other_rows((node, info), space)
     }
 }
 
@@ -475,21 +545,14 @@ impl SavedChildren<'_> {
             children: core::mem::take(&mut saved.children),
             first: saved.first,
             end: saved.end,
+            scroll: self.state.other_rows(self.mark),
         })
     }
 
     fn begin(&self) -> Option<Box<Saved>> {
         let mark = self.mark;
-        if mark.scroll.is_some() {
-            return None;
-        }
         let arena = &self.state.arena;
-        let obs = self.state.caches.observation(&self.node)?;
-        if obs.accepted() != Some(mark.fragment)
-            || obs.run_serial != mark.serial
-            || arena.with(mark.fragment, |f| f.key.0) != self.space
-            || mark.first == usize::MAX
-        {
+        if !(self.state).was_edited(mark, self.node, |last| last == self.space) {
             return None;
         }
         let len = self.tree.children(self.node).len();
@@ -543,6 +606,8 @@ impl SavedChildren<'_> {
             if state.arena.with(placed.fragment, |f| f.node) != key {
                 return None;
             }
+            // No row here began to read the height of its parent: that queues the parent, and
+            // the row counts as edited.
             let recorded = (state.caches.observation(&key))
                 .filter(|obs| obs.parent() == Some(self.node))
                 .filter(|obs| obs.parent_run == self.mark.serial);
@@ -616,10 +681,11 @@ impl crate::job::JobState {
                 });
                 // Old child questions can carry the previous available height.
                 // A later edit must re-enter the resized port before isolation.
-                if resumed.is_some_and(|mark| mark.scroll.is_some()) {
+                let resized = |mark: &Bookmark| mark.scroll.is_some() && mark.first == usize::MAX;
+                if resumed.is_some_and(resized) {
                     frame.joins = None;
                 }
-                let serial = resumed.filter(|m| m.scroll.is_none()).map(|m| m.serial);
+                let serial = resumed.filter(|m| !resized(m)).map(|m| m.serial);
                 if work.resuming.get_mut().is_some() {
                     return;
                 }
@@ -641,7 +707,7 @@ const SLOTS: usize = 16;
 
 impl ObservedNode {
     /// Whether the box answered with another layout than the accepted one too.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn several_layouts(&self) -> bool {
         self.layouts().any(|id| Some(id) != self.accepted())
     }
@@ -661,8 +727,17 @@ pub(super) fn contains_positioned(
     inside: NodeKey,
     position: Position,
 ) -> bool {
-    tree.style(above).contains_positioned(position)
+    (tree.style(above).contains_positioned(position) && !is_in_lines(tree, above))
         || tree.style(inside).is_in_row_containing(position)
+}
+
+/// Whether `node` is a span, which the box around its lines lays out. Even a relative one lays out no
+/// positioned box: the next containing block does.
+pub(super) fn is_in_lines(tree: &(impl LayoutTree + ?Sized), node: NodeKey) -> bool {
+    core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+        .map(|at| tree.style(at).display)
+        .find(|&around| around != Display::Contents)
+        .is_some_and(|around| has_no_record(around.child_solver(), tree.style(node)))
 }
 
 impl LayoutJob {
@@ -718,6 +793,7 @@ impl LayoutJob {
         };
         if self.hides_widths(node, above, slices).await
             || self.keeps_widths(node)
+            || self.keeps_widths_of_lines(node, above)
             || self.stay_as_wide(node, above)
         {
             return true;
@@ -810,12 +886,19 @@ impl LayoutJob {
             assert_ne!(self.asks_as_wide(&mut { above }), Some(false));
             (self.state.widths_asked_alone, self.state.txn.spent_alone) = before;
         }
+        self.hold_widths_again(next);
+        true
+    }
+
+    /// Keeps what was known before the edit of the widths of the boxes from `next` up: it holds.
+    fn hold_widths_again(&mut self, mut next: Option<NodeKey>) {
+        let Some(work) = &mut self.state.spare_work else {
+            return;
+        };
         while let Some(at) = next {
-            let work = self.state.spare_work.as_mut().expect("read above");
             work.intrinsic_memos.hold_again(&at);
             next = self.tree.parent(at);
         }
-        true
     }
 
     /// Whether the boxes around `node` can ask only one question of its content widths, so that
@@ -837,7 +920,7 @@ impl LayoutJob {
     /// the widths of one count above it. Without an answer, or with another, `asked` is that box.
     fn asks_as_wide(&mut self, asked: &mut NodeKey) -> Option<bool> {
         loop {
-            let mut above = *asked;
+            let above = *asked;
             let Some(obs) = self.state.caches.observation(&above) else {
                 return None;
             };
@@ -869,8 +952,7 @@ impl LayoutJob {
             let whole = held
                 .iter()
                 .any(|(_, held, _)| !held.input().max_content_only);
-            let any_height = !self.tree.style(above).uses_ratio()
-                && keeps_content_width(&self.tree, &self.state.arena, above);
+            let any_height = self.is_as_wide_at_any_height(above);
             let mut last = None;
             for (solver, held, exact) in held {
                 let mut input = IntrinsicInput {
@@ -898,18 +980,22 @@ impl LayoutJob {
                     return self.has_one_question_of_widths(above).then_some(false);
                 }
             }
-            loop {
-                let next = (self.state.caches.observation(&above)).and_then(ObservedNode::parent);
-                let Some(next) = next.filter(|_| !self.tree.style(above).hides_content_width())
-                else {
-                    return Some(true);
-                };
-                above = next;
-                let obs = self.state.caches.observation(&above);
-                if obs.is_some_and(ObservedNode::unrecorded_widths) {
-                    *asked = above;
-                    break;
-                }
+            match self.unrecorded_above(above) {
+                Some(next) => *asked = next,
+                None => return Some(true),
+            }
+        }
+    }
+
+    /// The nearest box around `node` that can have read its content widths and whose own were read
+    /// without a record.
+    fn unrecorded_above(&self, mut node: NodeKey) -> Option<NodeKey> {
+        loop {
+            let next = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
+            node = next.filter(|_| !self.tree.style(node).hides_content_width())?;
+            let obs = self.state.caches.observation(&node);
+            if obs.is_some_and(ObservedNode::unrecorded_widths) {
+                return Some(node);
             }
         }
     }
@@ -934,6 +1020,8 @@ impl LayoutJob {
             if let Some(_grid) = next.filter(|&up| self.tree.style(up).has_fixed_columns()) {
                 #[cfg(debug_assertions)]
                 self.assert_as_wide(_grid);
+                // Where the item answers otherwise, the boxes around the grid are asked.
+                self.state.txn.by_answers = true;
                 return true;
             }
             walked += 1;
@@ -1005,17 +1093,150 @@ impl LayoutJob {
         if old.min_w == crate::NO_LEAF_UNIT && old.epoch < self.state.memos_from {
             return false;
         }
-        if old.min_w == crate::NO_LEAF_UNIT {
+        let same = if old.min_w == crate::NO_LEAF_UNIT {
             let new = crate::measure_leaf_natural(tree, node, source.as_ref(), old.env, memos);
-            matches!(new, Ok(Some((_, max, height, _)))
-                if [max.raw(), height.raw()] == [old.max_w, old.nat_h])
+            matches!(new, Ok(Some((_, max, _, _))) if max.raw() == old.max_w)
         } else {
             // Below zero, a leaf is asked for both.
             let every = LayoutUnit::from_raw(-1);
             crate::measure_leaf_over(tree, node, source.as_ref(), old.env, every, memos)
                 .is_some_and(|(min, max)| [min.raw(), max.raw()] == [old.min_w, old.max_w])
-                && memos.get(&node).is_some_and(|new| new.nat_h == old.nat_h)
+        };
+        memos.get(&node).is_some_and(|new| new.nat_h == old.nat_h)
+            && (same || self.leaves_widths(node, old))
+    }
+
+    fn is_as_wide_at_any_height(&self, node: NodeKey) -> bool {
+        !self.tree.style(node).uses_ratio()
+            && keeps_content_width(&self.tree, &self.state.arena, node)
+    }
+
+    /// Whether the edit of the text `node` leaves the content widths of its parent as far as they
+    /// were read, by what is known of those and of the text alone. `old` is what the text answered
+    /// before.
+    fn leaves_widths(&mut self, node: NodeKey, old: crate::LeafMemo) -> bool {
+        let tree = &self.tree;
+        let Some(parent) = tree.parent(node) else {
+            return false;
+        };
+        let (s, around) = (tree.style(node), tree.style(parent));
+        let (deps, hints) = (tree.deps(parent), tree.hints(parent));
+        // Texts in a line, floats and the items of a row stand beside each other.
+        let as_wide_as_the_widest = match around.display {
+            Display::Block => deps.clearance == 0 && s.display == Display::Block,
+            // One that wraps has another width at another height.
+            Display::Flex => around.flex_direction.is_column(),
+            _ => false,
+        };
+        // Widths and limits in px of the text change nothing here: its share is then no more than
+        // the box gives already. Those of the box count in some questions of a row and not in
+        // others. A percentage inside, or a width that follows a height, as in columns of text
+        // and in vertical text, is another where a question gives that width or height.
+        if !as_wide_as_the_widest
+            || [s, around].map(|s| s.gutter_extent(0)) != [LayoutUnit::ZERO; 2]
+            || s.uses_intrinsic_keyword(0)
+            || [around.size[0], around.min_size[0]] != [LengthValue::Auto; 2]
+            || deps.reads_basis(0, false) && !hints.node_no_own_inline_basis()
+            || !self.is_as_wide_at_any_height(parent)
+        {
+            return false;
         }
+        let calc = tree.calc_table();
+        let edges = |s: &BoxStyle| pad_and_edges(&s.padding, s.border, None, calc);
+        let margin = resolve_signed_edges(&s.margin, None, calc);
+        let (Ok((_, [inner, _])), Ok((_, [outer, _])), Ok([_, right, _, left])) =
+            (edges(s), edges(around), margin)
+        else {
+            return false;
+        };
+        let edges = inner + outer + left + right;
+        let known = self.widths_before(parent, old.env);
+        let Some(held) = known.or_else(|| self.allowed_widths(parent, old.env)) else {
+            return false;
+        };
+        let room = [held.min_content - edges, held.max_content - edges].map(LayoutUnit::raw);
+        let source = tree.measured_leaf(node);
+        let memos = &mut self.state.leaf_memos;
+        let new = source.and_then(|source| {
+            let enough = LayoutUnit::from_raw(room[0]);
+            crate::measure_leaf_over(tree, node, source.as_ref(), old.env, enough, memos)?;
+            memos.get(&node).copied()
+        });
+        let Some(new) = new else { return false };
+        // A minimum that nobody read is no more than the width without a break.
+        let widths = |memo: crate::LeafMemo| match memo.min_w {
+            crate::NO_LEAF_UNIT => [memo.max_w; 2],
+            min => [min, memo.max_w],
+        };
+        let (was, now) = (widths(old), widths(new));
+        let stays = if known.is_some() {
+            // The items of a row shrink by the width they have without their greatest one.
+            let limit = hints.held_width().filter(|_| {
+                let above = tree.parent(parent).map(|above| tree.style(above));
+                above.is_some_and(|s| match s.display {
+                    Display::Block => true,
+                    Display::Flex => s.flex_direction.is_column(),
+                    _ => false,
+                })
+            });
+            let full = [held.min_content, held.max_content].map(|held| limit == Some(held));
+            (0..2).all(|i| {
+                // A box beside the text gives the width, or the text still reaches the limit.
+                was[i] < room[i] && now[i] <= room[i]
+                    || was[i] == now[i]
+                    || full[i] && now[i] >= room[i]
+            })
+        } else {
+            now[0] <= room[0] && (now[1] >= room[1] || was[1] < room[1] || was[1] <= now[1])
+        };
+        // Another text of the turn can change those widths, and then tells so itself.
+        #[cfg(debug_assertions)]
+        if stays && self.state.txn.undo.len() == 1 {
+            let before = (self.state.widths_asked_alone, self.state.txn.spent_alone);
+            assert_ne!(self.asks_as_wide(&mut { parent }), Some(false));
+            // What is held again answers later questions with both widths.
+            let input = IntrinsicInput {
+                env: old.env,
+                ..IntrinsicInput::new(HeightKnown::First)
+            };
+            let solver = self.tree.style(parent).display.child_solver();
+            let now = known.and_then(|_| self.widths_alone(parent, solver, input, true));
+            assert!(now.is_none() || now == known);
+            (self.state.widths_asked_alone, self.state.txn.spent_alone) = before;
+        }
+        if stays && known.is_some() {
+            self.hold_widths_again(Some(parent));
+        }
+        stays
+    }
+
+    /// The most that the least content width of `node` can be, and the least that the greatest can
+    /// be. `None` where more of its widths was read, also by itself or by a box above without a
+    /// record.
+    fn allowed_widths(&self, node: NodeKey, env: EnvRevision) -> Option<MinMaxSizes> {
+        let obs = self.state.caches.observation(&node)?;
+        let mut limits = None::<MinMaxSizes>;
+        for question in obs.questions.iter() {
+            match question {
+                ObservedEntry::Box(..) => {}
+                ObservedEntry::Allows(_, held) if held.input().env == env => {
+                    let of = limits.get_or_insert(held.sizes);
+                    of.min_content = of.min_content.min(held.sizes.min_content);
+                    of.max_content = of.max_content.max(held.sizes.max_content);
+                }
+                _ => return None,
+            }
+        }
+        limits.filter(|_| !obs.own_widths() && self.unrecorded_above(node).is_none())
+    }
+
+    /// The exact content widths of `node` that were kept from before the edit. Those of another
+    /// turn or another environment can be of other texts or fonts.
+    fn widths_before(&self, node: NodeKey, env: EnvRevision) -> Option<MinMaxSizes> {
+        let work = self.state.spare_work.as_ref();
+        let work = work.filter(|work| work.memos_of == (self.tree.turn(), env))?;
+        let (max_only, sizes) = work.intrinsic_memos.before_edit(&node)?;
+        (!max_only).then_some(sizes)
     }
 
     /// Whether each positioned box of that walk still has the containing block that asked for it.
@@ -1049,10 +1270,12 @@ impl LayoutJob {
     }
 
     /// The box to lay out again for a change of `node`: the one that asked it or, since a turn
-    /// that moves boxes may have taken `node` from it, the one that will ask it now.
+    /// that moves boxes may have taken `node` from it, the one that will ask it now. Until a new
+    /// root has records, those of the boxes in it can be from before such a turn.
     pub(super) async fn asker(&self, node: NodeKey, slices: &LayoutCheckpoints) -> Option<NodeKey> {
         let asked_by = (self.state.caches.observation(&node)).and_then(ObservedNode::parent);
-        if asked_by.is_some() && !self.state.txn.moved {
+        let is_known = !self.state.txn.moved && self.state.deferred.roots.is_empty();
+        if asked_by.is_some() && is_known {
             return asked_by;
         }
         let position = self.tree.style(node).position;
@@ -1068,9 +1291,24 @@ impl LayoutJob {
         Some(above)
     }
 
+    /// For `boxes` that go between lines and a flex container or grid: forgets what the inline ones
+    /// answered, as an edit in a span does not reach its answers. Looks into `display: contents`.
+    pub(super) fn forget_spans(&mut self, mut boxes: Vec<NodeKey>) {
+        while let Some(key) = boxes.pop() {
+            let display = self.tree.style(key).display;
+            if display == Display::Contents {
+                boxes.extend_from_slice(self.tree.children(key));
+            } else if display == Display::Inline {
+                self.touch_local_with_undo(key);
+                self.forget_parent_run(key);
+            }
+        }
+    }
+
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.
+    #[inline(always)]
     fn asked_above<'a>(
         &'a self,
         (node, obs, several): (NodeKey, &'a ObservedNode, bool),
@@ -1153,9 +1391,9 @@ impl LayoutJob {
         slot.is_some_and(|held| held == layout || live || same_question(held))
     }
 
-    /// Before an edit hides `node` or moves it to another parent: each containing block that
-    /// may have laid out `node`, or a positioned box inside it, can lose that box. A box that
-    /// is still shown needs no mark when its containing block changes: the new one asks it.
+    /// Before an edit hides `node`, moves it to another parent or takes it out: each containing
+    /// block that may have laid out `node`, or a positioned box inside it, can lose that box. A box
+    /// that is still shown needs no mark when its containing block changes: the new one asks it.
     pub(super) fn leaves_containing_blocks(&mut self, node: NodeKey) {
         let mut at = Some(node);
         while let Some(key) = at {
@@ -1174,11 +1412,9 @@ impl LayoutJob {
         }
     }
 
-    // The tree parent a box moves away from asks it no more. A containing block above
-    // that parent can: it asks a positioned descendant directly, wherever that moves inside it.
-    pub(super) fn forget_parent_run(&mut self, node: NodeKey, old_parent: Option<NodeKey>) {
-        let obs = self.state.caches.observation(&node);
-        if obs.is_some_and(|obs| obs.parent() == old_parent) {
+    /// The box that asked `node` may not ask it again.
+    pub(super) fn forget_parent_run(&mut self, node: NodeKey) {
+        if self.state.caches.observation(&node).is_some() {
             self.state.save_observed_for_txn(node);
             let obs = self.state.caches.observation_mut(&node).unwrap();
             obs.set_parent(None);

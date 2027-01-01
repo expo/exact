@@ -349,7 +349,11 @@ pub(crate) fn holding(
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
 /// scroller of its route, or decides with a grouped list the ground of its route.
-pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+pub(crate) fn places_scroller(
+    n: &Node,
+    styles: &BTreeMap<&str, &[Attr]>,
+    grouped_calls: &BTreeSet<&str>,
+) -> bool {
     let Node::Element {
         attrs, children, ..
     } = n
@@ -361,7 +365,8 @@ pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> boo
             || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
     };
     let grouped = |n: &Node| {
-        matches!(n, Node::Element { tag, attrs, .. }
+        matches!(n, Node::Use { name, .. } if grouped_calls.contains(name.as_str()))
+            || matches!(n, Node::Element { tag, attrs, .. }
             if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
                 && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
     };
@@ -395,4 +400,15 @@ pub(crate) fn attr_is_literal(
         .get(class_name.as_str())
         .and_then(|rows| rows.iter().rev().find(|a| a.name == name))
         .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == expected))
+}
+
+/// Whether a `list` lowers by the element at the root of its rows, which a call hides: a
+/// virtualized list reads its size and margins, and `reorderdrop` the size of a tile.
+pub(crate) fn reads_rows(tag: &str, attrs: &[Attr]) -> bool {
+    tag == "list"
+        && attrs.iter().any(|a| match a.name.as_str() {
+            "virtualized" => !matches!(a.value, Expr::Bool(false, _)),
+            "reorderdrop" => true,
+            _ => false,
+        })
 }

@@ -1,8 +1,8 @@
 //! Ordinary and panel renders share the same forest walk. Only the panel
 //! link supplies a gate that can defer children until selection (LLP 1190 C4).
 use super::{
-    address, address_tag, push_decimal, reads_later, single_node, Enclosing, Forest, Hook, Link,
-    Occurrence, Rendered, ScopePath, Sole, SoleSite,
+    address, address_tag, push_decimal, reads_later, single_node, sole, Enclosing, Forest, Hook,
+    Link, Occurrence, Rendered, ScopePath, Sole, SoleSite,
 };
 use crate::{Item, Run};
 use alloc::borrow::Cow;
@@ -118,11 +118,20 @@ struct Walk<'a, G> {
     /// hook keeps each ([`Sole::keeps_each`]). The root holds a region where the hook keeps
     /// the root's lists.
     holder: Option<usize>,
+    /// Whether the hook keeps windows ([`Sole::windows`]).
+    windows: bool,
+    /// The windowed loop that alone fills the only slot of the node being rendered. The node
+    /// keeps it as it keeps a loop of its own.
+    filling: Option<u32>,
     /// How many rows a list of the root has at least when the hook keeps it. The root keeps
     /// each such list ([`Sole::roots`]).
     least: Option<usize>,
     /// The list that fills the part being rendered, while only conditions enclose it.
     list: Option<List>,
+    /// The loops over the tabs whose row kept its children under another stack.
+    edited: Vec<u32>,
+    /// Render every site: a call that depends on such a stack encloses them.
+    every: bool,
 }
 
 #[derive(Default)]
@@ -143,6 +152,7 @@ pub fn render<G: Gate>(
     hook: &mut Hook<'_>,
 ) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap> {
     let least = hook.as_deref().and_then(Sole::roots);
+    let windows = hook.as_deref().is_some_and(Sole::windows);
     let (mut live, mut rows, mut run) = (Instances::default(), Vec::new(), Run::new(hook));
     let mut walk = Walk {
         forest,
@@ -156,8 +166,12 @@ pub fn render<G: Gate>(
         first_branch: None,
         row_region: None,
         holder: least.map(|_| 0),
+        windows,
+        filling: None,
         least,
         list: None,
+        edited: Vec::new(),
+        every: false,
     };
     walk.append(
         (forest.tree.root, Cow::Borrowed("")),
@@ -187,6 +201,7 @@ pub fn occurrence<G: Gate>(
         .as_deref_mut()
         .and_then(|h| h.row_style(region))
         .map(|_| region);
+    let windows = hook.as_deref().is_some_and(Sole::windows);
     let mut walk = Walk {
         forest,
         p,
@@ -199,8 +214,12 @@ pub fn occurrence<G: Gate>(
         first_branch: None,
         row_region,
         holder: None,
+        windows,
+        filling: None,
         least: None,
         list: None,
+        edited: Vec::new(),
+        every: false,
     };
     let earlier = scope.reads().map(core::mem::take);
     let mut frame = Item {
@@ -273,6 +292,12 @@ impl<G: Gate> Walk<'_, G> {
         self.row_region = saved;
         self.depth -= 1;
         out
+    }
+
+    /// Whether no changed stack of a tab reaches `site`, or the content of an arm.
+    fn unedited(&self, site: Result<Site, u32>) -> bool {
+        let reads = |&tabs: &u32| self.forest.reads_tab(self.p, tabs, site);
+        !self.every && !self.edited.iter().any(reads)
     }
 
     /// One branch of a region at `path`, keyed `key`, in its frame: the arm's state and
@@ -368,6 +393,15 @@ impl<G: Gate> Walk<'_, G> {
                 ),
                 None => (super::eval_literal(p, expr), expr.len as usize - 1),
             };
+            #[cfg(all(
+                not(exact_core_no_std),
+                any(not(exact_core_product), exact_core_dynamic)
+            ))]
+            if let Err(e) = &value {
+                if e.refused() {
+                    e.report_unset_href(p, field, declaration);
+                }
+            }
             let Some(value) =
                 binding_value(value, text, pc).map_err(|e| e.at(ReadSite::Binding(bid)))?
             else {
@@ -534,7 +568,9 @@ impl<G: Gate> Walk<'_, G> {
             let condition = list.is_none() && matches!(site, Site::Branch(_));
             // One of the root's lists is a site among its siblings: it can stand as they do.
             let among = split && list.is_some() && self.least.is_some();
-            let stands = self.gate.may_stand(site);
+            let gate = self.gate.may_stand(site);
+            let unedited = self.unedited(Ok(site));
+            let stands = gate && unedited;
             let mut subject = None;
             if among {
                 let Some(parts) = run.begin(scope, position, &path, rows.len(), false, stands)
@@ -544,7 +580,8 @@ impl<G: Gate> Walk<'_, G> {
                 self.enter(parts, position);
             }
             if let Some(region) = list {
-                let sole = children.len() == 1 && matches!(at, Group::Node(_));
+                let sole = children.len() == 1
+                    && (matches!(at, Group::Node(_)) || self.filling.take() == Some(region));
                 match self.keep((region, path, sole), scope, context, rows, run, slots)? {
                     Some(unkept) => (path, subject) = unkept,
                     None => {
@@ -565,9 +602,15 @@ impl<G: Gate> Walk<'_, G> {
             }
             // Only a condition's contents stand among the node's own children.
             let holder = self.holder;
-            if !condition {
+            let alone = self.windows
+                && children.len() == 1
+                && matches!((at, site), (Group::Node(_), Site::Slot(_)));
+            if !condition && !alone {
                 self.holder = None;
             }
+            // The body of a call reads the stack through its arguments.
+            let every = self.every;
+            self.every |= !unedited && matches!(site, Site::Use(_) | Site::Slot(_));
             match site {
                 Site::Node(id) => self.emit_node(id, path, scope, context, rows, run, slots)?,
                 Site::Branch(i) => forest
@@ -597,6 +640,8 @@ impl<G: Gate> Walk<'_, G> {
                         let forward =
                             split && (condition || forest.forwards(ArmsId(spec.arms.start)));
                         let watch_row = is_when.then_some(self.row_region).flatten();
+                        let rows_stand =
+                            gate && (unedited || split_rows && self.unedited(Err(spec.arms.start)));
                         region.visit(
                             p,
                             scope,
@@ -606,6 +651,7 @@ impl<G: Gate> Walk<'_, G> {
                                 let row = frame.index.filter(|_| split_rows);
                                 // A nested row's empty arm says nothing about the enclosing row.
                                 let enclosing = self.first_branch;
+                                let mut edited = false;
                                 if let Some(index) = row {
                                     if index == 0
                                         && frame
@@ -624,16 +670,17 @@ impl<G: Gate> Walk<'_, G> {
                                     }) || guard
                                         .as_mut()
                                         .is_some_and(|g| g.still_empty(p, frame, index));
-                                    let Some(_) = run.begin(
+                                    let Some(parts) = run.begin(
                                         frame.outer,
                                         index,
                                         &prefix,
                                         rows.len(),
                                         unchanged,
-                                        stands,
+                                        rows_stand,
                                     ) else {
                                         return Ok(());
                                     };
+                                    edited = parts.edited(index);
                                     self.first_branch = None;
                                 } else {
                                     self.first_branch.get_or_insert(branch);
@@ -653,7 +700,13 @@ impl<G: Gate> Walk<'_, G> {
                                     prefix,
                                     subject_pc,
                                 };
+                                if edited {
+                                    self.edited.push(i);
+                                }
                                 self.arm(at, frame, context, rows, run, slots)?;
+                                if edited {
+                                    self.edited.pop();
+                                }
                                 if let Some(index) = row {
                                     run.finish(
                                         frame.outer,
@@ -722,6 +775,14 @@ impl<G: Gate> Walk<'_, G> {
                         slots.fill(sl.def.0, run.hook.as_deref())
                     {
                         forest.check_arm(p, fill_arm)?;
+                        if alone {
+                            let hook = run.hook.as_deref();
+                            self.filling = sole(&forest.tree, p, Group::Arm(fill_arm))
+                                .filter(|&i| hook.is_some_and(|hook| hook.keeps_window(i)));
+                            if self.filling.is_none() {
+                                self.holder = None;
+                            }
+                        }
                         let slot_path = address_tag(&path, b's', slot_idx);
                         let mut caller = run.caller(context, scope);
                         self.descend(true, |this| {
@@ -737,6 +798,7 @@ impl<G: Gate> Walk<'_, G> {
                     }
                 }
             }
+            self.every = every;
             if !condition {
                 self.holder = holder;
             }

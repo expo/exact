@@ -53,6 +53,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let filters = links.styles.and_then(|s| s.paint?.filter);
     let uikit = native_tables::uikit_scene(host, links.style_column);
     let apple = uikit || host == AppKit;
+    let desktop_motion = host == AdmissionHost::Gtk || links.windows_display();
     let words = SELECT & PROPERTY_WORDS != 0;
     #[cfg(not(exact_core_no_std))]
     let native = !links.native.is_some_and(|t| t.style_snapshot);
@@ -67,6 +68,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         );
     };
     let mut a = Admission::default();
+    if (apple || host == AndroidCanvas) && visibility::fades(p) {
+        a.count_str(support::VISIBILITY_KEY, 1, true);
+    }
     let text_only = cfg!(exact_text_root);
     let text_driver = links.property_mask & TEXT_ROOT != 0
         && (!const { links::positions(SELECT) } || styles.is_none());
@@ -142,7 +146,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
     let mut repeated =
         (SELECT & BOUND_STYLE != 0 && !ignores_looks && p.bindings.cacheable_len() != 0)
-            .then(|| exact_plan::BindingCache::new(count));
+            .then(|| exact_plan::BindingCache::new(count.min(PAGE)));
+    // Only the preparation verdict can cross a page. Its reader and style
+    // column are fixed for this pass. Region line heights use a different reader.
+    let mut prepared = None;
     let mut next = 0;
     let mut implied_count = 0;
     let mut refused_layout = 0;
@@ -151,7 +158,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut slot_events = Vec::<(usize, String)>::new();
     let mut refused_axes = BTreeMap::new();
     let placed_grid = core::cell::LazyCell::new(|| {
-        p.bindings.iter().any(|b| {
+        p.bindings.unique_iter().any(|b| {
             b.kind == BindingKind::Style
                 && (b.id == StyleId::GridColumn as u16 || b.id == StyleId::GridRow as u16)
         })
@@ -353,7 +360,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             } else {
                 emit(reason);
             }
-            if controls_need_style && scan.literal(&code_at(b.expr)).is_err() {
+            if controls_need_style && scan.literal_at(p, b.expr, &code_at).is_err() {
                 site(AdmissionSite::Binding(id), "style-binding.computed");
                 refused_layout += 1;
                 c.refused_layout = true;
@@ -361,7 +368,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
-            match scan.literal(&code_at(b.expr)) {
+            match scan.literal_at(p, b.expr, &code_at) {
                 Ok(value) => {
                     literals::inspect::<SELECT>(p, links, b, key, rule, value, &mut c, &mut emit)
                 }
@@ -457,8 +464,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
                         && styles.is_some_and(|unit| {
-                            unit.prepare(p, &b, paint, None, links.style_column)
-                                .is_some()
+                            let prepare = || {
+                                unit.prepare(p, &b, paint, None, links.style_column)
+                                    .is_some()
+                            };
+                            if repeated.is_some() && count >= 2 * PAGE {
+                                prepared
+                                    .get_or_insert_with(|| exact_plan::BindingCache::new(count))
+                                    .get_or_insert_with(b, prepare)
+                            } else {
+                                prepare()
+                            }
                         });
                     has_computed |= c.computed;
                     if c.computed && block {
@@ -470,7 +486,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && match host {
                             AndroidCanvas => presentation::carries(p, &b),
                             // These hosts read the text that the mounted node has.
-                            _ if host == AdmissionHost::Gtk || links.windows_display() => {
+                            _ if desktop_motion => {
                                 code::binding_closed_values(p, &b, |_| Some(())).is_some()
                             }
                             _ => false,
@@ -494,6 +510,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::EstimatedItemWidth)
                         && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -532,7 +549,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             && style_selection::percent_block_offset::<SELECT>(p, &b, styles);
         c.reverse_scroll =
             styled && b.is_style(StyleId::FlexDirection) && sites::reverses_scroll(p, &b);
-        c.node_check |= c.reverse_scroll
+        c.node_check |= (!desktop_motion && visibility::fade(p, &b).is_some())
+            || c.reverse_scroll
             || c.check_press_target
             || (apple && cfg!(exact_visibility_motion) && visibility::timed_binding(p, &b))
             || c.refused_transition
@@ -557,6 +575,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             rows.push(c);
         }
     }
+    drop(prepared);
     drop(slot_events);
     let binding = |id| {
         let s = slot(id);
@@ -597,6 +616,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_prop = |id: PropId| rules.contains_key(rule_key(BindingKind::Prop, id as u16));
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
+        || has_prop(PropId::EstimatedItemWidth)
         || has_prop(PropId::InitialItemCount)
         || has_prop(PropId::ReachMargin)
         || has_prop(PropId::KeepMounted);
@@ -887,6 +907,33 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let rule = rules.by_index(checked.rule_idx).1;
             // A product without styles or host controls does not link these checks.
             if let Some(Lower::Paint(field)) = rule.filter(|_| styled || controls()) {
+                #[cfg(any(not(exact_core_product), exact_text_line_ink))]
+                if field == StyleId::TextStrokeWidth as u16
+                    || field == StyleId::TextStrokeColor as u16
+                {
+                    let standalone = text
+                        && is_leaf(i)
+                        && runs::native_paragraph(
+                            &opt_outs.mounts,
+                            node_id,
+                            host,
+                            &mut glyph_sites,
+                        )
+                        && !selectable_text::<SELECT>(p, node_id, host);
+                    let other_renderer = node_bindings(p, &n).any(|b| {
+                        b.is_prop(PropId::Markup)
+                            || b.is_style(StyleId::WritingMode)
+                                && b.direct_text(p) != Some("horizontal-tb")
+                            || b.is_style(StyleId::ContentTransition)
+                                && b.direct_text(p) != Some("none")
+                            || b.is_style(StyleId::TextOverflow) && b.direct_text(p) != Some("clip")
+                    });
+                    if !standalone || other_renderer {
+                        let key = "value.style.text_stroke";
+                        site(NodeBinding(node_id, id), key);
+                        a.count_str(key, 1, true);
+                    }
+                }
                 let linked = |id, b: &_| {
                     rules.by_index(binding(id).rule_idx).1?;
                     opt_out(b)
@@ -1190,6 +1237,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             host,
                             &mut glyph_sites,
                         )))
+                && !(host == AppKit
+                    && links.native.is_some_and(|n| n.selection_groups)
+                    && crate::style_selection::selects_rows(p, &n))
                 // Both Linux presenters select a passive label directly, including its runs.
                 && !(host == AdmissionHost::Gtk
                     && selection_binding(p, &b)
@@ -1253,6 +1303,26 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             }
                         }
                     });
+                }
+            }
+            // The check of drawings above has named a transition inside an SVG.
+            #[cfg(not(exact_core_no_std))]
+            let apple = apple && !sites::in_svg(&n);
+            #[cfg(not(exact_core_no_std))]
+            if !desktop_motion {
+                if let Some(track) = visibility::track(p, &b) {
+                    let projected = if host == AndroidCanvas {
+                        links.carries_visibility()
+                            && !sites::in_svg(&n)
+                            && visibility::android_track(&track)
+                    } else {
+                        apple
+                            && links.columns.is_some_and(ColumnLink::projects_visibility)
+                            && apple_visibility(node_id)
+                    };
+                    if !projected || !visibility::owns_fade(p, &n) {
+                        mark(location, "value.style.animation", true);
+                    }
                 }
             }
             if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {

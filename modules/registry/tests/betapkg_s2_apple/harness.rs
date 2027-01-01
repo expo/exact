@@ -485,6 +485,7 @@ fn run_on(
             | "notifications"
             | "photos"
             | "photo-library"
+            | "age-range"
             | "photo-provider"
     ) {
         args.push("-lExactAppModules".into());

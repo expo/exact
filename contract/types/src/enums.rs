@@ -251,9 +251,9 @@ pub(super) fn compare_literal(
 
 /// The expanded root reads each child's body with its uses' arguments in
 /// place of its props, which can turn a string read into a literal or narrow
-/// it to an enum. When it flagged such a comparison, the root is checked
-/// again as written (its actions' parameters as its uses inferred them), and
-/// only a comparison the root itself wrote is refused; each child's own were
+/// it to an enum. When it flagged such a comparison or route value, the root is
+/// checked again as written (its actions' parameters as its uses inferred
+/// them), and only one the root itself wrote is refused; each child's own were
 /// judged when it was checked alone.
 pub(super) fn check_authored_root(
     file: &contract_syntax::File,
@@ -284,7 +284,10 @@ pub(super) fn check_authored_root(
             authored.keep(infer(&b.expr, &scope, &types.shapes));
         }
         for error in authored.errors {
-            if error.id == "type-enum-comparison" {
+            if matches!(
+                error.id,
+                "type-enum-comparison" | super::routes::UNKNOWN_VARIANT
+            ) {
                 sink.push(error);
             }
         }

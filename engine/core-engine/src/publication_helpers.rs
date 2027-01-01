@@ -28,6 +28,65 @@ pub(crate) fn insert<R: exact_scene::Side>(sides: &mut exact_scene::Sides, row: 
     R::of_mut(sides).insert(row.key(), (row, text));
 }
 
+/// Drawings keep their roles. A label keeps window selection ink until paint.
+#[cfg(exact_host_appkit)]
+pub(super) fn appkit_text_colours(row: &TextNode, kind: Kind) -> (u8, Option<TextNode>) {
+    let Some(mut layout) = row.layout.filter(|l| l.text.role_ink()) else {
+        return (0, None);
+    };
+    let role = layout.color as u8;
+    let selection = crate::border::selection_role(role);
+    if matches!(kind, Kind::Svg | Kind::SvgPart) {
+        return (selection, None);
+    }
+    let mut paired = row.clone();
+    [layout.color, layout.dark] = crate::border::apple_pair(role);
+    layout.text = layout.text.with_pair();
+    paired.layout = Some(layout);
+    (selection, Some(paired))
+}
+
+/// The ordinary rows hold the fallback, even for a named colour absent on this OS.
+#[cfg(exact_platform_paint)]
+pub(super) fn platform_paint(
+    plan: &exact_plan::Plan,
+    sides: &mut exact_scene::Sides,
+    node: u32,
+    style: &exact_core::style_ir::ComputedStyle,
+    text: bool,
+    paint: Option<&exact_core_plan::paint::PaintInputs>,
+) {
+    use exact_core::style_ir::{StylePropId, StyleValue};
+    let host = if cfg!(exact_host_appkit) {
+        "macos"
+    } else {
+        "ios"
+    };
+    let name = |key: u16| {
+        let css = exact_core_plan::platform_paints(plan).nth(usize::from(key))?;
+        exact_core_plan::platform_name(css, host).map(String::from)
+    };
+    if text {
+        let lines = style.platform_lines().map(|key| key.and_then(name));
+        if lines.iter().any(Option::is_some) {
+            let names = lines.map(Option::unwrap_or_default).join("\0");
+            insert(sides, exact_scene::PlatformLines::new(node), names);
+        }
+        if let Some(StyleValue::PlatformColor(key, _)) = style.extension(StylePropId::COLOR) {
+            if let Some(ink) = name(key) {
+                insert(sides, exact_scene::PlatformInk::new(node), ink);
+            }
+        }
+    }
+    if let Some(background) = paint.and_then(|p| p.platform_background).and_then(name) {
+        insert(
+            sides,
+            exact_scene::PlatformBackground::new(node),
+            background,
+        );
+    }
+}
+
 /// The kind of a control whose plan sets no property word, as the kernel answers it.
 pub(crate) const UNNAMED_CONTROL: exact_schema::ControlKind = exact_schema::ControlKind::Checkbox;
 
@@ -94,6 +153,29 @@ pub(super) fn mount_view_reader(
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// A spinner in a button has the colour of the button's words. The host draws every spinner, and
+    /// has a colour of its own for any other.
+    #[cfg(all(exact_native, feature = "uniform"))]
+    pub(super) fn spinner_ink(
+        &self,
+        core: &exact_core::CoreSession,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        kind: Kind,
+        row: &TextNode,
+    ) {
+        let own = row.layout.filter(|_| kind == Kind::Progress);
+        let Some(own) = own.filter(|own| own.text.colour()) else {
+            return;
+        };
+        let around = core::iter::successors(own.parent, |&id| core.layout_output(id)?.parent);
+        let mut kinds = around.filter_map(|id| Some(self.site(core, id)?.0));
+        if kinds.any(|kind| matches!(kind, Kind::Button | Kind::Pressable)) {
+            let [light, dark] = own.text.ink(own.color, own.dark);
+            side(sides, exact_scene::TextColour::new(node, light, dark));
+        }
+    }
+
     #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
         let apple = self.uikit || cfg!(exact_host_appkit);
@@ -534,7 +616,7 @@ pub(crate) struct Staged {
     #[cfg(exact_native)]
     pub(crate) nav_updates: Vec<(u32, crate::native::NavUpdate)>,
     #[cfg(exact_native)]
-    pub(super) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
+    pub(crate) dialog_updates: Vec<(u32, crate::native::DialogEntry)>,
     pub(crate) stacking_updates: Vec<(SlotId, crate::stacking::Inputs)>,
     /// The records that changed, in preorder, with their children.
     pub items: Vec<(usize, Item)>,

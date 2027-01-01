@@ -66,10 +66,12 @@ fn emit_checked(
 ) -> Result<(), Box<Diagnostic>> {
     let Some(OpenElement {
         close,
+        place_after,
         collect_links,
         interactive,
         label,
         saved_preloads,
+        saved_live_markdown,
         literal_press,
         enabled,
         window,
@@ -77,9 +79,17 @@ fn emit_checked(
     else {
         return Ok(());
     };
+    let close = |page: &mut Page, context: &mut Context<'_>| {
+        if let Some(after) = place_after {
+            context
+                .pending_offsets
+                .push((page.html.len() + after, super::Opening::Place));
+        }
+        page.html.push_str(&close);
+    };
     if let Some(window) = window.filter(|_| context.live) {
         emit_window(node, page, context, collect_links, interactive, window)?;
-        page.html.push_str(&close);
+        close(page, context);
         return Ok(());
     }
     let outer = page.disabled_fieldset;
@@ -126,7 +136,10 @@ fn emit_checked(
     if let Some(len) = saved_preloads {
         page.hero_preloads.truncate(len);
     }
-    page.html.push_str(&close);
+    if let Some(shows) = saved_live_markdown {
+        page.shows_live_markdown = shows;
+    }
+    close(page, context);
     if let Some(script) = literal_press {
         page.inline_press |= enabled && !script.is_empty();
         page.has_inline_script |= !script.is_empty();

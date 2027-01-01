@@ -108,7 +108,7 @@ enum Pool {
     #[default]
     Empty,
     /// Validated flat UTF-8 text without wire lengths.
-    Text { text: Box<str>, ends: Vec<u32> },
+    Text { text: Box<str>, ends: Box<[u32]> },
     /// Pre-validated zero-copy spans sliced directly from static or mapped wire bytes.
     Static(Box<StaticPool>),
 }
@@ -119,6 +119,7 @@ pub struct Strings {
     pool: Pool,
     /// Strings interned after the decode; their ids follow the pool's.
     extra: Vec<String>,
+    pub(crate) catalogs: Option<Box<crate::strings::CatalogChecks>>,
 }
 
 impl Strings {
@@ -161,6 +162,7 @@ impl Strings {
             return Ok(Strings {
                 pool: Pool::Static(Box::new(static_pool)),
                 extra: Vec::new(),
+                catalogs: None,
             });
         }
         // Count only complete records. The consuming pass must report an
@@ -186,9 +188,10 @@ impl Strings {
         Ok(Strings {
             pool: Pool::Text {
                 text: text.into_boxed_str(),
-                ends,
+                ends: ends.into_boxed_slice(),
             },
             extra: Vec::new(),
+            catalogs: None,
         })
     }
 

@@ -1,5 +1,6 @@
 //! Pay-for-use native-module web package bundling and runtime wiring (`LLP 1241` D3, P9, P12).
 //! Emits zero bytes and zero files when a plan reaches no native modules, views, or events.
+mod bundler;
 pub(crate) mod local;
 mod runtime;
 mod rust;
@@ -40,6 +41,8 @@ macro_rules! package {
         ])
     };
 }
+/// The lazy imports of `app.ts` that a page downloads once it is idle.
+const PRELOAD: &str = "web_module_preload";
 /// The published files of the app's `modules/web`.
 const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
@@ -76,7 +79,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("webview"),
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Modules {
     browser: bool,
     /// The published script that loads the others.
@@ -104,6 +107,8 @@ pub(crate) struct Modules {
     pub(crate) image_decoders: Vec<String>,
     /// The page loads the app's trusted module, which can hold file handlers.
     pub(crate) app_sources: bool,
+    /// The trusted provider was bundled from app.ts.
+    pub(crate) bundled_app_ts: bool,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
@@ -178,6 +183,7 @@ impl Modules {
                 .any(|n| n.node_type == NodeType::NativeView as u8)
             && app_web_entry(app).is_none()
             && !app_sources(manifest)
+            && manifest[PRELOAD].is_null()
             && !plan
                 .handlers
                 .iter()
@@ -472,6 +478,11 @@ impl Modules {
         }
 
         let trusted = app_sources(manifest);
+        let preload = manifest[PRELOAD].as_array().into_iter().flatten();
+        let preload: Vec<_> = preload
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         let file_drop = plan.view_nodes().any(|(_, node)| {
             crate::events::drops::DropTokens::on(plan, &node).files
                 && node.handlers.iter().map(|h| plan.handler(h)).any(|h| {
@@ -533,7 +544,8 @@ impl Modules {
                 }
             }
         } else if trusted && app.join("app.ts").is_file() {
-            let (text, names) = crate::app_data::types::signatures(plan, map)?;
+            let exclude = exact_library_build::sources(app).unwrap_or_default();
+            let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
             if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
@@ -566,6 +578,7 @@ impl Modules {
                     &text,
                     &names,
                     &handlers,
+                    &preload,
                     crop,
                     factory,
                     rust.as_mut().map(|build| build as RustBuild<'_>),
@@ -586,8 +599,13 @@ impl Modules {
                 for (name, bytes) in files {
                     assets.insert(format!("exact-app-modules/{name}"), bytes);
                 }
+                modules.bundled_app_ts = true;
                 loaders.insert("app".into(), "exact-app-modules/index.mjs".into());
             }
+        }
+
+        if !preload.is_empty() && !modules.bundled_app_ts {
+            return Err(format!("{PRELOAD} names lazy imports of an app.ts that the page bundles. Set \"modules\": [\"app-sources\"] in app.json and answer the sources from app.ts, without an entry in modules/web, or remove {PRELOAD}").into());
         }
 
         // A provider can address the files published above, so its own digest covers theirs.

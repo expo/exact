@@ -1,7 +1,7 @@
 //! `lower-replace-root`: a `replace` that the router refuses on the screen a launch
 //! opens. A launch at `/` opens one root route, `T`, as the only visit of its stack,
-//! and while `T` is alone the router keeps the stack's root route: a location matching
-//! any other route is refused ("replace cannot change the tab's root route",
+//! and while `T` is alone only another root of its tab can replace it. A location
+//! matching any other route is refused ("replace cannot change the tab's root route",
 //! `exact_route::replace`), the value is returned unchanged and only the log says so. A
 //! welcome screen at `/` whose Continue button replaces it with a main-list route
 //! therefore leaves that button doing nothing. The claim: if the app boots and draws
@@ -51,10 +51,17 @@ pub(super) fn router(checked: &Checked<'_>) -> Vec<LowerError> {
     out
 }
 
-/// Recognize a test of the top route or the current entry of a stack loop.
-fn route_named<'e>(cond: &'e Expr, slot: &str, entry: Option<&str>) -> Option<&'e str> {
-    let Expr::Binary(BinOp::Eq, a, b, _) = cond else {
-        return None;
+/// The routes for which a test of the top route or the current entry of a stack loop holds. Routes
+/// that share an arm of an `outlet` are joined by `||`.
+fn routes_named<'e>(cond: &'e Expr, slot: &str, entry: Option<&str>) -> Option<Vec<&'e str>> {
+    let (a, b) = match cond {
+        Expr::Binary(BinOp::Eq, a, b, _) => (a, b),
+        Expr::Binary(BinOp::Or, a, b, _) => {
+            let mut routes = routes_named(a, slot, entry)?;
+            routes.extend(routes_named(b, slot, entry)?);
+            return Some(routes);
+        }
+        _ => return None,
     };
     let named = |visit: &Expr, value: &'e Expr| match (visit, value) {
         (Expr::Member(base, field, _), Expr::Str(route, _)) if field == "name" => {
@@ -69,7 +76,7 @@ fn route_named<'e>(cond: &'e Expr, slot: &str, entry: Option<&str>) -> Option<&'
         }
         _ => None,
     };
-    named(a, b).or_else(|| named(b, a))
+    named(a, b).or_else(|| named(b, a)).map(|route| vec![route])
 }
 
 /// A route can open directly with the root's initial state. Other conditions
@@ -116,7 +123,7 @@ fn empty_path_parameters(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                 then,
                 otherwise,
                 ..
-            } if !fns.contains_key("top") && route_named(cond, &routes.slot, None).is_some() => {
+            } if !fns.contains_key("top") && routes_named(cond, &routes.slot, None).is_some() => {
                 stack.extend(otherwise.iter().rev());
                 stack.extend(then.iter().rev());
                 continue;
@@ -283,6 +290,7 @@ fn root_replace(checked: &Checked<'_>) -> Vec<LowerError> {
         slot: &decl.slot,
         table,
         launched: &launched.name,
+        tab: &launched.tab,
     };
     let Some((navigation, routes)) = app.navigation_root() else {
         return Vec::new();
@@ -498,6 +506,7 @@ struct App<'a> {
     table: &'a Table,
     /// The root route a launch at `/` opens alone.
     launched: &'a str,
+    tab: &'a str,
 }
 
 /// An element that may be hidden, or not pressable, while it holds this
@@ -651,8 +660,8 @@ impl App<'_> {
             else {
                 continue;
             };
-            match route_named(cond, self.slot, Some(entry)) {
-                Some(route) if route == self.launched => {
+            match routes_named(cond, self.slot, Some(entry)) {
+                Some(routes) if routes.contains(&self.launched) => {
                     let then = match &then[..] {
                         [Node::When { then: page, .. }] if asks_guards(then) => page,
                         _ => then,
@@ -737,7 +746,7 @@ impl App<'_> {
                 let values = rest
                     .iter()
                     .map(|a| match a {
-                        Expr::Str(v, _) => Some(v.as_str()),
+                        Expr::Str(v, _) | Expr::EnumVariant { variant: v, .. } => Some(v.as_str()),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -746,7 +755,7 @@ impl App<'_> {
             _ => return None,
         };
         let to = self.table.matches(&url)?.name;
-        (to != self.launched).then_some(to)
+        (to != self.launched && !self.table.is_tab_root(self.tab, &to)).then_some(to)
     }
 
     /// The route a pressed action's `replace` names, and where, when the

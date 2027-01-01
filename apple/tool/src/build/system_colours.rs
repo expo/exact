@@ -24,8 +24,15 @@ pub(super) fn attach_colours(
     } else if !canvas {
         hooks.background_colours = exact_core_link::system_backgrounds(plan);
     }
+    if hooks.uniform {
+        // The renderer asks one function for the colours of drawings too.
+        hooks
+            .background_colours
+            .extend(hooks.vector_colours.iter().copied());
+    }
     let background = !hooks.background_colours.is_empty();
     sources.swift(background, "accent/SystemBackground");
+    sources.swift(background && hooks.uniform, "accent/UniformContrast");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
 }
@@ -84,6 +91,68 @@ pub(super) fn backgrounds(roles: &BTreeSet<u8>) -> String {
         ));
     }
     out + "  default: return nil\n  }\n}\n"
+}
+
+/// Both Apple hosts read the name from the same optional scene table. Only class
+/// properties in Forma's SDK list can reach the Objective-C runtime.
+pub fn emit_backdrop_colours(mac: bool, swift: &mut String) {
+    emit_colour_lookup(mac, swift);
+    swift.push_str("private func backdropName(_ snapshot: Snapshot, _ id: UInt32) -> String {\n  stringBytes { exact_snapshot_backdrop_colour(snapshot.raw, id, $0) }\n}\n");
+}
+
+fn emit_colour_lookup(mac: bool, swift: &mut String) {
+    use std::fmt::Write;
+    let native = if mac { "NSColor" } else { "UIColor" };
+    let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
+    let asset = if mac {
+        "NSColor(named: NSColor.Name(asset))"
+    } else {
+        "UIColor(named: asset)"
+    };
+    writeln!(
+        swift,
+        r#"
+private let backdropClasses = {classes:?}
+@MainActor private func backdropColour(_ name: String) -> {native}? {{
+  if name.hasPrefix("named:") {{
+    let asset = String(name.dropFirst(6))
+    return {asset}
+  }}
+  guard !name.isEmpty, backdropClasses.contains(name) else {{ return nil }}
+  let selector = NSSelectorFromString(name)
+  guard {native}.responds(to: selector) else {{ return nil }}
+  return {native}.perform(selector)?.takeUnretainedValue() as? {native}
+}}"#
+    )
+    .unwrap();
+}
+
+/// A host that paints both a backdrop and a view needs only one class allowlist.
+pub fn emit_platform_paint(
+    mac: bool,
+    backdrop: bool,
+    scopes: bool,
+    uniform: bool,
+    swift: &mut String,
+) {
+    if !backdrop {
+        emit_colour_lookup(mac, swift);
+    }
+    swift.push_str(include_str!("../../../colours/PlatformPaint.swift"));
+    swift.push_str(include_str!("../../../colours/DetailPaint.swift"));
+    if uniform {
+        swift.push_str(include_str!("../../../colours/UniformPaint.swift"));
+    }
+    if mac {
+        swift.push_str(include_str!(
+            "../../../../host/macos/swift/PlatformPaint.swift"
+        ));
+    } else {
+        swift.push_str(include_str!("../../../colours/UIKitPaint.swift"));
+        if scopes {
+            swift.push_str(include_str!("../../../colours/ScopedTint.swift"));
+        }
+    }
 }
 
 #[cfg(test)]

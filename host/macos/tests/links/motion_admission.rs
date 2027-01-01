@@ -103,6 +103,50 @@ component App:
         assert_eq!(swift.contains("var factors: CGPoint {"), expected);
         assert!(!swift.contains("var planarAngle: CGFloat"));
     }
+    for exits in [false, true] {
+        let src = if exits {
+            source.to_owned()
+        } else {
+            source.replace(r#" -exact-exit-animation="vanish 350ms ease both""#, "")
+        };
+        let plan = contract::compile(&src).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let flags = exact_macos::build::swift_defines(&selected);
+        assert_eq!(flags.iter().any(|flag| flag == "MAC_EXITS"), exits);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains("#if MAC_EXITS\n      var turn: Turn?"));
+    }
+    for attr in ["", " -exact-animation-start-time=250"] {
+        let timed = source.replace("column animation", &format!("column{attr} animation"));
+        let plan = contract::compile(&timed).unwrap();
+        exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(header.contains("clock_origin("), !attr.is_empty());
+        assert_eq!(swift.contains("resumeTimedAnimations"), !attr.is_empty());
+    }
+    for (opacity, play, expected) in [
+        ("", "reverse both", false),
+        (" opacity=0", "reverse both", true),
+        (" opacity=0", "both", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes fadeAway:
+  from visibility="visible"
+  to visibility="hidden"{opacity}
+component App:
+  view:
+    box animation="fadeAway 600ms {play}"
+"#
+        ))
+        .unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(
+            header.contains("clock_origin("),
+            expected,
+            "{opacity} {play}"
+        );
+        assert_eq!(swift.contains("resumeTimedAnimations"), expected);
+    }
     let bad = contract::compile(
         &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
     )
@@ -333,5 +377,54 @@ component App:
         assert_eq!(swift.contains("struct ViewTimeline {"), view, "{name}");
         assert_eq!(swift.contains("view = MotionViewSource("), view, "{name}");
         assert!(!swift.contains("class MacSwipeInput"));
+    }
+}
+
+#[test]
+fn text_shadow_refusals_name_a_label_with_visible_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    for (element, key) in [
+        (r#"text "7" overflow="hidden""#, "value.style.shadow_clip"),
+        ("column", "value.style.text_shadow"),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    {element} text-shadow=\"0 1px 3px black\"\n"
+        ))
+        .unwrap();
+        let errors = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| {
+                e.key.as_deref() == Some(key)
+                    && e.guidance.as_deref()
+                        == Some(
+                            "Apply `text-shadow` to a standalone text label with visible overflow.",
+                        )
+            }),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn text_shadow_requires_static_digits() {
+    let dir = tempfile::tempdir().unwrap();
+    for mode in ["numeric", "numeric-countdown"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    text "78" -exact-content-transition="{mode}" text-shadow="0 1px 3px black"
+"#
+        ))
+        .unwrap();
+        let errors = exact_macos::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| {
+                e.key.as_deref() == Some("style.content_transition")
+                    && e.guidance.as_deref().is_some_and(|hint| {
+                        hint.contains("-exact-content-transition") && hint.contains("text-shadow")
+                    })
+            }),
+            "{errors:?}"
+        );
     }
 }

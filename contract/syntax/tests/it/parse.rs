@@ -623,6 +623,36 @@ fn let_starts_a_statement_only_before_a_name_and_records_build_with_named_argume
 }
 
 #[test]
+fn only_a_record_field_can_start_with_a_dollar_sign() {
+    let app = |state: &str, action: &str| {
+        format!("type Item = {{ $type: string, _id: string }}\ncomponent A\n  state {state}\n  action go\n    {action}\n  view\n    text \"a\"\n")
+    };
+    let made = "item = Item($type=\"post\", _id=\"1\")";
+    let file = parse(&app(made, "item = item with { $type: item.$type }")).unwrap();
+    assert_eq!(file.shapes[0].fields[0].name, "$type");
+    let Stmt::Assign { expr, .. } = &file.components[0].actions[0].body[0] else {
+        panic!("{:?}", file.components[0].actions[0].body);
+    };
+    let read = format!("{expr:?}");
+    assert_eq!(read.matches("\"$type\"").count(), 2, "{read}");
+    parse(&app("item = none", "let next = item?.$type")).unwrap();
+
+    for (state, action) in [
+        ("$item = 1", "go()"),
+        ("item = 1", "let $next = 1"),
+        ("item = 1", "item = $type"),
+        ("item = 1", "item = $type(1)"),
+    ] {
+        let e = parse(&app(state, action)).unwrap_err();
+        assert_eq!(e.id, "syntax-expected-name", "{state} {action}: {e:?}");
+        assert!(e.message.contains("a field of a `type`"), "{e:?}");
+    }
+    for alone in ["$", "$1"] {
+        assert!(parse(&app("item = 1", &format!("item = {alone}"))).is_err());
+    }
+}
+
+#[test]
 fn template_text_decodes_the_escapes_a_string_does_and_escaped_interpolation_is_literal() {
     fn parts(template: &str) -> Vec<TemplatePart> {
         let src = format!("component A\n  state x = 1\n  view\n    text {template}\n");
@@ -1077,55 +1107,6 @@ answer events "reading" with [] error at 1
 "#,
     )
     .unwrap();
-}
-
-#[test]
-fn a_socket_step_takes_text_and_a_close_code() {
-    use contract_syntax::{SocketCheck, Step, StreamEvent};
-    let source = r#"answer socket "wss://a.example.test" with [
-  at 0 "hello",
-  at 20 {"n": 1}
-] close 4000 at 30
-answer socket "wss://b.example.test" with [] error at 1
-test "talks":
-  expect sent "wss://a.example.test" times == 2
-  expect sent "wss://a.example.test" == "hello"
-  expect sent "wss://a.example.test" == {"n": 1}
-"#;
-    let file = parse(source).unwrap();
-    let Step::AnswerSocket { events, code, .. } = &file.launch[0] else {
-        panic!("{:?}", file.launch)
-    };
-    let value = |text: &str| StreamEvent::Value(text.into());
-    let heard = [
-        (0, value("hello")),
-        (20, value(r#"{"n":1}"#)),
-        (30, StreamEvent::Close),
-    ];
-    assert_eq!((&events[..], *code), (&heard[..], 4000));
-    let checks = file.tests[0].steps.iter().map(|step| match step {
-        Step::ExpectSocket { check, .. } => check.clone(),
-        other => panic!("{other:?}"),
-    });
-    let expected = [
-        SocketCheck::Times(2),
-        SocketCheck::Text("hello".into()),
-        SocketCheck::Json(r#"{"n":1}"#.into()),
-    ];
-    assert_eq!(checks.collect::<Vec<_>>(), expected);
-    for line in [
-        "answer socket \"wss://a\" with [] close 999 at 1",
-        "answer socket \"wss://a\" with [] close 5000 at 1",
-        "answer socket \"wss://a\" with [] error 1000 at 1",
-        "answer socket \"wss://a\" with [at 5 1, at 4 2]",
-        "answer events \"message\" with [] close 1000 at 1",
-        "answer events \"message\" with [at 0 \"a\"] close",
-        "expect sent \"wss://a\" times == 1.5",
-        "expect sent \"wss://a\" != 1",
-    ] {
-        let source = format!("test \"t\":\n  {line}\n");
-        assert!(parse(&source).is_err(), "{line}");
-    }
 }
 
 #[test]

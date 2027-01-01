@@ -35,7 +35,7 @@ fn account_controls_post_to_the_mounted_view() {
 #[test]
 #[ignore = "links the AppKit account archive and its Swift controls"]
 fn macos_account_controls_link() {
-    let app = account_app("controls");
+    let app = with_login_setting(account_app("controls"));
     build_app(
         app.path(),
         &crate::MacosBuildOptions {
@@ -45,6 +45,164 @@ fn macos_account_controls_link() {
         },
     )
     .unwrap();
+}
+
+/// The app with a switch above its sign-in that opens it at login.
+fn with_login_setting(app: tempfile::TempDir) -> tempfile::TempDir {
+    use exact_module_schema::local::login_item::PACKAGE_ID;
+    let manifest = app.path().join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["packages"] = serde_json::json!([PACKAGE_ID]);
+    fs::write(manifest, json.to_string()).unwrap();
+    let path = app.path().join("app.contract");
+    let mut source = fs::read_to_string(&path).unwrap();
+    let import = format!("use loginItem, setLoginItem, LoginItem from \"{PACKAGE_ID}\"\n");
+    let setting = r#"  resource opens = loginItem() as shape LoginItem
+  mutation opening as shape LoginItem
+  action toggle(enabled: bool):
+    send opening = setLoginItem(enabled=enabled)
+"#;
+    let control = r#"      input type="checkbox" switch checked=opens.enabled input=toggle aria-label="Open at login" testId="toggle"
+"#;
+    for (at, added) in [
+        ("type Note", import.as_str()),
+        ("  action ", setting),
+        ("      if account.state", control),
+    ] {
+        let place = source.find(at).unwrap();
+        source.insert_str(place, added);
+    }
+    fs::write(path, source).unwrap();
+    app
+}
+
+fn login_notes() -> tempfile::TempDir {
+    let notes = tempfile::tempdir().unwrap();
+    let from = root().join("modules/packages/login-item/tests/notes");
+    for name in ["app.contract", "app.json"] {
+        fs::copy(from.join(name), notes.path().join(name)).unwrap();
+    }
+    notes
+}
+
+#[test]
+fn a_collection_links_the_login_setting() {
+    let notes = login_notes();
+    let account = with_login_setting(account_app("controls"));
+    for app in [&notes, &account] {
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        let mut config = MacosAppConfig::load(app.path()).unwrap();
+        let selected = presented.select(&mut config, false);
+        assert!(selected.origin && selected.archive_plan.app_modules);
+        let (header, swift) = emit_links(&selected);
+        for op in ["take", "live", "issuer", "publish", "reply"] {
+            assert!(
+                header.contains(&format!("exact_origin_modules_{op}(")),
+                "{op}"
+            );
+            let alias = format!("let exact_app_modules_{op} = exact_origin_modules_{op}\n");
+            assert_eq!(swift.matches(&alias).count(), 1, "{op}");
+        }
+        assert!(!header.contains("exact_app_modules_"));
+        assert!(!header.contains("exact_origin_modules_retire"));
+    }
+}
+
+#[test]
+fn a_login_setting_does_not_admit_other_providers() {
+    let notes = login_notes();
+    let dir = notes.path();
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    let module = dir.join("modules/one");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  read status() -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("macos/One.swift"),
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+
+final class OneModule: ExactModule {
+  func status(context: CallContext, args: LocalOne_StatusArgs) async throws -> String {
+    "ready"
+  }
+}
+"#,
+    )
+    .unwrap();
+    json["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/one".into());
+    fs::write(&manifest, json.to_string()).unwrap();
+    let add = |import: &str, resource: &str| {
+        let mixed = source.replace(
+            "  resource login",
+            &format!("  resource {resource}\n  resource login"),
+        );
+        fs::write(&entry, format!("use {import}\n{mixed}")).unwrap();
+    };
+    add(
+        r#"status from "local/one""#,
+        "label = status() as shape string",
+    );
+    let (plan, map, origin, _) = compile_mapped_app(None, dir, None).unwrap();
+    assert!(origin.is_some());
+    let refusal = crate::admit::check_build_plan(&plan, dir, &map, true, false, false).unwrap_err();
+    assert!(
+        refusal[0].message.contains("app-owned Swift calls"),
+        "{refusal:?}"
+    );
+
+    let clipboard = exact_module_schema::local::clipboard::PACKAGE_ID;
+    json["packages"][1] = clipboard.into();
+    json["grants"] = serde_json::json!(["clipboard.read"]);
+    fs::write(&manifest, json.to_string()).unwrap();
+    add(
+        &format!(r#"clipboardKinds, ClipboardKinds from "{clipboard}""#),
+        "kinds = clipboardKinds() as shape ClipboardKinds",
+    );
+    let error = compile_mapped_app(None, dir, None)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("clipboardKinds") && error.contains("without collections"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_login_setting_does_not_admit_document_windows_in_a_collection() {
+    for app in [login_notes(), with_login_setting(account_app("controls"))] {
+        let dir = app.path();
+        let manifest = dir.join("app.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        json["host"]["macos"]["document"] =
+            serde_json::json!({"name":"Note","type":"dev.exact.login.note","extension":"note"});
+        fs::write(manifest, json.to_string()).unwrap();
+        let (plan, map, origin, account) = compile_mapped_app(None, dir, None).unwrap();
+        assert!(origin.is_some());
+        let refusal =
+            crate::admit::check_build_plan(&plan, dir, &map, true, account.is_some(), false)
+                .unwrap_err();
+        assert_eq!(refusal[0].key.as_deref(), Some("host.macos.document"));
+        assert!(
+            refusal[0]
+                .message
+                .contains("needs a Swift module that calls openDocument"),
+            "{refusal:?}"
+        );
+    }
 }
 
 #[test]

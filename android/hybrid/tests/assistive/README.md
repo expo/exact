@@ -15,9 +15,9 @@ language.
 
 The probe also checks a revealed item painted outside its row and status icon
 choices during height changes, translation, clipping and predictive Back.
-It checks both bars before attachment, navigation alone after attachment and an
-update of the window's attributes, the status icons in an open dialog and the
-contrast setting of a new dialog. It turns a mouse
+It checks both bars before attachment, both choices during Back and the
+navigation buttons at each edge. An attached dialog can update the buttons
+and its window attributes while its canvas controls the status icons. It turns a mouse
 wheel over a nested list, a snapping rail, a native view and a multiline editor.
 It checks offset reports during row reveals and verifies that an aligned row
 cancels a pending snap. Back must block wheel input on the canvas of a page,
@@ -70,7 +70,7 @@ probe=android/hybrid/tests/assistive
 set --
 for file in "$host"/*.kt; do
     case "$file" in
-        */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
+        */FieldSchemeStub.kt|*/HintSizeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/InlineControlsStub.kt|*/AtomsStub.kt|*/TextSelectionStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
@@ -82,7 +82,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/scroll/WheelScroll.kt" "$host/scroll/ScrollSnap.kt" "$host"/nativeviews/*.kt \
     "$host/press/PressDetail.kt" "$host/press/PressFeedback.kt" "$host/gestures/TapPositions.kt" "$host"/predictiveback/*.kt \
     "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BorderPattern.kt" "$host/paint/BoxShadow.kt" "$host/paint/ImageBlur.kt" \
-    "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/colours/ExactDynamicPalette.kt" \
+    "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/fields/HintSize.kt" "$host/colours/ExactDynamicPalette.kt" \
     "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
     "$host/atoms/Atoms.kt" "$host/atoms/TextRuns.kt" "$host/atoms/FieldAtoms.kt" "$host/text/TextSelection.kt" \
     "$host/tier2/GlyphTextRenderer.kt" "$host/tier2/ExglWire.kt" \

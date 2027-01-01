@@ -1,16 +1,37 @@
 //! A polled first layout records as it goes. Synchronous layouts can defer recording
 //! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
+#[path = "settle/added_columns.rs"]
+mod added_columns;
+#[path = "settle/cells.rs"]
+mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
+#[path = "settle/early.rs"]
+mod early;
 #[path = "settle/framed.rs"]
 mod framed;
+#[path = "settle/into_flow.rs"]
+mod into_flow;
+#[path = "settle/kept.rs"]
+mod kept;
+#[path = "settle/own_lines.rs"]
+mod own_lines;
 use crate::common::{block, px, registry, sized, space};
 use exact_layout::*;
 
 fn revalidated(job: &mut LayoutJob, root: NodeKey, whole: bool) -> (RevalidationResult, u32) {
+    lay_out(job, root, space(600), whole)
+}
+
+fn lay_out(
+    job: &mut LayoutJob,
+    root: NodeKey,
+    space: ConstraintSpace,
+    whole: bool,
+) -> (RevalidationResult, u32) {
     let slices = LayoutCheckpoints::default();
-    let roots = [(root, space(600), Solver::Block)];
+    let roots = [(root, space, Solver::Block)];
     let mut fut = job.txn_revalidate_roots(&roots, &slices);
     let mut budget = Budget::new(u32::MAX);
     let result = if whole {
@@ -226,11 +247,12 @@ fn a_first_layout_settles_to_the_same_geometry_before_an_edit() {
     assert_eq!((held.full_roots, held.short_circuits), (0, 1));
 }
 
-/// A box takes a new root, is laid out there and then edited, all in one turn. Its record
-/// names a box above its old parent, its containing block, until its new root records.
+/// A box takes a new root, is laid out there and then edited, in that turn or, with new letters,
+/// in the next one. Its record names a box above its old parent, its containing block, until its
+/// new root records.
 #[test]
 fn an_edit_reaches_the_root_that_a_turn_gave_a_positioned_box() {
-    for whole in [false, true] {
+    for (whole, letters) in [(false, false), (true, false), (true, true)] {
         let mut tree = SimpleTree::default();
         let root = tree.insert(None, block());
         let body = tree.insert(Some(root), block());
@@ -245,11 +267,19 @@ fn an_edit_reaches_the_root_that_a_turn_gave_a_positioned_box() {
         job.begin_txn();
         let own = job.txn_insert(None, block());
         job.txn_reparent(moved, own, 0);
-        revalidated(&mut job, own, whole);
+        let mut at = space(600);
+        lay_out(&mut job, own, at, whole);
+        if letters {
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            at.env = EnvRevision(at.env.0 + 1);
+            job.set_environment(at.env);
+            job.begin_txn();
+            lay_out(&mut job, own, at, whole);
+        }
         assert_eq!(width_of(&job, moved), px(100));
         job.txn_set_style(leaf, sized(50., 10.));
-        revalidated(&mut job, own, whole);
-        assert_eq!(width_of(&job, moved), px(50), "whole={whole}");
+        lay_out(&mut job, own, at, whole);
+        assert_eq!(width_of(&job, moved), px(50), "{whole} {letters}");
     }
 }
 

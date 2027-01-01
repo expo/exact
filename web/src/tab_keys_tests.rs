@@ -139,8 +139,21 @@ fn a_group_ships_only_the_keys_it_takes() {
         let compiled = group_beside_a_radio(&list);
         let script = select(&Plan::new(&compiled)).script.unwrap();
         assert_eq!(script.keys, Some(keys), "{list}");
+        let groups: serde_json::Value = serde_json::from_str(&rules(script)).unwrap();
+        for group in ["toolbar", "radiogroup", "menu", "tablist"] {
+            assert_eq!(
+                groups.get(group).is_some(),
+                group == role || group == "radiogroup",
+                "{list} {group}"
+            );
+        }
         for fragment in [false, true] {
             let script = install(script, fragment);
+            assert_eq!(
+                script.contains("p.role==='toolbar'"),
+                role == "toolbar",
+                "{list}"
+            );
             for token in ["Home", "End", "scrollIntoView"] {
                 assert_eq!(script.contains(token), ends, "{list} {token}");
             }
@@ -155,12 +168,27 @@ fn a_group_ships_only_the_keys_it_takes() {
 }
 
 #[test]
-fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
+fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
     let toolbar = |body: &str| format!("row role=\"toolbar\":\n        {body}");
     let grid =
         |body: &str| format!("column role=\"grid\":\n        row role=\"row\":\n          {body}");
     let two = "button \"One\"\n        button \"Two\"";
     for (view, widgets, grids) in [
+        (r#"column role="listbox":
+        text "Bold" role="option""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem""#.into(), true, false),
+        (r#"column role="tree":
+        text "Folder" role="treeitem" keydown=hear"#.into(), false, false),
+        (r#"input aria-label="Type" aria-controls="popup"
+      column role="listbox" id="popup":
+        text "Bold" role="option""#.into(), false, false),
+        (r#"list virtualized=true role="tree" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), false, false),
+        (r#"list virtualized=false role="tree":
+        for i in range(200) key=i:
+          text `${i}` role="treeitem""#.into(), true, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -191,9 +219,115 @@ fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
         assert_eq!(page.contains("data-exact-arrows"), widgets, "{view}");
         assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
+        assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }
+}
+
+#[test]
+fn dialog_recovery_and_modal_group_boundaries_are_selected_separately() {
+    let dialog = r#"dialog id="confirm" aria-label="Confirm""#;
+    let toolbar = r#"row role="toolbar":
+        button "One"
+        button "Two" commandfor="confirm" command="show-modal""#;
+    let emits = |view: &str, arms| {
+        let compiled = group_beside_a_radio(view);
+        let script = select_arms(&Plan::new(&compiled), arms).script.unwrap();
+        let js = install(script, false);
+        (js.contains("openers"), js.contains("dialog:modal"))
+    };
+    let check = |view: &str| emits(view, BTreeMap::new());
+    let guarded = format!("{toolbar}\n      if false:\n        {dialog}");
+    let sibling = format!("{toolbar}\n      {dialog}");
+    let nested = format!("{toolbar}\n        {dialog}");
+    let plain = r#"row role="toolbar":
+        button "One"
+        button "Two""#;
+    assert_eq!(check(plain), (false, false));
+    assert_eq!(check(dialog), (false, false));
+    assert_eq!(check(&guarded), (false, false));
+    assert_eq!(emits(&guarded, BTreeMap::from([(0, 0)])), (true, false));
+    assert_eq!(check(&sibling), (true, false));
+    let mixed = group_beside_a_radio(&format!(
+        r#"{sibling}
+      column role="listbox":
+        text "Bold" role="option""#
+    ));
+    let script = select(&Plan::new(&mixed)).script.unwrap();
+    assert!(script.listbox && script.returns);
+    assert!(install(script, false).contains("!choice(p)&&supplied(p)"));
+    assert_eq!(check(&nested), (true, true));
+    assert_eq!(check(&format!("{plain}\n      {dialog}")), (false, false));
+    let outside = r#"button "Open" commandfor="confirm" command="show-modal""#;
+    assert_eq!(
+        check(&format!("{plain}\n      {outside}\n      {dialog}")),
+        (false, false)
+    );
+}
+
+#[test]
+fn a_page_looks_for_the_field_of_a_popup_only_where_the_names_are_computed() {
+    for (id, controls, looks) in [
+        ("", "aria-controls=`options-${count}`", false),
+        ("id=\"popup\"", "", false),
+        ("id=\"popup\"", "aria-controls=\"other\"", false),
+        ("id=\"popup\"", "aria-controls=`options-${count}`", true),
+        (
+            "id=`options-${count}`",
+            "aria-controls=`options-${count}`",
+            true,
+        ),
+        ("id=`options-${count}`", "", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      input aria-label="Type" {controls}
+      column role="listbox" {id}:
+        text "Bold" role="option"
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        let page = install(script, false);
+        assert_eq!(page.contains("[aria-controls~="), looks, "{id} {controls}");
+    }
+}
+
+#[test]
+fn a_field_of_another_route_does_not_take_the_keys_of_a_listbox() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/"
+  second "/second"
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        input aria-label="Type" aria-controls="items"
+        column id="items" role="listbox":
+          text "Popup" role="option"
+      if top(nav).name == "second":
+        column id="items" role="listbox":
+          text "Bold" role="option"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    // Each route shows the first arm of its own condition.
+    for (route, shown, keys) in [("home", [0, 1], false), ("second", [1, 0], true)] {
+        let arms = shown.into_iter().enumerate();
+        let selection = select_arms(&plan, arms.map(|(id, arm)| (id as u32, arm)).collect());
+        assert_eq!(!selection.supplied.is_empty(), keys, "{route}");
+    }
+    // A page that changes its route in place asks which field is there.
+    assert!(select(&plan).script.unwrap().popups);
 }
 
 #[test]
@@ -656,13 +790,18 @@ component Item:
     let script = select(&Plan::new(&compiled)).script;
     let expected = Script {
         keys: Some(Keys::Menus),
+        groups: std::array::from_fn(|i| ROLE_KEYS[i].role == "menu"),
         menu: true,
         fieldset: false,
         inert: Default::default(),
         dialogs: false,
+        returns: false,
         replace: false,
         menu_ends: true,
         widgets: false,
+        tree: false,
+        listbox: false,
+        popups: false,
         grid: false,
         own_grid: false,
         own_groups: false,
@@ -815,4 +954,124 @@ component Item:
     let script = select(&Plan::new(&raw)).script.expect("menu arrow keys");
     assert_eq!(script.keys, Some(Keys::Roving));
     assert!(script.fieldset);
+}
+
+#[test]
+fn groups_can_change_role_or_come_from_the_editor() {
+    let source = group_beside_a_radio(
+        r#"row role=(key == "a" ? "tablist" : "toolbar"):
+        button "Open" role="tab"
+        button "Save" role="tab""#,
+    );
+    let mut plan = Plan::new(&source);
+    let emitted = |plan: &Plan| rules(select(plan).script.unwrap());
+    let groups = emitted(&plan);
+    assert!(groups.contains("\"tablist\":") && groups.contains("\"toolbar\":"));
+    assert!(!groups.contains("\"menu\":"));
+    plan.facts.replies.handle_sites.insert(0);
+    assert!(emitted(&plan).contains("\"menu\":"));
+}
+
+#[test]
+fn an_unknown_role_keeps_the_rules_of_every_group() {
+    let group = |role: &str| {
+        let source = group_beside_a_radio(&format!(
+            "row role={role}:\n        button \"Open\" role=\"tab\""
+        ));
+        let script = select(&Plan::new(&source)).script.unwrap();
+        (script.groups, rules(script))
+    };
+    let (groups, emitted) = group("key");
+    assert_eq!(groups, [true; ROLE_KEYS.len()]);
+    for role in ["toolbar", "radiogroup", "menu", "tablist"] {
+        assert!(emitted.contains(&format!("\"{role}\":")), "{emitted}");
+    }
+    let (groups, emitted) = group("\"tablist\"");
+    assert_ne!(groups, [true; ROLE_KEYS.len()]);
+    assert!(!emitted.contains("\"menu\":"), "{emitted}");
+}
+
+#[test]
+fn tab_rel_only_accepts_known_words_and_never_reaches_a_button() {
+    let page = |rel: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state on = false
+  action choose:
+    on = !on
+  view:
+    button "Find" role="tab" rel={rel} aria-selected=on press=choose
+"#
+        ))
+    };
+    for value in [
+        r#""""#,
+        r#""Search""#,
+        r#""search action""#,
+        r#""action search""#,
+        r#""search action action""#,
+        r#"(on ? "search action" : "")"#,
+    ] {
+        let html = page(value).unwrap();
+        let button = html
+            .split_once("<button")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(!button.contains(" rel="), "{button}");
+    }
+    for value in [r#""action""#, r#""search other""#, r#"(on ? "other" : "")"#] {
+        let why = page(value).unwrap_err();
+        assert!(why.contains("rel") && why.contains("any order"), "{why}");
+    }
+}
+
+#[test]
+fn return_presses_reaches_the_container_around_a_slot() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame():
+        button "Add"
+      Frame():
+        link "Open" href="https://example.org/"
+component Frame:
+  slot
+  view:
+    row -exact-return-presses="descendants":
+      children
+"#;
+    for value in ["descendants", "none"] {
+        let source = source.replace("descendants", value);
+        let html = crate::expr_tests::build(&source).unwrap();
+        assert!(html.contains("<button") && html.contains("<a href="));
+    }
+}
+
+#[test]
+fn return_presses_requires_a_control_that_enter_can_activate() {
+    let page =
+        |body: &str| crate::expr_tests::build(&format!("component App:\n  view:\n    {body}\n"));
+    for body in [
+        r#"input aria-label="Name""#,
+        r#"input type="checkbox" aria-label="Ready""#,
+        r#"text "Just a label""#,
+        r#"textarea aria-label="Note""#,
+    ] {
+        let why = page(&format!(r#"{body} -exact-return-presses="descendants""#)).unwrap_err();
+        assert!(
+            why.contains("-exact-return-presses") && why.contains("Return"),
+            "{why}"
+        );
+    }
+    let paragraph = r#"text -exact-return-presses="descendants":
+      text "Open" href="https://example.org/""#;
+    assert!(page(paragraph).unwrap().contains("<a href="));
+    let link = r#"link "Open" href="https://example.org/""#;
+    for value in ["descendants", "none"] {
+        let html = page(&format!(r#"{link} -exact-return-presses="{value}""#)).unwrap();
+        assert_eq!(html, page(link).unwrap());
+    }
 }

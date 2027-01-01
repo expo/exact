@@ -277,6 +277,18 @@ fn an_exit_belongs_only_to_the_revision_that_removed_the_card() {
 }
 
 #[test]
+fn an_exit_that_finishes_before_the_restore_is_published_answers_once() {
+    let mut screen = Screen::open();
+    screen.press("dismiss");
+    let (ticket, _) = screen.show(&["exit"])[0];
+    screen.press("restore");
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Accepted));
+    screen.show(&[]);
+    assert_eq!(screen.answer(ticket, "finished"), Verdict::Dropped);
+    assert_eq!(screen.log(), "8, ");
+}
+
+#[test]
 fn restoring_the_card_during_its_exit_retires_the_answer() {
     let mut screen = Screen::open();
     screen.press("dismiss");
@@ -342,6 +354,30 @@ fn playback_that_the_system_discards_still_runs_the_action() {
     screen.show(&[]);
     assert_eq!(screen.answer(ticket, "cancelled"), Verdict::Accepted);
     assert_eq!(screen.log(), "tick, 1, ");
+}
+
+#[test]
+fn a_push_from_another_element_takes_over_no_motion_of_the_card() {
+    // The first line of the log pushes the card down. A new height starts a track of its own.
+    let timed = DECK.replace("translate 300ms", "height 300ms");
+    let grown = timed.replace("height=40", "height=(log == \"tick, \" ? 60 : 40)");
+    assert_ne!(timed, grown);
+    for (source, verdict) in [
+        (DECK, Verdict::Accepted),
+        (&timed, Verdict::Accepted),
+        (&grown, Verdict::Dropped),
+    ] {
+        for outcome in ["finished", "cancelled"] {
+            let mut screen = Screen::with(source);
+            screen.press("grade");
+            let ticket = screen.show(&["opacity"])[0].0;
+            screen.press("tick");
+            let card = screen.node("card");
+            let pushed = screen.engine.take_revision().unwrap().unwrap();
+            assert!(pushed.nodes.iter().any(|row| row.node == card));
+            assert_eq!(screen.answer(ticket, outcome), verdict, "{outcome}");
+        }
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Where a page of the web goes, and what the app learns of it (LLP 1231.000 D20).
 use super::*;
 use exact_plan::EventKind::{self, Currententrychange, Navigate, Navigateerror, Navigatesuccess};
+use std::time::{Duration, Instant};
 
 /// The site that a page of the web stays on.
 pub(super) struct Site {
@@ -66,6 +67,12 @@ impl Site {
         })
     }
 
+    /// WebKit already has the request for the page that is asked for.
+    fn begins(&self) {
+        let mut before = self.before.borrow_mut();
+        before.iter_mut().for_each(|before| before.left = true);
+    }
+
     /// Whether a step has to wait for the rule.
     pub(super) fn waits(&self, step: &glib::Object) -> bool {
         let mut steps = self.steps.borrow_mut();
@@ -80,9 +87,19 @@ impl Site {
 pub(super) struct Moves {
     last: RefCell<Place>,
     /// The last report, while it waits for the app.
-    waits: RefCell<std::sync::Weak<Mutex<Option<Told>>>>,
+    waits: RefCell<std::sync::Weak<Mutex<Option<Report>>>>,
     /// The link that the person pressed, if the last step was one. The next page to start is its.
     pub(super) link: RefCell<Option<String>>,
+    /// The last steps of a page whose app decides, each with its `navigationType`. The rule stops
+    /// those of the page itself, and WebKit then names only the address.
+    steps: RefCell<VecDeque<(String, &'static str)>>,
+    /// The redirect that the app decides about. WebKit reports the page before it as failed.
+    turned: RefCell<Option<String>>,
+    /// The step that waits for the action of the app, and another number for each.
+    held: RefCell<Option<Held>>,
+    turn: Cell<u64>,
+    /// Where the page itself has just begun to go, as [`STEPS`] says, and when it said so.
+    next: RefCell<Option<(Instant, String)>>,
     /// The page that still loads is there.
     arrived: Cell<bool>,
     /// A page is on its way or still loads. Its end is one event.
@@ -95,6 +112,81 @@ pub(super) struct Moves {
     pub(super) status: Cell<u32>,
 }
 
+/// A step that waits for the action of the app.
+struct Held {
+    kind: &'static str,
+    address: String,
+    /// WebKit still holds the request. Without one, the step was refused as it came.
+    decision: Option<Decision>,
+}
+
+/// What WebKit asks about a request. It takes no answer for a yes, so this one says no.
+struct Decision(Rc<WebKit>, glib::Object, Cell<bool>);
+
+impl Drop for Decision {
+    fn drop(&mut self) {
+        self.0.decide(&self.1, self.2.get());
+    }
+}
+
+/// WebKit asks about a step without saying whether the page or a frame in it takes it, so the page
+/// names its own first: a link as it is pressed, and a form as its fields are gathered, which
+/// `form.submit()` does too. A `navigate` event names a step of a script, and WebKit sends one only
+/// to a page with `allow-same-origin`.
+/// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constructing-the-form-data-set>
+/// <https://html.spec.whatwg.org/multipage/nav-history-apis.html#has-entries-and-events-disabled>
+pub(super) const STEPS: &str = r##"
+let sent;
+const name = address => webkit.messageHandlers.steps.postMessage(address);
+const goes = (address, target) => {
+    target = (target ?? document.querySelector("base[target]")?.target ?? "").toLowerCase();
+    if (["", "_self", "_top", "_parent", window.name.toLowerCase()].includes(target)) {
+        name(new URL(address, document.baseURI).href);
+    }
+};
+addEventListener("click", event => {
+    const link = event.composedPath().find(node => node.matches?.("a[href], area[href]"));
+    // A place in the page is no step.
+    const [page, place] = link?.href.split?.("#") ?? [];
+    if (!link || place !== undefined && page === document.URL.split("#")[0]) return;
+    goes(link.getAttribute("href"), link.getAttribute("target"));
+    setTimeout(() => event.defaultPrevented && name(""));
+}, true);
+const sends = (form, by) => {
+    const has = name => by?.getAttribute("form" + name) ?? form.getAttribute(name);
+    const address = new URL(has("action") || document.URL, document.baseURI);
+    const gets = has("method")?.toLowerCase() !== "post";
+    if (gets) address.search = address.hash = "";
+    goes(gets ? address + "?" : address, has("target"));
+};
+addEventListener("submit", event => sent = event, true);
+addEventListener("formdata", ({ target }) => {
+    const pressed = sent?.target === target && !sent.defaultPrevented;
+    sends(target, pressed ? sent.submitter : null);
+    sent = null;
+}, true);
+globalThis.navigation?.addEventListener("navigate", ({ destination }) => {
+    if (!destination.sameDocument) name(destination.url);
+}, true);
+"##;
+
+/// How long a name counts. WebKit asks right after it, but `new FormData(form)` also names a form,
+/// which the page then need not send.
+const NAMED: Duration = Duration::from_secs(1);
+
+/// The same for a form of a page without scripts, where WebKit gives no event to [`STEPS`]. The
+/// form that the person sends has the focus. After a press inside a frame, the frame has it. After
+/// one on a label nothing has, and the label is under the pointer.
+const FOCUSED: &str = r##"
+{
+    const { activeElement, body } = document;
+    const field = activeElement === body ? document.querySelector("label:hover")?.control : activeElement;
+    const form = field?.form;
+    const submits = other => other.form === form && ["submit", "image"].includes(other.type);
+    if (form) sends(form, submits(field) ? field : [...document.querySelectorAll("button, input")].find(submits));
+}
+"##;
+
 #[derive(Clone, Default, PartialEq)]
 struct Place {
     url: String,
@@ -103,9 +195,53 @@ struct Place {
     forward: bool,
 }
 
+impl Moves {
+    pub(super) fn starts(&self, step: webkit::Step) {
+        let mut steps = self.steps.borrow_mut();
+        // Those of a frame in the page are never asked for.
+        if steps.len() == 64 {
+            steps.pop_front();
+        }
+        let kind = step.kind();
+        steps.push_back((step.address, kind));
+    }
+
+    pub(super) fn names(&self, address: &[u8]) {
+        let address = std::str::from_utf8(address).ok();
+        self.next
+            .replace(address.map(|address| (Instant::now(), address.to_owned())));
+    }
+
+    /// Whether the page itself takes this step. A form that gets adds its fields after the `?`.
+    pub(super) fn named(&self, address: &str) -> bool {
+        let ours = |(at, to): &mut (Instant, String)| {
+            let form = to.ends_with('?') && address.starts_with(&**to);
+            at.elapsed() < NAMED && (to == address || form)
+        };
+        self.next.borrow_mut().take_if(ours).is_some()
+    }
+
+    fn kind(&self, address: &str) -> &'static str {
+        let mut steps = self.steps.borrow_mut();
+        let at = steps.iter().rposition(|(to, _)| to == address);
+        at.and_then(|at| steps.remove(at))
+            .map_or("automatic", |(_, kind)| kind)
+    }
+}
+
 /// Whether `to` is a place in the page at `from`, so that going there starts no page.
 pub(super) fn within(from: &str, to: &str) -> bool {
     to.contains('#') && from.split('#').next() == to.split('#').next()
+}
+
+/// The nearest entry of the history at this address, and how far away it is.
+fn nearest(webkit: &WebKit, view: &Widget, address: &str) -> Option<(i32, glib::Object)> {
+    let ways = [-1, 1].into_iter().filter_map(|way| {
+        let mut entries = (0..).map_while(|n| Some((n, webkit.entry(view, n * way)?)));
+        let (n, (entry, _)) = entries.find(|(_, (_, to))| to == address)?;
+        Some((n, entry))
+    });
+    ways.min_by_key(|(n, _)| *n)
 }
 
 /// Whether WebKit is about to load a page, or does.
@@ -171,11 +307,17 @@ impl Load {
         self.moves.link.take();
         let site = &self.site;
         let here = self.here().map(|here| here.url);
-        let stays = site.home.borrow().as_ref() == Some(&origin(to));
+        let stays = !self.asks() && site.home.borrow().as_ref() == Some(&origin(to));
         if here.is_some_and(|here| within(&here, to)) || !open && stays {
             self.restore(webkit);
             return;
         }
+        self.lift(webkit, to);
+    }
+
+    /// Let the page leave for this address, which starts a page.
+    pub(super) fn lift(&self, webkit: &WebKit, to: &str) {
+        let site = &self.site;
         let asked = site.asked.replace(to.to_owned());
         let home = site.home.take().flatten();
         let mut before = site.before.borrow_mut();
@@ -199,14 +341,31 @@ impl Load {
     /// Whether the history has a page at this address. While WebKit asks for a step there, it can
     /// already be the current entry.
     pub(super) fn recalls(&self, webkit: &WebKit, address: &str) -> bool {
-        let Some(view) = self.view() else {
-            return false;
-        };
-        let has = |way: i32| {
-            let mut entries = (0..).map_while(|n| webkit.entry(&view, n * way));
-            entries.any(|(_, to)| to == address)
-        };
-        has(-1) || has(1)
+        self.view()
+            .is_some_and(|view| nearest(webkit, &view, address).is_some())
+    }
+
+    /// The page goes to one that the app has allowed before. The rule has stopped the step, since
+    /// only that tells it from the step of a frame.
+    fn goes_back(self: &Rc<Self>, webkit: &Rc<WebKit>, address: String) {
+        let (webkit, owner) = (webkit.clone(), Rc::downgrade(self));
+        // WebKit still ends the step that it has stopped.
+        glib::spawn_future_local(async move {
+            let load = owner.upgrade()?;
+            let view = load.view().filter(|_| !load.site.opens())?;
+            match nearest(&webkit, &view, &address) {
+                Some((0, _)) => {
+                    load.lift(&webkit, &address);
+                    webkit.reload(&view, false);
+                }
+                Some((_, entry)) => {
+                    load.lift(&webkit, &address);
+                    webkit.traverse(&view, &entry);
+                }
+                None => load.presses(format!("automatic\n{address}")),
+            }
+            Some(())
+        });
     }
 
     /// The page that is there stays, since the one of the app has not come.
@@ -223,7 +382,8 @@ impl Load {
         let turn = self.site.turn.get() + 1;
         self.site.turn.set(turn);
         let (webkit, owner) = (webkit.clone(), Rc::downgrade(self));
-        glib::spawn_future_local(stay(webkit, owner, home, turn));
+        let site = home.filter(|_| !self.asks());
+        glib::spawn_future_local(stay(webkit, owner, site, turn));
     }
 
     /// Follow the title, the history and the place within the page.
@@ -243,12 +403,26 @@ impl Load {
         });
     }
 
-    fn changes(&self) {
+    /// The address of the page that is there.
+    pub(super) fn address(&self) -> String {
+        let here = self.here().map(|here| here.url);
+        here.unwrap_or_else(|| self.moves.last.borrow().url.clone())
+    }
+
+    fn changes(self: &Rc<Self>) {
         // A place in the page loads nothing, so no stop waits for it.
         if !self.moves.busy.get() && !self.view().is_some_and(|view| loads(&view)) {
             self.moves.stopped.set(false);
         }
         let here = self.here();
+        // A step through the history can lead to a place in the page, which starts none.
+        if let (true, Some(here), Ok(webkit)) = (self.asks(), &here, self.app.webkit()) {
+            let waits = self.site.before.borrow().is_some();
+            let there = waits && here.url == *self.site.asked.borrow();
+            if there && !self.view().is_some_and(|view| loads(&view)) {
+                self.restore(&webkit);
+            }
+        }
         if here.is_some_and(|here| here != *self.moves.last.borrow()) {
             self.tells(Currententrychange, String::new(), Default::default());
         }
@@ -333,13 +507,142 @@ impl Load {
         self.tells(Navigate, to, Default::default());
     }
 
+    /// Ask a page without scripts whether it sends this form, or a frame in it does.
+    pub(super) fn finds(
+        self: &Rc<Self>,
+        webkit: &Rc<WebKit>,
+        step: webkit::Step,
+        decision: glib::Object,
+    ) {
+        let Some(view) = self.view() else {
+            return webkit.decide(&decision, false);
+        };
+        self.drops();
+        let turn = self.moves.turn.get();
+        let found = webkit.evaluate(&view, FOCUSED, Some(WORLD));
+        let (webkit, owner) = (webkit.clone(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            found.await;
+            let load = owner.upgrade();
+            let Some(load) = load.filter(|load| load.moves.turn.get() == turn) else {
+                return webkit.decide(&decision, false);
+            };
+            if load.moves.named(&step.address) {
+                return load.holds(&webkit, step.kind(), step.address, Some(decision));
+            }
+            load.moves.starts(step);
+            if !load.site.waits(&decision) {
+                webkit.decide(&decision, true);
+            }
+        });
+    }
+
+    /// Tell the app about a step that is refused, and take it again if the action lets it.
+    pub(super) fn decides(
+        self: &Rc<Self>,
+        webkit: &Rc<WebKit>,
+        kind: &'static str,
+        address: String,
+    ) {
+        match self.waits() {
+            true => self.holds(webkit, kind, address, None),
+            false => self.presses(format!("{kind}\n{address}")),
+        }
+    }
+
+    /// Let a step wait until the action has run. The page takes one step at a time, so a later one
+    /// takes its place.
+    pub(super) fn holds(
+        self: &Rc<Self>,
+        webkit: &Rc<WebKit>,
+        kind: &'static str,
+        address: String,
+        decision: Option<glib::Object>,
+    ) {
+        self.drops();
+        let turn = self.moves.turn.get();
+        let decision = decision.map(|asked| Decision(webkit.clone(), asked, Cell::new(false)));
+        let to = format!("{kind}\n{address}");
+        self.moves.held.replace(Some(Held {
+            kind,
+            address,
+            decision,
+        }));
+        let (answer, result) = oneshot::channel();
+        self.tell_of(Navigate, to, Default::default(), Some(answer));
+        let (webkit, owner) = (webkit.clone(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            let goes = result.await.unwrap_or(false);
+            let load = owner
+                .upgrade()
+                .filter(|load| load.moves.turn.get() == turn)?;
+            let held = load.moves.held.take()?;
+            load.answers(&webkit, held, goes);
+            Some(())
+        });
+    }
+
+    /// The step that waits comes to nothing.
+    pub(super) fn drops(&self) {
+        self.moves.turn.set(self.moves.turn.get() + 1);
+        self.moves.held.take();
+    }
+
+    fn answers(self: &Rc<Self>, webkit: &Rc<WebKit>, held: Held, goes: bool) {
+        let Held {
+            kind,
+            address,
+            decision,
+        } = held;
+        match decision {
+            Some(decision) => {
+                decision.2.set(goes);
+                match (goes, kind) {
+                    // The rule is lifted for this page already.
+                    (true, "redirect") => (),
+                    (true, _) => {
+                        self.moves.stopped.set(false);
+                        self.lift(webkit, &address);
+                        self.site.begins();
+                    }
+                    (false, "redirect") => self.turns(webkit, address),
+                    (false, _) => (),
+                }
+            }
+            None => {
+                if let Some(view) = self.view().filter(|_| goes) {
+                    self.leaves(webkit, &address, true);
+                    webkit.load(&view, &address);
+                }
+            }
+        }
+    }
+
+    /// A server sends the page of the app on, and the app does not let it.
+    pub(super) fn turns(self: &Rc<Self>, webkit: &Rc<WebKit>, to: String) {
+        self.moves.busy.set(false);
+        self.moves.stopped.set(false);
+        self.restore(webkit);
+        self.moves.turned.replace(Some(to));
+    }
+
     /// The page that is on its way, or that still loads, has failed. The one before it stays.
-    pub(super) fn breaks(self: &Rc<Self>, webkit: &Rc<WebKit>, error: &glib::Error) {
+    pub(super) fn breaks(
+        self: &Rc<Self>,
+        webkit: &Rc<WebKit>,
+        address: String,
+        error: &glib::Error,
+    ) {
         // Of `WebKitNetworkError` and of `WebKitPolicyError`.
         const CANCELLED: i32 = 302;
         const BLOCKED: i32 = 104;
-        let stopped = self.moves.stopped.take();
         let code = unsafe { (*error.as_ptr()).code };
+        if self.moves.turned.borrow().as_deref() == Some(&*address) {
+            self.moves.turned.take();
+            self.moves.broken.set(true);
+            return;
+        }
+        let stopped = self.moves.stopped.take();
         if self.ready.get() {
             self.moves.broken.set(true);
             // Not when a link of the page that is there took the place of the app's page.
@@ -358,6 +661,12 @@ impl Load {
             if code == BLOCKED && self.site.before.borrow().is_none() {
                 // The page tried to leave its site.
                 self.moves.busy.set(false);
+                if self.asks() {
+                    match self.moves.kind(&address) {
+                        webkit::BACK => self.goes_back(webkit, address),
+                        kind => self.decides(webkit, kind, address),
+                    }
+                }
                 return;
             }
             self.restore(webkit);
@@ -389,6 +698,16 @@ impl Load {
     }
 
     fn tells(&self, event: EventKind, destination: String, why: (&'static str, String)) {
+        self.tell_of(event, destination, why, None);
+    }
+
+    fn tell_of(
+        &self,
+        event: EventKind,
+        destination: String,
+        why: (&'static str, String),
+        answer: Option<oneshot::Sender<bool>>,
+    ) {
         let listens = matches!(
             self.page,
             Some(Page::Web { listens: true, .. } | Page::Document { links: true, .. })
@@ -420,16 +739,17 @@ impl Load {
             error,
             message,
         };
-        // A page can change its title faster than the app follows. The last change counts.
-        let changes = |told: &Told| told.event == Currententrychange;
-        if let Some(waits) = moves.waits.borrow().upgrade().filter(|_| changes(&told)) {
+        if let Some(waits) = moves.waits.borrow().upgrade() {
             let mut waits = waits.lock().unwrap();
-            if waits.as_ref().is_some_and(changes) {
-                *waits = Some(told);
+            // Only the last step can still go on.
+            let late =
+                |(last, asked): &Report| told.replaces(last) || asked.is_some() && answer.is_some();
+            if waits.as_ref().is_some_and(late) {
+                *waits = Some((told, answer));
                 return;
             }
         }
-        let told = Arc::new(Mutex::new(Some(told)));
+        let told = Arc::new(Mutex::new(Some((told, answer))));
         moves.waits.replace(Arc::downgrade(&told));
         self.tell(Said::Moved(told), Arc::default());
     }

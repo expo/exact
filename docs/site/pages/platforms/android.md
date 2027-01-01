@@ -53,7 +53,13 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. By default, Exact signs the APK with a local test key for your own phones and emulators. [Sign with your own key](#sign-with-your-own-key) to give the app to others.
+
+On macOS and Linux, new checkouts share your test key so a build from one can update an app from another without losing its data. Exact keeps `exact/android/debug.keystore` in your cache directory. It uses `$XDG_CACHE_HOME` if set and `$HOME/.cache` otherwise.
+
+A checkout that already has a key keeps it. If the cache is empty, build first from the checkout that signed the installed app. Exact will copy that key into the cache for new checkouts.
+
+Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
@@ -64,6 +70,16 @@ After an edit, build and install again. The first build from a source checkout c
 ### Build on Windows
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
+
+Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
+
+```powershell
+apksigner verify --print-certs .exact/build/android/app.apk
+```
+
+Keep `exact` and `android` as ordinary folders under `%LOCALAPPDATA%`. Exact refuses links and junctions there. Your account must own the key file. In **Properties → Security → Advanced**, check that inheritance is disabled and the only permission entry grants your account at least Read access.
+
+If Exact refuses the key, it leaves the file in place. Check its permissions or restore the original file. If you lose the key or the installed app used a temporary key, back up the app’s data before uninstalling it. Android requires an uninstall to switch keys.
 
 To package an APK on Windows from a prepared Android host stage, pass `--host-pack <dir>` (Windows only, with `--profile direct` and without `--release`). The stage provides `unsigned.apk`, `unstripped/libexact_android.so` and either `dex/classes.dex`, `app-classes.jar` with `kotlin-stdlib.jar`, or `kotlin/ExactActivity.kt` (the Kotlin form needs `KOTLIN_HOME` and a JDK with `jar.exe`). Add `--link-resources` to relink the manifest, `app.plan` and bundled images for a plain Contract app with text or images after text or image edits; layout, style, action or minimum-SDK changes require restaging the host. An installed Windows toolchain with an `android-builder` part uses its prebuilt hosts for matching plain apps without local Rust or `KOTLIN_HOME`.
 
@@ -159,7 +175,7 @@ tap save
 
 ## Diagnose a style refusal
 
-For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
+For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. For [visibility stops](../motion.md#hide-a-panel-after-it-has-closed), use one literal animation. A tooltip can fade out and hide without a separate timer.
 
 For `background-image`, write a complete gradient such as `background-image="linear-gradient(red, blue)"`. To switch gradients, [put a complete literal in each arm of a condition](../styles.md#layer-gradients-behind-a-container). Check and build refuse an interpolated angle, a computed string and a `match`.
 
@@ -188,6 +204,16 @@ If your app posts [messaging notifications](https://developer.android.com/traini
 ```
 
 Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
+
+## Receive a share
+
+To take links and text from the share sheet of other apps, declare [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-android) in `app.json`. The same declaration serves the web and iOS. To send the app what a browser sends, replace `org.example.shelf` with the app's package:
+
+```sh
+adb shell "am start -a android.intent.action.SEND -t text/plain \
+  -n org.example.shelf/exact.modules.exact_share.ShareTarget \
+  --es android.intent.extra.SUBJECT 'A page' --es android.intent.extra.TEXT 'https://example.org/'"
+```
 
 ## What Android shows
 
@@ -229,7 +255,7 @@ The canvas draws switches, checkboxes, sliders, progress bars and spinners in th
 
 ### Popovers and menus
 
-Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them it is in the middle of the screen. A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
+Android opens a popover in its own window and leaves the page undimmed. With a [`position-area`](../contract-grammar.md#popover-position-area) the popover opens at its button, and with a [`position-anchor`](../interactions.md#popovers) beside the box you name. It follows either as the page scrolls. Without them a panel is in the middle of the screen, and a `role="menu"` opens [below its button](../interactions.md#dialogs-menus-and-sheets). A tap outside reaches the control under your finger. For `popover="auto"` and `popover="hint"`, that tap or Back also requests dismissal. Android receives the outside touch as soon as your finger goes down. A button that targets the open popover runs its own command on release.
 
 A `manual` popover stays open on an outside tap or Back. Give it a button with `popovertarget` and `popovertargetaction="hide"`. An explicit `closedby` overrides these defaults. Use `any` for both ways to dismiss, `closerequest` for Back alone or `none` for neither.
 
@@ -245,10 +271,13 @@ A native view, such as a module's widget or a map, erases text, images and borde
 
 An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact check android` names one that exceeds this. The limits do not apply to files that `assets` in `app.json` lists. Play a longer video from a web address. A bundled sound for `audio` can be any size.
 
+A video plays on under an opaque box, so you can show the box until `playing`. A paused video under the box has no player: it sends `durationchange` when the box goes or the video plays.
+
 `exact check android` refuses these, which other platforms accept:
 
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- A `transition` that gives `visibility` a duration or a delay, also through `all`, in any of these cases: the box does not set its own `visibility`, that `visibility` can be `"unset"`, the easing for `visibility` is not `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`, or the box has an `id` and a `motion(..., then=...)` waits for that `id` or for a computed name. iOS and macOS refuse these cases too. To [hide a panel after it has closed](../motion.md#hide-a-panel-after-it-has-closed), choose between `"visible"` and `"hidden"` on the same box. For an immediate change, append `visibility 0s` to the list.
+- A `transition` list that animates `opacity`, `rotate`, `scale`, `transform`, `translate` or `visibility` and also has a property or easing that Android does not play, such as `color`, `steps()`, `step-start`, `step-end` or `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.

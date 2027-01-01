@@ -1,9 +1,11 @@
-//! Trusted browser sources use the same staged inputs for TypeScript and esbuild.
+//! Trusted browser sources use the same staged inputs for TypeScript and the bundler.
+use crate::bindings::Bindings;
 use crate::{
     bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools, ACTOR_GLOBALS,
     TARGET_ECMASCRIPT_EDITION,
 };
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,26 +16,18 @@ pub(super) fn check_snapshot(
     req: &BuildRequest<'_>,
     snapshot: &snapshot::Snapshot,
     roots: Option<&snapshot::PackageRoots>,
-) -> Result<PathBuf, BuildError> {
-    check_snapshot_with_direct(tools, req, snapshot, roots, None)
-}
-
-pub(super) fn check_snapshot_with_direct(
-    tools: &Tools,
-    req: &BuildRequest<'_>,
-    snapshot: &snapshot::Snapshot,
-    roots: Option<&snapshot::PackageRoots>,
     direct: Option<&crate::direct::DirectSurface>,
+    output: &crate::ToolOutput<'_>,
 ) -> Result<PathBuf, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
     crate::collected::write_contract_dts(&stage, req.contract_dts, direct)?;
-    check::types(
+    check::run(
         tools.checker(),
         &stage,
         req,
         &source,
-        &|c| c.output(),
+        output,
         roots,
         &snapshot.work,
     )?;
@@ -66,6 +60,7 @@ struct BundleKey {
     contract_reads: BTreeMap<String, String>,
     types: String,
     exports: Vec<String>,
+    preload: Vec<String>,
     temporary: bool,
     factory: Option<Factory>,
     rust: Option<(RustModule, Vec<String>)>,
@@ -119,16 +114,19 @@ pub fn factory_esm<'a>(
                 .get(i)
                 .ok_or_else(|| bundle_error("missing browser input map"))?;
             let js = std::str::from_utf8(bytes).map_err(|e| bundle_error(e.to_string()))?;
-            crate::maps::stage(&path, js, map)?;
+            crate::maps::stage(&path, js, map, tools.bundles_with_bun())?;
         } else {
             fs::write(path, bytes)?;
         }
     }
     let mut files = emit(
-        Command::new(tools.bundler()),
+        tools,
+        Bindings::default(),
+        Vec::new(),
         stage.path(),
         entry,
         Some(factory),
+        &[],
         maps.is_some(),
     )?;
     if let Some(inputs) = maps {
@@ -136,6 +134,7 @@ pub fn factory_esm<'a>(
             &stage.path().join("__exact_web/index.mjs.map"),
             inputs,
             true,
+            tools.bundles_with_bun(),
         )?;
     }
     files
@@ -182,6 +181,7 @@ fn upload_grants(stage: &Path) -> Result<serde_json::Value, BuildError> {
 
 /// Bundle the source methods and file `handlers` that the web host calls. Account pages instantiate the graph per login.
 /// With `rust`, the sources that `app.ts` does not export are the Rust module's.
+/// The page downloads the files of the lazy imports in `preload` once it is idle.
 pub fn bundle_app_sources(
     tools: &Tools,
     app: &Path,
@@ -191,12 +191,17 @@ pub fn bundle_app_sources(
     contract_dts: &str,
     expected_sources: &[String],
     handlers: &[&str],
+    preload: &[String],
     temporary: bool,
     factory: Option<Factory>,
     rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
     mut observe: impl FnMut(&Path),
 ) -> Result<Files, BuildError> {
+    let wrapped = factory.or(temporary.then_some(Factory::Page));
+    if wrapped.is_some() && !preload.is_empty() {
+        return Err(bundle_error("web_module_preload in app.json needs lazy imports in files of their own. A page with account operations, `dataActor` or `@exact/vision` keeps all of app.ts in one file, so remove web_module_preload"));
+    }
     let mut types = contract_dts.to_owned();
     crate::define::declare_settings(&mut types, settings);
     types.push_str(include_str!("web-storage.d.ts"));
@@ -209,7 +214,18 @@ pub fn bundle_app_sources(
         Some(&mut roots),
         Some(&mut probes),
         cache.as_deref_mut().map(|c| &mut c.stage),
-    );
+    )
+    .and_then(|snapshot| {
+        crate::define::check_settings(
+            app,
+            "app.ts",
+            settings,
+            &snapshot.work.env_reads,
+            |key| contract_reads.contains_key(key),
+            Some(&mut probes),
+        )?;
+        Ok(snapshot)
+    });
     for path in probes {
         observe(&path);
     }
@@ -269,178 +285,252 @@ pub fn bundle_app_sources(
             types: types.clone(),
             temporary,
             exports: exports.iter().map(|name| name.to_string()).collect(),
+            preload: preload.to_vec(),
             factory,
             rust: module.clone(),
         };
         if let Some((previous, files)) = cache.last.as_deref() {
             if *previous == key {
-                return Ok(files.clone());
+                let files = files.clone();
+                cache.stage.keep(snapshot, key.sources);
+                return Ok(files);
             }
         }
         Some((cache, key))
     } else {
         None
     };
-    crate::define::check_settings(settings, &snapshot.work.env_reads, |key| {
-        contract_reads.contains_key(key)
-    })?;
-    let stage = check_snapshot(tools, &req, &mut snapshot, Some(&roots))?;
-    if crate::local::enabled(&stage) {
-        return Err(bundle_error(
-            "Use the plain app.ts path for local package calls",
-        ));
-    }
-    // An entry point retains all its exports. Re-export just the selected methods.
-    let exports = exports
-        .iter()
-        .map(|key| serde_json::json!(key).to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let mut entry = format!("export {{ {exports} }} from './app.ts';\n");
+    let stage = snapshot.path().canonicalize()?;
     let http = snapshot.work.runtime_http || module.is_some();
-    let saved_pictures = temporary && (http || snapshot.work.storage);
-    if saved_pictures || snapshot.work.storage && handlers.contains(&"pickFiles") {
-        // The page can display a picked file or crop a saved picture.
-        entry.push_str("export { __exactStoredFile } from './__exact_storage.mjs';\n");
-    }
-    if let Some((_, names)) = &module {
-        entry.push_str("import { run } from './__exact_rust.mjs';\n");
-        for (i, name) in names.iter().enumerate() {
-            let name = serde_json::json!(name);
-            entry.push_str(&format!(
-                "const rust{i} = (...args) => run({name}, args);\nexport {{ rust{i} as {name} }};\n"
+    let bundle = || {
+        if crate::local::enabled(&stage) {
+            return Err(bundle_error(
+                "Use the plain app.ts path for local package calls",
             ));
         }
-    }
-    fs::write(stage.join("__exact_entry.mjs"), entry)?;
-    let mut bundler = Command::new(tools.bundler());
-    if snapshot.work.storage || http {
-        if app_id.is_empty() {
-            let feature = if snapshot.work.storage {
-                "import.meta.storage"
-            } else if snapshot.work.runtime_http {
-                "exact:http"
-            } else {
-                "a Rust source"
+        // An entry point retains all its exports. Re-export just the selected methods.
+        let exports = exports
+            .iter()
+            .map(|key| serde_json::json!(key).to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut entry = format!("export {{ {exports} }} from './app.ts';\n");
+        let saved_pictures = temporary && (http || snapshot.work.storage);
+        if saved_pictures || snapshot.work.storage && handlers.contains(&"pickFiles") {
+            // The page can display a picked file or crop a saved picture.
+            entry.push_str("export { __exactStoredFile } from './__exact_storage.mjs';\n");
+        }
+        if let Some((_, names)) = &module {
+            entry.push_str("import { run } from './__exact_rust.mjs';\n");
+            for (i, name) in names.iter().enumerate() {
+                let name = serde_json::json!(name);
+                entry.push_str(&format!(
+                    "const rust{i} = (...args) => run({name}, args);\nexport {{ rust{i} as {name} }};\n"
+                ));
+            }
+        }
+        fs::write(stage.join("__exact_entry.mjs"), entry)?;
+        let mut bindings = Bindings::default();
+        if snapshot.work.storage || http {
+            if app_id.is_empty() {
+                let feature = if snapshot.work.storage {
+                    "import.meta.storage"
+                } else if snapshot.work.runtime_http {
+                    "exact:http"
+                } else {
+                    "a Rust source"
+                };
+                return Err(bundle_error(format!("Set app.id before using {feature}")));
+            }
+            let database = serde_json::json!(format!("exact:app-files:{app_id}")).to_string();
+            let select = |source: &str, mark: &str, keep: bool| {
+                source
+                    .split(mark)
+                    .enumerate()
+                    .filter_map(|(i, part)| (keep || i % 2 == 0).then_some(part))
+                    .collect::<String>()
             };
-            return Err(bundle_error(format!("Set app.id before using {feature}")));
-        }
-        let database = serde_json::json!(format!("exact:app-files:{app_id}")).to_string();
-        let select = |source: &str, mark: &str, keep: bool| {
-            source
-                .split(mark)
-                .enumerate()
-                .filter_map(|(i, part)| (keep || i % 2 == 0).then_some(part))
-                .collect::<String>()
-        };
-        let ends = |source: &str| select(source, "/*login*/", factory.is_some());
-        let for_login = |source: &str| select(source, "/*login*/", factory == Some(Factory::Login));
-        let source = for_login(include_str!("web-storage.mjs"))
-            .replace("__EXACT_DATABASE_NAME__", &database);
-        fs::write(stage.join("__exact_storage.mjs"), source)?;
-        if snapshot.work.storage {
-            bundler.arg("--inject:./__exact_storage.mjs");
-        }
-        if http {
-            let source = ends(include_str!("web-http.mjs"));
-            let source = select(&source, "/*temporary*/", temporary);
-            let source = select(&source, "/*progress*/", snapshot.work.upload_progress);
-            let source = select(&source, "/*rust*/", module.is_some()).replace(
-                "__EXACT_UPLOAD_GRANTS__",
-                &upload_grants(&stage)?.to_string(),
-            );
-            fs::write(stage.join("__exact_http.mjs"), source)?;
-            bundler.arg("--alias:exact:http=./__exact_http.mjs");
-        }
-        if let Some((module, _)) = &module {
-            let source = for_login(include_str!("web-rust.mjs"))
-                .replace("__EXACT_RUST_SOURCES__", &module.types.to_string())
-                .replace(
-                    "__EXACT_RUST_INTEGRITY__",
-                    &serde_json::json!(format!("sha256-{}", module.digest)).to_string(),
-                )
-                .replace(
-                    "__EXACT_RUST_WORKER__",
-                    &serde_json::json!(include_str!("web-rust-worker.js")).to_string(),
+            let ends = |source: &str| select(source, "/*login*/", factory.is_some());
+            let for_login =
+                |source: &str| select(source, "/*login*/", factory == Some(Factory::Login));
+            let source = for_login(include_str!("web-storage.mjs"))
+                .replace("__EXACT_DATABASE_NAME__", &database);
+            fs::write(stage.join("__exact_storage.mjs"), source)?;
+            if snapshot.work.storage {
+                bindings.inject.push("__exact_storage.mjs");
+            }
+            if http {
+                let source = ends(include_str!("web-http.mjs"));
+                let source = select(&source, "/*temporary*/", temporary);
+                let source = select(&source, "/*progress*/", snapshot.work.upload_progress);
+                let source = select(&source, "/*rust*/", module.is_some()).replace(
+                    "__EXACT_UPLOAD_GRANTS__",
+                    &upload_grants(&stage)?.to_string(),
                 );
-            fs::write(stage.join("__exact_rust.mjs"), source)?;
+                fs::write(stage.join("__exact_http.mjs"), source)?;
+                let http = (crate::HTTP_CAPABILITY, "__exact_http.mjs");
+                bindings.alias.push(http);
+            }
+            if let Some((module, _)) = &module {
+                let source = for_login(include_str!("web-rust.mjs"))
+                    .replace("__EXACT_RUST_SOURCES__", &module.types.to_string())
+                    .replace(
+                        "__EXACT_RUST_INTEGRITY__",
+                        &serde_json::json!(format!("sha256-{}", module.digest)).to_string(),
+                    )
+                    .replace(
+                        "__EXACT_RUST_WORKER__",
+                        &serde_json::json!(include_str!("web-rust-worker.js")).to_string(),
+                    );
+                fs::write(stage.join("__exact_rust.mjs"), source)?;
+            }
+        }
+        let mut files = emit(
+            tools,
+            bindings,
+            crate::define::setting_args(settings).collect(),
+            &stage,
+            "__exact_entry.mjs",
+            wrapped,
+            preload,
+            false,
+        )?;
+        if let Some((module, _)) = &module {
+            files.insert("exact-rust.wasm".into(), module.wasm.clone());
+        }
+        Ok(files)
+    };
+    let bun = tools.bundles_with_bun();
+    // Bun reads its bindings from the sources, which the checker must see without them.
+    let binds = snapshot.work.storage || http || factory == Some(Factory::Client);
+    let one_by_one = bun && (binds || crate::bindings::turns_off(&stage)?);
+    let bundled = Cell::new(None);
+    let output = |command: &mut Command| {
+        if one_by_one {
+            return command.output();
+        }
+        std::thread::scope(|scope| {
+            let checked = scope.spawn(|| command.output());
+            bundled.set(Some(bundle()));
+            checked.join().expect("the checker's thread")
+        })
+    };
+    // Report a type error before what the bundler says of the same source.
+    let files = check_snapshot(tools, &req, &snapshot, Some(&roots), None, &output)
+        .and_then(|_| bundled.take().unwrap_or_else(&bundle));
+    if let Some((cache, key)) = pending {
+        // Bun can have failed before it put the sources back.
+        if files.is_ok() || !bun {
+            cache.stage.keep(snapshot, key.sources.clone());
+        }
+        if let Ok(files) = &files {
+            cache.last = Some(Box::new((key, files.clone())));
+            cache.builds += 1;
         }
     }
-    bundler.args(crate::define::setting_args(settings));
-    let mut files = emit(
-        bundler,
-        &stage,
-        "__exact_entry.mjs",
-        factory.or(temporary.then_some(Factory::Page)),
-        false,
-    )?;
-    if let Some((module, _)) = module {
-        files.insert("exact-rust.wasm".into(), module.wasm);
-    }
-    if let Some((cache, key)) = pending {
-        cache.last = Some(Box::new((key, files.clone())));
-        cache.builds += 1;
-    }
-    Ok(files)
+    files
 }
 
 fn emit(
-    mut bundler: Command,
+    tools: &Tools,
+    mut bindings: Bindings,
+    defines: Vec<String>,
     stage: &Path,
     entry: &str,
     factory: Option<Factory>,
+    preload: &[String],
     source_map: bool,
 ) -> Result<Files, BuildError> {
-    if source_map {
-        bundler.args(["--sourcemap=external", "--sources-content=false"]);
-    }
+    let (mut banner, footer) = (String::new(), "return __exactLogin.sources;}");
+    let mut entry = entry;
     if let Some(factory) = factory {
         // A fresh entry URL would still share its dependencies through the browser's
         // module map. Cache only the factory. Its body owns every module initializer.
         let path = serde_json::json!(format!("./{entry}"));
         let source = format!("import * as app from {path}; __exactLogin.sources = app;");
-        fs::write(stage.join("__exact_login.mjs"), source)?;
-        let banner = "--banner:js=export async function create(__exactLogin){";
+        entry = "__exact_login.mjs";
+        fs::write(stage.join(entry), source)?;
+        banner += "export async function create(__exactLogin){";
         if factory == Factory::Client {
             fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
-            bundler.arg(format!("--inject:./{ACTOR_GLOBALS}"));
-            bundler.arg(format!(
-                "{banner}const __exact_turn_host=__exactLogin.host;"
-            ));
-        } else {
-            bundler.arg(banner);
+            bindings.inject.push(ACTOR_GLOBALS);
+            banner += "const __exact_turn_host=__exactLogin.host;";
         }
-        bundler.args([
-            "./__exact_login.mjs",
-            "--supported:top-level-await=true",
-            "--footer:js=return __exactLogin.sources;}",
-        ]);
-    } else {
-        bundler.arg(format!("./{entry}")).arg("--splitting");
     }
-    let out = bundler
-        .current_dir(stage)
-        .args([
+    let bun = tools.bundles_with_bun();
+    let mut bundler;
+    if bun {
+        // esbuild sets it in every minified page. Bun reads the environment instead.
+        let mode = "process.env.NODE_ENV=\"production\"".to_owned();
+        let defines = std::iter::once(mode).chain(defines);
+        bundler = crate::bun::build(tools.bundler(), stage, defines)?;
+        bundler.args([
+            "--entry-naming=index.mjs",
+            "--chunk-naming=chunk-[hash].mjs",
+            "--no-module-preload",
+        ]);
+        if factory.is_some() {
+            bundler.arg(format!("--banner={banner}"));
+            bundler.arg(format!("--footer={footer}"));
+        }
+    } else {
+        bundler = Command::new(tools.bundler());
+        if source_map {
+            bundler.arg("--sources-content=false");
+        }
+        bundler.args(bindings.esbuild_args()).args(defines).args([
             "--bundle",
             "--format=esm",
-            "--minify",
             "--platform=browser",
             "--tsconfig-raw={}",
             "--entry-names=index",
             "--chunk-names=chunk-[hash]",
             "--out-extension:.js=.mjs",
             "--log-level=error",
-            "--metafile=meta.json",
-            "--outdir=__exact_web",
-        ])
-        .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
+        ]);
+        bundler.arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"));
+        if factory.is_some() {
+            bundler.arg("--supported:top-level-await=true");
+            bundler.arg(format!("--banner:js={banner}"));
+            bundler.arg(format!("--footer:js={footer}"));
+        }
+    }
+    if factory.is_none() {
+        bundler.arg("--splitting");
+    }
+    if source_map {
+        bundler.arg("--sourcemap=external");
+    }
+    let mut linked = match bun {
+        true => bindings.link(stage, false)?,
+        false => Default::default(),
+    };
+    let out = bundler
+        .current_dir(stage)
+        .args(["--minify", "--metafile=meta.json", "--outdir=__exact_web"])
+        .arg(format!("./{entry}"))
         .env_remove("NODE_PATH")
-        .output()
-        .map_err(|error| crate::cannot_start(Path::new(bundler.get_program()), error))?;
+        .output();
+    linked.restore()?;
+    let out = out.map_err(|error| crate::cannot_start(tools.bundler(), error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let meta = crate::checked_metafile(stage)?;
+    let mut meta = crate::checked_metafile(stage, bun)?;
+    linked.check(meta.inputs.keys())?;
+    if bun {
+        // Bun names its outputs from their directory.
+        let outputs = std::mem::take(&mut meta.outputs).into_iter();
+        meta.outputs = outputs
+            .map(|(path, out)| {
+                let name = path.strip_prefix("./").unwrap_or(&path);
+                (format!("__exact_web/{name}"), out)
+            })
+            .collect();
+        if source_map {
+            linked.finish_map(&stage.join("__exact_web/index.mjs.map"), "../")?;
+        }
+    }
     let mut files = BTreeMap::new();
     for path in meta.outputs.keys() {
         if source_map && path == "__exact_web/index.mjs.map" {
@@ -450,7 +540,11 @@ fn emit(
             .strip_prefix("__exact_web/")
             .filter(|s| s.ends_with(".mjs"))
             .ok_or_else(|| bundle_error(format!("Unexpected web output {path}")))?;
-        let bytes = fs::read(snapshot::input(stage, path)?)?;
+        let mut bytes = fs::read(snapshot::input(stage, path)?)?;
+        if bun && source_map {
+            let text = std::str::from_utf8(&bytes).map_err(|e| bundle_error(e.to_string()))?;
+            bytes.truncate(crate::bun::without_debug_id(text).len());
+        }
         if factory.is_some() {
             let source = std::str::from_utf8(&bytes).map_err(|e| bundle_error(e.to_string()))?;
             let alloc = oxc_allocator::Allocator::default();
@@ -466,6 +560,12 @@ fn emit(
             }
         }
         files.insert(name.to_owned(), bytes);
+    }
+    if !preload.is_empty() {
+        let script = crate::preload::script(&meta, preload)?;
+        let entry = files.get_mut("index.mjs");
+        let entry = entry.ok_or_else(|| bundle_error("Missing web entry"))?;
+        entry.extend(script.into_bytes());
     }
     Ok(files)
 }

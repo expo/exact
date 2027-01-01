@@ -6,6 +6,8 @@ use exact_plan::{bytecode::Instruction, BindingsRow, Code, Opcode, Plan, Stdlib,
 pub(crate) struct Scan {
     #[cfg(test)]
     pub instructions: usize,
+    /// The last operation of each shape that [`Self::literal_at`] has read, by its address.
+    computed: alloc::collections::BTreeMap<u32, Opcode>,
 }
 
 pub(crate) fn any_instruction(plan: &Plan, mut pred: impl FnMut(Instruction) -> bool) -> bool {
@@ -288,6 +290,39 @@ impl Scan {
             }
             f(i);
         }
+    }
+
+    /// The instruction at `pc`, which starts one.
+    pub fn at(&mut self, bytes: &[u8], pc: usize) -> Instruction {
+        #[cfg(test)]
+        {
+            self.instructions += 1;
+        }
+        let step = Self::instructions(&bytes[pc..]).next();
+        Instruction {
+            pc,
+            ..step.expect("a validated place")
+        }
+    }
+
+    /// [`Self::literal`] of the body at `code`. The operations of a computed one are the same in
+    /// each body of its shape, so they are read once for all of these.
+    pub fn literal_at<'a>(
+        &mut self,
+        p: &Plan,
+        code: Code,
+        code_at: &impl Fn(Code) -> exact_plan::CodeSlice<'a>,
+    ) -> Result<Value, ExpressionError> {
+        if let Some(shape) = p.code_shape(code) {
+            if let Some(&op) = self.computed.get(&shape.offset) {
+                return Err(ExpressionError::Opcode(op));
+            }
+            if let Err(ExpressionError::Opcode(op)) = self.literal(&code_at(shape)) {
+                self.computed.insert(shape.offset, op);
+                return Err(ExpressionError::Opcode(op));
+            }
+        }
+        self.literal(&code_at(code))
     }
 
     pub fn literal(&mut self, bytes: &[u8]) -> Result<Value, ExpressionError> {
@@ -582,26 +617,31 @@ mod domain {
     /// The literals that can be the result, whatever the conditions between them compute.
     /// A result of any other kind has no such list.
     pub fn result_literals(p: &Plan, result: exact_plan::Code) -> Option<Vec<Value>> {
-        results::<true>(p, result).into_iter().collect()
+        results::<true>(p, result, |_| false).into_iter().collect()
     }
 
     /// The literals that the expression itself can answer, also beside a computed answer. The
     /// initial value of a state slot is not among them.
     pub fn written_results(p: &Plan, result: exact_plan::Code) -> impl Iterator<Item = Value> {
-        results::<false>(p, result).into_iter().flatten()
+        results::<false>(p, result, |_| false).into_iter().flatten()
     }
 
     /// Whether some text literal that can be the result passes the test.
     pub fn result_has(p: &Plan, result: exact_plan::Code, test: impl Fn(&str) -> bool) -> bool {
-        results::<true>(p, result)
+        results::<true>(p, result, |_| false)
             .iter()
             .flatten()
             .any(|v| v.as_str().is_some_and(&test))
     }
 
     /// Each literal that can be the result, and `None` for a result of any other kind.
-    /// With `INITIAL`, the initial value of a state slot stands beside its `None`.
-    fn results<const INITIAL: bool>(p: &Plan, result: exact_plan::Code) -> Vec<Option<Value>> {
+    /// With `INITIAL`, the initial value of a state slot stands beside its `None`. A component prop
+    /// that `prop` takes, by its derive, adds nothing.
+    pub(crate) fn results<const INITIAL: bool>(
+        p: &Plan,
+        result: exact_plan::Code,
+        mut prop: impl FnMut(u32) -> bool,
+    ) -> Vec<Option<Value>> {
         use Opcode::{
             DropLocal, Filter, Jump, JumpIfFalse, JumpIfNone, LoadDerive, LoadSlot, Map, Return,
         };
@@ -626,10 +666,10 @@ mod domain {
                         DropLocal if last => ends.push(pc),
                         LoadDerive if last => {
                             if seen.insert(arg) {
-                                let body =
-                                    arg.try_into().ok().and_then(|id| alternative_body(p, id));
-                                match body {
+                                let id = arg as u32;
+                                match alternative_body(p, id) {
                                     Some(body) => codes.push(body),
+                                    None if prop(id) => (),
                                     None => values.push(None),
                                 }
                             }
@@ -1027,7 +1067,9 @@ pub use domain::{
     display_toggles, external_slot, literal_numbers, literal_values, optional_displays,
     plain_list_border, result_has, result_literals, written_results,
 };
-pub(crate) use domain::{local_display_guard, scheme_match, value_expr, values as binding_values};
+pub(crate) use domain::{
+    local_display_guard, results, scheme_match, value_expr, values as binding_values,
+};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]

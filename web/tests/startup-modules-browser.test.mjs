@@ -3,7 +3,8 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {withStaticHandler} from './route-loading/publication-host.mjs';
+import {publishedPage, webPublisher, withBrowserApp} from './support/browser.mjs';
 
 const source = (gate, write, parts) => `${parts ? 'use getInfo, DeviceInfo from "local/hardware"\n' : ''}routes nav:
   home "/" render=client
@@ -148,3 +149,122 @@ test('a module is not requested when the gate is closed by a stored state', () =
     await page.getByText('Home', {exact: true}).waitFor();
     expect(modules()).toEqual(before);
   }, '', text => text.replace('state opened = false', 'state opened = false persist')), 30000);
+
+for (const [kind, config] of [
+  ['documents', {}],
+  ['client shell', kinds.shell[0]],
+  ['app-sources and a site import map', {...kinds.shell[0], modules: ['app-sources'], host: {web: {head: [own]}}}],
+]) {
+  test(`a split app reuses its scripts after editing app.ts (${kind})`, async () => {
+    const root = mkdtempSync(join(tmpdir(), 'exact-split-edit-')), site = join(root, 'site');
+    const browser = await suiteBrowser();
+    try {
+      const app = {id: 'dev.exact.labels', name: 'Labels'};
+      writeFileSync(join(root, 'app.json'), JSON.stringify({app, ...config}));
+      const rows = Array.from({length: 20}, (_, i) => `        text "About line ${i}"`).join('\n');
+      writeFileSync(join(root, 'app.contract'), source('', true).replace('        text "About"', rows));
+      const publish = label => {
+        writeFileSync(join(root, 'app.ts'), `export function load() { return "${label}"; } export async function save() { return load(); }`);
+        const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', root, '--out', site, '--json']);
+        expect(run.exitCode, run.stdout.toString() + run.stderr.toString()).toBe(0);
+        writeFileSync(site + '.json', run.stdout);
+        const {regions} = JSON.parse(run.stdout).result;
+        expect(regions.data).toBe(true);
+        expect(!!regions.client_shell).toBe(!!config.web_routes?.client_shell);
+        return [regions.continuation, regions.templates];
+      };
+      const before = publish('First');
+      await withStaticHandler(site, async url => {
+        const page = await browser.newPage();
+        const open = async label => {
+          await page.goto(url);
+          await page.getByTestId('label').filter({hasText: label}).waitFor({timeout: 5000});
+        };
+        await open('First');
+        expect(publish('Second')).toEqual(before);
+        await open('Second');
+      });
+    } finally {
+      await browser.close();
+      rmSync(root, {recursive: true, force: true});
+    }
+  }, 30000);
+}
+
+// Chromium can leave a page without an idle callback until the timeout that it asked for.
+const late = '(run, options) => options?.timeout ? setTimeout(run, options.timeout) : 1';
+for (const [kind, idle] of [
+  ['', 'window.requestIdleCallback'],
+  [' without idle callbacks', 'undefined'],
+  [' that is never idle', late],
+  [' that saves data', 'window.requestIdleCallback'],
+]) {
+  const saves = kind === ' that saves data', timed = idle === 'undefined' || idle === late;
+  test(`a page${kind} ${saves ? 'leaves' : 'downloads'} a lazy import of app.ts before its first use`, async () => {
+    await withBrowserApp('lazy-preload', async (app, browser) => {
+      writeFileSync(join(app, 'app.json'), JSON.stringify({
+        app: { id: 'org.exact.fixture.lazy', name: 'Lazy' },
+        modules: ['app-sources'], web_module_preload: ['./action.ts'],
+      }));
+      writeFileSync(join(app, 'word.ts'), 'export const word = "Done".padEnd(5, "!")');
+      writeFileSync(join(app, 'action.ts'), `import { word } from './word'
+Object.assign(globalThis, { ran: true })
+export const act = () => word`);
+      writeFileSync(join(app, 'other.ts'), "import { word } from './word'\nexport const other = () => word + word");
+      writeFileSync(join(app, 'app.ts'), `export function load() { return 'Ready' }
+export async function run(other: boolean) {
+  return other ? (await import('./other')).other() : (await import('./action')).act()
+}`);
+      writeFileSync(join(app, 'app.contract'), `component App:
+  resource label = load() as shape string
+  mutation done as shape string
+  action act:
+    send done = run(false)
+  action more:
+    send done = run(true)
+  view:
+    column:
+      text label testId="label"
+      text match done { case some(x) => x, case none => "" } testId="done"
+      button "Act" press=act
+      button "More" press=more
+`);
+      const page = await publishedPage(app, join(app, 'site'), browser, {
+        init: `Object.defineProperty(navigator, 'connection', {value: {saveData: ${saves}}});
+window.requestIdleCallback = ${idle};`,
+      });
+      const chunks = () => page.evaluate(() => performance.getEntriesByType('resource')
+        .filter(entry => entry.name.includes('/chunk-')).length);
+      await page.getByTestId('label').filter({ hasText: 'Ready' }).waitFor();
+      if (saves) {
+        await page.evaluate(() => new Promise(done => requestIdleCallback(() => setTimeout(done, 100), { timeout: 2000 })));
+        expect(await page.locator('link[rel=modulepreload][href*="/chunk-"]').count()).toBe(0);
+      } else {
+        const links = page.locator('link[rel=modulepreload][href*="/chunk-"]');
+        await links.first().waitFor({ state: 'attached' });
+        const asked = await links.count();
+        expect(await links.evaluateAll(all => all.every(link => link.fetchPriority === 'low'))).toBe(true);
+        await page.waitForFunction(count => performance.getEntriesByType('resource')
+          .filter(entry => entry.name.includes('/chunk-')).length === count, asked);
+        expect(await page.evaluate(() => 'ran' in globalThis)).toBe(false);
+        // From the load event. A timer can fire slightly early by this clock.
+        const wait = await page.evaluate(() => {
+          const entries = type => performance.getEntriesByType(type);
+          const chunk = entries('resource').find(entry => entry.name.includes('/chunk-'));
+          return chunk.startTime - entries('navigation')[0].loadEventStart;
+        });
+        expect(wait).toBeGreaterThanOrEqual(timed ? 1900 : 0);
+      }
+      const before = await chunks();
+      await page.getByRole('button', { name: 'Act' }).click();
+      await page.getByTestId('done').filter({ hasText: /^Done!$/ }).waitFor();
+      expect(await page.evaluate(() => globalThis.ran)).toBe(true);
+      expect(await chunks() > before).toBe(saves);
+      // The other lazy import stays on demand.
+      const used = await chunks();
+      await page.getByRole('button', { name: 'More' }).click();
+      await page.getByTestId('done').filter({ hasText: 'Done!Done!' }).waitFor();
+      expect(await chunks()).toBeGreaterThan(used);
+    });
+  }, 30000);
+}

@@ -72,7 +72,21 @@ impl super::Forest {
     pub(super) fn validate_bodies(&self, p: &Plan, group: Group) -> Result<(), String> {
         let mut seen = exact_plan::code_pool::CodeInterner::new(p);
         let lower = self.bodies.borrow().lower;
+        let mut shapes = Vec::new();
+        let mut parts = p.shares_code_shapes();
         self.check_group(p, group, 0, None, &mut |code, _| {
+            // A body that repeats a valid one is checked by the instructions it changes. If one
+            // is refused, read the whole body for the first refusal. A fixed product knows only
+            // whole bodies and refuses every part, so the first refusal ends this.
+            if let Some((shape, changed)) = parts.then(|| p.code_changes(code)).flatten() {
+                if !shapes.contains(&shape.offset) && lower(&p.code_at(shape)).is_ok() {
+                    shapes.push(shape.offset);
+                }
+                if shapes.contains(&shape.offset) && lower(&changed).is_ok() {
+                    return Ok(());
+                }
+                parts = false;
+            }
             seen.get_or_try_insert(code, |bytes| {
                 let steps = lower(bytes)?;
                 if matches!(literal(bytes), Some((Opcode::Str, _))) && steps.len() != 2 {
@@ -105,70 +119,92 @@ impl super::Forest {
             }
         }
         for child in self.tree.children(group) {
-            match child.unpack() {
-                Site::Node(id) => {
-                    let node = p.node(NodesId(id));
-                    for id in node.bindings.iter() {
-                        let binding = p.binding(id);
-                        if all.is_some() || !self.unread.is_some_and(|skip| skip(&binding)) {
-                            check(binding.expr, node.arm)?;
-                        }
-                    }
-                    if let Some(all) = all.as_deref_mut() {
-                        if node.surface.is_some() {
-                            return Err("surface arguments".into());
-                        }
-                        for h in node.handlers.iter() {
-                            for a in p.handler(h).args.iter() {
-                                all.args.push((p.arg(a).expr, node.arm));
-                            }
-                        }
-                    }
-                    self.check_group(p, Group::Node(id), depth + 1, all.as_deref_mut(), check)?;
-                }
-                Site::Branch(id) => {
-                    let r = &p.regions[id as usize];
-                    check(r.subject, r.arm)?;
-                    if r.kind == RegionKind::Each {
-                        check(r.key, Some(ArmsId(r.arms.start)))?;
-                    }
-                    if let Some(all) = all.as_deref_mut() {
-                        for arm in r.arms.iter() {
-                            if self.checked(arm.0) {
-                                all.entered.push(arm.0);
-                            } else {
-                                all.cold.push(arm.0);
-                            }
-                        }
-                    }
-                }
-                Site::Use(id) => {
-                    let call = &p.component_uses[id as usize];
-                    for arg in call.args.iter() {
-                        check(p.arg(arg).expr, call.arm)?;
-                    }
-                    if let Some(all) = all.as_deref_mut() {
-                        if let Some(frame) = p.use_frame(ComponentUsesId(id)) {
-                            for action in frame.action_args.iter() {
-                                for a in p.component_use_action(action).curried.iter() {
-                                    all.args.push((p.arg(a).expr, call.arm));
-                                }
-                            }
-                        }
-                        // Arguments belong to each call. Check the shared body once.
-                        if !all.defs.insert(call.def.0) {
-                            continue;
-                        }
-                    }
-                    let body = Group::Arm(p.component_def(call.def).arm.0);
-                    self.check_group(p, body, depth + 1, all.as_deref_mut(), check)?;
-                }
-                Site::Slot(_) if all.is_some() => return Err("caller slot".into()),
-                Site::Slot(_) => {}
-            }
+            self.check_site(p, child.unpack(), depth, all.as_deref_mut(), check)?;
         }
         if let (Group::Arm(id), None) = (group, all) {
             self.arms.mark(id as usize, super::ArmFlags::CHECKED);
+        }
+        Ok(())
+    }
+
+    /// [`Self::check_group`] of one child.
+    pub(super) fn check_site(
+        &self,
+        p: &Plan,
+        site: Site,
+        depth: usize,
+        mut all: Option<&mut Deferred>,
+        check: &mut dyn FnMut(Code, Option<ArmsId>) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match site {
+            Site::Node(id) => {
+                let node = p.node(NodesId(id));
+                for id in node.bindings.iter() {
+                    let binding = p.binding(id);
+                    if all.is_some() || !self.unread.is_some_and(|skip| skip(&binding)) {
+                        check(binding.expr, node.arm)?;
+                    }
+                }
+                if let Some(all) = all.as_deref_mut() {
+                    if node.surface.is_some() {
+                        return Err("surface arguments".into());
+                    }
+                    for h in node.handlers.iter() {
+                        for a in p.handler(h).args.iter() {
+                            all.args.push((p.arg(a).expr, node.arm));
+                        }
+                    }
+                }
+                self.check_group(p, Group::Node(id), depth + 1, all.as_deref_mut(), check)?;
+            }
+            Site::Branch(id) => {
+                let r = &p.regions[id as usize];
+                check(r.subject, r.arm)?;
+                if r.kind == RegionKind::Each {
+                    check(r.key, Some(ArmsId(r.arms.start)))?;
+                }
+                if let Some(all) = all.as_deref_mut() {
+                    for arm in r.arms.iter() {
+                        if self.checked(arm.0) {
+                            all.entered.push(arm.0);
+                        } else {
+                            all.cold.push(arm.0);
+                        }
+                    }
+                }
+            }
+            Site::Use(id) => {
+                let call = &p.component_uses[id as usize];
+                for arg in call.args.iter() {
+                    check(p.arg(arg).expr, call.arm)?;
+                }
+                if let Some(all) = all.as_deref_mut() {
+                    if all.fills {
+                        let fill = ComponentScope::unpack(self.scopes[id as usize]).slot_arm;
+                        all.cold.extend(fill.map(|arm| arm.0));
+                    }
+                    if let Some(frame) = p.use_frame(ComponentUsesId(id)) {
+                        for action in frame.action_args.iter() {
+                            for a in p.component_use_action(action).curried.iter() {
+                                all.args.push((p.arg(a).expr, call.arm));
+                            }
+                        }
+                    }
+                    // Arguments belong to each call. Check the shared body once.
+                    if !all.defs.insert(call.def.0) {
+                        return Ok(());
+                    }
+                }
+                let body = Group::Arm(p.component_def(call.def).arm.0);
+                self.check_group(p, body, depth + 1, all.as_deref_mut(), check)?;
+            }
+            // The walk that met the call also meets the content it passes.
+            Site::Slot(id) => {
+                let def = p.component_slots[id as usize].def.0;
+                if all.is_some_and(|all| !all.fills || !all.defs.contains(&def)) {
+                    return Err("caller slot".into());
+                }
+            }
         }
         Ok(())
     }

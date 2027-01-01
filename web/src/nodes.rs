@@ -5,6 +5,8 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
+/// The box of a video whose parts can play on separate elements in its shadow.
+pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
     "file inputs need picker and file-record delivery; use an app web module with pickFiles";
@@ -47,6 +49,10 @@ pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) ->
         (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
+        // As the browser's own rules for `video`.
+        (NodeType::Video, _) if tag == CUTS => {
+            "display:inline-block;object-fit:contain;overflow:clip;"
+        }
         _ => "",
     }
 }
@@ -287,6 +293,9 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
     if kind == NodeType::Pressable && props.str(PropId::Href).is_some() {
         return Ok(("a", HTML));
     }
+    if kind == NodeType::Video && props.contains(PropId::VideoCuts) {
+        return Ok((CUTS, HTML));
+    }
     if let Some(semantic) = props.str(PropId::SemanticTag) {
         if kind == NodeType::Video && semantic == "audio" {
             return Ok(("audio", HTML));
@@ -331,6 +340,10 @@ pub(crate) fn needs_control(
     site: usize,
     node: &exact_plan::NodesRow,
 ) -> bool {
+    // A module view can supply its own tag.
+    if node.node_type != NodeType::Control as u8 && node.node_type != NodeType::NativeView as u8 {
+        return false;
+    }
     let Ok((tag, _)) = plan_element(plan, node) else {
         return false;
     };
@@ -500,6 +513,7 @@ pub(crate) struct LiveRows {
     pub image: bool,
     pub media: bool,
     pub needs_href: bool,
+    pub clears_href: bool,
     pub shortcuts: bool,
     pub motion: bool,
     pub exits: bool,
@@ -532,6 +546,7 @@ impl LiveRows {
             image: self.has_image() && other.has_image(),
             media: self.media && other.media,
             needs_href: self.needs_href && other.needs_href,
+            clears_href: self.clears_href && other.clears_href,
             shortcuts: self.shortcuts && other.shortcuts,
             motion: self.motion && other.motion,
             exits: self.exits && other.exits,
@@ -548,6 +563,7 @@ impl LiveRows {
         self.image |= other.image;
         self.media |= other.media;
         self.needs_href |= other.needs_href;
+        self.clears_href |= other.clears_href;
         self.shortcuts |= other.shortcuts;
         self.motion |= other.motion;
         self.exits |= other.exits;
@@ -702,8 +718,10 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
+        Some(PropId::Href) => plan.facts.live_rows.borrow().clears_href,
         Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(PropId::Wakelock) => crate::wakelock::constant(plan, site).is_none(),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
         Some(id) if super::props::is_presence(plan, site, id) => {
             id == PropId::Inert && crate::routes::joined(plan)
@@ -732,7 +750,16 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
             break;
         }
     }
-    if presence || muted {
+    let image = if super::props::image_aliases(plan) {
+        dom.push_str(&super::props::image_writer(false));
+        concat!(
+            "if(name==='$source')continue;",
+            "else if(name==='src'&&row.attrs.$source!=null)image(node,row.attrs.$source,value);else ",
+        )
+    } else {
+        ""
+    };
+    if presence || muted || !image.is_empty() {
         let guard = [
             "if(fresh||node.getAttribute(name)!==String(value))",
             "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
@@ -767,7 +794,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         hook(
             dom,
             &from,
-            &format!("{remove}{guard}{write}"),
+            &format!("{remove}{image}{guard}{write}"),
             "attribute projection",
         )?;
     }
@@ -792,7 +819,7 @@ pub(crate) fn plan_element_in(
     let mut props = PropList::new();
     for b in crate::plan::bindings(plan, node).filter(|b| b.kind == exact_plan::BindingKind::Prop) {
         let id = PropId::from_wire(b.id).ok_or("unknown property")?;
-        if id == PropId::Href {
+        if matches!(id, PropId::Href | PropId::VideoCuts) {
             props.set(id, "".into());
         }
         if id == PropId::Editable {
@@ -854,6 +881,9 @@ pub(crate) fn plan_element_in(
         && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
     {
         return Err(super::props::RASTER_TINT.into());
+    }
+    if crate::media::jumps(plan, node) {
+        return Ok((CUTS.into(), HTML));
     }
     if crate::preview::managed(plan, node) {
         return Ok(("exact-preview".into(), HTML));

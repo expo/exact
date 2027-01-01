@@ -29,6 +29,8 @@ pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, Rou
 mod atoms;
 mod attrs;
 mod bar_words;
+mod binding_rows;
+pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
@@ -51,6 +53,8 @@ mod components_empty;
 mod components_frames;
 mod components_frames_exprs;
 mod components_inputs;
+mod components_signatures;
+pub use components_signatures::action_annotations;
 mod components_slots;
 mod components_styles;
 mod components_svg_tint;
@@ -74,17 +78,19 @@ pub use entry::{
     lower, lower_admitted, lower_admitted_with_options, lower_all, lower_all_inline,
     lower_all_with_options, lower_at_tier, lower_inline, lower_with_collection_port,
     lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, ComponentTier, LoweredPlan,
+    lower_with_collection_port_mapped, ComponentTier, LoweredPlan, Program,
 };
 mod error;
 pub mod expr;
 mod fetches;
+mod kept_mutations;
 pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
 mod fonts;
+use fonts::{DeclaredFont, FontUse};
 pub mod formats;
 mod frames;
 pub use frames::app_file;
@@ -105,6 +111,7 @@ mod live_time;
 mod match_view;
 mod media;
 mod media_rows;
+mod menu_look;
 mod menu_rows;
 mod menus;
 pub use menus::opposite as opposite_shortcut;
@@ -138,6 +145,7 @@ mod shape_types;
 mod sharing;
 mod shorthands;
 mod sites;
+mod skipped_lists;
 mod sounds;
 mod spelling;
 mod state_looks;
@@ -156,6 +164,7 @@ mod system_spacing;
 mod tables;
 mod tagged_enums;
 pub mod tags;
+mod task_frames;
 pub mod termination;
 mod text_children;
 mod theme;
@@ -171,6 +180,7 @@ pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
 mod visible_keys;
+mod visit_status;
 pub mod vocab;
 mod warnings;
 pub use class::rows as style_class_rows;
@@ -253,34 +263,6 @@ use exact_plan::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// A row the compiler implies, which no author wrote (LLP 1115.000 D2): a
-/// tag's fixed row, a heading's style, a sheet's row, one derived from
-/// another. Whether a row is written is said where it is emitted, never
-/// worked out afterwards: an attribute's row takes [`Attr::written`].
-pub(crate) const IMPLIED: bool = false;
-
-/// A style row, `written` when its author wrote it on this node.
-pub(crate) fn style_row(id: StyleId, expr: Code, written: bool) -> BindingsRow {
-    let (kind, id) = (BindingKind::Style, id as u16);
-    BindingsRow {
-        kind,
-        id,
-        expr,
-        written,
-    }
-}
-
-/// A prop row, `written` as a style row is.
-pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool) -> BindingsRow {
-    let (kind, id) = (BindingKind::Prop, id as u16);
-    BindingsRow {
-        kind,
-        id,
-        expr,
-        written,
-    }
-}
 
 pub(crate) struct Lowerer<'a> {
     file: &'a File,
@@ -481,21 +463,6 @@ struct Inside {
     route_entry_var: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct DeclaredFont {
-    stack: StacksId,
-    /// Each face's heaviest weight (a variable face's range reaches it) and
-    /// whether it is italic.
-    faces: Vec<(u16, bool)>,
-}
-
-#[derive(Debug, Clone)]
-struct FontUse<F = DeclaredFont> {
-    font: F,
-    /// `None` when `font-style` computes and the compiler cannot inspect it.
-    italic: Option<bool>,
-}
-
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
         vec![e]
@@ -526,22 +493,7 @@ fn lower_with_sites(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
     if !ex.task_frames.is_empty() {
-        return Err(file.components.iter().filter_map(|c| {
-            let &span = ex.task_frames.get(&c.name)?;
-            let role = if components_frames::placed_role(c) {
-                " Move `role` from the component to an element around this use, or move"
-            } else {
-                " Move"
-            };
-            Some(LowerError {
-                id: "syntax-child-request-place",
-                message: format!(
-                    "`{}` owns task `{}`. This use cannot keep a component frame.{role} the task to the parent and pass the value as a prop.",
-                    c.declared_name(), c.tasks[0].name
-                ),
-                span,
-            })
-        }).collect());
+        return Err(task_frames::refused(file, &ex.task_frames));
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -793,7 +745,6 @@ fn lower_body<'a>(
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
         sites.access_actions = references.actions;
-        sites.pressed_access_actions = references.pressed_actions;
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;
@@ -865,6 +816,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
+        l.visit_asks(&a.body, root, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -892,6 +844,7 @@ fn lower_body<'a>(
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
+    l.kept_mutations(root, &scope)?;
     l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
@@ -899,12 +852,11 @@ fn lower_body<'a>(
         let Some(p) = &r.placeholder else { continue };
         // @ref LLP 1054.000.002 D3 — `empty(…)` rides the resource's row.
         if p.source == contract_types::placeholder::EMPTY {
-            let value = contract_types::placeholder::materialize(
+            let value = contract_types::placeholder::for_resource(
+                r,
                 &root_types.resources[i],
-                &p.args,
+                p,
                 &l.types.shapes,
-                &r.name,
-                p.span,
             )
             .map_err(|errors| LowerError {
                 id: errors[0].id,
@@ -1185,6 +1137,9 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.visit_timers(ex)?;
+    if l.language_documents()? {
+        l.locale_slot()?;
+    }
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
@@ -1250,6 +1205,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 }
+                self.mark_skipped_fields(name, id);
                 self.ty_ids.insert(name.clone(), id);
                 id
             }

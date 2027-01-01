@@ -976,8 +976,12 @@ keyframes move:
 keyframes dim:
   from opacity=0.5
   to opacity=0
+keyframes arrive:
+  from opacity=0 transform="translateX(24px)" background-color="#000000"
+  to opacity=1 transform="translateX(0px)" background-color="#ffffff"
 component App:
   state tip = true
+  state many = true
   state ink = true
   state ease = true
   state loop = true
@@ -987,6 +991,8 @@ component App:
   state long = 200
   action toggleTip:
     tip = !tip
+  action toggleMany:
+    many = !many
   action toggleInk:
     ink = !ink
   action toggleEase:
@@ -1004,6 +1010,7 @@ component App:
   view:
     column width=300:
       button "Tip" testId="toggle-tip" press=toggleTip
+      button "Many" testId="toggle-many" press=toggleMany
       button "Ink" testId="toggle-ink" press=toggleInk
       button "Ease" testId="toggle-ease" press=toggleEase
       button "Loop" testId="toggle-loop" press=toggleLoop
@@ -1013,6 +1020,13 @@ component App:
       button "Long" testId="toggle-long" press=toggleLong
       if tip:
         text "tip" -exact-exit-animation="leave 2s linear both"
+      if many:
+        text "pair" animation="appear 300ms linear both, appear 600ms linear both" -exact-exit-animation="leave 2s linear both"
+        text "chain" animation="appear 300ms linear both, appear 300ms linear 400ms" -exact-exit-animation="leave 2s linear both"
+        text "waiting" animation="appear 300ms linear 100ms, appear 300ms linear 400ms" -exact-exit-animation="leave 2s linear both"
+        text "looped" animation="appear 300ms linear both, appear 400ms linear 2" -exact-exit-animation="leave 2s linear both"
+        text "paused" animation="appear 300ms linear 100ms paused" -exact-exit-animation="leave 2s linear both"
+        text "hint" background-color="#ffffff" animation="arrive 300ms linear 100ms" -exact-exit-animation="leave 2s linear both"
       if ink:
         text "ink" background-color="#ffffff" -exact-exit-animation="darken 2s linear both"
         text "plain" -exact-exit-animation="dye 2s linear both"
@@ -1037,7 +1051,8 @@ component App:
           text \`long \${i}\` height=48 -exact-exit-animation="leave 2s linear both"
 `;
 
-for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
+const engines = ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])];
+for (const engine of engines) {
   test(`${engine}: an element that returns during its exit shows once and goes on from there`, async () => {
     await withBrowserApp('exit-return', async (app, chromium) => {
       const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
@@ -1140,6 +1155,37 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
               .filter(a => a.animationName && a.effect.target.textContent.trim() === name)
               .map(a => a.effect.getKeyframes().map(frame => frame.opacity)), name), name).toEqual([['0', '1']]);
           }
+          // Of several entrances of one property, the last that shows at the turn goes on from there.
+          for (const [name, ...steps] of [
+            ['pair', [0, 0.5], [300, 0.75], [600, 1]],
+            // The second waits without a fill, so the first shows until then.
+            ['chain', [0, 0.5], [150, 0.75], [399, 1], [550, 0.5]],
+            // Both wait, so the first to start does.
+            ['waiting', [0, 0.5], [99, 0.5], [250, 0.75], [550, 0.5]],
+            // The last one repeats, and the way back plays over it.
+            ['looped', [0, 0.5], [200, 0.5], [1000, 1]],
+            // One that is paused never gets there.
+            ['paused', [0, 0.5], [500, 0.75], [1e6, 1]],
+          ]) {
+            await look(name, 1e6);
+            expect(await press('many', name, 1000), name).toEqual([[0.5, 0, true]]);
+            await press('many', name, 0);
+            for (const [ms, opacity] of steps) expect(await look(name, ms), `${name} at ${ms}`).toEqual([[opacity, 0, false]]);
+          }
+          // An entrance without a fill holds only what the copy showed during its delay.
+          await look('hint', 1e6);
+          await press('many', 'hint', 1000);
+          await press('many', 'hint', 0);
+          for (const [ms, opacity, shade] of [[0, 0.5, 255], [99, 0.5, 255], [100, 0.5, 0], [250, 0.75, 128], [400, 1, 255]]) {
+            expect(await look('hint', ms), `hint at ${ms}`).toEqual([[opacity, 0, false]]);
+            const [red, x] = await page.evaluate(() => {
+              const el = [...document.querySelectorAll('*')].find(el => el.textContent.trim() === 'hint' && !el.children.length);
+              const {backgroundColor, translate, transform} = getComputedStyle(el);
+              return [Number(backgroundColor.match(/\d+/)[0]), (parseFloat(translate) || 0) + new DOMMatrix(transform).e];
+            });
+            expect(Math.abs(red - shade), `${red} for ${shade} at ${ms}`).toBeLessThan(2);
+            expect(x).toBe(ms === 100 ? 24 : ms === 250 ? 12 : 0);
+          }
           expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
           expect(await press('card', 'card', 1000)).toEqual([[0.5, 20, true]]);
           // Its entrance starts from there.
@@ -1157,6 +1203,96 @@ for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ?
           await page.close();
         }
       } finally { if (browser !== chromium) await browser.close(); }
+    });
+  }, 60000);
+}
+
+const tilt = `type Preferences = {
+  prefersReducedMotion: bool,
+}
+component App:
+  resource preferences = exactViewport() as shape Preferences
+  state x = 0
+  state taps = 0
+  action move(dx: number, dy: number):
+    x = x + dx
+  action release(vx: number, vy: number):
+    x = 0
+  action cancel:
+    x = 0
+  action left:
+    x = -80
+  action right:
+    x = 80
+  action tap:
+    taps = taps + 1
+  view:
+    column padding=100:
+      row width="20rem" height=160 rotate=(preferences.prefersReducedMotion ? 0 : x / 80) translate=(x.toString() + "px") transform=(preferences.prefersReducedMotion ? "none" : (x > 0 ? "perspective(800px) rotateY(6deg)" : (x < 0 ? "perspective(800px) rotateY(-6deg)" : "none"))) pan=move panrelease=release pancancel=cancel touch-action="none":
+        box width=10 height=160 testId="left"
+        column flex=1:
+          text "Example"
+          button "Tap" width="4rem" testId="button" press=tap
+          text taps.toString() testId="taps"
+        box width=10 height=160 testId="right"
+      button "Left" testId="minus" press=left
+      button "Right" testId="plus" press=right
+`;
+
+for (const engine of engines) {
+  test(`${engine} tilts a dragged box about Y and hits its nested button`, async () => {
+    await withBrowserApp('tilt', async (app, chromium) => {
+      const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
+      try {
+        writeFileSync(resolve(app, 'app.json'), readFileSync(resolve(root, 'apps/hello/app.json')));
+        writeFileSync(resolve(app, 'app.contract'), tilt);
+        const page = await publishedPage(app, resolve(app, 'site'), browser);
+        const edges = async (direction, reduced = false) => {
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          const l = await page.getByTestId('left').boundingBox();
+          const r = await page.getByTestId('right').boundingBox();
+          expect(Math.abs(l.x - 100 - direction * 80)).toBeLessThan(5);
+          for (const [edge, side] of [[l, direction], [r, -direction]]) {
+            const height = reduced || !side ? 160 : side > 0 ? 163.5 : 157;
+            expect(Math.abs(edge.height - height)).toBeLessThan(0.6);
+          }
+        };
+        await edges(0);
+        for (const reduced of [false, true]) {
+          await page.emulateMedia({reducedMotion: reduced ? 'reduce' : 'no-preference'});
+          await page.mouse.move(260, 220);
+          await page.mouse.down();
+          await page.mouse.move(340, 220, {steps: 5});
+          await edges(1, reduced);
+          await page.mouse.move(180, 220, {steps: 10});
+          await edges(-1, reduced);
+          await page.mouse.up();
+          await edges(0);
+        }
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+        await page.mouse.move(260, 220);
+        await page.mouse.down();
+        await page.mouse.move(340, 220, {steps: 5});
+        await edges(1);
+        // Losing capture cancels a pan before the button comes up.
+        await page.evaluate(() => document.addEventListener('pointermove', e => {
+          e.target.releasePointerCapture(e.pointerId);
+        }, {once: true}));
+        await page.mouse.move(341, 220);
+        await page.mouse.move(342, 220);
+        await edges(0);
+        await page.mouse.up();
+        for (const direction of [1, -1]) {
+          await page.getByTestId(direction > 0 ? 'plus' : 'minus').click();
+          await edges(direction);
+          const b = await page.getByTestId('button').boundingBox();
+          await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+          expect(await page.getByTestId('taps').textContent()).toBe(direction > 0 ? '1' : '2');
+        }
+        await page.close();
+      } finally {
+        if (browser !== chromium) await browser.close();
+      }
     });
   }, 60000);
 }

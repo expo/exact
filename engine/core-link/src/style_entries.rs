@@ -34,7 +34,7 @@ fn line_height_reader(p: &Plan) -> &'static str {
     use exact_kernel_style::StyleId;
     if exact_core_plan::LineHeights::needs_theme(p) {
         "Some(exact_core_plan::LineHeights::THEMED)"
-    } else if p.bindings.iter().any(|b| {
+    } else if p.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
     }) {
         "Some(exact_core_plan::LineHeights::PLAIN)"
@@ -292,6 +292,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                             let mark = if host == AdmissionHost::UIKit { "accent_role" } else { "role" };
                             format!("{mark}(exact_core_plan::paint::PaintField::{field:?}, {role})")
                         }
+                        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                        (F::Background, V::Platform(key, pair)) => format!("platform_background({key}, {pair:?})"),
                         (F::Background, V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_background({c:?})"),
                         (F::Border(i), V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_border({i}, {c:?})"),
                         (F::Background, V::Pair(c) | V::Accent(c)) => format!("background({c:?})"),
@@ -363,6 +365,9 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::AccentColor, V::Pair(p)) => {
                             format!("accent_color(exact_core_plan::paint::ScopeColor::Pair({p:?}))")
                         }
+                        (F::TextStrokeWidth, V::Points(n)) => format!("text_stroke_width({n})"),
+                        (F::TextStrokeColor, V::Current) => "text_stroke_color(None)".into(),
+                        (F::TextStrokeColor, V::Pair(p)) => format!("text_stroke_color(Some({p:?}))"),
                         (F::CaretColor, V::Role(role)) => format!("caret_role({role})"),
                         (F::CaretColor, V::None) => "caret_color(None)".into(),
                         (F::CaretColor, V::Pair(p)) => format!("caret_color(Some({p:?}))"),
@@ -401,7 +406,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_box_transforms))]
                 Declaration::TransformList(list) => format!(
-                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: {:?} }}.into())", list.text, list.matrix
+                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: exact_core_plan::paint::BoxMatrix::{:?} }}.into())", list.text, list.matrix
                 ),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0

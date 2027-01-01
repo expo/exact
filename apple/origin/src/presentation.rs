@@ -27,7 +27,7 @@ pub(super) struct Presentation {
     #[cfg(exact_native)]
     identity: ShownIdentity,
     #[cfg(feature = "app-modules")]
-    modules: Box<ModuleCalls>,
+    modules: Box<Modules>,
     error: String,
     output: Vec<u8>,
     #[cfg(any(test, feature = "timer"))]
@@ -61,6 +61,7 @@ enum Arrival {
         target: Target,
         input: Event,
     },
+    Navigation(f64, Event),
     /// A scroll report that arrived behind waiting input.
     Scroll {
         at: f64,
@@ -189,9 +190,10 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn arrive(&mut self, arrival: Arrival) -> bool {
         let clocked = match &arrival {
-            Arrival::Input { at, .. } | Arrival::Scroll { at, .. } | Arrival::Wake(at) => {
-                self.clock_to(*at)
-            }
+            Arrival::Input { at, .. }
+            | Arrival::Scroll { at, .. }
+            | Arrival::Navigation(at, _)
+            | Arrival::Wake(at) => self.clock_to(*at),
             #[cfg(test)]
             Arrival::Interval(by_ms) => self.post_clock(*by_ms),
         };
@@ -201,6 +203,7 @@ impl Presentation {
                 self.post_input(target, input) && self.run_engine()
             }
             Arrival::Scroll { record, value, .. } => self.post_scroll(record, value),
+            Arrival::Navigation(_, event) => self.post_navigation(event) && self.run_engine(),
             Arrival::Wake(_) => true,
             #[cfg(test)]
             Arrival::Interval(_) => true,
@@ -285,6 +288,23 @@ impl Presentation {
         self.post_input(target, input)
     }
 
+    fn navigate(&mut self, event: Event) -> bool {
+        #[cfg(any(test, feature = "timer"))]
+        if let Some(at) = self.arrival() {
+            self.clock.waiting.push_back(Arrival::Navigation(at, event));
+            return true;
+        }
+        self.post_navigation(event)
+    }
+
+    fn post_navigation(&mut self, event: Event) -> bool {
+        self.verdict(
+            "navigate in this window",
+            |engine| engine.post(event),
+            &[Verdict::Queued],
+        )
+    }
+
     fn post_input(&mut self, target: Target, input: Event) -> bool {
         #[cfg(exact_native)]
         let identity = self.identity;
@@ -346,6 +366,8 @@ impl Presentation {
 
     fn prune(&mut self) {
         let engine = &mut self.started.engine.0;
+        #[cfg(all(feature = "app-modules", exact_host_appkit))]
+        self.modules.input_tickets.record(engine.engine());
         engine.forget_turns(engine.next_turn_index());
     }
 
@@ -385,6 +407,14 @@ type ModuleCalls = exact_apple_session::app_modules::Pending<
 >;
 
 #[cfg(feature = "app-modules")]
+#[derive(Default)]
+struct Modules {
+    pending: ModuleCalls,
+    #[cfg(exact_host_appkit)]
+    input_tickets: exact_apple_session::app_modules::InputTickets,
+}
+
+#[cfg(feature = "app-modules")]
 mod modules {
     use super::*;
     use exact_apple_session::app_modules::{provider_reply, Cancel, Receive};
@@ -398,7 +428,7 @@ mod modules {
         ) -> (T, bool) {
             let engine = &mut self.started.engine.0;
             let before = engine.next_turn_index();
-            let result = run(&mut self.modules, engine.engine_mut());
+            let result = run(&mut self.modules.pending, engine.engine_mut());
             engine.settle(before);
             let changed = before != engine.next_turn_index();
             self.post_released();
@@ -408,25 +438,34 @@ mod modules {
     }
 
     entry!(exact_origin_modules_take(s, owner: *mut c_void, activated: bool, receive: Receive, cancel: Cancel) -> () {
-        if s.started.engine.0.collection_opening() {
+        let opening = s.started.engine.0.collection_opening();
+        #[cfg(exact_host_appkit)]
+        let tickets = s.modules.input_tickets.take(activated, opening);
+        if opening {
             return;
         }
-        let (notices, _) = s.module_turn(|calls, engine| calls.collect(engine, activated));
+        let (notices, _) = s.module_turn(|calls, engine| {
+            #[cfg(exact_host_appkit)]
+            return calls.collect_input(engine, &tickets);
+            #[cfg(not(exact_host_appkit))]
+            calls.collect(engine, activated)
+        });
         for notice in notices {
             notice.send(owner, receive, cancel);
         }
     });
 
     entry!(exact_origin_modules_live(s, ticket: u64) -> bool {
-        s.modules.accepts(s.started.engine.0.engine(), ticket)
+        s.modules.pending.accepts(s.started.engine.0.engine(), ticket)
     });
 
     entry!(exact_origin_modules_issuer(s, ticket: u64, len: &mut usize) -> *const u8 {
-        let name = s.modules.issuer(s.started.engine.0.engine(), ticket);
+        let name = s.modules.pending.issuer(s.started.engine.0.engine(), ticket);
         *len = name.map_or(0, str::len);
         name.map_or(ptr::null(), str::as_ptr)
     });
 
+    #[cfg(not(exact_host_appkit))]
     entry!(exact_origin_modules_retire(s, ticket: u64) -> bool {
         s.module_turn(|calls, engine| calls.retire(engine, ticket)).0
     });
@@ -443,6 +482,48 @@ mod modules {
         let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, len) };
         s.module_turn(|calls, engine| calls.complete(engine, ticket, provider_reply(success, body))).1
     });
+}
+
+#[cfg(exact_app_library)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    let Some(s) = raw.cast::<Presentation>().as_mut() else {
+        return false;
+    };
+    let plan = s.started.engine.0.engine().plan().clone();
+    let result = exact_apple_session::mac_calls::exchange_origin_library_calls(
+        worker,
+        &plan,
+        s,
+        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
+        |s, answers| {
+            let engine = &mut s.started.engine.0;
+            let before = engine.next_turn_index();
+            for (cap, reply) in answers {
+                let _ = engine.engine_mut().deliver(&cap, reply);
+            }
+            engine.settle(before);
+            s.post_released();
+            s.prune();
+            #[cfg(feature = "app-modules")]
+            {
+                if s.started.engine.0.collection_opening() {
+                    return Ok(Vec::new());
+                }
+                Ok(std::mem::take(&mut s.modules.pending.ordinary))
+            }
+            #[cfg(not(feature = "app-modules"))]
+            {
+                Ok(exact_engine_api::Calls::take_calls(
+                    s.started.engine.0.engine_mut(),
+                ))
+            }
+        },
+    );
+    result.is_ok()
 }
 
 include!("../../src/origin_view.rs");
@@ -485,20 +566,57 @@ mod windows {
         })
     });
 
-    entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
-        s.output = s.started.engine.0.engine().url().into_bytes();
-        *len = s.output.len();
-        s.output.as_ptr()
-    });
-
     entry!(exact_origin_view_take_window_intent(s, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
         let intent = s.started.engine.0.pop_window_intent();
         exact_apple_session::window::write_window_intent_out(&mut s.started.io, intent, url, url_len, target, target_len, reuse, epoch)
     });
 }
 
+entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
+    s.output = s.started.engine.0.engine().url().into_bytes();
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_attach_inspector(s, visit: u64, owner: exact_apple_session::ContentOwnerId, attached: bool) -> i32 {
+    s.report_layout(|engine| engine.attach_inspector(visit, owner, attached))
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_traverse(s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
+    s.navigate(Event::Traverse { shown, outlet, source, destination })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_dismiss_modal(s, modal_root_visit: u64, _count: u32) -> bool {
+    s.navigate(Event::DismissModal { modal_root_visit })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_set_modal_bounds(s, group: u32, width: f32, height: f32) -> i32 {
+    match s.call(|engine| Ok(engine.set_modal_bounds(group, width, height))) {
+        Some(Verdict::Accepted) => 1,
+        Some(Verdict::Idle | Verdict::Dropped) => 0,
+        _ => {
+            s.error = "Report valid bounds for a current modal".into();
+            -1
+        }
+    }
+});
+
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
+});
+
+// A refused publication can leave the engine opening with no more answers due.
+#[cfg(target_os = "macos")]
+entry!(exact_origin_view_waiting_for_records(s) -> bool {
+    #[cfg(all(feature = "windows", not(feature = "startup-probe")))]
+    let waiting = s.started.waiting_for_read();
+    #[cfg(any(not(feature = "windows"), feature = "startup-probe"))]
+    let waiting = s.started.outstanding != 0;
+    waiting && s.started.engine.0.collection_opening()
 });
 
 #[cfg(target_os = "macos")]
@@ -578,6 +696,8 @@ entry!(exact_origin_view_run(s) -> bool { s.settle() });
 
 #[cfg(not(any(test, feature = "timer")))]
 entry!(exact_origin_view_run(s) -> bool { s.run_engine() });
+
+entry!(exact_origin_view_back(s) -> bool { s.navigate(Event::Back) });
 
 entry!(exact_origin_view_take_delivery_check(s) -> bool {
     s.started.engine.0.take_delivery_check()

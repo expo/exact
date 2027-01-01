@@ -63,8 +63,8 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         (hooks.images, hooks.button) = (false, false);
         let stands_in = |swift: &str| swift.contains("class SceneButton");
         assert!(stands_in(&plain) && !stands_in(&routed));
-        assert!(routed.contains("host.buttonSymbol"));
-        assert!(!plain.contains("host.buttonSymbol"));
+        assert!(routed.contains("host.styledButtonSymbol"));
+        assert!(!plain.contains("host.styledButtonSymbol"));
         assert!(routed.contains("BarPop.settle(host, accepted)"));
         for file in ["BarMenu.swift", "BarSelection.swift", "ButtonMenu.swift"] {
             assert!(sources.iter().any(|s| s.ends_with(file)), "{file}");
@@ -109,6 +109,44 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
             };
             assert!(out.contains(expected), "{name} (tier2={tier2}):\n{out}");
         }
+    }
+}
+
+#[test]
+fn only_a_picture_in_a_menu_links_the_thumbnail_reader() {
+    for (image, linked) in [
+        (r#""symbol:star""#, false),
+        (r#""assets/mark.png""#, true),
+        (r#"(picked ? "symbol:star" : "assets/other.png")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column:
+      button "Info" popovertarget="panel"
+      column id="panel" popover="auto":
+        image "assets/banner.png" alt=""
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button press=pick popovertarget="more" popovertargetaction="hide":
+          image {image} alt=""
+          text "Choose"
+"#
+        ))
+        .unwrap();
+        let mut config = CoreArchivePlan::default();
+        config.uikit.bar_menus = true;
+        let mut hooks = swift_hooks::SwiftHooks {
+            alerts: true,
+            images: true,
+            ..Default::default()
+        };
+        let mut out = String::new();
+        hooks.select_plan_chrome(&mut out, &mut Vec::new(), &plan, &mut config, false, false);
+        assert_eq!(out.contains("class MenuPictures"), linked, "{image}");
     }
 }
 
@@ -318,7 +356,15 @@ fn bar_setters_follow_each_request() {
             true,
             false,
         ),
+        (
+            with(r#"toolbarPlacement="center""#)
+                .replace("header:", r#"header toolbarPlacement="browser":"#),
+            false,
+            false,
+            true,
+        ),
         (with(r#"toolbarPlacement="overflow""#), false, false, true),
+        (with(r#"toolbarPlacement="title-menu""#), false, false, true),
         (
             with(r#"toolbarPlacement="pinned-trailing""#),
             false,
@@ -330,12 +376,19 @@ fn bar_setters_follow_each_request() {
         let mut hooks = swift_hooks::SwiftHooks::default();
         let mut config = CoreArchivePlan::default();
         let mut links = String::new();
-        hooks.select_plan_chrome(&mut links, &mut Vec::new(), &plan, &mut config, true, false);
+        let mut sources = Vec::new();
+        hooks.select_plan_chrome(&mut links, &mut sources, &plan, &mut config, true, false);
         hooks.emit(&mut links);
         assert_eq!(links.contains("item.axisBehavior ="), axis);
         assert_eq!(config.bar_priority, priority);
         assert_eq!(config.bar_groups, source == group);
         assert_eq!(config.bar_placement, placement);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|file| file.ends_with("title/TitleMenu.swift")),
+            source.contains("title-menu")
+        );
         assert_eq!(
             links.contains(include_str!("../../../panes/BarGroups.swift")),
             source == group
@@ -489,5 +542,32 @@ fn list_menu_links_row_interactions() {
         "ElementActions.swift",
     ] {
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
+    }
+}
+
+#[test]
+fn customization_links_only_for_editable_bars_and_reloadable_hosts() {
+    let source = include_str!("../../tests/navigation/customizable/app.contract");
+    let plain = source.replace(r#" toolbarPlacement="customizable""#, "");
+    for (app, reloadable, linked) in [
+        (source, false, true),
+        (&plain, false, false),
+        (&plain, true, true),
+    ] {
+        let plan = contract::compile(app).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        let mut config = CoreArchivePlan::default();
+        let mut links = String::new();
+        hooks.select_plan_chrome(
+            &mut links,
+            &mut Vec::new(),
+            &plan,
+            &mut config,
+            true,
+            reloadable,
+        );
+        hooks.emit(&mut links);
+        assert_eq!(config.uikit.bar_customization, linked);
+        assert_eq!(links.contains("creatingOptionalGroup("), linked);
     }
 }

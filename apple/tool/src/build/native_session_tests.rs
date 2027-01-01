@@ -445,6 +445,8 @@ fn reloading_a_document_needs_the_command_drain() {
     let missing = refusals(host_without("command_drain"), &plan);
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert_eq!(missing[0].0, "command_drain");
+    let bindings = host_without("").emit(&plan).unwrap();
+    assert!(!bindings.required_cfgs.contains(&"exact_document_commands"));
 }
 
 #[test]
@@ -875,7 +877,7 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
                 .contains("typealias PlatformTextField = LimitedTextField")
                 && linked
                     .swift
-                    .contains("class LimitedTextField: UITextField {"),
+                    .contains("class LimitedTextField: LineTextField {"),
             limited,
             "{attributes}"
         );
@@ -1168,6 +1170,39 @@ fn embedded_keyboard_context_links_the_reader_and_override() {
 }
 
 #[test]
+fn only_an_embedded_app_with_a_glass_union_links_its_reader() {
+    let source = include_str!("../../tests/scene_admission/glass-union.contract");
+    let plain = include_str!("../../tests/scene_admission/glass-pair.contract");
+    for (source, selected) in [(source, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let app = host_without("").emit(&plan).unwrap();
+        let files = app.required_sources;
+        let reader = app.header.contains("exact_snapshot_glass_union");
+        let view = files.iter().any(|p| p.ends_with("glass/GlassUnions.swift"));
+        assert_eq!(app.required_cfgs.contains(&"exact_glass_unions"), selected);
+        assert_eq!(reader, selected);
+        assert_eq!(view, selected);
+        for call in [
+            "func glassUnionName(",
+            "settleGlassUnions(host, ",
+            "closeGlassUnions(host)",
+        ] {
+            assert_eq!(app.swift.contains(call), selected, "{call}");
+        }
+        if selected {
+            for call in [
+                "closeMaterialHost(host)",
+                "closeBoxShadowHost(host)",
+                "closeTransformHost(host)",
+                "applyTransformDeltaHook(host, revision)",
+            ] {
+                assert!(app.swift.contains(call), "{call}");
+            }
+        }
+    }
+}
+
+#[test]
 fn embedded_list_rotors_link_both_sides_of_the_reader() {
     let plan =
         contract::compile(include_str!("../../../../apps/apple-list/a-rotor.contract")).unwrap();
@@ -1385,12 +1420,13 @@ fn embedded_host_refuses_inline_search_cancel() {
 }
 
 #[test]
-fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
+fn keyboard_focus_links_only_for_controls_and_group_keys_only_for_groups() {
     for (view, controls, custom, grid) in [
         ("text \"Hello\"", false, false, false),
         (r#"button "Mode" role=(text != "" ? "radio" : "button") press=go"#, true, false, false),
         ("column role=(open ? \"group\" : \"grid\"):\n      button \"Day\" press=go", true, false, true),
         ("button \"Bold\" press=go", true, false, false),
+        ("column role=\"listbox\":\n      text \"Bold\" role=\"option\" press=go", true, true, true),
         ("row role=\"button\" press=go:\n      text \"Bold\"", true, true, false),
         ("text \"Bold\" role=\"button\" press=go", true, true, false),
         ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true, true),

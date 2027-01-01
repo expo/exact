@@ -62,6 +62,10 @@ fn describe(shape: &Shape) -> &'static str {
         Shape::Record(_) => "an object",
         #[cfg(exact_field_defaults)]
         Shape::Default(inner, _) => describe(inner),
+        #[cfg(exact_skipped_lists)]
+        Shape::Skip(inner, _) | Shape::AtMost(inner, _) => describe(inner),
+        #[cfg(exact_skipped_lists)]
+        Shape::OneOf(_) => describe(&Shape::String),
     }
 }
 

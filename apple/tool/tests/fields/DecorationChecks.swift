@@ -88,6 +88,10 @@ import UIKit
         checkLine(host)
         return
       }
+      area.text = "hi @lee"
+      checkPaint(area, 0..<0)
+      area.text = expected.text
+      checkPaint(area, expected.paint)
       let ink = firstInk(area)
       host.controlFace(UInt32(area.tag))
       if ink == nil || firstInk(area) !== ink { failures.append("repainted unchanged spans") }
@@ -238,7 +242,9 @@ import UIKit
       finish()
       return
     }
-    let expected = ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
+    let expected =
+      ["🌊 @sam", "🌊 @sam7", "🌊 @sam", "🌊 @sam", "🌊 @あam"][lineStep]
+      + (lineStep == 1 ? "" : " بَّْٰٓ")
     let id = UInt32(line.tag)
     guard host.fieldValues[id] == expected, line.text == expected, host.dirtyFields[id] == nil
     else {
@@ -250,7 +256,25 @@ import UIKit
       }
       return
     }
+    if lineStep == 0 {
+      // A controlled write can paint the new spans before UIKit lays out the new line.
+      line.text = "Hg"
+      line.layoutIfNeeded()
+      line.text = expected
+      line.applyDecorations()
+    }
+    line.layoutIfNeeded()
     let ink = controlColour(0xd520_52ff, 0xff85_adff).resolvedColor(with: line.traitCollection)
+    func checkTag(_ change: String, _ foreground: UIColor?) {
+      line.layoutIfNeeded()
+      let tag = line.attributedText!.attributes(at: 3, effectiveRange: nil)
+      if (tag[.foregroundColor] as? UIColor)?.resolvedColor(with: line.traitCollection)
+        != foreground
+        || tag[.backgroundColor] == nil
+      {
+        failures.append("line lost tag during \(change)")
+      }
+    }
     for index in 0..<expected.utf16.count {
       let attributes = line.attributedText!.attributes(at: index, effectiveRange: nil)
       let color = (attributes[.foregroundColor] as? UIColor)?.resolvedColor(
@@ -303,8 +327,13 @@ import UIKit
         failures.append("missing header search window")
       }
       line.becomeFirstResponder()
-      line.selectedTextRange = line.textInputRange(NSRange(location: 7, length: 0))
+      let font = line.font
+      line.font = font?.withSize(40)
+      checkTag("resize", ink)
+      line.font = font
+      line.selectedTextRange = line.textInputRange(NSRange(7..<expected.utf16.count))
       line.insertText("7")
+      checkTag("deletion before repaint", ink)
     case 1:
       if line.textInputSelection != NSRange(location: 8, length: 0) {
         failures.append("line caret")
@@ -319,6 +348,11 @@ import UIKit
         failures.append("line selection or copy")
       }
       line.undoManager?.undo()
+      // UIKit can restore its own foreground on undo. Layout must keep what it restored.
+      // The next step checks the app's colours after repaint.
+      let restored = line.attributedText!.attribute(.foregroundColor, at: 3, effectiveRange: nil)
+      checkTag(
+        "undo before repaint", (restored as? UIColor)?.resolvedColor(with: line.traitCollection))
     case 2:
       // The first set of ranges arrives while the candidate is marked.
       line.attributedText = NSAttributedString(string: expected)
@@ -428,11 +462,63 @@ import UIKit
     {
       failures.append("comment font")
     }
+    func chips() -> [CALayer] {
+      let colour = controlColour(0xffdd_88ff, 0x2233_44ff).resolvedColor(with: area.traitCollection)
+      return (area.layer.sublayers ?? []).flatMap { $0.sublayers ?? [] }
+        .filter { $0.backgroundColor == colour.cgColor }
+    }
+    area.layoutIfNeeded()
+    let wide = chips().map(\.cornerRadius)
+    area.overrideUserInterfaceStyle = .dark
+    area.layoutIfNeeded()
+    if area.traitCollection.userInterfaceStyle != .dark || chips().count != 1 {
+      failures.append("dark background")
+    }
+    // A scene update can arrive under the window's light appearance.
+    UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+      area.textInputResetRecycled()
+      area.applyDecorations()
+      if chips().count != 1 { failures.append("local dark background on repaint") }
+    }
+    area.overrideUserInterfaceStyle = .unspecified
+    area.layoutIfNeeded()
+    let font = area.font!
+    let width = chips().first?.frame.width ?? 0
+    area.font = font.withSize(font.pointSize * 1.5)
+    area.applyDecorations()
+    if (chips().first?.frame.width ?? 0) <= width { failures.append("font repaint") }
+    area.layoutIfNeeded()
+    if (chips().first?.frame.width ?? 0) <= width { failures.append("font layout") }
+    area.font = font
+    area.applyDecorations()
+    let container = area.textContainer
+    let size = container.size
+    container.widthTracksTextView = false
+    container.size.width = face(0)!.pointSize * 3
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    let wrapped = chips()
+    if wide.count != 1 || wide.first != 6
+      || Set(wrapped.map { $0.frame.minY }).count != wrapped.count || wrapped.count < 2
+      || wrapped.contains(where: { $0.cornerRadius <= 0 })
+    {
+      failures.append("rounded lines \(wide.count) then \(wrapped.map { $0.frame })")
+    }
+    container.size = size
+    container.widthTracksTextView = true
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    if chips().count != 1 || area.typingAttributes[.backgroundColor] != nil
+      || area.textStorage.attribute(.backgroundColor, at: 11, effectiveRange: nil) != nil
+    {
+      failures.append("background after reflow")
+    }
     area.selectedRange = NSRange(location: 0, length: 18)
     area.copy(nil)
     if UIPasteboard.general.string != source { failures.append("copied source") }
     area.selectedRange = NSRange(location: 18, length: 0)
     area.insertText("x")
+    if !chips().isEmpty { failures.append("stale chips after typing") }
     if face(18) != face(0) { failures.append("inherited comment font") }
     area.undoManager?.undo()
     if area.text != source || area.selectedRange.location != 18 { failures.append("undo") }

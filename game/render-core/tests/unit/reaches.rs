@@ -156,3 +156,54 @@ fn a_release_store_carries_no_fault_word() {
 fn a_release_store_takes_1_168_bytes_where_a_pointer_is_eight() {
     assert_eq!(std::mem::size_of::<super::Store>(), 1_168);
 }
+
+#[test]
+fn occupied_prefixes_follow_the_scope_bound_and_record_revision() {
+    use super::{Draw, SortKeyPrefixes, Store};
+    use crate::poses::Instances;
+    use exact_game_core::{Entity, Owner, ViewId};
+
+    let mut store = Store::new(8);
+    let mut poses = Instances::default();
+    let mut cache = SortKeyPrefixes::default();
+    let sky = 32 << 24;
+    let key = |view, index| {
+        (
+            view,
+            Owner::Entity(Entity {
+                index,
+                generation: 0,
+            }),
+            0,
+        )
+    };
+    let draw = |prefix: u32| Draw::new(u64::from(prefix) << 32);
+    let view = Some(ViewId(1));
+    store.set(key(view, 0), &draw(9), &mut poses, false);
+    for (i, p) in [0, 1, 1, 2, 3, sky, u32::MAX].into_iter().enumerate() {
+        store.set(key(None, i as u32), &draw(p), &mut poses, false);
+    }
+
+    assert!(cache.read(&store, None, sky - 1).eq(0..4));
+    assert_eq!(cache.rest.capacity(), 0);
+    store.set(key(None, 7), &draw(4), &mut poses, false);
+    for (bound, expected) in [
+        (sky - 1, &[0, 1, 2, 3, 4][..]),
+        (u32::MAX, &[0, 1, 2, 3, 4, sky, u32::MAX]),
+    ] {
+        assert!(cache.read(&store, None, bound).eq(expected.iter().copied()));
+        #[cfg(debug_assertions)]
+        let work = store.planning_work();
+        for _ in 0..2 {
+            assert!(cache.read(&store, None, bound).eq(expected.iter().copied()));
+            #[cfg(debug_assertions)]
+            assert_eq!(store.planning_work(), work);
+        }
+    }
+    assert!(cache.read(&store, view, u32::MAX).eq([9]));
+    assert!(cache.read(&store, None, sky - 1).eq(0..5));
+    store.set(key(None, 7), &draw(6), &mut poses, false);
+    assert!(cache.read(&store, None, sky - 1).eq([0, 1, 2, 3, 6]));
+    store.remove(&key(None, 7), &mut poses, false).unwrap();
+    assert!(cache.read(&store, None, sky - 1).eq(0..4));
+}

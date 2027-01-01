@@ -498,6 +498,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
     for (case, src) in [
         ("a literal", first_screen("    nav = replace(nav, \"/habits?from=welcome\")\n", WELCOME)),
         ("a path", first_screen("    haptic(\"success\")\n    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME)),
+        ("a path with an enum", format!("enum Size = Small | Large\n{}", first_screen("    nav = replace(nav, path(\"habit\", Size.Small))\n", WELCOME).replace(":id\"", ":id: Size\""))),
         ("an app-defined segment encoder", format!("fn encodeRouteSegment(value: string) -> string = \"..?done=1\"\n{}", first_screen("    nav = replace(nav, path(\"habit\", \"7\"))\n", WELCOME))),
         ("the top", first_screen(LEAVE, "top(nav).name == \"welcome\"")),
         ("a call", first_screen("    leave()\n  action leave\n    nav = replace(nav, path(\"habits\"))\n", WELCOME)),
@@ -508,6 +509,7 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
         ("an outlet", outlet("")),
+        ("an outlet whose launch screen has a second route", outlet("\n  welcomeAgain \"/again\" Welcome")),
         ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {
@@ -557,6 +559,10 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         // The navigation stack recipe's swap of a detail, guarded by the top.
         ("a guard on the top", first_screen("    nav = top(nav).name == \"habit\" ? replace(nav, path(\"habit\", \"8\")) : push(nav, path(\"habit\", \"8\"))\n", WELCOME)),
         ("a guard in the action", first_screen(&format!("    if depth(nav) > 1\n  {LEAVE}"), WELCOME)),
+        ("a peer of the root", first_screen(LEAVE, WELCOME).replace(
+            "  welcome \"/\"\n  habits \"/habits\"\n    habit",
+            "  tab welcome \"/\"\n    habits \"/habits\" peer\n    habit",
+        )),
         // The root itself, by its route or with a query: the replace succeeds.
         ("the root", first_screen("    nav = replace(nav, path(\"welcome\"))\n", WELCOME)),
         ("the root's query", first_screen("    nav = replace(nav, \"/?filter=done\")\n", WELCOME)),

@@ -92,6 +92,26 @@ fn a_hidden_button_leaves_its_shortcut_to_the_shown_one() -> Result<()> {
 }
 
 #[test]
+fn fullscreen_shortcuts_follow_the_front_page_without_a_menu() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/shortcuts/fullscreen.contract");
+    let product = build::build_simulator_app("fullscreen-shortcuts", &source)?;
+    let test = include_str!("shortcuts/Fullscreen.swift").replace("BUNDLE_ID", &product.identifier);
+    let tablet = Device(simctl(&[
+        "create",
+        "f3-mac-fullscreen-shortcuts",
+        "iPad Pro 11-inch (M5)",
+    ])?);
+    simctl(&["bootstatus", &tablet.0, "-b"])?;
+    observer::install(&tablet.0, &product.bundle)?;
+    let out = build::product_directory("ui-tests").join("fullscreen-shortcuts");
+    let log = observer::observe(&tablet.0, &out, &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testFullscreenShortcut") && line.contains("passed")));
+    Ok(())
+}
+
+#[test]
 fn a_button_with_the_undo_chord_answers_the_shake_and_the_menu() -> Result<()> {
     let source = root().join("apple/tool/tests/navigation/shortcuts/undo.contract");
     let product = build::build_simulator_app("shortcut-undo", &source)?;
@@ -163,4 +183,99 @@ fn find_in_a_note_returns_the_selection_and_undo_to_the_editor() -> Result<()> {
         assert!(log.lines().any(passed), "{name}");
     }
     device.delete()
+}
+
+#[test]
+#[ignore = "rearranges a navigation bar in the system editor on iPadOS 27 and relaunches"]
+fn navigation_toolbar_restores_the_arrangement_with_current_actions() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/customizable/app.contract");
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "customizable", &source)?;
+    let test = include_str!("customizable/Observe.swift").replace("BUNDLE_ID", &product.identifier);
+    let device =
+        super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 11-inch (M5)")
+            .expect("iPadOS 27 or later");
+    observer::install(&device.udid, &product.bundle)?;
+    let out = tempfile::tempdir()?;
+    let log = observer::observe(&device.udid, out.path(), &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testArrangement") && line.contains("passed")));
+    Ok(())
+}
+
+#[test]
+fn customizable_navigation_items_follow_the_device_and_document() {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (chrome, mut harness, mut files) = super::chrome_bar_sources();
+    harness.push_str(include_str!("customizable/Projection.swift"));
+    let swift = root().join("apple/swift");
+    let source = dir.path().join("Chrome.swift");
+    let scene = dir.path().join("Harness.swift");
+    fs::write(&scene, harness).unwrap();
+    let custom = dir.path().join("Customization.swift");
+    let editor = include_str!("../../../bar-customization/Customization.swift");
+    files.extend([
+        source.clone(),
+        scene,
+        swift.join("ChromeBadge.swift"),
+        custom.clone(),
+    ]);
+    let paths = files.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    let compile = |name: &str, bar: &str, groups: &str| {
+        fs::write(&source, bar).unwrap();
+        fs::write(&custom, groups).unwrap();
+        let bin = dir.path().join(name);
+        super::compile_swift(
+            &paths,
+            &["TEXT_STYLES", "BUTTON", "ALERTS", "CUSTOMIZATION"],
+            &bin,
+        );
+        bin
+    };
+    let bin = compile("customization", &chrome, editor);
+    for (model, idiom) in [("iPad", "pad"), ("iPhone 17 Pro", "phone")] {
+        let device =
+            super::own_simulator::create(Path::new("xcrun"), model).expect("simulator runtime");
+        let output = super::run_on_sim(&device, &bin);
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(idiom),
+            "{model}: {output:?}"
+        );
+        let seed = |from: &str, to: &str, failure: &str| {
+            let mutant = compile("seed", &chrome.replace(from, to), &editor.replace(from, to));
+            let output = super::run_on_sim(&device, &mutant);
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && error.contains(failure),
+                "{from}: {error}"
+            );
+        };
+        if idiom == "pad" {
+            seed(
+                "if bar.customizationIdentifier == scope",
+                "if false",
+                "lost group on permission change",
+            );
+            seed(
+                "if centerContains(self, item, openingMenu: openingMenu)",
+                "if false",
+                "lost center menu",
+            );
+        } else {
+            seed(
+                "guard UIDevice.current.userInterfaceIdiom == .pad",
+                "guard true",
+                "lost ordinary phone actions",
+            );
+        }
+    }
 }

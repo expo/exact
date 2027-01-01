@@ -114,6 +114,15 @@ fn controls_needing_source_builds_block_both_uikit_templates() {
         };
         for (view, kind, name) in [
             (
+                r#"column:
+      textarea id="body" aria-label="Body" -exact-find=true
+      button "Find" press=search
+  action search:
+    openFind("body")"#,
+                "reader_unlinked",
+                "openFind",
+            ),
+            (
                 r#"iframe "data:text/html,Hello" sandbox="""#,
                 "reader_unlinked",
                 "iframe",

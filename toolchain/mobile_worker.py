@@ -54,8 +54,12 @@ def module(raw, work, dest, meta, icon):
         resources.append(work / "compiled.zip")
         run(aapt, "compile", "--dir", res.parent, "-o", resources[0])
         app.set(ANDROID + "icon", "@drawable/app_icon")
-    if (raw / "resources.zip").exists():
-        resources.extend(["--stable-ids", raw / "resource-ids.txt", raw / "resources.zip"])
+    if (raw / "resource-ids.txt").exists():
+        resources.extend(["--stable-ids", raw / "resource-ids.txt"])
+    resources.extend(raw.glob("resources.zip"))
+    if (raw / "kotlin-resources.zip").exists():
+        resources.extend(["--auto-add-overlay", raw / "kotlin-resources.zip"])
+    resources.extend(raw.glob("banner.zip"))
     resources.extend(raw.glob("sounds.zip"))
     resources.extend(raw.glob("widgets.zip"))
     xml = work / "AndroidManifest.xml"
@@ -83,14 +87,17 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(raw / "unstripped" / symbol.name, symbol)
+            rel_unstripped = raw / "unstripped" / lib.removeprefix("lib/")
+            unstripped_src = rel_unstripped if rel_unstripped.is_file() else raw / "unstripped" / symbol.name
+            shutil.copyfile(unstripped_src, symbol)
             debug = dest / release.debug_path(lib)
             debug.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(raw / release.debug_path(lib), debug)
             release.check_debug_metadata(symbol.read_bytes(), debug.read_bytes())
-        for path in sorted((raw / release.LIB).parent.glob("*.so")):
-            if path.relative_to(raw).as_posix() not in base.namelist():
-                add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
+        for path in sorted((raw / "lib").rglob("*.so")):
+            rel = path.relative_to(raw).as_posix()
+            if rel not in base.namelist():
+                add_bytes(base, rel, path.read_bytes())
     mapping = raw / "unstripped/mapping.txt"
     if mapping.exists():
         shutil.copyfile(mapping, dest / "symbols/mapping.txt")

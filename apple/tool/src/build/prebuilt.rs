@@ -133,6 +133,8 @@ pub(super) struct Recipe {
     /// For this machine alone. A host that a toolchain carries is optimized as a whole, which
     /// makes it two fifths smaller.
     pub(super) quick: bool,
+    /// Draws with Exact's own renderer, which `renderer` in app.json asks for. Never with a canvas.
+    pub(super) uniform: bool,
 }
 
 impl Recipe {
@@ -142,6 +144,7 @@ impl Recipe {
             live: false,
             preview: false,
             quick: true,
+            uniform: false,
         }
     }
 
@@ -151,10 +154,13 @@ impl Recipe {
         live: true,
         preview: false,
         quick: true,
+        uniform: false,
     };
 
     pub(super) fn archive(&self) -> &'static str {
         match self.kind {
+            ResidentKind::Core if self.uniform => "rust-uniform",
+            ResidentKind::Calls if self.uniform => "rust-uniform-calls",
             ResidentKind::Core => "rust-vectors-native",
             ResidentKind::Calls => "rust-app-calls",
             ResidentKind::Canvas => "rust-canvas-draw",
@@ -200,7 +206,15 @@ impl Recipe {
                 recipe.push_str(&digest(&read(&runtime)?));
             }
         }
-        input_key(&root(), self.packages(), SDK, &recipe, read)
+        let root = root();
+        if self.uniform {
+            // The renderer is built in a workspace of its own.
+            let manifest = root.join("uniform/checks/Cargo.toml");
+            let renderer = ["exact-uniform-apple"];
+            recipe += &input_key(&root, &manifest, &renderer, SDK, "", &read)?.key;
+        }
+        let manifest = root.join("Cargo.toml");
+        input_key(&root, &manifest, self.packages(), SDK, &recipe, read)
     }
 
     pub(super) fn rust_flags(&self, development: bool, app: Option<Configuration>) -> String {
@@ -220,6 +234,8 @@ impl Recipe {
             (shared || app.pointer_titles, "exact_pointer_titles"),
             (shared || app.access_options, "exact_access_options"),
             (shared || app.list_rotors, "exact_list_rotors"),
+            (shared || app.combobox, "exact_mac_combobox"),
+            (shared || app.glass_unions, "exact_glass_unions"),
             (shared || app.window_rotors, "exact_window_rotors"),
             (
                 route_motion(canvas, shared, app.route_motion),
@@ -231,11 +247,15 @@ impl Recipe {
             ),
             (shared || app.access_focus, "exact_access_focus"),
             (shared || app.focus_pairs, "exact_focus_pairs"),
+            (shared || app.control_events, "exact_control_events"),
             (shared || app.access_disabled, "exact_access_disabled"),
             (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.choice_keys, "exact_choice_keys"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
+            (shared || app.backdrop_colour, "exact_backdrop_colour"),
+            (shared || app.platform_paint, "exact_platform_paint"),
             (shared || app.modal_panels, "exact_popovers"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
@@ -268,7 +288,9 @@ impl Recipe {
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
+            (self.uniform, core_product::TIER2_TEXT),
             (!canvas, "exact_mac_file_drops"),
+            (!canvas, "exact_visible_visits"),
             (!canvas, "exact_leave_reply"),
             (!canvas, "exact_link_drags"),
             (!canvas, "exact_drag_results"),
@@ -376,6 +398,7 @@ impl Recipe {
             (self.kind.calls(), "APP_CALLS"),
             (!ordinary, "CANVAS"),
             (!ordinary, "CANVAS_DEVELOPMENT"),
+            (self.uniform, "UNIFORM"),
         ])
     }
 
@@ -437,12 +460,12 @@ pub(super) struct Identity {
 
 pub(super) fn input_key(
     workspace: &Path,
+    manifest: &Path,
     names: &[&str],
     sdk_name: &str,
     recipe: &str,
     read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
 ) -> Result<Identity> {
-    let manifest = workspace.join("Cargo.toml");
     let path = manifest.to_str().ok_or("Cargo.toml path is not UTF-8")?;
     let args = catalogue::metadata_args(Some(path));
     let output = run("cargo", &args).map_err(catalogue::metadata_failure)?;
@@ -517,6 +540,12 @@ pub(super) fn input_key(
             }
         }
     }
+    let lock = manifest.with_file_name("Cargo.lock");
+    roots.extend(
+        [manifest, &lock]
+            .into_iter()
+            .flat_map(|file| file.strip_prefix(workspace)),
+    );
     let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
@@ -704,6 +733,7 @@ pub(super) fn stamp_with<'a>(
     }
     let preview = matches!(mode, Mode::Live(Some(_)));
     let mut manifest = resident::read_manifest(app)?;
+    let uniform = manifest.json["renderer"] == "uniform";
     if !preview {
         resident::check_manifest(&manifest)?;
     }
@@ -736,6 +766,7 @@ pub(super) fn stamp_with<'a>(
         resident::Resident::validate(session, app)?;
     }
     if preview {
+        actor::check_preview(data_app, &manifest, &plan)?;
         manifest = resident::preview_manifest(&map)?;
         resident::check_manifest(&manifest)?;
     }
@@ -765,6 +796,7 @@ pub(super) fn stamp_with<'a>(
         Recipe::new(kind)
     };
     recipe.preview = preview;
+    recipe.uniform = uniform && !kind.draws();
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
         if app_code::file(data_app).is_some() {
@@ -780,8 +812,8 @@ pub(super) fn stamp_with<'a>(
                     .unwrap_or(output.path)
                     .join("app-code");
                 let build = app_code::Build::for_simulator(data_app, &manifest.json, work);
-                let dylib = build.compile_bundle().map_err(Failure::check)?.library;
-                rust_code = Some((build, dylib));
+                let built = build.compile_bundle().map_err(Failure::check)?;
+                rust_code = Some((build, built));
             }
         }
         // npm packages resolve from the app's own directory, not from the private copy.
@@ -943,8 +975,8 @@ pub(super) fn stamp_with<'a>(
     ));
     let signing_started = Instant::now();
     publication::sign_simulator(&bundle)?;
-    if let Some((build, dylib)) = rust_code {
-        build.copy_bundle(&dylib, &bundle).map_err(Failure::check)?;
+    if let Some((build, built)) = rust_code {
+        build.copy_built(&built, &bundle).map_err(Failure::check)?;
     }
     steps.push(step(
         "signing",

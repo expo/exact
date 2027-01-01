@@ -170,10 +170,11 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
+        assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
-    for bits in (0..524288).chain([
+    for bits in (0..524288u64).chain([
         524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
-        134217728, 268435456,
+        134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296,
     ]) {
         let code = Archive {
             paged: bits & 1 != 0,
@@ -193,14 +194,18 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             shared_answers: bits & 32768 != 0,
             send_keys: bits & 16384 != 0,
             run_room: bits & 65536 != 0,
+            font_leading: bits & 536870912 != 0,
             text_language: bits & 131072 != 0,
             accent_roles: bits & 262144 != 0,
             theme_modes: bits & 524288 != 0,
             confirm_leave: bits & 16777216 != 0,
             visit_visible: bits & 33554432 != 0,
+            visit_status: bits & 4294967296 != 0,
             swipe_groups: bits & 67108864 != 0,
             action_calls: bits & 134217728 != 0,
             bottom_bar: bits & 268435456 != 0,
+            skipped_lists: bits & 1073741824 != 0,
+            code_shapes: bits & 2147483648 != 0,
             dials: bits & 1048576 != 0,
             text_size_limit: bits & 2097152 != 0,
             decoration_ink: bits & 4194304 != 0,
@@ -215,15 +220,25 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
 
 #[test]
 fn a_fixed_product_omits_the_prelude_parts_that_its_links_name() {
-    use product::code_links::{header, NO_DIGEST, NO_NORMALIZE, NO_URL};
+    use product::code_links::{
+        header, NO_DIGEST, NO_DISPLAY_NAMES, NO_LOCALE, NO_NORMALIZE, NO_URL,
+    };
     let linked = |omitted: &str| {
         let selection = product::Selection::fixed(&[header(false), omitted].concat());
-        [selection.url, selection.digest, selection.normalize]
+        [
+            selection.url,
+            selection.digest,
+            selection.normalize,
+            selection.locale,
+            selection.display_names,
+        ]
     };
-    assert_eq!(linked(""), [true, true, true]);
-    assert_eq!(linked(NO_URL), [false, true, true]);
-    assert_eq!(linked(NO_DIGEST), [true, false, true]);
-    assert_eq!(linked(NO_NORMALIZE), [true, true, false]);
+    assert_eq!(linked(""), [true; 5]);
+    assert_eq!(linked(NO_URL), [false, true, true, true, true]);
+    assert_eq!(linked(NO_DIGEST), [true, false, true, true, true]);
+    assert_eq!(linked(NO_NORMALIZE), [true, true, false, true, true]);
+    assert_eq!(linked(NO_LOCALE), [true, true, true, false, true]);
+    assert_eq!(linked(NO_DISPLAY_NAMES), [true, true, true, true, false]);
 }
 
 #[test]
@@ -615,4 +630,60 @@ fn inspector_widths_require_ordered_inspectors_and_positive_bounds() {
             ..
         })
     ));
+}
+
+/// LLP 1016.005 D5.
+#[test]
+fn skipped_lists_require_ordered_rows_that_each_name_one_list() {
+    use exact_plan::{builder::PlanBuilder, table_id, Plan, PlanError, SkippedListsRow, TypeKind};
+    let mut builder = PlanBuilder::new(12, 34);
+    let string = builder.primitive(TypeKind::String);
+    let list = builder.list(string);
+    let optional = builder.option(list);
+    let page = builder.record("Page", &[("a", list), ("b", optional), ("title", string)]);
+    let fields: Vec<_> = builder.plan().type_(page).fields.iter().collect();
+    let names = builder.source("names", &[], list);
+    let title = builder.source("title", &[], string);
+    builder.skip_invalid(None, Some(names));
+    builder.skip_invalid(Some(fields[1]), None);
+    builder.skip_invalid(Some(fields[0]), None);
+    let plan = builder.finish().unwrap();
+    let bytes = plan.encode();
+    assert_eq!(Plan::decode(&bytes).unwrap(), plan);
+    const WITHOUT: u128 = table_id::ALL_MASK & !(1 << table_id::SKIPPED_LISTS);
+    assert!(matches!(
+        Plan::decode_admitted::<WITHOUT>(&bytes),
+        Err(PlanError::UnadmittedTable {
+            id: table_id::SKIPPED_LISTS,
+            ..
+        })
+    ));
+    let row = |field, source| SkippedListsRow { field, source };
+    let a = || row(Some(fields[0]), None);
+    let b = || row(Some(fields[1]), None);
+    let answer = || row(None, Some(names));
+    for rows in [
+        vec![b(), a()],
+        vec![answer(), a()],
+        vec![a(), a()],
+        vec![answer(), answer()],
+        vec![row(Some(fields[2]), None)],
+        vec![row(None, Some(title))],
+        vec![row(None, None)],
+        vec![row(Some(fields[0]), Some(names))],
+    ] {
+        let mut invalid = plan.clone();
+        invalid.skipped_lists = rows;
+        assert!(
+            matches!(
+                Plan::decode(&invalid.encode()),
+                Err(PlanError::BadReference {
+                    table: "skipped_lists",
+                    ..
+                })
+            ),
+            "{:?}",
+            invalid.skipped_lists
+        );
+    }
 }

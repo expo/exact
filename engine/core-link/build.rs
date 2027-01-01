@@ -5,6 +5,7 @@
 mod product;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rerun-if-changed=../../plan/build/product.rs");
     println!("cargo:rerun-if-changed=../../plan/src/code_links.rs");

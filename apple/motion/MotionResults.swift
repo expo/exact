@@ -123,9 +123,8 @@ private final class MotionStop: NSObject, CAAnimationDelegate {
   MotionResults.of(host).begin()
 }
 
-@MainActor func exitMotionResult(_ host: SessionView, _ id: UInt32) -> () -> Void {
-  let end = MotionResults.of(host).group(id).start()
-  return { end(true) }
+@MainActor func exitMotionResult(_ host: SessionView, _ id: UInt32) -> (Bool) -> Void {
+  MotionResults.of(host).group(id).start()
 }
 
 /// Replacing a running animation cancels its old copy. Only the replacement can answer.

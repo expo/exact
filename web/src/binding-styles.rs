@@ -8,7 +8,7 @@ use crate::{
     projection::styles::{disposition, Disposition},
     resource::quote,
 };
-use exact_kernel_style::style::offset::Offset;
+use exact_kernel_style::style::{offset::Offset, space::Transform};
 use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
@@ -184,6 +184,32 @@ impl Site<'_> {
         census: &mut Census,
     ) -> Vec<String> {
         styles.sort_by_key(|(id, _)| *id);
+        // Join equal tests before grouping inputs. A different test at the
+        // start of a group must not hide a later run of equal tests.
+        styles.dedup_by(|(_, later), (_, prev)| {
+            let (Some(left), Some(right)) = (&mut prev.choice, &later.choice) else {
+                return false;
+            };
+            if left.test != right.test {
+                return false;
+            }
+            match (&prev.cache, &later.cache) {
+                (Some((_, a)), Some((_, b))) if a == b => {
+                    left.yes = format!("({})+({})", left.yes, right.yes);
+                    left.no = format!("({})+({})", left.no, right.no);
+                }
+                (None, None) => {
+                    // Keep the literal marks so the page can share each string.
+                    left.yes.push('+');
+                    left.yes.push_str(&right.yes);
+                    left.no.push('+');
+                    left.no.push_str(&right.no);
+                }
+                _ => return false,
+            }
+            prev.js = crate::expr::conditional(&left.test, &left.yes, &left.no);
+            true
+        });
         // Adjacent declarations with the same inputs always change together.
         // Keep their order and the first cache key. Development counts each read.
         if !census.development {
@@ -294,11 +320,13 @@ impl Site<'_> {
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
-        if crate::projection::styles::region_length(style)
-            && exact_kernel_style::NodeType::from_wire(
+        let node_type = || {
+            exact_kernel_style::NodeType::from_wire(
                 plan.node(exact_plan::NodesId(node_site as u32)).node_type,
             )
-            .is_some_and(crate::projection::styles::svg_region)
+        };
+        if crate::projection::styles::region_length(style)
+            && node_type().is_some_and(crate::projection::styles::svg_region)
         {
             let row = style;
             style_scope.svg_length = Some(row);
@@ -472,6 +500,9 @@ impl Site<'_> {
             && !shaped
             && !shadow_binding(b)
             && !exact_plan::bytecode::is_literal(plan, plan.code(b.expr));
+        let mut choice = None;
+        let capture =
+            !census.development && !plan.facts.test_hooks && plan.facts.binding_graph.get();
         let mut leaf = |value: &exact_plan::Value| {
             // A choice can carry its option on each arm. Only a present arm sets a style.
             let value = match value {
@@ -484,6 +515,14 @@ impl Site<'_> {
                 exact_plan::Value::Option(Some(payload)) => payload.as_ref(),
                 value => value,
             };
+            if style == StyleId::Transform
+                && node_type().and_then(|ty| ty.svg_tag()).is_some()
+                && value.as_str().and_then(Transform::tilt).is_some()
+            {
+                return Err(
+                    "SVG takes affine transforms. Put the tilt on a surrounding box.".into(),
+                );
+            }
             if style == StyleId::LetterSpacing && value.as_str() == Some("normal") {
                 return Ok(quote("letter-spacing:normal;"));
             }
@@ -528,8 +567,9 @@ impl Site<'_> {
             {
                 css.push_str(&artwork::tint(&css));
             }
-            let css = quote(&css);
-            Ok(if share {
+            let css = crate::svg_refs::live(plan, node_site, &css);
+            // A string with the id of its row stays in the row.
+            Ok(if share && !css.contains("$ids") {
                 census.view_functions.literal(&css)
             } else {
                 css
@@ -542,7 +582,14 @@ impl Site<'_> {
         } else if let Some(stops) = stops {
             super::stops::print(plan, b.expr, &style_scope, &stops, &mut leaf)?
         } else {
-            crate::expr::finite(plan, b.expr, &style_scope, &mut leaf)?.0
+            crate::expr::finite_style(
+                plan,
+                b.expr,
+                &style_scope,
+                &mut leaf,
+                capture.then_some(&mut choice),
+            )?
+            .0
         };
         if declares_defaults {
             declared.set(style);
@@ -568,10 +615,23 @@ impl Site<'_> {
             }
             styles.push(css);
         } else {
-            live_styles.push((
-                b.id,
-                super::prepare_value(plan, b.expr, scope, id, css, census)?,
-            ));
+            let mut value = super::prepare_value(plan, b.expr, scope, id, css, census)?;
+            value.choice = choice.filter(|arms| {
+                if value.cache.is_some() {
+                    return true;
+                }
+                // Without a cache, share only a root derive choosing two literals.
+                let literal = |s: &str| {
+                    s.starts_with('\0') && s.ends_with('\0') && s.matches('\0').count() == 2
+                };
+                arms.test
+                    .strip_prefix('d')
+                    .and_then(|s| s.strip_suffix("('')"))
+                    .is_some_and(|id| id.parse::<u32>().is_ok())
+                    && literal(&arms.yes)
+                    && literal(&arms.no)
+            });
+            live_styles.push((b.id, value));
         }
         Ok(())
     }
