@@ -638,9 +638,18 @@ impl Native for Labels {
             true => (label.rect.h as f32 - laid.size.1) / 2.,
             false => 0.,
         };
+        // The end of a long value stays in view while a person types. A placeholder keeps its start.
+        let hint = meta(label.id).placeholder.as_deref();
+        let typing = single && !label.button && view.focus == Some(label.id) && !rtl;
+        let follows = typing && hint != Some(label.text);
         frame.materialize();
         for (index, line) in laid.lines.iter().enumerate() {
-            let spare = (label.rect.w as f32 - line.used.to_f64() as f32).max(0.) * align;
+            let room = label.rect.w as f32 - line.used.to_f64() as f32;
+            let spare = if follows && room < 0. {
+                room
+            } else {
+                room.max(0.) * align
+            };
             let left = label.rect.x as f32 + spare - line.origin.to_f64() as f32;
             let top = label.rect.y as f32 + middle + laid.top(index);
             for placed in &line.glyphs {

@@ -372,6 +372,9 @@ impl App {
     }
 
     fn touch(&mut self, phase: i32, finger: i32, x: f32, y: f32) -> Result<(), String> {
+        if !self.foreground {
+            return Ok(());
+        }
         let (x, y) = self.labels.grid.logical(x as i32, y as i32);
         match phase {
             0 => self.host.touch_down(finger, x, y),

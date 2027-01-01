@@ -316,6 +316,11 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
         text.is_empty() && rect.y >= 120. && rect.y + rect.height <= 160.,
         "keyboard",
     )?;
+    // Only the end of this text has ink. The field keeps it in view.
+    phone.write(node, &format!("{}l", " ".repeat(200)), false);
+    phone.frame();
+    let dark = |x: usize| (125..155).any(|y| phone.at(x, y)[0] < 0x80);
+    check((200..310).any(dark), "end of a long text")?;
     phone.write(node, "Zo", true);
     phone.write(node, "Zoë", false);
     phone.frame();
@@ -383,6 +388,7 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
     exact_ohos_foreground(phone.session(), true);
     check(exact_ohos_next_frame(phone.session()) == 0., "timer")?;
     check(phone.frame() == 1 && phone.at(5, 330) == GREEN, "timer")?;
+    check(phone.at(5, 5) == GREEN, "touch in the background")?;
     check(exact_ohos_next_frame(phone.session()) == -1., "timer")?;
     let scale = if seed == Some(Seed::OldScale) {
         SCALE

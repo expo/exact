@@ -4,7 +4,8 @@
  *
  * Call every function of a session on one thread. Strings are UTF-8. Lengths are in bytes, and
  * lengths and places on the page are in layout units unless they say pixels. A callback must not
- * call into its session, and what it is given is gone when it returns. */
+ * call into its session, and what it is given is gone when it returns. No session, shell or callback
+ * may be NULL, except that exact_ohos_close ignores a NULL session. */
 #ifndef EXACT_OHOS_H
 #define EXACT_OHOS_H
 
@@ -94,7 +95,7 @@ int32_t exact_ohos_frame(ExactOhosSession *session, uint8_t *pixels, size_t leng
 double exact_ohos_next_frame(ExactOhosSession *session);
 
 void exact_ohos_resize(ExactOhosSession *session, uint32_t width, uint32_t height, float scale);
-/* A session in the background draws nothing and runs no timer. */
+/* A session in the background draws nothing, runs no timer and ignores touches. */
 void exact_ohos_foreground(ExactOhosSession *session, bool foreground);
 
 typedef enum {
