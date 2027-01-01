@@ -6,8 +6,9 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, keeps, places_scroller, propagate_dimension_props,
-    prune_elements, reads_rows, Selection, SiteFilter, UseContexts, ID_REFS,
+    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, Selection, SiteFilter, UseContexts,
+    ID_REFS,
 };
 use crate::components_empty;
 use crate::components_frames::{
@@ -982,6 +983,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteFilter> = None;
+    let shares = mostly_repeats(expanded);
     let mut initial = None;
     let mut unfiltered = None;
     let mut pass = 0;
@@ -1042,7 +1044,7 @@ pub(crate) fn prepare_with_expanded_tier(
         // A pass reads only the contexts of the calls, which places that share nodes have too.
         let (mut ex, mut called, mut errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
-            None => select(true),
+            None => select(shares),
         };
         let mut chains = contract_syntax::inline::CallChainInterner::new();
         // An arm that left a body took its scrollers along.

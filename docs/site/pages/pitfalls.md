@@ -515,7 +515,7 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. The passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
 
 ```sh
 contract build app.contract --target web --json --progress 2> progress.txt

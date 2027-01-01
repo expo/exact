@@ -197,6 +197,14 @@ pub(crate) fn propagate_dimension_props(
 
 pub(crate) type Selection = (contract_syntax::Expanded, Vec<Component>);
 
+/// Whether at least half of the calls of the checked view are repeats. Only then are passes that
+/// share nodes worth the expansion of every place that has to follow them.
+pub(crate) fn mostly_repeats(ex: &contract_syntax::Expanded) -> bool {
+    let held = ex.instances.len();
+    let places: usize = (0..held).map(|at| ex.times(at)).sum();
+    ex.repeats && places >= 2 * held
+}
+
 /// The largest selection, in nodes, that stays in memory beside another to save its expansion.
 const KEPT_NODES: usize = 16_384;
 
