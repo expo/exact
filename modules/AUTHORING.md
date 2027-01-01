@@ -4254,6 +4254,38 @@ module's memory until the call returns. Leave room within the 256 MiB limit
 to encode them. If the module runs out of memory or a close hook panics,
 the call fails with `provider panicked` and open streams end with `provider retired`.
 
+A Contract resource can read the stream, and so can
+[`app.ts`](#read-a-stream-in-appts), with the source that reads it on other hosts.
+With the module above as `local/counter`:
+
+```ts
+import { add, total } from "local/counter";
+
+export async function* totals() {
+  for await (const value of total()) yield value;
+}
+
+export async function addOne(): Promise<number> {
+  return add({ count: 1 });
+}
+```
+
+```contract
+component App:
+  mutation added as shape number
+  resource sum = totals() as shape number else empty()
+  action more:
+    send added = addOne()
+  view:
+    column:
+      text `Total ${sum}` testId="total"
+      button "Add" press=more
+```
+
+Leaving the loop closes the stream and runs its `on_close` hooks. If the
+function that opens the stream returns an `Err`, the loop throws an error with
+that text.
+
 If the values come from the browser, such as from a WebSocket, send them from the
 script and let Rust answer the other calls. For a module that also declares
 `read parse(text: string) -> string`:
@@ -4598,10 +4630,10 @@ component App:
 
 ### Read a stream in `app.ts`
 
-On iOS, macOS, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. On iOS and macOS, use a standalone app without collections
-or `dataActor`.
+or `dataActor`. On Android use an app without `dataActor`.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
@@ -4651,7 +4683,8 @@ export async function* packets({room}, {signal}) {
 }
 ```
 
-Both providers work with the same `app.ts`.
+Both providers work with the same `app.ts`. A provider in Rust can serve the web
+too if it needs no thread, as in [Add a stream](#add-a-stream).
 
 ```ts
 import { packets } from "local/link";
@@ -4672,8 +4705,8 @@ The loop takes one value at a time, and the policy of the stream decides what
 happens to the others. Each loop opens the stream anew. Leaving the loop, a
 return from the function or closing the page closes it, and then `send` fails
 and the `on_close` hooks run. The loop ends with the stream, also when no value
-came. If the provider answers with an `Err`, the loop throws. On iOS and
-macOS the provider’s private error text stays in the module. On Linux and
+came. If the provider answers with an `Err`, the loop throws. On iOS, macOS and
+Android the provider’s private error text stays in the module. On Linux and
 Windows the error carries that text.
 
 On Linux and Windows one array can have at most 48 MiB and must fit in the
@@ -4681,8 +4714,7 @@ On Linux and Windows one array can have at most 48 MiB and must fit in the
 names the limit and closes the stream. On the web, a `latest-value` stream
 gives the loop the latest sample for a frame, just as it does for a resource.
 
-Android refuses a stream import in `app.ts`. If each
-notification means “refresh this workspace”, subscribe in Contract and
+If each notification means “refresh this workspace”, subscribe in Contract and
 pass the revision to `app.ts`. It can ask the same provider for a binary
 snapshot. Use this when a newer snapshot can replace an older one.
 For ordered logs, keep a `lossless` stream of text or records in Contract.
@@ -4734,7 +4766,7 @@ test "Read the frame for each revision":
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
-On iOS, macOS, Linux, Windows and the web, the page shows each value the
+On iOS, macOS, Android, Linux, Windows and the web, the page shows each value the
 function yields. Use the Rust provider above on native hosts and the JavaScript
 provider on the web. The function below counts the bytes as the packets arrive.
 After all 13 packets the page shows `1300 bytes`.
@@ -4770,7 +4802,7 @@ Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
 its `finally` block can wait until that promise settles. In the provider, pass
 `signal` to the operation that waits for the next packet so it can stop too.
 
-On iOS, macOS, Linux and Windows, cancellation gives the generator one turn
+On iOS, macOS, Android, Linux and Windows, cancellation gives the generator one turn
 to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanup
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.

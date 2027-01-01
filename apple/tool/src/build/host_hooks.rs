@@ -149,9 +149,6 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
-        // A fullscreen route takes the host out of the window. These still work above it.
-        let covered = self.window_host
-            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -198,9 +195,10 @@ impl SwiftHooks {
                     (false, false) => "false",
                 },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
+                // A full-screen route detaches the presenter. Keep the window ID used to register the chord.
+                swift(self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(covered,
+                swift(self.field, swift(self.window_host,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
