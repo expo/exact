@@ -11,8 +11,7 @@ let english = "Search orders\nSearch"
 let german = "Bestellungen und Kunden durchsuchen\nSuchen"
 
 @MainActor func catalogue(_ text: String) {
-  field.applyPlaceholder(text, colour: .black)
-  installMacHints(field, text)
+  installMacHints(field, text, colour: nil)
   field.layoutSubtreeIfNeeded()
 }
 
@@ -26,6 +25,31 @@ catalogue(english)
 expect("Search orders")
 precondition(window.makeFirstResponder(field))
 let editor = field.currentEditor() as! NSTextView
+field.applyMacFont(.systemFont(ofSize: 16))
+field.applyMacAlignment(.right)
+catalogue(english)
+let rendered = field.placeholderAttributedString!
+let style = rendered.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+let face = rendered.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+catalogue(english)
+precondition(field.placeholderAttributedString === rendered)
+precondition(style?.alignment == .right && face == field.font)
+let tall = "ปู่ฎุ๋ ที่นี้"
+editor.insertText(tall, replacementRange: NSRange())
+editor.insertText("", replacementRange: NSRange(0..<editor.string.utf16.count))
+installMacHints(field, tall + "\nSearch", colour: nil)
+precondition(editor.textContainerInset.height > 0)
+let words = String(repeating: "H", count: 20) + "\nx"
+installMacHints(field, words, colour: .black, size: 36)
+let room = editor.textContainerInset.height
+field.alignMacEditor()
+precondition(room > 0 && room == editor.textContainerInset.height, "stale clip for the fitted hint")
+installMacHints(field, english, colour: .black, spacing: 8)
+expect("Search")
+installMacHints(field, english, colour: .black)
+expect("Search orders")
+precondition(editor.textContainerInset.height == 0)
+field.applyMacFont(.systemFont(ofSize: 14))
 let cell = field.cell as! SceneTextFieldCell
 cell.edges.left = 80
 catalogue(english)
@@ -57,27 +81,9 @@ precondition(editor.string == "かな" && field.accessibilityLabel() == "Catalog
 editor.insertText("", replacementRange: mark)
 precondition(editor.string.isEmpty)
 expect("Suchen")
-field.applyPlaceholder(english, colour: .black, hint: .systemFont(ofSize: 28))
-installMacHints(field, english)
+installMacHints(field, english, colour: .black, size: 28)
 expect("Search")
 catalogue("\nSearch")
 expect("Search")
 catalogue("\n")
 expect("")
-
-let search = NSSearchField(frame: frame)
-window.contentView!.addSubview(search)
-search.font = .systemFont(ofSize: 14)
-precondition(window.makeFirstResponder(search))
-let searchCell = search.cell as! NSSearchFieldCell
-let label = "Orders and customers"
-let words = label + "\nSearch"
-let width = (label as NSString).size(withAttributes: [.font: search.font!]).width
-search.setFrameSize(NSSize(width: width + 10, height: 40))
-precondition(searchCell.searchTextRect(forBounds: search.bounds).width < width)
-search.applyPlaceholder(words, colour: nil)
-installMacHints(search, words)
-precondition(search.placeholderAttributedString?.string == "Search")
-search.setFrameSize(NSSize(width: width + 100, height: 40))
-fitMacHints(search)
-precondition(search.placeholderAttributedString?.string == label)

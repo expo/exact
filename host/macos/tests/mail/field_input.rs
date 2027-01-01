@@ -32,7 +32,12 @@ fn fitting_hints_keep_the_active_editor() {
         .split("NSApplication.shared")
         .next()
         .unwrap();
-    let script = [common, include_str!("HintChoices.swift")].join("\n");
+    let script = [
+        common,
+        include_str!("../../swift/HintSize.swift"),
+        include_str!("HintChoices.swift"),
+    ]
+    .join("\n");
     run(&contract, &script);
 }
 
@@ -177,7 +182,7 @@ fn output(contract: &str, script: &str, seed: &dyn Fn(String) -> String) -> Outp
     let (_, links) = exact_macos::build::emit_links(&selected);
     if contract.contains("placeholder=[") {
         assert!(links.contains("hintChoices: row.editor_events & (1 << 17) != 0"));
-        assert!(links.contains("installMacHints(field, hints.placeholder)"));
+        assert!(links.contains("installMacHints(field, hints.placeholder, colour: phColor"));
     }
     let suggestions = links.contains("class MacSuggestions");
     assert_eq!(suggestions, contract.contains("list="));
