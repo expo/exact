@@ -1168,7 +1168,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
-    let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let live = "{resource:i,read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let release_inner = match (owned, wasm) {
         (true, true) => {
             "m['exact:with']?m['exact:with']($ac.signal,()=>$sourceCall(fn,args)):$sourceCall(fn,args)"
@@ -1393,7 +1393,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                     "$sourceCall(mod[source],entry.request.pageArgs,mod)",
                     original,
                 );
-                let read = "{read:entry,live:current}";
+                let read = "{resource:entry.resource,read:entry,live:current}";
                 let call = crate::test_hooks::source_call(plan, "source", args, call, read);
                 runtime.patch(original, &call)?;
             }

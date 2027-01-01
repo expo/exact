@@ -13,6 +13,7 @@ const MAX_STARTS: u32 = 1000;
 enum Provider {
     Http(contract::ResolvedStream),
     Module(Shape),
+    App(Shape),
 }
 
 #[derive(Clone)]
@@ -32,6 +33,22 @@ pub(crate) fn local_streams(
     plan.resources
         .iter()
         .filter(|row| local_stream(plan, plan.str(row.source)).is_some())
+}
+
+/// A compiled call opens its stream in its first reply. Only intercept calls
+/// for the resources whose events this test supplies.
+pub(crate) fn app_stream<'a>(
+    plan: &'a exact_plan::Plan,
+    name: &str,
+) -> Option<(usize, &'a exact_plan::ResourcesRow)> {
+    let (index, row) = plan
+        .resources
+        .iter()
+        .enumerate()
+        .find(|(_, row)| plan.str(row.name) == name)?;
+    plan.app_sources()
+        .any(|s| s.name == row.source)
+        .then_some((index, row))
 }
 
 impl Table {
@@ -57,6 +74,11 @@ impl Table {
         };
         for (name, spec) in map.event_streams()? {
             add(name, Provider::Http(spec.resolve(plan, name)?), false);
+        }
+        for name in &self.event_resources {
+            if let Some((_, row)) = app_stream(plan, name) {
+                add(name, Provider::App(Shape::from_plan(plan, row.ty)?), false);
+            }
         }
         for row in local_streams(plan) {
             let shape = Shape::from_plan(plan, row.ty)?;
@@ -109,7 +131,7 @@ impl Table {
                 (fixture.given, fixture.played) = (true, false);
             }
             None if looped.is_some() => {}
-            None => self.error(format!("No stream resource named {name:?}. Use a resource declared in event_streams or backed by a local module stream, or the name of the stream that app.ts reads.")),
+            None => self.error(format!("No stream resource named {name:?}. Name a resource that reads a stream, or the stream that app.ts reads.")),
         }
     }
 
@@ -120,6 +142,9 @@ impl Table {
             .collect();
         let first = given.first().copied().or(readers.first())?;
         let fixture = self.streams.get(first)?.clone();
+        if !fixture.given && matches!(fixture.provider, Provider::App(_)) {
+            return None;
+        }
         for name in given {
             let other = self.streams.get_mut(name).expect("a given fixture");
             other.played = true;
@@ -168,7 +193,7 @@ impl Subscription {
         Ok(match event {
             StreamEvent::Value(json) => match &self.fixture.provider {
                 Provider::Http(spec) => StreamTurn::Event(json.clone(), spec.on_event),
-                Provider::Module(shape) => {
+                Provider::Module(shape) | Provider::App(shape) => {
                     StreamTurn::Sample(exact_js_value::from_json_text(json, shape)?)
                 }
             },
@@ -271,9 +296,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let Some(mut fixture) = table.shared_stream(&work.url, &readers) else {
             return false;
         };
-        let mut open = match &fixture.provider {
-            Provider::Http(spec) if work.method == "GET" => spec.on_open,
-            Provider::Module(_) if work.method == CALL => None,
+        let (mut open, event) = match &fixture.provider {
+            Provider::Http(spec) if work.method == "GET" => {
+                (spec.on_open, Some(StreamTurn::Subscribe))
+            }
+            Provider::App(_) if work.method == CALL => (None, Some(StreamTurn::ActorRead)),
+            Provider::Module(_) if work.method == CALL => (None, None),
             _ => return false,
         };
         let start = self.engine.read_engine().now_ms();
@@ -281,7 +309,6 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             fixture.events = Arc::default();
             open = None;
         }
-        let (cap, work) = &self.books.held[&ticket];
         self.streams.insert(
             ticket,
             Subscription {
@@ -294,8 +321,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 tries: 0,
             },
         );
-        if work.method == "GET" {
-            let event = StreamTurn::Subscribe;
+        if let Some(event) = event {
+            let (cap, _) = &self.books.held[&ticket];
             self.engine.test_stream(cap, &event);
             self.absorb(Some((ticket, Entry::Stream(ticket, event))));
         }
@@ -454,9 +481,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             table.observe_fetch(&work);
             return true;
         }
+        // A test supplies individual events in place of the compiled provider's
+        // first reply. Run each change before delivering the next event.
+        let app = matches!(stream.fixture.provider, Provider::App(_));
         let end = match &stream.fixture.provider {
             Provider::Http(spec) => spec.on_end,
-            Provider::Module(_) => None,
+            Provider::Module(_) | Provider::App(_) => None,
         };
         let next = if joined {
             Ok(StreamTurn::Join)
@@ -498,7 +528,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let changes = verdict == Verdict::Accepted
                 && matches!(event, StreamTurn::Sample(_))
-                && self.engine.read_engine().lossless_source(&work.url);
+                && (app || self.engine.read_engine().lossless_source(&work.url));
             self.absorb(Some((ticket, Entry::Stream(ticket, event))));
             // Keep clock firings separate in the journal so replay can stop after the sample.
             if changes {

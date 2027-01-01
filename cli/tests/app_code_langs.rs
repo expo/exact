@@ -1242,25 +1242,42 @@ impl App {
     fs::write(module.join("app.rs"), code).unwrap();
     fs::write(app.join("app.rs"), code.replace("ticks", "points")).unwrap();
     fs::write(
+        app.join("app.c"),
+        r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void bids(App *app, exact_call *call) {
+    (void)app;
+    exact_stream_open(call, EXACT_STREAM_LATEST, 1u);
+    exact_stream_end(call);
+}
+EXACT_EXPORT(App, bids);
+"#,
+    )
+    .unwrap();
+    fs::write(
         app.join("app.contract"),
         r#"use ticks from "local/deck"
 component App:
   resource first = ticks() as shape number else empty()
   resource second = points() as shape number else empty()
+  resource third = bids() as shape number else empty()
   view:
-    text `${first} / ${second}` testId="values"
+    text `${first} / ${second} / ${third}` testId="values"
 "#,
     )
     .unwrap();
     fs::write(
         app.join("app.test.contract"),
-        r#"test "the test supplies both streams":
+        r#"test "the test supplies the module and both app streams":
   answer events "first" with [at 1 31, at 2 32]
   answer events "second" with [at 1 42, at 2 43]
+  answer events "third" with [at 1 53, at 2 54] close at 3
   clock +1
-  expect text "values" == "31 / 42"
+  expect text "values" == "31 / 42 / 53"
   clock +1
-  expect text "values" == "32 / 43"
+  expect text "values" == "32 / 43 / 54"
+  clock +1
+  expect no failures
 "#,
     )
     .unwrap();

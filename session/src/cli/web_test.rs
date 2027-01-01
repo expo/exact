@@ -666,14 +666,16 @@ impl Streams {
         name: &str,
         events: &[(u32, StreamEvent)],
     ) -> Result<(), Problem> {
-        if !browser.streams().iter().any(|stream| stream == name) {
-            let plan = browser.plan().map_err(Problem::Incomplete)?;
+        let plan = browser.plan().map_err(Problem::Incomplete)?;
+        if !browser.streams().iter().any(|stream| stream == name)
+            && crate::state::streams::app_stream(plan, name).is_none()
+        {
             let mut resources = plan.resources.iter();
             let source = resources.find(|r| plan.str(r.name) == name);
             let module = source.and_then(|r| plan.module_named(plan.str(r.source)));
             return Err(match module.is_some_and(|m| m.live) {
                 true => Problem::Incomplete(format!("A browser test runs the module that {name:?} reads, so `answer events` cannot replace its stream. Run this case with `exact test` without a host.")),
-                false => Problem::Failed(format!("No stream resource named {name:?}. Use a resource declared in event_streams.")),
+                false => Problem::Failed(format!("No stream resource named {name:?}. Name a resource that reads a stream.")),
             });
         }
         if let Some((_, StreamEvent::Error)) = events.last() {
@@ -988,6 +990,19 @@ pub(super) fn run(
                 let streams = browser.plan().map_or(json!([]), module_streams);
                 if streams != json!([]) {
                     settings["streams"] = streams;
+                }
+                if let Ok(plan) = browser.plan() {
+                    let table = requests.faults.lock();
+                    let resources: Vec<_> = table
+                        .event_resources
+                        .iter()
+                        .filter_map(|name| {
+                            crate::state::streams::app_stream(plan, name).map(|(i, _)| i)
+                        })
+                        .collect();
+                    if !resources.is_empty() {
+                        settings["eventResources"] = json!(resources);
+                    }
                 }
                 let local = local_answers(test);
                 if local != json!([]) {

@@ -701,6 +701,7 @@ pub(crate) struct Table {
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
     pub streams_prepared: bool,
+    pub event_resources: BTreeSet<String>,
     /// What the loops of `app.ts` get, by the source of the stream.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub loops: HashMap<String, crate::scripts::loops::Fixture>,
@@ -763,6 +764,9 @@ impl Faults {
         let mut table = Table::default();
         for step in &test.steps {
             table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
+            if let Step::AnswerEvents { resource, .. } = step {
+                table.event_resources.insert(resource.clone());
+            }
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
