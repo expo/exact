@@ -324,17 +324,9 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     page.run_fixed(&script);
 }
 
-/// Route placement alone needs only the conversion from a page offset to a window offset.
-/// Scroll commands and metrics use the port itself.
-pub(crate) fn embed_port(plan: &Plan, script: &str) -> String {
-    if !selected(plan) || !script.contains("__page") {
-        return String::new();
-    }
-    let port = script
-        .split("__page")
-        .skip(1)
-        .any(|use_site| !use_site.starts_with(".at("));
-    select_template(EMBED_PORT, "port", port)
+/// Only offsets, commands and metrics refer to the port after the embed rewrites.
+pub(crate) fn embed_port(plan: &Plan, script: &str) -> &'static str {
+    pick(selected(plan) && script.contains("__page"), EMBED_PORT)
 }
 
 pub(crate) fn embed_bar(plan: &Plan) -> String {

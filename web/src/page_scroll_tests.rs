@@ -67,6 +67,9 @@ fn page_scroll_gives_an_embedded_app_the_window_with_the_document_history() {
     for outside in ["html:has", "body:has", "scrollbar-gutter"] {
         assert!(!module.contains(outside), "{outside}: {module}");
     }
+    // Moving to the start of a route needs no scroll port or offset binding.
+    let module = embed(&pages("top(nav).name == \"b\""), HistoryMode::Document).unwrap();
+    assert!(!module.contains("__page"), "{module}");
 }
 
 #[test]
