@@ -1118,7 +1118,7 @@ let package = Package(name: "MeterKit",
     let authored = provider.canonicalize().unwrap();
     let link = || {
         let product = exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
-        assert!(ios::edit_key(&product.bundle).is_some());
+        assert!(ios::edit_key(&product.bundle, false).is_some());
         assert!(!snapshot.exists());
         let commands = fs::read_to_string(&database).unwrap();
         assert!(!commands.contains("swift-snapshot"), "{commands}");
@@ -1213,16 +1213,18 @@ fn ios_literal_save_keeps_the_process_and_a_new_tree_needs_a_key_or_a_new_launch
 #[ignore = "requires a disposable EXACT_SIM, EXACT_DEV_EMIT_IOS=on-demand and a free loopback EXACT_IOS_LIVE_SERVER origin"]
 fn linked_simulator_follows_http_revisions() {
     let origin = std::env::var("EXACT_IOS_LIVE_SERVER").unwrap();
+    assert_eq!(Resident::live_server(true, false), None);
+    assert_eq!(Resident::live_server(false, true), None);
     let port = url::Url::parse(&origin).unwrap().port().unwrap();
     let sim = std::env::var("EXACT_SIM").unwrap();
-    for standalone in [false, true] {
+    for standalone in [true, false] {
         let app = tempfile::tempdir().unwrap();
         let dir = app.path();
         let module = dir.join("modules/meter");
         fs::create_dir_all(module.join("ios")).unwrap();
         fs::write(
             dir.join("app.json"),
-            r#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"]}"#,
+            r#"{"app":{"id":"org.example.live","name":"Live"},"start_url":"/sheet","packages":["local/meter"]}"#,
         )
         .unwrap();
         fs::write(
@@ -1240,12 +1242,23 @@ final class MeterModule: ExactModule {
     [Label.tag: Label.factory { _, events in Label(events: events) }]
   }
 }
+private final class VisibleLabel: UILabel {
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    record()
+  }
+  func record() {
+    if window != nil, let text {
+      try! text.write(toFile: "OUTPUT", atomically: true, encoding: .utf8)
+    }
+  }
+}
 private final class Label: LocalMeter_MeterLabel {
-  let label = UILabel()
+  let label = VisibleLabel()
   override var view: UIView { label }
   override func update(_ props: Props) {
     label.text = props.caption
-    try! label.text!.write(toFile: "OUTPUT", atomically: true, encoding: .utf8)
+    label.record()
   }
 }
 "#
@@ -1253,7 +1266,17 @@ private final class Label: LocalMeter_MeterLabel {
         fs::write(&provider, &swift).unwrap();
         let entry = dir.join("app.contract");
         let source = r#"use Display from "./display.contract" by platform
+routes nav:
+  home "/" Home:
+    sheet "/sheet" modal Sheet
 component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home(visitId: string):
+  view:
+    text "Home"
+component Sheet(visitId: string):
   resource word = words() as shape string
   view:
     Display(value=`${word}: label`)
@@ -1272,13 +1295,13 @@ component App:
         fs::write(
             dir.join("display.ios.contract"),
             format!(
-                r#"use meter-label from "local/meter"
+                r##"use meter-label from "local/meter"
 component Display(value: string):
   view:
-    column:
+    column background-color="#eeeeee":
       text value{style}
       meter-label(caption=value, height=48)
-"#
+"##
             ),
         )
         .unwrap();
@@ -1314,13 +1337,14 @@ component Display(value: string):
         save(&mut runner, "first: label");
         fs::write(&entry, source.replace(": label", ": changed")).unwrap();
         save(&mut runner, "first: changed");
-        fs::write(&script, "export const words = (): string => \"second\";").unwrap();
-        save(&mut runner, "second: changed");
+        let changed = "export const words = (): string => JSON.stringify(2).normalize();";
+        fs::write(&script, changed).unwrap();
+        save(&mut runner, "2: changed");
         fs::write(&script, "export const words = (").unwrap();
         assert!(runner.reload(None).is_err());
         assert!(pid_alive(pid));
-        assert_eq!(fs::read_to_string(&shown).unwrap(), "second: changed");
-        fs::write(&script, "export const words = (): string => \"second\";").unwrap();
+        assert_eq!(fs::read_to_string(&shown).unwrap(), "2: changed");
+        fs::write(&script, changed).unwrap();
         fs::write(
             provider,
             swift.replace("= props.caption", "= props.caption.uppercased()"),

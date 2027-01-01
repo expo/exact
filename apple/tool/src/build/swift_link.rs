@@ -855,6 +855,7 @@ pub(super) fn host_defines(
     flags: &SwiftFlags,
 ) -> impl IntoIterator<Item = (bool, &'static str)> {
     [
+        (hooks.linked_live, "LINKED_LIVE"),
         (hooks.picture_cache.is_some(), "KEPT_PICTURES"),
         (hooks.scroll, "SCROLL"),
         (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
@@ -1344,7 +1345,6 @@ pub(super) fn compile_and_link(
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
     args.extend(swift_defines([
-        (hooks.linked_live, "LINKED_LIVE"),
         (per_app && ctx.flags.field_change, "FIELD_CHANGE"),
         (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
     ]));

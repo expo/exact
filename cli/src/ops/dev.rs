@@ -922,7 +922,11 @@ impl IosRunner {
             }
             return Ok(());
         }
-        let edit_key = ios::edit_key(&bundle);
+        let live = Resident::live_server(
+            self.preview.is_some(),
+            bundle.join("canvas-drawers.json").is_file(),
+        );
+        let edit_key = ios::edit_key(&bundle, live.is_some());
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
             if let Some(listener) = &self.listener {
@@ -933,7 +937,7 @@ impl IosRunner {
                 } else if self.edit_key.is_some() || (self.current.is_some() && self.accepts_edits)
                 {
                     let result = if edit_key.is_some() {
-                        ios::publish_linked(listener.path(), &bundle)
+                        ios::publish_linked(listener.path(), &bundle, live.as_deref())
                             .map(|()| self.running = built.clone())
                     } else {
                         ios::publish(
@@ -1002,10 +1006,6 @@ impl IosRunner {
         if candidate.is_none() || handoff.is_some() {
             interactive::boot_and_raise(&sim)?;
         }
-        let live = Resident::live_server(
-            self.preview.is_some(),
-            bundle.join("canvas-drawers.json").is_file(),
-        );
         let listener = make_listener(
             cfg!(unix)
                 && (edit_key.is_some()

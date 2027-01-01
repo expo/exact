@@ -1121,8 +1121,12 @@ pub(super) fn link(
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
+        hooks.linked_live = simulator && own.module_host
+            || saves
+                && resident::Resident::live_server(map.preview_launch().is_some(), canvas)
+                    .is_some();
         own.select_plan_updates(
-            own.config.uikit.delivery_check || is_resident,
+            own.config.uikit.delivery_check || is_resident || hooks.linked_live,
             app_bytecode.as_deref(),
             &mut registry,
         );
@@ -1214,8 +1218,6 @@ pub(super) fn link(
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
         own.config.uikit.simulator_saves = saves;
-        hooks.linked_live = simulator && own.module_host
-            || saves && resident::Resident::live_server(false, false).is_some();
         if hooks.linked_live {
             sources.swift(true, "development/LiveReload");
         } else if own.phone || saves {

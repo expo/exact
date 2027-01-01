@@ -262,11 +262,17 @@ extension ScreenController {
       #endif
       let path = current.isEmpty ? location : current
       prepareAppTransport(self, restartingAt: path)
-      mountSessions(index..<(index + 1), location: path) { _ in old.frame }
+      mountSessions(index..<(index + 1), location: path, launch: false) { _ in old.frame }
       let next = sessions[index]
-      #if !LINKED_LIVE
-        if next.failure == nil { next.openInteractive(path, staging: true) }
-      #endif
+      if next.failure == nil {
+        #if LINKED_LIVE
+          // Only the accepted session may attach navigation or present a sheet.
+          next.removeFromSuperview()
+          next.open(path, launching: true)
+        #else
+          next.openInteractive(path, staging: true)
+        #endif
+      }
       if next.session == nil || next.failure != nil {
         retire(sessions)
         sessions = previous
