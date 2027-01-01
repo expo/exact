@@ -1493,7 +1493,9 @@ Every style that takes a number, such as `opacity`, `letter-spacing`,
 component, however often the page calls it. The page writes the number as it
 writes the literal. A number that is not finite or that the literal refuses,
 such as a fraction for `z-index` or a negative width, refuses the action that
-set it: its writes are undone and the last valid style stays.
+set it: its writes are undone and the last valid style stays. An `:active`
+block is the exception. It takes a literal or a choice between literals, as in
+`opacity=(on ? 0.5 : 0.8)`.
 
 A line height must be nonnegative. Use `line-height=n` to multiply the font
 size by `n`, or a unit for a length, as in `` line-height=`${n}px` ``. Write

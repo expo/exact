@@ -146,6 +146,9 @@ const changing = [
   ['padding-top', 'paddingTop', '', '5', '-1', '9'],
   ['margin-left', 'marginLeft', '', '-5', '1 / 0', '8'],
   ['scroll-margin-top', 'scrollMarginTop', '', '-5', '1 / 0', '8'],
+  ['column-count', 'columnCount', '', '3', '0', '2'],
+  ['line-clamp', 'webkitLineClamp', '', '3', '-1', '2'],
+  ['-webkit-text-stroke-width', 'webkitTextStrokeWidth', '', '4', '-1', '6'],
 ];
 
 // Where the same line stands: in the view, in a part that opens later, or in a component.
@@ -157,6 +160,13 @@ const places = {
     source: 'source load() -> number[]:\n  url "https://rows.example/"\n\n',
     state: '  resource rows = load() as shape number[] else empty()\n',
     text: (i, line) => `        ${line(`n${i}`)}`,
+  },
+  // Beside a list, a page of this size shares its repeated literals.
+  rows: {
+    text: (i, line) => `        ${line(`n${i}`)}
+        ${line(`n${i}`).replace('style-', 'copy-')}
+        for row in [1, 2] key=row:
+          ${line(`n${i}`)}`,
   },
   once: { uses: ['n'] },
   shared: { uses: ['n', '1'] },
@@ -201,7 +211,7 @@ for (const dev of [false, true]) {
           })];
         }), changing.map(([, property]) => property));
         expect(seen, place).toEqual(changing.map(([style, , , valid, , later]) => {
-          const unit = /opacity|index|weight/.test(style) ? '' : 'px';
+          const unit = /opacity|index|weight|count|clamp/.test(style) ? '' : 'px';
           return ['1', valid, valid, later].map(n => [n, n + unit]);
         }));
       })));
