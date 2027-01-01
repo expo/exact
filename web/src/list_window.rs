@@ -1172,6 +1172,11 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
+/// Cold markup precedes the selection of the windows for the live script.
+pub(crate) fn presents_modal(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.presented)
+}
+
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {

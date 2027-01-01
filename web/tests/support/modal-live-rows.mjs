@@ -53,9 +53,9 @@ component Feed:
         button "Open Viewer" press=open("/viewer") position="fixed" top=0
         button "Open Full" press=open("/full") position="fixed" top=40
         button "Shorten" press=shorten position="fixed" top=80
-        list virtualized=true display="block" ${box ? 'height="100dvh" overflow-y="auto"' : 'max-height="none"'}${height} testId="rows":
+        ${item ? `list virtualized=true display="block" ${box ? 'height="100dvh" overflow-y="auto"' : 'max-height="none"'}${height} testId="rows":
           for i in items key=i:
-            ${item}
+            ${item}` : 'text "Body" height=20000'}
 
 component Viewer:
   inject:
@@ -176,6 +176,58 @@ export function modalLiveRows({publish, published, test}) {
       expect(inert).toBe(true);
     }, [], {}, engine);
   }
+  const embedded = (title, engine, kind, app, check) => {
+    test(`${title} in ${engine}`, async () => {
+      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
+      const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
+        new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
+          : new Response('<!doctype html><body style="margin:0"><h1 style="margin:0;height:500px">Around</h1><div id="host"></div>',
+            {headers: {'content-type': 'text/html'}})});
+      const browser = await suiteBrowser(engine);
+      try {
+        for (const shadow of [true, false]) {
+          const page = await browser.newPage();
+          const errors = [];
+          page.on('pageerror', error => errors.push(error.message));
+          await page.goto(server.url.href);
+          const mount = () => page.evaluate(async shadow => {
+            const {mount} = await import('/index.js');
+            mount(document.getElementById('host'), {shadow});
+          }, shadow);
+          await mount();
+          await check(page, shadow, mount);
+          expect(errors).toEqual([]);
+          await page.close();
+        }
+      } finally {
+        server.stop(true);
+        await browser.close();
+      }
+    }, 60000);
+  };
+
+  for (const engine of engines) {
+    embedded('an embedded page without a list keeps the host scroll position after Back and reload',
+      engine, 'plain', source('', null), async (page, _shadow, mount) => {
+        await settle(page);
+        await page.evaluate(() => scrollTo(0, 5020));
+        await press(page, 'Open Viewer');
+        expect(await page.evaluate(() => scrollY)).toBe(5020);
+        await page.evaluate(() => scrollTo(0, 12020));
+        await settle(page);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        await page.goBack();
+        await settle(page);
+        expect(await page.getByTestId('feed').evaluate(node => node.inert)).toBe(false);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+        expect(await page.evaluate(() => navigation.currentEntry.getState().scroll.window)).toEqual([0, 12020]);
+        await page.reload();
+        await mount();
+        await settle(page);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+      });
+  }
+
   for (const engine of engines) for (const [kind, app] of Object.entries(lists)) {
     published(`${kind} rows under a modal stay up to date in ${engine}`, `modal-rows-${kind}-${engine}`, app, '/', async page => {
       await walk(page, 0, 5020);
@@ -229,58 +281,35 @@ export function modalLiveRows({publish, published, test}) {
       expect(await reading(page)).toMatchObject({first: 0, count: 4, whole: true, inert: true});
     }, [], {}, engine);
 
-    test(`${kind} rows of an embedded app under a modal follow the window in ${engine}`, async () => {
-      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
-        new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
-          : new Response('<!doctype html><body style="margin:0"><h1 style="margin:0;height:500px">Around</h1><div id="host"></div>',
-            {headers: {'content-type': 'text/html'}})});
-      const browser = await suiteBrowser(engine);
-      try {
-        for (const shadow of [true, false]) {
-          const page = await browser.newPage();
-          const errors = [];
-          page.on('pageerror', error => errors.push(error.message));
-          await page.goto(server.url.href);
-          await page.evaluate(async shadow => {
-            const {mount} = await import('/index.js');
-            mount(document.getElementById('host'), {shadow});
-          }, shadow);
-          await walk(page, 0, 12020);
-          await walk(page, 12020, 5020);
-          await press(page, 'Open Viewer');
-          const opened = await reading(page);
-          expect([opened.scroll, opened.inert]).toEqual([5020, true]);
-          filled(opened);
-          await press(page, 'Sell');
-          const {mounted, ...sold} = await reading(page);
-          expect({...opened, sold: true}).toMatchObject(sold);
-          await page.evaluate(() => scrollTo(0, 12020));
-          await settle(page);
-          const scrolled = await reading(page);
-          expect(scrolled.first).toBe(opened.first + 7000 / ROW + 1);
-          expect(scrolled.inert).toBe(true);
-          filled(scrolled);
-          await press(page, 'Reprice');
-          const repriced = await reading(page);
-          expect(repriced.prices).toEqual(['1']);
-          filled(repriced);
-          if (shadow) await press(page, 'Close Viewer');
-          else {
-            await page.goBack();
-            await settle(page);
-          }
-          const closed = await reading(page);
-          filled(closed);
-          expect(closed.inert).toBe(false);
-          expect([closed.first, closed.top, closed.scroll]).toEqual([repriced.first, repriced.top, repriced.scroll]);
-          expect(errors).toEqual([]);
-          await page.close();
-        }
-      } finally {
-        server.stop(true);
-        await browser.close();
+    embedded(`${kind} rows of an embedded app under a modal follow the window`, engine, kind, app, async (page, shadow) => {
+      await walk(page, 0, 12020);
+      await walk(page, 12020, 5020);
+      await press(page, 'Open Viewer');
+      const opened = await reading(page);
+      expect([opened.scroll, opened.inert]).toEqual([5020, true]);
+      filled(opened);
+      await press(page, 'Sell');
+      const {mounted, ...sold} = await reading(page);
+      expect({...opened, sold: true}).toMatchObject(sold);
+      await page.evaluate(() => scrollTo(0, 12020));
+      await settle(page);
+      const scrolled = await reading(page);
+      expect(scrolled.first).toBe(opened.first + 7000 / ROW + 1);
+      expect(scrolled.inert).toBe(true);
+      filled(scrolled);
+      await press(page, 'Reprice');
+      const repriced = await reading(page);
+      expect(repriced.prices).toEqual(['1']);
+      filled(repriced);
+      if (shadow) await press(page, 'Close Viewer');
+      else {
+        await page.goBack();
+        await settle(page);
       }
-    }, 60000);
+      const closed = await reading(page);
+      filled(closed);
+      expect(closed.inert).toBe(false);
+      expect([closed.first, closed.top, closed.scroll]).toEqual([repriced.first, repriced.top, repriced.scroll]);
+    });
   }
 }

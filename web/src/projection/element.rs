@@ -605,7 +605,8 @@ pub(super) fn open(
                             saved_live_markdown = Some(live_markdown_before);
                             attrs.push_if(!*split, " data-route-pane");
                             if !*split
-                                && crate::page_scroll::modal_presenter(plan)
+                                && (crate::page_scroll::modal_presenter(plan)
+                                    || crate::list_window::presents_modal(plan))
                                 && cold_presents_modal(
                                     plan,
                                     runner,
