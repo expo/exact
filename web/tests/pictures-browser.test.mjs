@@ -355,27 +355,45 @@ test('a page keeps no late reply, no failure and nothing that its server forbids
     await keptCount(page,0);
     await page.evaluate(()=>{for(const done of held)done();});
     await page.waitForFunction(()=>live.size===0);
-    await Bun.sleep(200);
+    await page.evaluate(()=>navigator.locks.request('exact:pictures:v1:dev.exact.pictures',()=>{}));
     expect(await keptPictures(page)).toBe(0);
   });
 },60000);
 
+test('a row that leaves while its picture decodes cannot save it',()=>keeping(()=>picture,async(page,asked)=>{
+  await settled(page,0);
+  await keptCount(page,13);
+  await page.evaluate(()=>{globalThis.holding=true;});
+  await press(page,'next');
+  await page.waitForFunction(()=>held.length===4);
+  await page.evaluate(()=>{globalThis.holding=false;});
+  await press(page,'back');
+  await page.evaluate(()=>{for(const done of held)done();});
+  await settled(page,0);
+  await page.waitForFunction(()=>live.size===13);
+  await press(page,'next');
+  await settled(page,4);
+  expect(asked.length).toBe(21);
+}),60000);
+
+const storeScript=readFileSync(join(import.meta.dir,'../src/kept-pictures.js'),'utf8').replace('/*account*/','0');
+
 test('a full store loses its oldest pictures, by number and by size',async()=>{
-  const script=readFileSync(join(import.meta.dir,'../src/kept-pictures.js'),'utf8');
-  const limited=(count,bytes)=>script.replace('/*account*/','0').replace('=4096','='+count).replace('=134217728','='+bytes);
+  const limited=(count,bytes)=>storeScript.replace('=4096','='+count).replace('=134217728','='+bytes);
   await keeping(()=>picture,async page=>{
-    const fill=(script,name)=>page.evaluate(async([script,name])=>{
-      const save=new Function('PICTURE_STORE','read','resources',script+';return async(...args)=>{savePicture(...args);await pictureSaving;};')(name);
+    const fill=(script,name,writers=1)=>page.evaluate(async([script,name,writers])=>{
+      const writer=new Function('PICTURE_STORE',script+';return async(...args)=>{savePicture(...args);await pictureSaving;};');
+      const saves=Array.from({length:writers},()=>writer(name));
       const store=await caches.open(name),most=[0,0];
       let keys;
-      for(let i=0;i<100;i++){
-        await save(store,location.origin+'/?'+i,new Blob(['0123456789']));
+      for(let i=0;i<100;i+=writers){
+        await Promise.all(saves.map((save,j)=>save(store,location.origin+'/?'+(i+j),new Blob(['0123456789']))));
         keys=await store.keys();
         most[0]=Math.max(most[0],keys.length);
         most[1]=Math.max(most[1],keys.reduce((sum,key)=>sum+Number(key.headers.get('exact-size')),0));
       }
       return {most,left:keys.map(key=>Number(new URL(key.url).search.slice(1)))};
-    },[script,name]);
+    },[script,name,writers]);
     const newest=left=>expect(left).toEqual(left.map((_,i)=>100-left.length+i));
     const count=await fill(limited(32,1e6),'count');
     expect(count.most).toEqual([32,320]);
@@ -385,5 +403,64 @@ test('a full store loses its oldest pictures, by number and by size',async()=>{
     expect(bytes.most).toEqual([20,200]);
     expect(bytes.left.length).toBeGreaterThanOrEqual(18);
     newest(bytes.left);
+    const shared=await fill(limited(4096,128),'shared',2);
+    expect(shared.most).toEqual([12,120]);
   });
+},60000);
+
+test('a cancelled request cannot read, discard or replace a saved picture',async()=>{
+  const run=new Function('caches','fetch','location','resources','PICTURE_STORE',storeScript+`
+    return (signal,fresh)=>{
+      pictureAccount='one';
+      if(fresh)pictureFresh=new Set([0]);
+      const request={url:'https://photos.example/a',kept:'thumb'};
+      askStore({request,resource:0});
+      return request.ask({signal});
+    };
+  `);
+  const calls=[];
+  for(const fresh of [false,true]){
+    const controller=new AbortController();
+    const store={
+      match(){controller.abort();return new Response('photo');},
+      delete(){calls.push('discard');},
+    };
+    const caches={open(){if(fresh)controller.abort();return store;}};
+    const ask=run(caches,()=>calls.push('fetch'),{origin:'https://app.example'},[{}],'test');
+    await ask(controller.signal,fresh).then(()=>calls.push('hit'),error=>calls.push(error.name));
+  }
+  expect(calls).toEqual(['AbortError','AbortError']);
+});
+
+test('cache directives match by name and a zero age can be quoted',()=>{
+  const allows=new Function(storeScript+';return permitsKeeping;')();
+  const permitted=value=>allows(new Response(null,{headers:{'Cache-Control':value}}));
+  for(const value of ['no-cache="Set-Cookie"','max-age="0"','Max-Age = 00','No-Store'])expect(permitted(value)).toBe(false);
+  for(const value of ['no-cache-foo','no-storehouse, max-age=60'])expect(permitted(value)).toBe(true);
+});
+
+test('a routed picture with token context needs no refresh action',async()=>{
+  const routed=variant('context',{
+    'app.json':kept['app.json'],
+    'app.contract':text=>`routes nav
+  tab home "/"
+  tab other "/other"
+
+`+text.split('component App')[0]+`component App
+  state userId = "one"
+  state token = "demo"
+  resource large = thumb(1000) with token
+  action renew()
+    token = "two"
+  view
+    column
+      button "Renew" press=renew testId="renew"
+      image large.src alt="Large" testId="large"
+`,
+  });
+  await visit(()=>picture,async(page,asked)=>{
+    await shown(page,'large');
+    await keptCount(page,1);
+    expect(asked).toEqual([[1000,'Bearer demo']]);
+  },routed.url);
 },60000);

@@ -61,8 +61,11 @@ impl KeptPictures {
         )?;
         turn.after("function release(){", "observeAccount();")?;
         turn.before("/*request.send*/", "if(entry.request.kept)askStore(entry);")?;
-        // The gates take what a `refresh` forces.
-        turn.before("gates();", "pictureFresh=new Set(forced);")
+        // Scalar routes without a refresh omit the set that the gates consume.
+        if crate::routes::requests::refreshable(plan) {
+            turn.before("gates();", "pictureFresh=forced.size?new Set(forced):null;")?;
+        }
+        Ok(())
     }
 }
 

@@ -21,8 +21,8 @@ function dropPictures(){
     }
   }/*}else{*//*}decoder*/
   if(reply.picture)pictures.add(reply.picture);
-  complete(capability,reply);
-  /*kept{*/if(reply.body)reply.response?.keep?.();/*}else{*//*}kept*/
+  /*kept{*/const result=/*}else{*//*}kept*/complete(capability,reply);
   dropPictures();
+  /*kept{*/if(result==='Accepted'&&pictures.has(reply.picture))reply.response?.keep?.();/*}else{*//*}kept*/
 }
 /*embed{*/routeEmbedAc.signal.addEventListener('abort',dropPictures);/*}else{*//*}embed*/
