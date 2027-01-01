@@ -46,6 +46,21 @@ impl Route {
 }
 
 impl Table {
+    /// A tab and its declared peers can replace one another at depth one.
+    pub fn same_tab_root(&self, tab: &str, old: &str, new: &str) -> bool {
+        let belongs = |name: &str| {
+            name == tab
+                || self.routes.iter().any(|r| {
+                    r.peer
+                        && r.name == name
+                        && r.parent
+                            .and_then(|i| self.routes.get(i))
+                            .is_some_and(|parent| parent.name == tab)
+                })
+        };
+        belongs(old) && belongs(new)
+    }
+
     /// Parameter names in first-declaration order, each exactly once.
     /// This is the field order for the plan's positional Params record.
     pub fn param_names(&self) -> Vec<&str> {
