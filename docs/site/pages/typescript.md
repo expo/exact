@@ -1327,7 +1327,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | Feature | Web | ibex (native hosts and `exact test`) |
 | --- | --- | --- |
 | Strings, arrays, `RegExp`, `TextEncoder` | Yes | Yes |
-| `Intl` | Yes | Only [`Intl.Locale` and `Intl.DisplayNames`](swift.md#localize-a-language-picker), on iOS, macOS and Android, and in `exact test` on a Mac |
+| `Intl` | Yes | Only [`Intl.Locale` and `Intl.DisplayNames`](swift.md#localize-a-language-picker), on iOS, macOS, Android and Windows, and in `exact test` on a Mac or a Windows computer |
 | `Date.now()`, `new Date()` | With the `clock` grant | With the `clock` grant |
 | `Date.parse()`, `Date.UTC()` | Yes | Yes |
 | `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
@@ -1336,7 +1336,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `fetch`, `setTimeout` and `WebSocket` | No. A [session actor](#keep-a-client-on-the-web) has `setTimeout` and `WebSocket` | No. A [session actor](#share-typescript-state-across-calls) has `setTimeout`. It also has `WebSocket` except on Android. |
 | `window`, `document`, `navigator`, `self` | No | No |
 
-Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`. Test for the browser before reading `window` or `document`. On iOS, macOS and Android, `app.ts` can use `Intl.Locale` and `Intl.DisplayNames`, for example to [localize a language picker](swift.md#localize-a-language-picker), but Linux and Windows builds refuse both. Every native build refuses `Intl.NumberFormat` and `Intl.DateTimeFormat`, so format numbers and dates with [Contract's functions](contract.md#the-date).
+Without [`app-sources`](#keep-a-client-on-the-web), the web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`. Test for the browser before reading `window` or `document`. Linux builds refuse `Intl.Locale` and `Intl.DisplayNames`. Every native build refuses `Intl.NumberFormat` and `Intl.DateTimeFormat`, so format numbers and dates with [Contract's functions](contract.md#the-date).
 
 ibex has no global `fetch`. In an ordinary app a call that uses it fails.
 
