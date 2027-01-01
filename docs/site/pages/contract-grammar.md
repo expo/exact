@@ -1017,7 +1017,8 @@ statement = "requires" expr NL
           | "let" NAME "=" expr NL
           | NAME [ "." NAME ] "(" [ args ] ")" NL
           | "send" NAME "=" call NL
-          | ( "refresh" | "more" | "retry" | "forget" ) NAME NL
+          | "refresh" [ "all" ] NAME NL
+          | ( "more" | "retry" | "forget" ) NAME NL
           | "write" [ NAME "=" ] NAME "." write-op "(" args ")" NL
           | "if" expr block(statement)
             { "elif" expr block(statement) }
@@ -1033,7 +1034,7 @@ write-op  = "add" | "put" | "set" | "remove" ;
 | `let next = count + 1` | Names a value for the rest of its block. It cannot be written again (`type-let-reassign`) or reuse a name in scope (`type-let-shadow`). |
 | `reset()`, `mod.cmd(…)` | Runs another action, a [host command](#host-commands) or a module command. |
 | `send saved = save(draft)` | Starts a request for a mutation (`type-send-not-mutation`). |
-| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. |
+| `refresh`, `retry` | Asks a resource again. `retry` does so only when it failed. On a route's screen, both ask for the visit whose action runs them, and `refresh all items` [asks for every open visit](contract.md#read-a-resource). |
 | `forget units` | Removes the saved value of a [`persist`](data.md#save-a-small-value) or [`restore`](data.md#keep-a-value-with-its-window) state (`syntax-forget-target`) and evaluates its declared value again. An action that uses `forget` cannot reuse a name that the declared value reads (`syntax-forget-name`). |
 | `more feed` | Asks for the next page of a resource with `pages` (`type-more-not-paginated`). |
 | `write notes.add(…)` | Changes an `origin` collection. |
@@ -1881,7 +1882,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS and Android fields without content sizing |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web, fixed sizes on iOS, macOS, Linux and Android fields without content sizing |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -2253,7 +2254,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All six |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS, Windows |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS, Windows, [Linux](platforms/linux.md#open-a-panel-from-an-action) |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
@@ -2811,6 +2812,8 @@ The fields of each record, in order, with each field's Contract type.
 | `Selection` | `text: string`, `start: number`, `end: number`, `rects: Geometry[]` |
 | `TextRange` | `start: number`, `end: number` ([only from a field](#replace-a-range-later)) |
 | `RangeResult` | `status: enum<"applied", "current", "stale", "composing", "readonly", "invalid">`, `range: TextRange?` |
+| `LoadedModel` | `shown: bool`, `clips: ModelClip[]` ([only from `loadModel` and `unloadModel`](#frames-canvases-and-games)) |
+| `ModelClip` | `name: string`, `duration: number` (seconds) |
 | `Geometry` | `x: number`, `y: number`, `width: number`, `height: number`, `provisional: bool`, `unavailable: bool` |
 | `MarkdownSelection` | `formats: string`, `mixed: bool`, `link: string`, `unavailable: string`, `atom: string` |
 | `AtomEvent` | `kind: string`, `source: string`, `href: string`, `start: number`, `end: number`, `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool` |
@@ -3156,8 +3159,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
-| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows |
-| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows |
+| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
+| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
@@ -3236,7 +3239,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
-| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. | Web and [Android](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), in an app that mounts a game. Android takes a converted bundle at a direct HTTPS URL. Only the web accepts a chosen `.glb`. |
+| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On the web, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [Android](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), in an app that mounts a game. Android takes a converted bundle at a direct HTTPS URL. Only the web accepts a chosen `.glb`. |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows, Linux, iOS and macOS. On iOS and macOS the frame starts again at its declared source. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |
@@ -3262,7 +3265,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
-| `relaunch()` | Quits the app and opens it again. | None yet |
+| `relaunch()` | Asks to quit and reopen the app when an update is ready. Cancelling keeps the current release open. | Standalone macOS with [signed updates](../../@main/toolchain/guides/app.md#sign-a-mac-update) |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
 | `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
