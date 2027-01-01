@@ -1,6 +1,6 @@
 import {expect, test} from 'bun:test';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {networkInterfaces, tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {staticPublication, webContentType} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -11,8 +11,16 @@ const root = resolve(import.meta.dir, '../..');
 const editor = 'https://editor.invalid';
 const paths = 'https://frames.invalid';
 const stranger = 'https://other.invalid';
-// The computer's address on a private network, as a second device opens it.
+// The proxy can supply a private Host that the computer does not own.
 const lan = [192, 168, 1, 20].join('.');
+const addresses = Object.values(networkInterfaces()).flat().filter(({family, address}) => {
+  const [a, b] = address.split('.').map(Number);
+  return family === 'IPv4' && (a === 10 || a === 172 && b >= 16 && b <= 31
+    || a === 192 && b === 168 || a === 169 && b === 254);
+}).map(row => row.address);
+const lanHosts = [...new Set(addresses)].sort();
+const localEditors = (port, hosts = []) =>
+  ['localhost', '127.0.0.1', ...hosts].map(host => `http://${host}:${port}`).join(' ');
 
 const gallery = `font "Extra" = "assets/fonts/Extra-Regular.ttf"
 
@@ -84,19 +92,19 @@ async function stories(page, ready) {
   }
 }
 
-/** `exact dev` for `app`, and a wait for the port that a line of its log names. */
+/** `exact dev` for `app`, and a wait for a line in its log. */
 function serve(app, args, env = {}) {
   const dev = Bun.spawn([webPublisher(process.env.EXACT_BIN), 'dev', ...args, '--port', '0', '--no-interactive'],
     {cwd:app, stdin:'ignore', stdout:'ignore', stderr:'pipe', env:{...process.env, ...env}});
   let log = '';
   (async () => { for await (const chunk of dev.stderr) log += new TextDecoder().decode(chunk); })();
-  const port = async pattern => {
+  const read = async pattern => {
     for (const end = Date.now() + 20_000; !pattern.test(log); await Bun.sleep(20)) {
       if (Date.now() > end || dev.exitCode !== null) throw new Error(log);
     }
     return pattern.exec(log)[1];
   };
-  return {dev, port};
+  return {dev, read};
 }
 
 function proxyTo(host, getPort) {
@@ -118,12 +126,12 @@ test('exact dev serves previews on loopback and the configured LAN address', asy
     writeGallery(app, 'dev');
     // Give the LAN editor a known address before exact dev picks its ports.
     proxy = proxyTo(lan, () => main);
-    let port;
-    ({dev, port} = serve(app, ['--lan'], {
+    let read;
+    ({dev, read} = serve(app, ['--lan'], {
       EXACT_DEV_PUBLIC_URL:`http://${lan}:${proxy.port}`, EXACT_DEV_PREVIEW_URL:'',
     }));
-    const previews = await port(/serving previews on port (\d+)/);
-    main = await port(/IPv4 address>:(\d+)/);
+    const previews = await read(/serving previews on port (\d+)/);
+    main = await read(/editor origins: http:\/\/localhost:(\d+)/);
     browser = await suiteBrowser('chromium', {args:[`--host-resolver-rules=MAP ${lan} 127.0.0.1`]});
     for (const host of ['127.0.0.1', 'localhost', lan]) {
       const page = await browser.newPage();
@@ -161,8 +169,6 @@ test('exact dev serves previews on loopback and the configured LAN address', asy
   }
 }, 90_000);
 
-const localEditors = port => `http://localhost:${port} http://127.0.0.1:${port}`;
-
 for (const [which, pageURL, frameURL] of [
   ['previews', '', paths],
   ['editor', editor + '/gallery/', ''],
@@ -172,18 +178,19 @@ for (const [which, pageURL, frameURL] of [
   let dev;
   try {
     writeGallery(app, 'dev');
-    let port;
-    ({dev, port} = serve(app, ['--lan'], {
+    let read;
+    ({dev, read} = serve(app, ['--lan'], {
       EXACT_DEV_PUBLIC_URL:pageURL, EXACT_DEV_PREVIEW_URL:frameURL,
     }));
-    const preview = await port(/serving previews on port (\d+)/);
-    const main = await port(/IPv4 address>:(\d+)/);
+    const preview = await read(/serving previews on port (\d+)/);
+    const main = await read(/editor origins: http:\/\/localhost:(\d+)/);
     const origin = `http://127.0.0.1:${preview}`;
     const frames = frameURL || origin;
     const html = await (await fetch(`http://127.0.0.1:${main}/`)).text();
     expect(html).toContain(`content="frame-src ${frames}"`);
     expect(html).toContain(`data-preview-paths="${frames}"`);
-    const allowed = localEditors(main) + (pageURL ? ' ' + editor : '');
+    const allowed = localEditors(main, lanHosts) + (pageURL ? ' ' + editor : '');
+    expect(await read(/editor origins: (.+)\n/)).toBe(allowed);
     const story = host => fetch(origin + '/story', {headers:{Host:`${host}:${preview}`}});
     expect((await story('other.invalid')).status).toBe(403);
     for (const host of ['127.0.0.1', lan]) {
@@ -554,19 +561,24 @@ test('only the editor can frame the published reader, with its original scripts 
   }
 }, 90_000);
 
-for (const proxied of [false, true]) test(`exact dev frames the reader ${proxied ? 'through a proxy that rewrites Host' : 'directly'}`, async () => {
+for (const [description, host, proxied] of [
+  ['directly', 'localhost', false],
+  ['on the LAN without a proxy', lanHosts[0], false],
+  ['through a proxy that rewrites Host', 'localhost', true],
+]) test.skipIf(!host)(`exact dev frames the reader ${description}`, async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-dev-reader-'));
   let dev, browser, proxy, frames;
   try {
     writeReader(app, {paths:'dev'});
     if (proxied) proxy = proxyTo('127.0.0.1', () => frames);
-    let port;
-    ({dev, port} = serve(app, [], {
+    let read;
+    const directLan = host !== 'localhost';
+    ({dev, read} = serve(app, directLan ? ['--lan'] : [], {
       EXACT_DEV_PUBLIC_URL:'', EXACT_DEV_PREVIEW_URL:proxy ? 'http://localhost:' + proxy.port : '',
     }));
-    frames = await port(/serving previews on port (\d+)/);
-    const main = await port(/serving http:\/\/127\.0\.0\.1:(\d+)/);
-    const origin = 'http://localhost:' + main;
+    frames = await read(/serving previews on port (\d+)/);
+    const main = await read(/serving http:\/\/127\.0\.0\.1:(\d+)/);
+    const origin = `http://${host}:${main}`;
     const header = async url => (await fetch(url, {method:'HEAD'})).headers.get('content-security-policy');
     const normal = await header(origin + '/');
     expect(normal).toContain("frame-ancestors 'self'");
@@ -576,9 +588,11 @@ for (const proxied of [false, true]) test(`exact dev frames the reader ${proxied
     await page.goto(origin + '/');
     const child = page.frameLocator('iframe').getByText('Child', {exact:true});
     await child.waitFor({timeout:8000});
-    expect(await child.evaluate(() => location.origin)).toBe('http://localhost:' + (proxy?.port ?? frames));
-    expect(await header(`http://localhost:${frames}/story`))
-      .toBe(normal.replace("frame-ancestors 'self'", 'frame-ancestors ' + localEditors(main)));
+    expect(await child.evaluate(() => location.origin)).toBe(`http://${host}:${proxy?.port ?? frames}`);
+    const editors = localEditors(main, directLan ? lanHosts : []);
+    expect(await read(/editor origins: (.+)\n/)).toBe(editors);
+    expect(await header(`http://${host}:${frames}/story`))
+      .toBe(normal.replace("frame-ancestors 'self'", 'frame-ancestors ' + editors));
   } finally {
     await browser?.close();
     proxy?.stop(true);

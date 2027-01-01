@@ -176,7 +176,7 @@ impl DevServer {
             Ipv4Addr::LOCALHOST
         };
         let listener = match requested_port {
-            Some(port) => TcpListener::bind((address, port))
+            Some(port) => bind_port(address, port)
                 .map_err(|e| format!("cannot bind {address}:{port}: {e}"))?,
             None => bind_range(address, 8765, 8864)?,
         };
@@ -269,10 +269,16 @@ impl DevServer {
                     .local_addr()
                     .map_err(|e| format!("read bound address: {e}"))?
                     .port();
-                let editors = origins::editor_origins(self.port(), &self.public_url)?;
-                let worker = serve(listener, Arc::clone(&self.state), Some(editors.into()))?;
+                let editors: Arc<str> =
+                    origins::editor_origins(self.bound, &self.public_url)?.into();
+                let worker = serve(
+                    listener,
+                    Arc::clone(&self.state),
+                    Some(Arc::clone(&editors)),
+                )?;
                 self.workers.push(worker);
                 eprintln!("exact dev: serving previews on port {port}");
+                eprintln!("exact dev: editor origins: {editors}");
                 if self.proxied && self.preview_origin.is_none() {
                     eprintln!("exact dev: to show them through the proxy, set EXACT_DEV_PREVIEW_URL to the public origin of that port");
                 }
@@ -283,6 +289,15 @@ impl DevServer {
             Some(origin) => PreviewOrigin::Public(origin.clone()),
             None => PreviewOrigin::Port(port),
         }))
+    }
+
+    pub fn print_lan(&self) -> Result<(), String> {
+        if self.preview_port.is_none() {
+            for host in origins::lan_hosts()? {
+                eprintln!("exact dev: on the LAN, use http://{host}:{}/", self.port());
+            }
+        }
+        Ok(())
     }
 
     pub fn url(&self) -> &str {
@@ -561,18 +576,19 @@ impl Drop for DevServer {
     }
 }
 
+fn bind_port(address: Ipv4Addr, port: u16) -> io::Result<TcpListener> {
+    // On macOS a wildcard bind can succeed while another listener receives
+    // the requests for localhost on that port.
+    if address.is_unspecified() && port != 0 {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    }
+    TcpListener::bind((address, port))
+}
+
 fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
     let mut last = None;
     for port in from..=to {
-        // On macOS a wildcard bind can succeed while another listener receives
-        // the requests for localhost on that port.
-        if address.is_unspecified() {
-            if let Err(err) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
-                last = Some(err);
-                continue;
-            }
-        }
-        match TcpListener::bind((address, port)) {
+        match bind_port(address, port) {
             Ok(listener) => return Ok(listener),
             Err(err) => last = Some(err),
         }

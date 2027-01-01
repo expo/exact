@@ -411,8 +411,11 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 
 `EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
 previews use a separate port, it also lets that URL's origin frame them.
-The editor's port on `localhost` and `127.0.0.1` still works. Rewriting
-`Host` at the proxy does not change which origins may frame a preview.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
 
 Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.

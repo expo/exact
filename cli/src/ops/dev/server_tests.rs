@@ -121,6 +121,12 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
             assert!(accepts_peer(bound, private.into()));
             assert!(accepts_peer(bound, link_local.into()));
             assert!(!accepts_peer(bound, public.into()));
+            let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = other.local_addr().unwrap().port();
+            assert!(bind_range(Ipv4Addr::UNSPECIFIED, port, port).is_err());
+            assert!(DevServer::bind(dir.path().into(), Some(port), true, false)
+                .err()
+                .is_some_and(|why| why.contains(&format!("cannot bind {}:{port}", bound.ip()))));
         }
     }
 }
@@ -267,13 +273,6 @@ fn dev_server_streams_html_with_reload() {
     assert_eq!(status, 200);
     assert!(headers.contains(&format!("Content-Length: {}\r\n", size + added as u64)));
     assert!(body.is_empty());
-}
-
-#[test]
-fn a_lan_preview_skips_ports_already_serving_loopback() {
-    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = other.local_addr().unwrap().port();
-    assert!(bind_range(Ipv4Addr::UNSPECIFIED, port, port).is_err());
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! The public addresses of the editor and its previews (LLP 1199 D4).
 
+use std::{collections::BTreeSet, net::SocketAddr};
+
 // Both origins can appear as single sources in a document policy.
 fn web_origin(url: &url::Url) -> bool {
     matches!(url.scheme(), "http" | "https")
@@ -57,20 +59,38 @@ pub(super) fn public_url_for(port: u16, override_url: Option<&str>) -> Result<St
         })
 }
 
-/// A proxy can change Host on the way to the preview listener. Only the
-/// editor's IPv4 listener and its configured public URL name parents.
-pub(super) fn editor_origins(port: u16, public_url: &str) -> Result<String, String> {
+pub(super) fn lan_hosts() -> Result<BTreeSet<String>, String> {
+    let interfaces = if_addrs::get_if_addrs()
+        .map_err(|e| format!("cannot list LAN addresses: {e}. Retry without --lan."))?;
+    Ok(interfaces
+        .into_iter()
+        .map(|interface| interface.ip())
+        .filter(|ip| super::lan_ip(*ip))
+        .map(|ip| ip.to_string())
+        .collect())
+}
+
+/// A proxy can rewrite Host. Choose the parents once, before serving any frames.
+pub(super) fn editor_origins(bound: SocketAddr, public_url: &str) -> Result<String, String> {
     let public = url::Url::parse(public_url)
         .ok()
         .filter(web_origin)
         .ok_or("For separate previews, set EXACT_DEV_PUBLIC_URL to a URL with a hostname that a frame policy can name, such as https://gallery.example.")?;
-    let mut origins = format!("http://localhost:{port} http://127.0.0.1:{port}");
-    let local = public.scheme() == "http"
-        && public.port_or_known_default() == Some(port)
-        && matches!(public.host_str(), Some("localhost" | "127.0.0.1"));
-    if !local {
-        origins.push(' ');
-        origins.push_str(&public.origin().ascii_serialization());
+    let mut hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
+    if bound.ip().is_unspecified() {
+        hosts.extend(lan_hosts()?);
     }
-    Ok(origins)
+    let port = match bound.port() {
+        80 => String::new(),
+        port => format!(":{port}"),
+    };
+    let mut origins: Vec<_> = hosts
+        .into_iter()
+        .map(|host| format!("http://{host}{port}"))
+        .collect();
+    let public = public.origin().ascii_serialization();
+    if !origins.contains(&public) {
+        origins.push(public);
+    }
+    Ok(origins.join(" "))
 }
