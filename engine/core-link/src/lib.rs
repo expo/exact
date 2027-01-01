@@ -717,7 +717,7 @@ fn link_product<const EMIT: bool>(
         Some(with) => format!("Some(exact_core_plan::{with}::<{rows}>(){options})"),
     };
     let mut edges = BTreeSet::new();
-    let (mut styles, rotation_calls) = style_entries::<true>(
+    let (mut styles, rotation_calls, pane_queries) = style_entries::<true>(
         p,
         &used_overflows,
         &mut edges,
@@ -731,7 +731,10 @@ fn link_product<const EMIT: bool>(
         &mut sites.paint,
         |_, _, _, _| Some(()),
     )
-    .unwrap_or_else(|| ("None".into(), false));
+    .unwrap_or_else(|| ("None".into(), false, false));
+    if any || pane_queries {
+        out.push_str(exact_plan::code_links::PANE_QUERIES);
+    }
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
     }

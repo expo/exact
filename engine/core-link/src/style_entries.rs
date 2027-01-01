@@ -70,7 +70,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     host: AdmissionHost,
     paint_gaps: &mut Vec<PaintGap>,
     record: impl FnMut(usize, &str, Option<&style::math::Source>, Option<StyleReader>) -> Option<()>,
-) -> Option<(String, bool)> {
+) -> Option<(String, bool, bool)> {
     use exact_core_plan::BindingKey;
     use exact_kernel_style::StyleId;
     use paint::PaintField as F;
@@ -125,6 +125,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut nonnegative_lengths = BTreeSet::new();
     let mut templates = BTreeSet::new();
     let mut insets = update_lengths;
+    let mut controller = false;
+    let mut pane_math = false;
     let mut font_math = false;
     let mut box_math = false;
     let mut offset_math = false;
@@ -229,12 +231,14 @@ pub(super) fn style_entries<const EMIT: bool>(
         let id = StyleId::from_bit(u32::from(b.id))?;
         let operand = style_operand(id);
         let literal = exact_core_plan::literal_value(p, &b);
-        insets |= host == AdmissionHost::UIKit
+        let grouped = host == AdmissionHost::UIKit
             && !b.written
             && literal
                 .as_ref()
                 .and_then(|v| v.as_str())
                 .is_some_and(exact_core_plan::presentation::grouped_margin);
+        insets |= grouped;
+        controller |= grouped;
         // A mounted box takes a new text size only through the body reader.
         if (host == AdmissionHost::UIKit && id == StyleId::MaxTextSize)
             || matches!(
@@ -260,6 +264,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                 *insets = true;
             } else {
                 box_math = true;
+                // The owning pane supplies the percentage basis of a route height.
+                pane_math |= id == StyleId::Height;
             }
             if let Some(pos) = math_sources.iter().position(|s| *s == source) {
                 return Some((pos + 1) as u32);
@@ -271,6 +277,14 @@ pub(super) fn style_entries<const EMIT: bool>(
             Some(math_sources.len() as u32)
         };
         let mut render_one = |d: Declaration| -> Option<String> {
+            controller |= matches!(
+                d,
+                Declaration::Set(
+                    StyleValue::ControllerMargin(_)
+                        | StyleValue::ControllerPadding(..)
+                        | StyleValue::ReadableInset(_)
+                )
+            );
             body |= matches!(d, Declaration::Set(StyleValue::Rem(_)));
             if let Some(role) = colour_role(&d).filter(follows) {
                 let arm = accent_arm(p, role, host)?;
@@ -935,7 +949,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     };
     if !EMIT {
         recorded?;
-        return Some((String::new(), false));
+        return Some((String::new(), false, false));
     }
     // A canvas passes its surface a token as a text reads it.
     #[cfg(exact_theme_modes)]
@@ -988,7 +1002,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let entry = format!(
             "Some(&exact_core_plan::StyleUnit {{ borders: {borders}, {named}{typo}..exact_core_plan::SCALAR_STYLES }})"
         );
-        return Some((entry, false));
+        return Some((entry, false, false));
     }
     let reader = |enabled, name: &str, flag: bool| {
         if enabled {
@@ -1186,6 +1200,10 @@ pub(super) fn style_entries<const EMIT: bool>(
         )
         .unwrap();
     }
+    use exact_core_layout::math::MathOp;
+    pane_math |= math_ops
+        .iter()
+        .any(|op| matches!(op, MathOp::Container(..) | MathOp::Bar(_)));
     let lines = !terminal_surface && style::math::reads_lines(&math_ops);
     if !math_roots.is_empty() {
         let ops = math_ops
@@ -1221,5 +1239,9 @@ pub(super) fn style_entries<const EMIT: bool>(
     if !math_roots.is_empty() {
         out.push('}');
     }
-    Some((out, guards & exact_core_plan::GUARD_CALLS != 0))
+    Some((
+        out,
+        guards & exact_core_plan::GUARD_CALLS != 0,
+        controller || pane_math,
+    ))
 }

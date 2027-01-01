@@ -554,8 +554,10 @@ fn compile_file_lowered_with_holes<'a>(
             cx.retention.clone_from(retention);
         }
         let designs = cx.retention.is_some();
+        // A result is several kilobytes, and an unoptimized build gives each move its own room on
+        // the stack.
         let mut once = |shared: &File| {
-            compile_file_as_shared(
+            Box::new(compile_file_as_shared(
                 cx,
                 (shared, file),
                 assets,
@@ -567,7 +569,7 @@ fn compile_file_lowered_with_holes<'a>(
                 targets,
                 declared_views.clone(),
                 costs.as_deref_mut(),
-            )
+            ))
         };
         // The design server keeps what one compile checked for the next, so its calls are apart.
         let shares = (!designs).then(|| once(shared));
@@ -578,7 +580,7 @@ fn compile_file_lowered_with_holes<'a>(
             once(&apart)
         });
         // No errors means that the build stopped where the design server asked.
-        match result {
+        match *result {
             Err(all) if !all.is_empty() => Err(all),
             done => Ok(done),
         }
@@ -665,6 +667,9 @@ fn compile_file_as_shared<'a>(
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     let web_mounted_references =
         host == Some("web") && manifest.is_some_and(|m| m["web_mounted_references"] == true);
+    let spaced_views = cx.spaced_views
+        && host == Some("web")
+        && manifest.is_some_and(|m| m["web_routes"]["client_shell"] == true);
     let held = strings.clone();
     let verification = capture == CaptureSites::Verification;
     // Only ordinary plans can skip lowering. Other calls collect additional outputs
@@ -686,6 +691,7 @@ fn compile_file_as_shared<'a>(
         host: host.map(str::to_owned),
         web_target,
         web_mounted_references,
+        spaced_views,
         declared_views: declared_views.clone(),
     });
     if let Some(key) = &cache_key {
@@ -791,6 +797,7 @@ fn compile_file_as_shared<'a>(
         ios_target: host == Some("ios"),
         web_target,
         web_mounted_references,
+        spaced_views,
         reserved_routes: None,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),
