@@ -43,9 +43,9 @@ fn replaced(edits: &[(&str, &str)]) -> String {
     })
 }
 
-fn render(
+fn render<'a>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     reply: impl Fn(&str) -> (u16, String) + Sync,
 ) -> Answer {
@@ -1009,4 +1009,39 @@ fn an_unconditional_choice_needs_no_answer_to_replay() {
     assert_eq!(page.status, 200);
     assert!(page.html.contains("r._picks="));
     assert!(!page.html.contains("p.request.answered"));
+}
+
+#[test]
+fn a_request_chooses_the_language_before_the_first_read() {
+    let source = replaced(&[
+        ("product(route.params.id)", "product(t(\"id\"))"),
+        (
+            "        SaveButton()",
+            "        text t(\"label\")\n        SaveButton()",
+        ),
+    ]);
+    let dir = app(&source);
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(
+        strings.join("en.json"),
+        r#"{"label":"English label","id":"1"}"#,
+    )
+    .unwrap();
+    std::fs::write(strings.join("ar.json"), r#"{"label":"مصباح","id":"2"}"#).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let page = render(
+        &server,
+        Target {
+            url: "/products/7",
+            languages: &["ja", "ar-EG"],
+        },
+        LIMITS,
+        found,
+    );
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    assert!(page.html.contains("Lamp 2"));
+    assert!(page.html.contains(r#"<html lang="ar" dir="rtl">"#));
+    assert!(page.html.contains("مصباح"));
+    assert!(!page.html.contains("English label"));
 }

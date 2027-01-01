@@ -32,6 +32,11 @@ beforeAll(async () => {
   assert.equal(build.exitCode, 0, build.stdout.toString() + build.stderr.toString());
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
+    if (pathname.startsWith('/exact-texts/')) {
+      asked.push(pathname);
+      const table = readFileSync(join(work, kind, pathname), 'utf8');
+      return void response.writeHead(200, {'content-type':'application/json'}).end(edit(table));
+    }
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
     if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
@@ -69,6 +74,13 @@ async function visit(check, {scripts = true, session = 'component', page: docume
   try {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    if (session.endsWith('words')) await page.addInitScript(() => {
+      window.labels = [];
+      new MutationObserver(() => {
+        const label = document.querySelector('[data-testid=label]');
+        if (label && label.textContent !== window.labels.at(-1)) window.labels.push(label.textContent);
+      }).observe(document, {childList: true, subtree: true, characterData: true});
+    });
     await page.addInitScript(() => {
       window.blocked = [];
       document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
@@ -664,3 +676,42 @@ test('the seed "a view mounted anew" is refused', () => visit(async (page, reads
 
 test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
   {...details, seed: text => text.replace(String.raw`"[\"7\"]":`, String.raw`"[\"8\"]":`)}), 30000);
+
+for (const session of ['words', 'shell-words']) {
+  test(session + ' keeps the request language until the reader chooses another', () => visit(async (page, reads) => {
+    await reads('label', 'Deutscher Text');
+    const languages = () => asked.filter(path => path.startsWith('/exact-texts/')).map(path => path.split('/')[2].split('.')[0]);
+    assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+    assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+    assert.deepEqual([...new Set(languages())], ['de']);
+    assert.deepEqual(asked.filter(path => !path.startsWith('/exact-texts/')), []);
+    const press = name => page.getByRole('button', {name}).click();
+    await press('English');
+    await reads('label', 'English label');
+    const loaded = [...languages()];
+    assert.deepEqual([...new Set(loaded)], ['de', 'en']);
+    await press('Deutsch');
+    await reads('label', 'Deutscher Text');
+    assert.deepEqual(languages(), loaded);
+  }, {session}), 30000);
+}
+
+test('an opening page keeps the answered text if the language file has changed', () => visit(async page => {
+  assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+  assert.equal(await page.getByTestId('label').isVisible(), true);
+  assert.deepEqual(asked, ['/exact-texts/de.json']);
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('Deutscher Text')) return text;
+  return JSON.stringify({label: 'Later edition'});
+}}), 30000);
+
+test('an older request page refuses a language file from another build', () => visit(async (page, reads) => {
+  const failed = page.waitForEvent('console', message => message.text().includes('Exact texts did not load'));
+  await page.getByRole('button', {name: 'English'}).click();
+  await failed;
+  await reads('label', 'Deutscher Text');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('English label')) return text;
+  return JSON.stringify({...JSON.parse(text), ['\x1fplan']: 'other'});
+}}), 30000);

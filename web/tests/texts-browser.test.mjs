@@ -12,7 +12,7 @@ const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 let browser, work;
 
 beforeAll(async () => {
-  browser = await suiteBrowser();
+  browser = await suiteBrowser(process.env.EXACT_TEXTS_BROWSER);
   work = mkdtempSync(join(tmpdir(), 'exact-texts-'));
 });
 afterAll(async () => {
@@ -50,6 +50,10 @@ test('only the selected table loads and both labels survive a press', async () =
       ['de-AT', 'Sachen', 'Add', 'de-AT'],
     ]) {
       const page = await browser.newPage({ locale });
+      // WebKit can report de-DE for a context opened with de-AT.
+      if (await page.evaluate(() => navigator.languages[0]) !== locale) {
+        await page.addInitScript(tag => Object.defineProperty(navigator, 'languages', {value: [tag]}), locale);
+      }
       const requests = [];
       page.on('request', request => {
         if (request.resourceType() === 'fetch') requests.push(new URL(request.url()).pathname);
@@ -1020,8 +1024,8 @@ component App:
       if top(nav).name == "home":
         link "Detail" href=path("detail")
       else:
-        text t("hi") testId="hi"
-        text formatDate("2026-12-24", 0, "month") testId="month"
+        text t("hi") height=28 testId="hi"
+        text formatDate("2026-12-24", 0, "month") height=28 testId="month"
         text formatNumber(1234.5, "decimal") testId="number"
         input value=draft input=edit aria-label="Draft"
         for tag in ["de", "ar", "en"] key=tag:

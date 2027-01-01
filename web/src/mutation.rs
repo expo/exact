@@ -197,10 +197,10 @@ pub(crate) fn script(
             // Capture the address before removing this script. The import runs later.
             js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
         }
-        if crate::texts::base_file(plan, census) {
+        if crate::texts::separate(plan, census) {
             // attach_launch schedules a microtask to retire unclaimed requests. Wait here
             // so the opening turn can claim the replies before that microtask runs.
-            js.push_str(&crate::texts::open_base(plan));
+            js.push_str(&crate::texts::open(plan, census)?);
             ""
         } else {
             "document.currentScript.remove();"
@@ -772,7 +772,7 @@ pub(crate) fn script(
                 guards,
                 crate::request_answers::enabled(plan, census),
             ],
-            &crate::texts::redrawn(plan, census.data_regions),
+            &crate::texts::redrawn(plan, census),
         )
     });
     if plan.facts.live_rows.borrow().kept && !cold_patch {

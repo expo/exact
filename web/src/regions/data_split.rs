@@ -583,10 +583,11 @@ fn shell_boot(
     let load = if let Some(texts) = texts {
         setup.push_str(&hold_texts(texts));
         ",texts.open(names)".to_owned()
-    } else if crate::texts::base_file(plan, census) {
+    } else if crate::texts::separate(plan, census) {
         inspect = crate::texts::COLD_PREVIEW;
-        let read = crate::texts::fetch_base(plan);
-        format!(",{read}.then(table=>r.exactBase=table)")
+        let read =
+            crate::texts::fetch_opening(plan, census).expect("the session admitted its picker");
+        format!(",{read}")
     } else {
         String::new()
     };
@@ -1047,9 +1048,16 @@ pub(crate) fn split(
             let mut parts = crate::media::parts(cold.media, true, cold.early.sources).to_vec();
             parts.extend(view_texts::parts(false));
             let body = activation_body(html, range.clone(), &file)?;
+            let (start, open) = if texts.is_some() {
+                ("<script>(async()=>{", crate::texts::open(plan, census)?)
+            } else {
+                (
+                    crate::expr::SCRIPT_START,
+                    "document.currentScript.remove();".into(),
+                )
+            };
             let inline = format!(
-                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{press}{}{}",
-                crate::expr::SCRIPT_START,
+                "{start}const r=document.currentScript.parentElement;{open}{press}{}{}",
                 select_parts(body, false, &parts, None)?,
                 SCRIPT_END
             );

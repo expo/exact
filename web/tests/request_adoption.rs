@@ -523,6 +523,8 @@ fn publish_request_adoption() {
     let long = "long ".repeat(110_000);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        ("words", FIXTURE.to_owned()),
+        ("shell-words", client(&split())),
         (
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
@@ -577,6 +579,32 @@ fn publish_request_adoption() {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
         let source = source.replace("https://shop.example", &origin);
+        let words = name.ends_with("words");
+        let source = if words {
+            let strings = app.join("strings");
+            fs::create_dir(&strings).unwrap();
+            for (tag, label) in [("en", "English label"), ("de", "Deutscher Text")] {
+                fs::write(
+                    strings.join(format!("{tag}.json")),
+                    json!({"label":label}).to_string(),
+                )
+                .unwrap();
+            }
+            source
+                .replace(
+                    "  action follow",
+                    "  action choose(tag: string):\n    setLocale(tag)\n  action follow",
+                )
+                .replace(
+                    "        text item.name testId=",
+                    r#"        text t("label") testId="label"
+        button "English" press=choose("en")
+        button "Deutsch" press=choose("de")
+        text item.name testId="#,
+                )
+        } else {
+            source
+        };
         fs::write(app.join("app.contract"), source).unwrap();
         let mut manifest: serde_json::Value =
             serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
@@ -607,16 +635,17 @@ fn publish_request_adoption() {
                 | "split"
                 | "shell-split"
                 | "shell-forms"
+                | "shell-words"
                 | "shell-guarded-split"
         );
-        let built = if files {
+        let built = if files || words {
             request::build_public(&options, None, &[])
         } else {
             build(&options)
         };
         assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
         write_policies(&out, name, &built.result);
-        let server = if files {
+        let server = if files || words {
             let archive = &built.result["request_server"];
             request::load_public(
                 &site,
@@ -647,7 +676,7 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if matches!(name, "scroll" | "shell-forms") && page != "answered" {
+            if (words || matches!(name, "scroll" | "shell-forms")) && page != "answered" {
                 continue;
             }
             let url = match page {
@@ -655,7 +684,11 @@ fn publish_request_adoption() {
                 "bare" => "/products/7?",
                 _ => "/products/7",
             };
-            let answer = request::render_interactive(&server, url, LIMITS, |get| {
+            let target = request::Target {
+                url,
+                languages: if words { &["de-AT"] } else { &[] },
+            };
+            let answer = request::render_interactive(&server, target, LIMITS, |get| {
                 let (status, body) = match page {
                     "failed" if get.url.ends_with("/stock/7") => {
                         (503, json!({"reason": "Sold out"}).to_string())
@@ -687,6 +720,10 @@ fn publish_request_adoption() {
                 answer.left_out.len(),
                 left_out + 3 * usize::from(name == "platform")
             );
+            if words {
+                assert!(answer.html.contains("Deutscher Text"));
+                assert!(!answer.html.contains("English label"));
+            }
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }
