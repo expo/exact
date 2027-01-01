@@ -566,8 +566,10 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     Ok(guarded_page(plan, runner)
         || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
-        || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
-            .is_some_and(|js| js.is_empty()))
+        || !matches!(
+            scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?,
+            scalar::Activation::Static
+        ))
 }
 
 pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {

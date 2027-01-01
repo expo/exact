@@ -262,6 +262,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) pane_presentations: OnceLock<Box<[(usize, Code)]>>,
     pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,

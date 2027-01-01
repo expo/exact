@@ -73,7 +73,7 @@ routeCompactMedia.addEventListener('change',routeCompactChanged);
 /*}compact-split*/function routeCompactChanged(){
   if(nav.stack.some(visit=>routeSheets['$'+visit[1]]?.[3]))turn(()=>{});
 }
-/*}else{*//*}compact*//*changes{*/function routeSheetWas(node,row){
+/*}else{*//*}compact*/function routeSheetWas(node,row){
   return node&&node.localName!==row.tag&&(row.sheet||node.dataset.routeSheet)?node:null;
 }
 function routeSheetMove(was,node,cursor){
@@ -98,7 +98,7 @@ function routeSheetMove(was,node,cursor){
   page._held=true;
   return [page,cursor];
 }
-/*}else{*//*}changes*/function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
+function routeSheet(visit,row/*limit{*/,limit/*}else{*//*}limit*/){
   /*stacked{*//*compact{*/if(visit)sheetAsked.set(visit,row.attrs.navigationpresentation==='modal');
   /*}else{*//*}compact*//*}else{*//*}stacked*/const spec=routeSheetSpec(visit/*compact{*/,row.attrs.navigationpresentation==='modal'/*}else{*//*}compact*/);
   if(!spec)return row;

@@ -497,6 +497,21 @@ fn active_timer_task(plan: &Plan, snap: &DevStyleSnapshot) -> Option<Option<Stri
     best.map(|(_, name)| Some(name))
 }
 
+/// Match routes::NATIVE_LINK. The browser owns links to another window.
+pub(crate) fn local_link<'a>(
+    plan: &Plan,
+    node: &'a exact_core_engine::SsrNode<'_>,
+) -> Option<&'a str> {
+    if node
+        .props
+        .str(PropId::Target)
+        .is_some_and(|t| !t.is_empty() && !t.eq_ignore_ascii_case("_self"))
+    {
+        return None;
+    }
+    crate::routes::local_target(plan, node.props.str(PropId::Href))
+}
+
 pub(crate) fn prove(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -578,9 +593,14 @@ pub(crate) fn prove(
             });
         }
     }
+    let visible_nodes = crate::routes::split::visible_views(plan, runner);
+    if crate::routes::split::modal_input(plan, runner, &visible_nodes) {
+        return Proof::Refused(Reason::Unproved {
+            why: "modal navigation",
+        });
+    }
     let mut followed = None;
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
-    let visible_nodes = crate::routes::split::visible_views(plan, runner);
     if let Some(reason) = crate::routes::split::scripted_width(plan, runner) {
         return Proof::Refused(reason);
     }
@@ -637,15 +657,7 @@ pub(crate) fn prove(
                 });
             }
         }
-        if let Some(target) = crate::routes::local_target(plan, node.props.str(PropId::Href)) {
-            // Match routes::NATIVE_LINK. The browser owns links to another window.
-            if node
-                .props
-                .str(PropId::Target)
-                .is_some_and(|t| !t.is_empty() && !t.eq_ignore_ascii_case("_self"))
-            {
-                continue;
-            }
+        if let Some(target) = local_link(plan, &node) {
             followed.get_or_insert_with(|| target.to_owned());
         }
     }
