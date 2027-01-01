@@ -870,6 +870,11 @@ component Editor:
   view:
     text "Draft"
 "#;
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Editor","id":"org.example.editor"},"lang":"en"}"#,
+    )
+    .unwrap();
     std::fs::write(&entry, source).unwrap();
     let findings = check_source(&entry, source);
     assert!(
