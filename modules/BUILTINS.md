@@ -579,7 +579,7 @@ component UpdateStatus:
 | `""` | No update was refused since one was last selected |
 | `"network"` | The update service did not answer, or a file was missing there |
 | `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
-| `"sequence"` | The update is not newer than what the device already has |
+| `"sequence"` | The update is not newer than what the device already has, or the trust root does not allow its number yet |
 | `"incompatible"` | The update needs a part that the installed app lacks |
 | `"content"` | A file does not match its signed digest |
 | `"storage"` | The device could not keep a file |
@@ -937,8 +937,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`. It also
-refuses `openWindow` in an app with reminders.
+and `exactPage()` and `openWindow` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
