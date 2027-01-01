@@ -11,8 +11,9 @@ extension FieldChecks {
     else { return failures.append("missing editors") }
 
     enum Dismissal: CaseIterable {
-      case cancel, repeatCancel, swipe, redirect, change, undo, editTitle, marked, switchEditor,
-        stacked, displaced, replacement
+      case cancel, repeatCancel, swipe, commit, redirect, change, undo, editTitle, marked,
+        switchEditor,
+        stacked, newerRange, otherMarked, swapped, displaced, queued, replacement
     }
     for (index, dismissal) in Dismissal.allCases.enumerated() {
       let turn = index + 1
@@ -25,8 +26,14 @@ extension FieldChecks {
       {
         return failures.append("title refused focus")
       }
-      if dismissal == .displaced {
-        await displaceSheet(host, root, draft, turn)
+      if dismissal == .commit {
+        title.becomeFirstResponder()
+        title.selectedTextRange = title.textRange(
+          from: title.beginningOfDocument, to: title.endOfDocument)
+        await expect("saved title") { shows("saved") }
+      }
+      if dismissal == .displaced || dismissal == .queued {
+        await displaceSheet(host, root, draft, turn, dismissal == .queued)
         continue
       }
       press("Open")
@@ -41,7 +48,7 @@ extension FieldChecks {
         await expect("search") { search.isFirstResponder }
       }
       switch dismissal {
-      case .displaced: break
+      case .displaced, .queued: break
       case .swipe:
         guard let presentation = sheet.presentationController, let delegate = presentation.delegate
         else { return failures.append("no dismissal delegate") }
@@ -79,8 +86,13 @@ extension FieldChecks {
           await expect("retiring") { sheet.isBeingDismissed }
           title.becomeFirstResponder()
         }
-      case .redirect, .change, .undo, .editTitle, .marked:
+      case .redirect, .change, .undo, .editTitle, .marked, .otherMarked, .swapped, .newerRange,
+        .commit:
         switch dismissal {
+        case .newerRange: press("Override")
+        case .commit:
+          press("Commit")
+          await expect("same text committed") { shows("applied") }
         case .redirect: press("Redirect")
         case .editTitle:
           press("Edit")
@@ -89,7 +101,12 @@ extension FieldChecks {
         default:
           press("Cancel")
           await expect("dismissing") { sheet.isBeingDismissed }
-          if dismissal == .undo {
+          if dismissal == .otherMarked {
+            title.becomeFirstResponder()
+            title.setMarkedText("せい", selectedRange: NSRange(location: 2, length: 0))
+          } else if dismissal == .swapped {
+            host.views[UInt32(draft.tag)] = UITextView()
+          } else if dismissal == .undo {
             draft.becomeFirstResponder()
             draft.insertText("X")
             draft.undoManager?.undo()
@@ -100,8 +117,15 @@ extension FieldChecks {
             draft.text = "Changed"
           }
         }
-        await expect("superseded by \(dismissal)") {
-          root.presentedViewController == nil && shows("\(turn) unavailable -1 -1")
+        let outcome = dismissal == .marked ? "composing" : "unavailable"
+        await expect("answer for \(dismissal)") {
+          root.presentedViewController == nil && answered(turn)
+        }
+        if !shows("\(turn) \(outcome) -1 -1") { failures.append("wrong outcome for \(dismissal)") }
+        if dismissal == .swapped { host.views[UInt32(draft.tag)] = draft }
+        if dismissal == .otherMarked {
+          if title.markedTextRange == nil { failures.append("lost title composition") }
+          title.unmarkText()
         }
         if dismissal == .change { draft.text = "A猫B" }
         if dismissal == .marked {
@@ -120,11 +144,19 @@ extension FieldChecks {
     }
   }
 
+  @MainActor private func answered(_ turn: Int) -> Bool {
+    ["selected 1 2", "composing -1 -1", "unavailable -1 -1"].contains { shows("\(turn) \($0)") }
+  }
+
   // A change in presentation order displaces a sheet without popping its route.
   @MainActor private func displaceSheet(
-    _ host: SessionView, _ root: UIViewController, _ draft: UITextView, _ turn: Int
+    _ host: SessionView, _ root: UIViewController, _ draft: UITextView, _ turn: Int, _ queued: Bool
   ) async {
-    let popover = UIViewController()
+    class Presenter: UIViewController {
+      var busy = false
+      override var isBeingPresented: Bool { busy || super.isBeingPresented }
+    }
+    let popover = Presenter()
     popover.modalPresentationStyle = .popover
     popover.popoverPresentationController?.sourceView = root.view
     popover.popoverPresentationController?.sourceRect = root.view.bounds
@@ -139,10 +171,33 @@ extension FieldChecks {
     host.modals.present(
       [], above: popover, animated: true, make: { _, _ in sheet },
       onSettled: { host.modalPresentationSettled() }, retry: {})
-    press("Restore")
-    await expect("displaced sheet") { shows("\(turn) selected 1 2") }
-    if sheet.presentingViewController != nil || draft.selectedRange.length != 1 {
-      failures.append("selection did not follow displacement")
+    if queued {
+      popover.busy = true
+      #if ALERTS
+        press("Alert")
+        await expect("queued alert") { host.dialogues.hasPendingShow }
+        await expect("pending alert") { answered(turn) }
+        if !shows("\(turn) unavailable -1 -1") { failures.append("restored before pending alert") }
+        popover.busy = false
+        host.dialogues.retryPendingShows()
+        await expect("alert") { popover.presentedViewController?.isBeingPresented == false }
+        host.dialogues.close(host.dialogues.controllers.keys.first!)
+        await expect("closed") { popover.presentedViewController == nil }
+      #endif
+    } else {
+      draft.resignFirstResponder()
+      let id = UInt32(draft.tag)
+      let stale: [(UInt32, UInt32)] = [
+        (2, id), (102, 0), (67, id), (68, host.snapshot!.node(id)!.generation),
+        (69, .max), (70, .max), (71, 0), (72, 0), (73, 0),
+      ]
+      _ = host.applyFieldCommands(host.session!, stale[...])
+      if !draft.isFirstResponder { failures.append("stale range swallowed focus") }
+      press("Restore")
+      await expect("displaced sheet") { shows("\(turn) selected 1 2") }
+      if sheet.presentingViewController != nil || draft.selectedRange.length != 1 {
+        failures.append("selection did not follow displacement")
+      }
     }
     popover.dismiss(animated: false)
     await expect("popover dismissed") { root.presentedViewController == nil }

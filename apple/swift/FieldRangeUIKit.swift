@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func cancelSheetSelection(_: some UIView, for _: UInt32) {}
+
 /// The fields with typing that the engine has not answered. A selection it chose is for an older
 /// text. Read before a batch of commands, whose own edits do not count.
 @MainActor func unsettledFields(_ host: SessionView) -> Set<UInt32> { Set(host.dirtyFields.keys) }
@@ -11,6 +13,7 @@ extension SessionView {
   func selectRange(_ batch: ArraySlice<(UInt32, UInt32)>, _ unsettled: Set<UInt32>) {
     let words = batch.suffix(7)
     guard words.lazy.map({ $0.0 }).elementsEqual(67...73) else { return }
+    cancelSheetSelection(self, for: words[words.startIndex].1)
     if let (kind, ticket) = batch.first, kind == 102 {
       answerSelection(ticket, words, unsettled)
     } else {

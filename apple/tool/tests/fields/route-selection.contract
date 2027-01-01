@@ -8,6 +8,36 @@ component App:
   state answer = "none"
   state picking = false
   state answers = 0
+  state saved: TextRange? = none
+  state title = "ABC"
+  state status = "none"
+  state applied = "none"
+  mutation result as shape RangeResult then committed
+  action keep(range: TextRange):
+    saved = some(range)
+    status = "saved"
+  action committed:
+    match result:
+      some(r):
+        applied = r.status
+      none:
+        applied = "failed"
+  action commit:
+    picking = false
+    nav = back(nav)
+    focus("title")
+    setSelectionRange("title", 1, 2, then=restored)
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, start=0, end=3, replacement=some("ABC"))
+      none:
+        status = "missing"
+  action overrideRange:
+    closePicker()
+    setSelectionRange("draft", 0, 0)
+  action alert:
+    restore()
+    showModal("alert")
   action reset:
     draft = "A猫B"
   action open:
@@ -46,9 +76,14 @@ component App:
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` position="absolute" inset=0 padding=80:
-            input id="title" aria-label="Title" height=44
+            input id="title" bind=title selectionchange=keep aria-label="Title" height=44
             textarea id="draft" bind=draft aria-label="Draft" height=80
             button "Open" press=open
+            text status
+            text applied
+            button "Alert" press=alert
+            dialog id="alert" aria-label="Alert":
+              button "Done" commandfor="alert" command="close"
             button "Reset" press=reset
             button "Restore" press=restore
             text `${answers} ${answer}`
@@ -62,4 +97,6 @@ component App:
             button "Cover" press=cover
             button "Cancel" press=closePicker
             button "Edit" press=editTitle
+            button "Commit" press=commit
+            button "Override" press=overrideRange
             button "Redirect" press=redirect

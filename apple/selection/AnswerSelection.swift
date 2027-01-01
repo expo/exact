@@ -58,12 +58,14 @@ extension SessionView {
 
 @MainActor private final class SheetSelection: NSObject {
   static let key = unsafeBitCast(SheetSelection.self, to: UnsafeRawPointer.self)
+  let id: UInt32
   weak var page: UIViewController?
   let complete: (Bool) -> Void
 
   private(set) var edited = false
 
-  init(_ field: UIView, page: UIViewController, _ complete: @escaping (Bool) -> Void) {
+  init(_ field: UIView, id: UInt32, page: UIViewController, _ complete: @escaping (Bool) -> Void) {
+    self.id = id
     self.page = page
     self.complete = complete
     super.init()
@@ -82,15 +84,22 @@ extension SessionView {
   host.takeSheetSelection()?.complete(false)
 }
 
-@MainActor func finishSheetSelection(_ host: SessionView) {
+@MainActor func cancelSheetSelection(_ host: SessionView, for id: UInt32) {
+  host.takeSheetSelection(target: id)?.complete(false)
+}
+
+@MainActor func finishSheetSelection(_ host: SessionView, blocked: @autoclosure () -> Bool) {
   if let pending = host.takeSheetSelection(waitForDismissal: true) {
-    pending.complete(!pending.edited)
+    pending.complete(!pending.edited && !blocked())
   }
 }
 
 extension SessionView {
-  fileprivate func takeSheetSelection(waitForDismissal: Bool = false) -> SheetSelection? {
-    guard let pending = objc_getAssociatedObject(self, SheetSelection.key) as? SheetSelection
+  fileprivate func takeSheetSelection(target: UInt32? = nil, waitForDismissal: Bool = false)
+    -> SheetSelection?
+  {
+    guard let pending = objc_getAssociatedObject(self, SheetSelection.key) as? SheetSelection,
+      target == nil || target == pending.id
     else { return nil }
     if waitForDismissal, let page = pending.page, retiringSheet(self, page) { return nil }
     objc_setAssociatedObject(self, SheetSelection.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -111,23 +120,24 @@ extension SessionView {
     let words = rest.dropFirst().prefix(7)
     guard words.first?.1 == id, words.lazy.map({ $0.0 }).elementsEqual(67...73)
     else { return nil }
-    cancelSheetSelection(self)
     // Dismissing the keyboard can publish a layout revision while UIKit animates.
-    let current = matchesRangeRevision(words) && !unsettled.contains(id)
+    guard matchesRangeRevision(words), !unsettled.contains(id) else { return nil }
+    cancelSheetSelection(self)
     let text = field.textInputText
-    let pending = SheetSelection(field, page: page) {
+    let pending = SheetSelection(field, id: id, page: page) {
       [weak self, weak field, owner = session] finished in
       guard let self, self.session == owner else { return }
       let i = words.startIndex
-      guard finished, current, let field, self.views[id] === field,
+      guard let field, self.views[id] === field,
         self.snapshot?.node(id)?.generation == words[i + 1].1,
-        self.dirtyFields[id] == nil, field.textInputText.utf8.elementsEqual(text.utf8),
         !isCovered(field), let window = self.window, field.window === window
       else { return self.postSelection(ticket, "unavailable") { .unavailable } }
       guard field.markedTextRange == nil else {
         return self.postSelection(ticket, "composing") { .composing }
       }
-      guard (KeyboardHost.firstResponder(in: window) as? UITextInput)?.markedTextRange == nil
+      guard finished, self.dirtyFields[id] == nil,
+        field.textInputText.utf8.elementsEqual(text.utf8),
+        (KeyboardHost.firstResponder(in: window) as? UITextInput)?.markedTextRange == nil
       else { return self.postSelection(ticket, "unavailable") { .unavailable } }
       self.applyFocusCommand(2, id)
       self.answerSelection(ticket, words, unsettled, checkedRevision: true)
