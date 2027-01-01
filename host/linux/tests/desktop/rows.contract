@@ -1,0 +1,28 @@
+component App:
+  state picked = "none"
+  action pick(name: string):
+    picked = name
+  derive towns = range(1000).map(n => n == 299 ? "Edge" : n == 700 ? "Zurich" : n == 720 ? "Zagreb" : `Town ${n}`)
+  view:
+    scroll width="100%" height="100%":
+      column width=300:
+        button "Before"
+        list role="listbox" aria-label="Towns" virtualized=true height=160 estimated-item-height=20:
+          for name, n in towns key=n:
+            button name role="option" testId=name height=24 disabled=(n < 2 || n > 997 || n > 299 && n < 340) press=pick(name)
+        text `Picked ${picked}`
+        column role="tree" aria-label="Folders":
+          button "Top" testId="Top" role="treeitem" press=pick("Top")
+          list virtualized=true height=100 estimated-item-height=40:
+            for n in range(500) key=n:
+              column:
+                Branch(n=n, pick=pick)
+          button "Bottom" testId="Bottom" role="treeitem" press=pick("Bottom")
+        button "After"
+
+component Branch(n: number, pick: action(name: string)):
+  view:
+    button `Folder ${n}` testId=`Folder ${n}` role="treeitem" aria-expanded=true height=24 press=pick(`Folder ${n}`)
+    column role="group":
+      button (n == 400 ? "Quay" : `Note ${n}`) testId=(n == 400 ? "Quay" : `Note ${n}`) role="treeitem" height=24 press=pick("Note")
+      button "Hidden" role="treeitem" aria-hidden=true height=24 press=pick("Hidden")

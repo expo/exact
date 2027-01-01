@@ -104,6 +104,36 @@ fn keys_move_in_listboxes_and_trees_on_wayland() {
 }
 
 #[test]
+fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
+    use crate::desktop::groups::choices;
+    let mut window = Window::open(choices::ROWS, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    let focused = |window: &Window| {
+        let Some(Hit::Control(target)) = window.host.focused else {
+            return String::new();
+        };
+        let mut controls = window.host.frame.controls.iter();
+        let c = controls.find(|c| c.target == target).unwrap();
+        if c.name.is_empty() { &c.title } else { &c.name }.clone()
+    };
+    for step in choices::row_steps() {
+        for key in choices::keys(&step) {
+            window.key(key);
+        }
+        while focused(&window) != step[1] {
+            window.next();
+        }
+        let Some(Hit::Control(target)) = window.host.focused else {
+            unreachable!()
+        };
+        window.host.settle();
+        let placed = window.host.placement(target).unwrap();
+        assert_eq!(placed.clip, placed.rect, "{step:?} is out of view");
+    }
+}
+
+#[test]
 fn a_toolbar_that_turns_has_the_other_arrows_on_wayland() {
     let mut window = Window::open(crate::desktop::groups::TURNS, 1);
     window.host.window_focus(true);
