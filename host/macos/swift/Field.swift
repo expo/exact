@@ -144,6 +144,7 @@ class MacPlaceholderLabel: NSTextField {
   _ attrs: inout [NSAttributedString.Key: Any], _ field: T, _ hint: NSFont?
 ) {}
 @inline(__always) private func hintLineHeight<T>(_ cell: T) -> CGFloat? { nil }
+@inline(__always) func fitMacHints<T>(_ field: T) {}
 @inline(__always) func alignSearchHint<T>(_ field: T) -> Bool { false }
 @inline(__always) private func hintOverhang<T>(_ field: T) -> Bool { false }
 
@@ -431,6 +432,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
+    fitMacHints(self as NSTextField)
     alignMacEditor()
   }
 
@@ -1163,6 +1165,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
+    fitMacHints(self as NSTextField)
     alignMacEditor()
   }
 
