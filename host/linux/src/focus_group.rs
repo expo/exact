@@ -181,6 +181,11 @@ impl Choices {
             return Some((key.into(), false));
         }
         if letter(key) {
+            // Before the next frame, the engine can already have retired this item.
+            // Send the row positions with the prefix through the group reader.
+            if typed.asked && typed.at == Some(focused) && self.rows.is_some() {
+                return None;
+            }
             let text = typed
                 .add(
                     focused,
@@ -529,10 +534,14 @@ fn only_typing_follows_a_list_seek() {
     let at = (1, 1);
     let choices = Choices {
         keys: Keys::default(),
-        rows: None,
+        rows: Some(GroupRows {
+            list: 10,
+            mounted: [(2, 0)].into(),
+            count: 500,
+        }),
         items: vec![Item {
             at,
-            name: "Zoom".into(),
+            name: "Town 0".into(),
             state: 0,
             branch: None,
             off: false,
@@ -550,4 +559,13 @@ fn only_typing_follows_a_list_seek() {
         typed.follow((2, 1));
         assert!(typed.at.is_none() && typed.text.is_empty());
     }
+    // The next letter arrives before the frame with the first match.
+    choices.window_key(at, "z", false, &mut typed).unwrap();
+    assert!(choices.window_key(at, "a", false, &mut typed).is_none());
+    let Move::Reach(stops, reach) = choices.press([at].into_iter(), at, "a", false, &mut typed)
+    else {
+        panic!("lost the row of the first key")
+    };
+    assert_eq!(stops[0].place, RowPlace::Row(0));
+    assert_eq!(reach, Reach::Typed("za".into()));
 }
