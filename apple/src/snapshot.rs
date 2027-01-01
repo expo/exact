@@ -1017,9 +1017,9 @@ pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut us
 
 /// # Safety
 /// Consumer and count are live. The title is borrowed until apply. Null means absent.
-#[cfg(exact_scene_admission)]
+#[cfg(all(exact_host_appkit, exact_scene_admission, exact_mac_presenter_title))]
 #[no_mangle]
-pub unsafe extern "C" fn exact_snapshot_presenter_title(
+pub unsafe extern "C" fn exact_mac_presenter_title(
     raw: *const c_void,
     page: u32,
     count: *mut usize,

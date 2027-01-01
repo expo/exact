@@ -3,16 +3,11 @@ use crate::links::optional;
 use crate::links_optional::route_toolbars;
 use exact_apple_tool::swift_sources;
 
-fn clear_sheet_titles(selected: &SelectedPlan) -> bool {
-    selected.nav_chrome
-        && selected.native_hints
-        && selected.clear_bars
-        && selected.document_head
-        && route_toolbars(selected)
-}
-
-pub(crate) fn document_title(selected: &SelectedPlan) -> &'static str {
-    if clear_sheet_titles(selected) {
+pub(crate) fn document_title(selected: &SelectedPlan, header: &mut String) -> &'static str {
+    if selected.archive_plan.mac_presenter_title {
+        header.push_str(
+            "const uint8_t *exact_mac_presenter_title(const void *, uint32_t, size_t *);\n",
+        );
         "  let title = macClearToolbarTitle(host, snapshot)\n"
     } else {
         "  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }\n"
@@ -142,7 +137,7 @@ pub(crate) fn emit_toolbar_links(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; navigation => [
         include_str!("../swift/NavigationCover.swift"),
         optional(selected.clear_bars, include_str!("../swift/ClearToolbar.swift")),
-        optional(clear_sheet_titles(selected), include_str!("../swift/ClearToolbarTitle.swift")),
+        optional(selected.archive_plan.mac_presenter_title, include_str!("../swift/ClearToolbarTitle.swift")),
         optional(selected.archive_plan.bar_placement, if selected.archive_plan.toolbar_changes {
             include_str!("../swift/ToolbarDisplay.swift")
         } else {

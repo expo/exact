@@ -104,12 +104,24 @@ extension ExactMacAppDelegate {
     precondition(save.isEnabled && NSApp.sendAction(save.action!, to: save.target, from: save))
     until("Save") { window.toolbar?.items.last?.isEnabled == false }
     checkPaper("New edition")
+    // Back must also work when the wordmark needs a fresh decode.
+    host.imageLoaderStorage = nil
+    var visibility: [NSWindow.TitleVisibility] = []
+    let observation = window.observe(\.titleVisibility) { win, _ in
+      visibility.append(win.titleVisibility)
+    }
     precondition(host.performNavigationBack())
     until("Back") {
       find("open") != nil && (branded ? mark(window)?.image != nil : window.toolbar == nil)
     }
     checkWindows()
-    if branded { precondition(window.titleVisibility == .hidden) }
+    observation.invalidate()
+    if branded {
+      precondition(!visibility.isEmpty && window.titleVisibility == .hidden)
+      if visibility.contains(.visible) {
+        fatalError("Back exposed the title while loading the wordmark")
+      }
+    }
     precondition(
       window.backgroundColor == original && window.title == originalTitle
         && window.titlebarAppearsTransparent == transparent

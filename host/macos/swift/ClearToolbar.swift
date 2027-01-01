@@ -38,6 +38,9 @@
   let key = WindowBarAppearance.key
   if let saved = objc_getAssociatedObject(window, key) as? WindowBarAppearance {
     saved.apply(window, clear: false)
+    if window.reservesWindowButtons && window.titleVisibility != .hidden {
+      window.titleVisibility = .hidden
+    }
     if window.title == saved.heading { window.title = saved.title }
     objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }

@@ -308,6 +308,23 @@ fn clear_toolbar_respects_the_document_and_title_items() {
 #[test]
 fn only_a_possible_clear_bar_links_the_window_appearance() {
     let config = exact_macos::MacosAppConfig::defaults_for("Paper");
+    let check = |source: &str, clear, presenter| {
+        let plan = contract::compile(source).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let (header, swift) = exact_macos::build::emit_links(&selected);
+        let flags = selected.archive_plan.product_rustflags();
+        let lookup = "exact_mac_presenter_title";
+        assert_eq!(swift.contains("applyClearToolbar"), clear, "{source}");
+        assert_eq!(
+            swift.contains("macClearToolbarTitle"),
+            presenter,
+            "{source}"
+        );
+        assert_eq!(swift.contains(lookup), presenter, "{source}");
+        assert_eq!(header.contains(lookup), presenter, "{source}");
+        assert_eq!(flags.contains(&lookup), presenter, "{source}");
+        selected
+    };
     for (bar, linked) in [
         (r#""clear""#, true),
         (r#"(saved ? "auto" : "clear")"#, true),
@@ -315,29 +332,20 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         (r#""auto""#, false),
     ] {
         let source = include_str!("paper.contract").replace(r#""clear""#, bar);
-        let plan = contract::compile(&source).unwrap();
-        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
-        let (_, swift) = exact_macos::build::emit_links(&selected);
-        assert_eq!(swift.contains("applyClearToolbar"), linked, "{bar}");
-        assert_eq!(
-            swift.contains("exact_snapshot_presenter_title"),
-            linked,
-            "{bar}"
-        );
+        check(&source, linked, linked);
     }
+    let page = include_str!("paper.contract").replace("modal Notes", "Notes");
+    let selected = check(&page, true, false);
+    assert!(selected.document_head && !selected.route_sheets);
+
     let source = include_str!("paper.contract").replace("      head title=\"Notes\"\n", "");
     for smoothing in ["", r#" -webkit-font-smoothing="auto""#] {
         let page = source.replace(
             "testId=\"scroll\"",
             &format!("testId=\"scroll\"{smoothing}"),
         );
-        let plan = contract::compile(&page).unwrap();
-        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        let selected = check(&page, true, false);
         assert_eq!(selected.scene_admission, !smoothing.is_empty());
-        let (_, swift) = exact_macos::build::emit_links(&selected);
-        assert!(swift.contains("applyClearToolbar"));
-        assert!(!swift.contains("macClearToolbarTitle"));
-        assert!(!swift.contains("exact_snapshot_presenter_title"));
     }
 }
 

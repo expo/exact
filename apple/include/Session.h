@@ -303,6 +303,5 @@ bool exact_session_native_decision(void *, ExactSceneNativeDecision *);
 typedef void (*ExactVisitTitleEmit)(void *, uint64_t, const uint8_t *, size_t);
 void exact_snapshot_visit_titles(const void *, void *, ExactVisitTitleEmit);
 const uint8_t *exact_snapshot_title(const void *, size_t *);
-const uint8_t *exact_snapshot_presenter_title(const void *, uint32_t, size_t *);
 bool exact_snapshot_apply_measured(void *, const void *, size_t *);
 #endif

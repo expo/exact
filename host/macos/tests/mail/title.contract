@@ -22,6 +22,8 @@ component Book:
     mode = value
   view:
     column navigationBar="clear":
+      if mode == "local":
+        head title="First edition"
       header:
         if mode == "mark" || mode == "broken":
           row:
@@ -35,6 +37,7 @@ component Book:
             button "Book" role="tab" aria-selected=true press=show("text")
             button "Cover" role="tab" aria-selected=false press=show("mark")
       text mode testId="mode"
+      button "Local title" press=show("local") testId="local"
       button "Mark" press=show("mark") testId="mark"
       button "Broken" press=show("broken") testId="broken"
       button "Tabs" press=show("tabs") testId="tabs"

@@ -19,21 +19,27 @@ extension ExactMacAppDelegate {
     until("Library") { find("open") != nil }
     press("open")
     until("Book") { find("mode") != nil }
-    func checkTitle() {
-      guard window.title == "App", window.accessibilityTitle() == "App",
-        window.titleVisibility == .visible
-      else { fatalError("Expected visible App, got \(window.title)") }
+    func checkSheet(_ title: String) {
+      func checkTitle() {
+        guard window.title == title, window.accessibilityTitle() == title,
+          window.titleVisibility == .visible
+        else { fatalError("Expected visible \(title), got \(window.title)") }
+      }
+      checkTitle()
+      press("notes")
+      until("Notes") {
+        host.routeSheets.front?.sheetParent === window && !host.routeSheets.transitioning
+          && host.routeSheets.front?.title == "Notes"
+      }
+      checkTitle()
+      press("close")
+      until("dismiss") { host.routeSheets.front == nil && !host.routeSheets.transitioning }
+      checkTitle()
     }
-    checkTitle()
-    press("notes")
-    until("Notes") {
-      host.routeSheets.front?.sheetParent === window && !host.routeSheets.transitioning
-        && host.routeSheets.front?.title == "Notes"
-    }
-    checkTitle()
-    press("close")
-    until("dismiss") { host.routeSheets.front == nil && !host.routeSheets.transitioning }
-    checkTitle()
+    checkSheet("App")
+    press("local")
+    until("local title") { window.title == "First edition" }
+    checkSheet("First edition")
 
     func mark() -> Bool { window.toolbar?.items.contains { $0.view is NSImageView } == true }
     var visible: [String] = []
