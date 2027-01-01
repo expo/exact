@@ -672,9 +672,10 @@ fn a_fixed_box_in_an_absolute_one_is_placed_from_its_parent() {
 
 /// The content of a right-to-left scroller is published moved right, as hosts scroll from the left.
 /// A fixed box in it stands still with the page, and moves only with a box in or around the
-/// scroller that contains it. A host adds up the offsets of the boxes that it is written in.
+/// scroller that contains it. A dialog or popover stands still in the window. A host adds up the
+/// offsets of the boxes that each is written in.
 #[test]
-fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
+fn a_right_to_left_scroller_does_not_move_a_fixed_box_or_a_layer() {
     use exact_core::layout_seam::{Constraints, LayoutKind::*};
     use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
     let holds = (P::FIXED_CONTAINER, V::Keyword(1));
@@ -689,13 +690,17 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
             (P::HEIGHT, V::Length(64)),
         ])
     };
-    // `s` is a scroller, `b` a box, and a capital letter one that contains fixed boxes.
+    // `s` is a scroller, `b` a box, `f` a fixed box, and a capital letter one that contains fixed
+    // boxes. The last chain ends only if the work does not double with each fixed box.
+    let many = "sf".repeat(30);
     for chain in [
-        "s", "sb", "sbb", "ss", "bsbsb", "S", "Sb", "sB", "sBb", "Bs", "Bsb", "sSb", "Ssb",
+        "s", "sb", "sbb", "ss", "bsbsb", "S", "Sb", "sB", "sBb", "Bs", "Bsb", "sSb", "Ssb", "sf",
+        "fs", "sff", "fsf", "sfbsf", "fsfsfs", "Sf", "Sff", "Sbfbf", "sfSf", "Ssfsf", "sBff",
+        "BsfSfsf", "sF", "sFf", "fsFsf", "SFsff", "fsbf", "sfsbf", "Sfsbfsbf", "sFsbfbf", &many,
     ] {
         let (mut session, _) = generated::session(Seed::None, 0);
         let bounds = Constraints::new(200 * 64, 200 * 64);
-        let (boxes, contents) = session
+        let (boxes, contents, layers) = session
             .turn(|t| {
                 let mut node = |parent, kind, style| t.layout_node("", parent, kind, bounds, style);
                 let mut boxes = vec![node(None, Container, Default::default())?];
@@ -704,6 +709,9 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
                     let scrolls = letter.eq_ignore_ascii_case(&'s');
                     let mut style = if scrolls { port.to_vec() } else { vec![] };
                     style.extend(letter.is_uppercase().then_some(holds));
+                    if letter.eq_ignore_ascii_case(&'f') {
+                        style.extend([(P::POSITION, V::Keyword(4)), (P::LEFT, V::Length(1280))]);
+                    }
                     let kind = if scrolls { Scroll } else { Container };
                     let next = node(boxes.last().copied(), kind, generated::site(&style))?;
                     boxes.push(next);
@@ -711,13 +719,18 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
                         contents.push(node(Some(next), Container, wide(150))?);
                     }
                 }
+                let layer = [(P::POSITION, V::Keyword(2)), (P::LEFT, V::Length(640))];
+                let mut layers = vec![];
+                for kind in [Popover, Dialog] {
+                    layers.push(node(boxes.last().copied(), kind, generated::site(&layer))?);
+                }
                 let fixed = [(P::POSITION, V::Keyword(4)), (P::LEFT, V::Length(640))];
                 boxes.push(node(
                     boxes.last().copied(),
                     Container,
                     generated::site(&fixed),
                 )?);
-                Ok((boxes, contents))
+                Ok((boxes, contents, layers))
             })
             .unwrap();
         for width in [150, 250, 20] {
@@ -734,6 +747,10 @@ fn a_right_to_left_scroller_does_not_move_a_fixed_box() {
             let travel = if scrolled { (width - 50).max(0) } else { 0 };
             let expected = place(&boxes[..=holder]) + travel + 10;
             assert_eq!(place(&boxes), expected, "{chain}, {width}px of content");
+            for &layer in &layers {
+                let at = place(&boxes[..boxes.len() - 1]) + left(layer);
+                assert_eq!(at, 10, "layer in {chain}, {width}px of content");
+            }
         }
     }
 }
