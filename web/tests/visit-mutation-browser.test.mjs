@@ -273,7 +273,7 @@ reports('count two visits to one address under a sheet', covered, async (page, c
   await click('Cover');
   await page.locator('dialog:modal').getByText('Dismiss').waitFor();
   await blocked(true);
-  const other = await page.context().browser().newPage();
+  const other = await page.context().newPage();
   try {
     await other.route('https://app.test/**', serve);
     await other.goto('https://app.test/');

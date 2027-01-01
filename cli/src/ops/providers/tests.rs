@@ -174,20 +174,24 @@ component Draft:
   view:
     text "Draft"
 "#;
-    let selected = |source| {
+    let check = |source: &str, expected: &str| {
         let plan = contract::compile(source).unwrap();
         let mut cargo = Command::new("cargo");
         select_reports(&mut cargo, &plan);
-        let mut vars = cargo.get_envs();
-        vars.any(|(key, value)| key == "EXACT_DESKTOP_REPORTS" && value == Some("1".as_ref()))
+        let setting = cargo
+            .get_envs()
+            .find(|(key, _)| *key == "EXACT_DESKTOP_REPORTS");
+        assert_eq!(
+            setting.and_then(|(_, value)| value),
+            Some(expected.as_ref())
+        );
     };
-    assert!(selected(source));
-    assert!(!selected(
-        &source.replace("  report:\n    dirty = true\n", "")
-    ));
-    assert!(!selected(
+    check(source, "1");
+    check(&source.replace("  report:\n    dirty = true\n", ""), "0");
+    check(
         &source
             .replace(" beforeunload=leave", "")
-            .replace("if dirty:", "if false:")
-    ));
+            .replace("if dirty:", "if false:"),
+        "0",
+    );
 }
