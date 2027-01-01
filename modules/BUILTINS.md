@@ -530,6 +530,10 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
+On a standalone Mac app with `delivery.json`, call [`relaunch()`](../toolchain/guides/app.md#sign-a-mac-update)
+when `staged` is true. The app can cancel the quit. If it approves, the
+installed app opens the selected release and restores its windows.
+
 Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract
@@ -930,8 +934,9 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 `collection`. With `app.ts` it can have no HTTP
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside motion, `openWindow`, live activities,
-signed updates and games, and `exactPage()` in an app with a `collection`.
+refuses `copyText` beside motion, live activities, signed updates and games,
+and `exactPage()` and `openWindow` in an app with a `collection`. It also
+refuses `openWindow` in an app with reminders.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

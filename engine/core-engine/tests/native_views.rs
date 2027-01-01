@@ -882,6 +882,128 @@ fn selectable_paragraph_survives_a_text_update_without_affecting_other_labels() 
     }
 }
 
+#[cfg(exact_native_measure)]
+fn measured_field(source: &str) -> CoreEngine {
+    let plan = compile_app(
+        r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["native-toggle"]}"#,
+        source,
+    ).unwrap();
+    CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 260.,
+                ..exact_engine_api::DEFAULT_VIEWPORT
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        },
+    )
+    .unwrap()
+}
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_fits_the_offer_before_the_first_placement() {
+    let mut engine = measured_field(
+        r#"component App:
+  view:
+    column align-items="flex-start":
+      row align-items="baseline":
+        native-toggle testId="field" width=130 note="Wrap"
+        text "suffix" testId="suffix"
+      native-toggle testId="next" width="100%" note="Wrap"
+      native-toggle testId="fixed" width=260 height=40 note="Wrap"
+"#,
+    );
+    engine.set_native_view_measure(|tag, props, width| {
+        assert_eq!(tag, "native-toggle");
+        props.contains("Wrap").then_some((8320. / width, Some(25.)))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    for (width, expected) in [(130., 168.), (260., 136.), (130., 168.)] {
+        assert_eq!(
+            engine.measure_view(width, |_, _, _| Ok([0; 4])),
+            Some(expected)
+        );
+    }
+    apply_next(&mut engine, &mut scene);
+    let mut rect = |name: &str| {
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: name.into(),
+        }) else {
+            panic!("missing {name}")
+        };
+        let node = &scene.item(id).unwrap().node;
+        (node.y, node.height)
+    };
+    assert_eq!(rect("field"), (0., 64.));
+    assert_eq!(rect("suffix"), (10., 20.));
+    assert_eq!(rect("next"), (64., 32.));
+    assert_eq!(rect("fixed"), (96., 40.));
+}
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_reuses_fits_and_declines_until_props_or_fonts_change() {
+    let mut engine = measured_field(
+        r#"component App:
+  state note = "Wrap"
+  action edit(value: string):
+    note = value
+  view:
+    column:
+      native-toggle testId="field" width=130 note=note message=edit min-height=1
+"#,
+    );
+    engine.set_native_view_measure(|_, props, width| {
+        assert_eq!(width, 130.);
+        if props.contains("Async") {
+            return None;
+        }
+        Some((if props.contains("Wrap") { 64. } else { 32. }, None))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut scene);
+    let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing native field")
+    };
+    assert_eq!(scene.item(id).unwrap().node.height, 64.);
+    assert_eq!(engine.work().unwrap().1.host_measurements, 1);
+    for (note, height) in [("Short", 32.), ("Async", 1.)] {
+        let target = Target::new(
+            scene.header.revision,
+            id,
+            scene.item(id).unwrap().node.generation,
+        );
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Message,
+                request: 0,
+                value: note.into()
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.item(id).unwrap().node.height, height);
+        assert_eq!(engine.work().unwrap().1.host_measurements, 1, "{note}");
+        assert!(engine.fonts_changed(exact_core_layout::refresh_fonts));
+        assert_eq!(
+            engine.work().unwrap().1.host_measurements,
+            1,
+            "refresh {note}"
+        );
+        apply_next(&mut engine, &mut scene);
+    }
+}
+
 #[test]
 fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
     use exact_engine_api::{ShownInput, ShownInputs};
@@ -909,6 +1031,8 @@ fn native_view_uses_reported_size_only_on_the_current_mount_and_auto_axes() {
         },
     )
     .unwrap();
+    #[cfg(exact_native_measure)]
+    engine.set_native_view_measure(|_, _, _| None);
     let mut scene = Snapshot::default();
     engine.open("/").unwrap();
     apply_next(&mut engine, &mut scene);
@@ -1286,5 +1410,42 @@ fn keyboard_context_follows_the_editor_role() {
                 .map(|(_, s)| s.as_str()),
             role
         );
+    }
+}
+
+#[test]
+fn placeholder_choices_reach_one_ios_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let app = |tag: &str, hints: &str| {
+        format!("component App:\n  view:\n    {tag} testId=\"q\" aria-label=\"Catalog\" placeholder={hints}\n")
+    };
+    let choices = r#"["Search by title or author", "Search"]"#;
+    std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
+    let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
+    let plan = compile("ios").unwrap();
+    let (_, scene, nodes) = mount(plan, &["q"]);
+    let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
+    assert_eq!(words, "Search by title or author\nSearch");
+    assert_ne!(row.editor_events & (1 << 17), 0);
+    for host in [
+        "macos", "android", "web", "linux", "windows", "tvos", "watchos",
+    ] {
+        let error = compile(host).err().unwrap();
+        assert!(
+            error.message.contains("one placeholder string"),
+            "{host}: {error:?}"
+        );
+    }
+    for (tag, hints) in [
+        ("textarea", choices),
+        ("input field-sizing=\"content\"", choices),
+        ("input", "[]"),
+        ("input", r#"["ok", ""]"#),
+        ("input", r#"["one\ntwo"]"#),
+        ("input", r#"["one", 2]"#),
+    ] {
+        std::fs::write(&path, app(tag, hints)).unwrap();
+        assert!(compile("ios").is_err(), "{tag} {hints}");
     }
 }

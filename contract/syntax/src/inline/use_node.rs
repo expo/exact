@@ -3,6 +3,7 @@
 use super::derives::expr_mentions_free;
 use super::*;
 use crate::normalize_vnext::fallback;
+use crate::Nodes;
 use std::borrow::Cow;
 
 mod refusals;
@@ -276,8 +277,8 @@ pub(super) fn inline_use(
             body = vec![Node::When {
                 tag,
                 cond,
-                then: body,
-                otherwise: Vec::new(),
+                then: body.into(),
+                otherwise: Nodes::new(),
                 span: node.span(),
             }];
         }
@@ -406,7 +407,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
                     tag: 0,
                     cond: cond.clone(),
                     then: body.clone(),
-                    otherwise: Vec::new(),
+                    otherwise: Nodes::new(),
                     span: *span,
                 }),
                 None => fill.extend_from_slice(body),
@@ -549,7 +550,7 @@ fn prepare_use<'a>(
             Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
             _ => computed(expr),
         };
-        if share {
+        if share && ctx.records_thunks() {
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),
@@ -781,23 +782,30 @@ fn prepare_use<'a>(
             }
             id
         };
+        // A request reads the status of another one as the view does, for the visit that asks.
+        let mut asked = subst::Resources::default();
         for r in &data_resources {
+            let asking = Expr::Member(
+                Box::new(Expr::Ident("@rv".into(), r.span)),
+                "id".into(),
+                r.span,
+            );
             let answer = super::routes::route_resource_lookup_expr(
                 &visits_expr,
                 &visit_name(&r.name),
-                Expr::Member(
-                    Box::new(Expr::Ident("@rv".into(), r.span)),
-                    "id".into(),
-                    r.span,
-                ),
+                asking.clone(),
                 &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
             visit_subst.insert(r.name.clone(), answer);
+            asked.names.insert(r.name.clone(), visit_name(&r.name));
+            asked.visits.insert(r.name.clone(), asking);
         }
         for (d, dexpr) in derives.iter() {
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let resolved = subst_expr(dexpr, &mut vs);
             visit_subst.insert(d.name.clone(), resolved);
         }
@@ -825,7 +833,9 @@ fn prepare_use<'a>(
                 continue;
             }
             let lifted_name = visit_name(&r.name);
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let r_args: Vec<_> = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
             let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));
             if r.keep || r.each.is_some() {
@@ -899,13 +909,15 @@ fn prepare_use<'a>(
                 fallback,
                 r.span,
             );
-            ctx.thunks.push(Thunk {
-                name: format!("@route_res:{}#{n}", r.name),
-                expr: view_lookup.clone(),
-                owner,
-                instance,
-                span: r.span,
-            });
+            if ctx.records_thunks() {
+                ctx.thunks.push(Thunk {
+                    name: format!("@route_res:{}#{n}", r.name),
+                    expr: view_lookup.clone(),
+                    owner,
+                    instance,
+                    span: r.span,
+                });
+            }
             lifted_resources.names.insert(r.name.clone(), lifted_name);
             lifted_resources.visits.insert(r.name.clone(), entry_id);
             action_visits.insert(r.name.clone(), captured_id);
@@ -1076,13 +1088,15 @@ fn prepare_use<'a>(
         }
     }
     for (derive, expr) in resolve(&child_subst, true) {
-        ctx.thunks.push(Thunk {
-            name: lifted(&derive.name, n),
-            expr: expr.clone(),
-            owner,
-            instance,
-            span: derive.span,
-        });
+        if ctx.records_thunks() {
+            ctx.thunks.push(Thunk {
+                name: lifted(&derive.name, n),
+                expr: expr.clone(),
+                owner,
+                instance,
+                span: derive.span,
+            });
+        }
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
@@ -1195,10 +1209,12 @@ fn prepare_use<'a>(
     // `children` node (or named `@slot` placeholder) of the child's view.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
+        let local_ids =
+            Node::has_local_id_calls(children) || ctx.fill.as_ref().is_some_and(|f| f.local_ids);
         Rc::new(Fill {
             unknown,
-            local_ids: Node::has_local_id_calls(children)
-                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
+            local_ids,
+            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

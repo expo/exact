@@ -80,6 +80,7 @@ mod height_drag;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
+mod kept_pictures;
 mod keyframes;
 mod known_values;
 pub(crate) mod leaf_updates;
@@ -242,7 +243,10 @@ fn prepare_inner(
     cold_entries: ColdEntries,
     drawing_transport: drawing::Transport,
     app: &Path,
-    (compiled, map): &Compiled,
+    compiled: &exact_plan::Plan,
+    map: &contract::SourceMap,
+    (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
+    graph: &contract::SourceGraph,
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Box<Diagnostic>> {
     use diagnostic::{input_error, invalid, refusal, INPUT};
@@ -253,8 +257,6 @@ fn prepare_inner(
     }
     let edit_measure = census.edit_only;
     let timed = || edit_measure.then(edit_timing::start).flatten();
-    let (admitted, manifest_bytes, title) =
-        build_inputs::admit(options, census, app, compiled, map, timed())?;
     let manifest = &admitted.json;
     let authored = compiled;
     census.restored = web_persist::restored(compiled);
@@ -271,9 +273,6 @@ fn prepare_inner(
     }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
-    // Reuse the SourceMap's already-loaded sources and design directly instead of
-    // re-lexing and re-parsing all `.contract` files via `source_graph_base` (`LLP 1243.001` D3).
-    let graph = map.publication_graph();
     let build_inputs::Sources {
         mut inputs,
         mut editable_inputs,
@@ -282,7 +281,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        &graph,
+        graph,
         census.paint.is_some(),
     )?;
     finish_edit(
@@ -422,6 +421,8 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.kept_pictures =
+        kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;
@@ -1164,7 +1165,7 @@ fn prepare_inner(
     if admission::auth::declared(&plan)
         && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
     {
-        admission::auth::publish_client(&mut files)
+        admission::auth::publish_client(&mut files, plan.has_kept_mutations())
             .map_err(input_error("Move the colliding route or asset"))?;
     }
     let static_route_reasons = native_route::settle_reasons(

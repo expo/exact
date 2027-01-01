@@ -184,6 +184,9 @@ pub const PERMISSION_SEND: &str = "@requestPermission";
 pub const LOAD_MODEL_SEND: &str = "@loadModel";
 /// The source of `send shown = unloadModel("world", "stage")`, which empties the place.
 pub const UNLOAD_MODEL_SEND: &str = "@unloadModel";
+/// The built-in record that either send answers a mutation of this shape with: whether a model is
+/// shown, and its animations.
+pub const LOADED_MODEL: &str = "LoadedModel";
 
 /// The sends that a mounted game answers.
 pub const GAME_SENDS: [&str; 3] = [PERMISSION_SEND, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND];
@@ -199,6 +202,10 @@ pub const NAMED_SENDS: [(&str, &str); 4] = [
 /// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
 /// turn that makes it stored the initial value first, and removes the kept value when it commits.
 pub const FORGET: &str = "forget";
+
+/// `openURL(url, target="_self")` in a plan for the web, with the same arguments. In any other
+/// plan the command is a plain `openURL`, because only a browser has a current tab.
+pub const OPEN_HERE: &str = "@openHere";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];

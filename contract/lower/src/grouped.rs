@@ -216,6 +216,7 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
                 SEPARATED,
                 actions::ACTION_MARK,
                 pair::PAIR,
+                crate::system_spacing::WRAPPER,
             ]
             .contains(&a.name.as_str())
             {
@@ -729,7 +730,7 @@ fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<
             tag: "column".into(),
             positional: Vec::new(),
             attrs,
-            children: content,
+            children: content.into(),
             span,
             instance: *instance,
         });
@@ -894,7 +895,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             positional: positional.clone(),
             attrs: rows,
             children: if stack {
-                stack_lines(children, &class.written(attrs))
+                stack_lines(children, &class.written(attrs)).into()
             } else {
                 children.clone()
             },

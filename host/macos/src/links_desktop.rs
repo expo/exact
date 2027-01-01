@@ -581,7 +581,7 @@ struct MacInlineRuns: Hashable {
 }
 "#);
     swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
-@inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+@inline(__always) func macRunPill(_: SessionView, _: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
 extension SceneTextView {
@@ -597,6 +597,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.tier2 && selected.inline_pills && selected.archive_plan.platform_paint && !selected.uniform => [
+        include_str!("../swift/GlyphBackgrounds.swift")
+    ]);
     swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
         include_str!("../swift/GlyphLinks.swift")
     ]);
@@ -645,6 +648,7 @@ extension SceneLinkTextView {
     ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
         include_str!("../../../apple/gradient/NativeGradient.swift"),
+        optional(selected.platform_gradient, include_str!("../../../apple/colours/GradientPaint.swift")),
         optional(selected.archive_plan.background_layers, include_str!("../../../apple/gradient/BackgroundLayers.swift"))
     ]
         else r#"

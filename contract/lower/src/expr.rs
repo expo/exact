@@ -18,7 +18,14 @@ pub(crate) struct LocalScope<'a> {
     pub(crate) locals: &'a mut u16,
 }
 
-struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
+#[derive(Clone, Copy)]
+enum ResultMode<'a> {
+    Plain,
+    Motion,
+    Family(&'a std::collections::BTreeMap<String, Expr>),
+}
+
+struct ValueScope<'a>(&'a Scope, &'a mut u16, ResultMode<'a>);
 
 /// The action that a command names with `then=`, and the values to pass it before the result.
 pub fn command_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
@@ -48,6 +55,10 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             values.extend([None, Some(side)]);
         }
         return values;
+    }
+    if name == "openURL" {
+        let positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+        return positional.map(Some).collect();
     }
     if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
         if then == "then" {
@@ -191,11 +202,9 @@ pub(crate) fn compile(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
-    compile_value(l, asm, e, scope, locals, false)
+    compile_result(l, asm, e, scope, locals, ResultMode::Plain)
 }
 
-/// Motion tokens belong to returned values. Conditions, match subjects and
-/// arguments are ordinary expressions, even inside a motion shorthand.
 pub(crate) fn compile_value(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
@@ -204,14 +213,32 @@ pub(crate) fn compile_value(
     locals: &mut u16,
     motion: bool,
 ) -> Result<Ty, LowerError> {
-    if let Some(ty) = prepare_value(l, asm, e, scope)? {
+    let mode = if motion {
+        ResultMode::Motion
+    } else {
+        ResultMode::Plain
+    };
+    compile_result(l, asm, e, scope, locals, mode)
+}
+
+/// Only result arms inherit a style's representation. Conditions, match
+/// subjects and arguments keep their ordinary values.
+fn compile_result(
+    l: &mut Lowerer<'_>,
+    asm: &mut Asm,
+    e: &Expr,
+    scope: &Scope,
+    locals: &mut u16,
+    mode: ResultMode<'_>,
+) -> Result<Ty, LowerError> {
+    if let Some(ty) = prepare_value(l, asm, e, scope, mode)? {
         return Ok(ty);
     }
     // A chain of derives recurses through its operators, so they do without the emitter's frame.
     if let Expr::Binary(op, a, b, _) = e {
-        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion));
+        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, mode));
     }
-    emit(l, asm, e, scope, locals, motion)
+    emit(l, asm, e, scope, locals, mode)
 }
 
 // Charge every expression, including an argument that can reuse a local.
@@ -221,11 +248,13 @@ fn prepare_value(
     asm: &mut Asm,
     e: &Expr,
     scope: &Scope,
+    mode: ResultMode<'_>,
 ) -> Result<Option<Ty>, LowerError> {
     if !l.fn_budget.chain.is_empty() {
         l.fn_budget.charge(1, e.span())?;
     }
-    if !scope.in_action() {
+    // A shared argument or derive returns the original string, not a stack id.
+    if !matches!(mode, ResultMode::Family(_)) && !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
             asm.load_derive(row);
             return Ok(Some(ty));
@@ -273,11 +302,11 @@ fn emit(
     e: &Expr,
     scope: &Scope,
     locals: &mut u16,
-    motion: bool,
+    mode: ResultMode<'_>,
 ) -> Result<Ty, LowerError> {
     // A shared helper may also supply plain text. Substitute at the literal
     // of this expansion only, without copying or walking the whole function.
-    let timed = if motion && !l.fn_budget.chain.is_empty() {
+    let timed = if matches!(mode, ResultMode::Motion) && !l.fn_budget.chain.is_empty() {
         crate::motion::helper_literal(e, crate::theme::motion_tokens(&l.cx))
     } else {
         None
@@ -320,9 +349,9 @@ fn emit(
         Expr::Template(parts, _) => compile_template(l, asm, parts, scope, locals)?,
         Expr::Ident(name, span) => return compile_name(l, asm, name, *span, scope),
         Expr::Member(obj, field, span) => {
-            compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, motion))?
+            compile_member(l, asm, e, obj, field, *span, ValueScope(scope, locals, mode))?
         }
-        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, motion)),
+        Expr::Call(name, args, span) => return compile_call(l, asm, name, args, *span, ValueScope(scope, locals, mode)),
         Expr::RecordUpdate { base, fields, span } => {
             return compile_record_update(l, asm, base, fields, *span, scope, locals)
         }
@@ -339,11 +368,11 @@ fn emit(
                 }
             }
         }
-        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion))?,
+        Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, mode))?,
         Expr::Ternary(_, a, _, _) => {
             let paths = (matches!(a.as_ref(), Expr::Call(name, ..) if name == "path")
                 && !l.fns.contains_key("path")).then(|| l.path_choice(e, scope));
-            compile_ternary(l, asm, e, paths.as_ref(), ValueScope(scope, locals, motion))?
+            compile_ternary(l, asm, e, paths.as_ref(), ValueScope(scope, locals, mode))?
         }
         Expr::ParseId {
             entity,
@@ -397,12 +426,12 @@ fn emit(
             some,
             none,
             ..
-        } => compile_opt_match(l, asm, subject, var, some, none, ValueScope(scope, locals, motion))?,
+        } => compile_opt_match(l, asm, subject, var, some, none, ValueScope(scope, locals, mode))?,
         Expr::Let {
             name, value, body, ..
-        } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, motion))?,
+        } => compile_let(l, asm, name, value, body, ValueScope(scope, locals, mode))?,
         Expr::Typed(value, ty, span) => {
-            compile_typed(l, asm, value, ty, *span, ValueScope(scope, locals, motion))?
+            compile_typed(l, asm, value, ty, *span, ValueScope(scope, locals, mode))?
         }
         Expr::Arrow { span, .. } => {
             return err(
@@ -486,9 +515,9 @@ fn compile_typed(
     value: &Expr,
     ty: &contract_syntax::TypeExpr,
     span: Span,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
-    let t = compile_value(l, asm, value, scope, locals, motion)?;
+    let t = compile_result(l, asm, value, scope, locals, mode)?;
     contract_types::ascribe(&t, value, ty, &l.types.shapes, span, scope).map_err(|e| LowerError {
         id: e.id,
         message: e.message,
@@ -623,7 +652,7 @@ fn argument_local(
     scope: &Scope,
     locals: &mut u16,
 ) -> Result<Ref, LowerError> {
-    let have = if let Some(ty) = prepare_value(l, asm, arg, scope)? {
+    let have = if let Some(ty) = prepare_value(l, asm, arg, scope, ResultMode::Plain)? {
         ty
     } else {
         // Reading a slot or changing an ID carrier still needs a binding.
@@ -632,12 +661,31 @@ fn argument_local(
                 return Ok(source);
             }
         }
-        emit(l, asm, arg, scope, locals, false)?
+        emit(l, asm, arg, scope, locals, ResultMode::Plain)?
     };
     crate::tagged_enums::coerce_id(asm, &have, want);
     asm.bind_local();
     let i = crate::next_local(locals, arg.span())?;
     Ok(Ref::Local(u32::from(i)))
+}
+
+pub(super) fn family_call(
+    l: &mut Lowerer<'_>,
+    call: &Expr,
+    bodies: &std::collections::BTreeMap<String, Expr>,
+    scope: &Scope,
+    mut locals: u16,
+) -> Result<exact_plan::Code, LowerError> {
+    let mut asm = Asm::new();
+    compile_result(
+        l,
+        &mut asm,
+        call,
+        scope,
+        &mut locals,
+        ResultMode::Family(bodies),
+    )?;
+    Ok(l.b.code(asm))
 }
 
 // Calls keep their argument and diagnostic temporaries off other expression frames.
@@ -648,7 +696,7 @@ fn compile_call(
     name: &str,
     args: &[Expr],
     span: contract_syntax::Span,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
         if !l.directional_shortcut(asm, text, None, scope, locals)? {
@@ -898,14 +946,15 @@ fn compile_call(
     }
     if let Some((f, shared)) = l.fns.get(name).copied() {
         let result = &l.types.shapes.fns[name].1;
-        if !motion && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
+        let ordinary = matches!(mode, ResultMode::Plain);
+        if ordinary && matches!(result, Ty::Bool | Ty::Number | Ty::String) {
             if let Some(value) =
                 contract_syntax::constant_call(name, args, span, |n| Some(l.fns.get(n)?.0))
             {
-                return compile_value(l, asm, &value, scope, locals, motion);
+                return compile_result(l, asm, &value, scope, locals, mode);
             }
         }
-        let share = !motion && l.fn_budget.shares(name);
+        let share = ordinary && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
         let mut params = Vec::new();
@@ -935,10 +984,17 @@ fn compile_call(
             };
             let mut inner = Scope::default();
             inner.push(params);
-            let body = compile_value(l, asm, shared, &inner, locals, motion);
+            let value = match mode {
+                ResultMode::Family(bodies) => &bodies[name],
+                _ => shared,
+            };
+            let body = compile_result(l, asm, value, &inner, locals, mode);
             let end = asm.position();
-            asm.expansions
-                .push(exact_plan::asm::Expansion { end, ..note });
+            // A stack id cannot share the function that returns the original text.
+            if !matches!(mode, ResultMode::Family(_)) {
+                asm.expansions
+                    .push(exact_plan::asm::Expansion { end, ..note });
+            }
             body
         };
         l.fn_budget.chain.pop();
@@ -1082,7 +1138,7 @@ fn compile_binary(
     op: BinOp,
     a: &Expr,
     b: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     match op {
         BinOp::And | BinOp::Or => {
@@ -1102,7 +1158,11 @@ fn compile_binary(
             Ok(Ty::Bool)
         }
         _ => {
-            let ta = compile_value(l, asm, a, scope, locals, motion && op == BinOp::Add)?;
+            let operand = match (op, mode) {
+                (BinOp::Add, ResultMode::Motion) => ResultMode::Motion,
+                _ => ResultMode::Plain,
+            };
+            let ta = compile_result(l, asm, a, scope, locals, operand)?;
             let cross_a_to_str = matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::Number))
                 && matches!(
@@ -1112,7 +1172,7 @@ fn compile_binary(
             if cross_a_to_str {
                 asm.call(Stdlib::ToString);
             }
-            let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
+            let tb = compile_result(l, asm, b, scope, locals, operand)?;
             if matches!(op, BinOp::Eq | BinOp::Ne) {
                 if let Some(sites) = &mut l.sites {
                     sites.compare_events(&ta, &tb, &l.types.shapes, a.span());
@@ -1159,7 +1219,7 @@ fn compile_ternary(
     asm: &mut Asm,
     e: &Expr,
     paths: Option<&crate::routes::PathChoice<'_>>,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     let Expr::Ternary(c, a, b, _) = e else {
         unreachable!()
@@ -1186,7 +1246,7 @@ fn compile_ternary(
     let otherwise = asm.label();
     let end = asm.label();
     asm.jump_if_false(otherwise);
-    let ta_res = compile_value(l, asm, a, scope, locals, motion);
+    let ta_res = compile_result(l, asm, a, scope, locals, mode);
     let ta = match ta_res {
         Ok(ta) => ta,
         Err(err) => {
@@ -1202,12 +1262,12 @@ fn compile_ternary(
     asm.jump(end);
     asm.place(otherwise);
     let tb_res = if paths.is_some() && matches!(b.as_ref(), Expr::Ternary(..)) {
-        prepare_value(l, asm, b, scope).and_then(|ty| match ty {
+        prepare_value(l, asm, b, scope, mode).and_then(|ty| match ty {
             Some(ty) => Ok(ty),
-            None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, motion)),
+            None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, mode)),
         })
     } else {
-        compile_value(l, asm, b, scope, locals, motion)
+        compile_result(l, asm, b, scope, locals, mode)
     };
     let tb = match tb_res {
         Ok(tb) => tb,
@@ -1236,7 +1296,7 @@ fn compile_opt_match(
     var: &str,
     some: &Expr,
     none: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     let bound_ty = match compile(l, asm, subject, scope, locals)? {
         Ty::Option(t) => *t,
@@ -1254,13 +1314,13 @@ fn compile_opt_match(
         Ref::Local(u32::from(index)),
         bound_ty,
     )]);
-    let ta = compile_value(l, asm, some, &inner, locals, motion)?;
+    let ta = compile_result(l, asm, some, &inner, locals, mode)?;
     *locals -= 1;
     asm.drop_local();
     asm.jump(end);
     asm.place(is_none);
     asm.simple(Opcode::Pop);
-    let tb = compile_value(l, asm, none, scope, locals, motion)?;
+    let tb = compile_result(l, asm, none, scope, locals, mode)?;
     asm.place(end);
     Ok(ta.unify(&tb).unwrap_or(Ty::Unknown))
 }
@@ -1272,7 +1332,7 @@ fn compile_let(
     name: &str,
     value: &Expr,
     body: &Expr,
-    ValueScope(scope, locals, motion): ValueScope<'_>,
+    ValueScope(scope, locals, mode): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
     // Evaluated once, then read from the locals stack, as an inline
     // `match` binds its value.
@@ -1281,7 +1341,7 @@ fn compile_let(
     let index = crate::next_local(locals, value.span())?;
     let mut inner = scope.clone();
     inner.push_let(name, u32::from(index), ty);
-    let ty = compile_value(l, asm, body, &inner, locals, motion)?;
+    let ty = compile_result(l, asm, body, &inner, locals, mode)?;
     *locals -= 1;
     asm.drop_local();
     Ok(ty)

@@ -20,6 +20,8 @@ mod catalog;
 pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
+pub mod picture_cache;
+#[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
@@ -109,10 +111,13 @@ pub const MAC_WINDOW_CONTROLS: [&str; 3] = [
     "setWindowIgnoreMouseEvents",
 ];
 
+pub const MAC_RELAUNCH: &str = "relaunch";
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     MAC_WINDOW_CONTROLS.contains(&name)
         || (MAC_BEFORE_UNLOAD && name == "cancelClose")
+        || (cfg!(any(not(exact_core_product), exact_mac_relaunch)) && name == MAC_RELAUNCH)
         || matches!(
             name,
             "hideWindow" | "exitFullscreen" | "requestFullscreen.window" | PAGE_ZOOM_COMMAND
@@ -370,8 +375,6 @@ pub use regions::{
     option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
     DescriptionMargins, RegionLinks, RegionTree,
 };
-#[cfg(not(exact_core_no_std))]
-pub use theme::uses_platform_paint;
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours, designs_accent,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
@@ -380,6 +383,8 @@ pub use theme::{
     platform_name, platform_paints, scheme_colour, surface_colour, surface_colour_value,
     surface_colours, surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
+#[cfg(not(exact_core_no_std))]
+pub use theme::{uses_platform_gradient, uses_platform_paint};
 mod theme;
 use columns::rule_of;
 
@@ -1406,3 +1411,6 @@ pub use tabs::{
 };
 #[cfg(test)]
 use tests::{admit, boot, DYNAMIC};
+
+#[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+pub use state::kept_mutations;

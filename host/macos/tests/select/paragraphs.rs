@@ -1,6 +1,34 @@
 use super::{select_for_plan, MacosAppConfig};
 
 #[test]
+fn named_word_backgrounds_link_only_for_shaped_paragraphs_that_use_them() {
+    let config = MacosAppConfig::defaults_for("Board");
+    for (style, colour, linked) in [
+        ("balance", "red", false),
+        ("auto", "dot", false),
+        ("balance", "dot", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(macos systemTealColor, red)"
+component Board:
+  view:
+    text text-wrap-style="{style}":
+      text "Grid" background-color="{colour}"
+      text " dots"
+"#
+        ))
+        .unwrap();
+        let (_, swift) = super::emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(swift.contains("class GlyphBackgrounds"), linked);
+        assert_eq!(
+            swift.contains("exact_snapshot_platform_paint"),
+            colour == "dot"
+        );
+    }
+}
+
+#[test]
 fn article_readers_skip_unsupported_paragraphs() {
     use exact_core_plan::{selectable_text, AdmissionHost};
     for (body, expected) in [
@@ -67,5 +95,23 @@ fn appkit_only_groups_paragraphs_that_can_inherit_selection() {
             exact_core_plan::AdmissionHost::AppKit,
         );
         assert_eq!(selected.count(), readers, "{view}");
+    }
+}
+
+#[test]
+fn a_platform_colour_on_the_box_does_not_link_a_gradient_mixer() {
+    let cfg = MacosAppConfig::defaults_for("Board");
+    for (stop, mixes) in [("blue", false), ("dot", true)] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(macos systemTealColor, red)"
+component Board:
+  view:
+    box height=40 background-color="dot" background-image="linear-gradient({stop}, white)"
+"#
+        ))
+        .unwrap();
+        let (_, swift) = super::emit_links(&select_for_plan(&plan, &cfg, true));
+        assert_eq!(swift.contains("exact_apple_mix_gradient"), mixes);
     }
 }

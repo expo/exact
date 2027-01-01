@@ -449,8 +449,33 @@ bytes only for the duration of the native call.
 A direct release that reads either refusal field in `exactDelivery()`
 links the Apple refusal reader and lists it among its signed capabilities.
 Each window observes the delegate's check and stops observing when it retires.
-Only the primary window starts the check. The `mac_push` test serves a damaged
+The first window to draw starts the health timer and update checks once
+per launch, even if the primary window is closed. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
+
+A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
+capability selects the command. The delegate checks its update store.
+Only a staged release requests termination. The host asks the document
+controller to review unsaved edits before calling `terminate`. The controller
+reports cancellation even when AppKit would skip the app delegate.
+A deferred quit keeps the request until approval or cancellation. Cancelling
+either review clears it so the next ordinary quit can exit.
+After approval the host captures the open windows. Only an app with routes
+or `restore` state needs the navigation and state records (LLP 1212.000 D4).
+After clean shutdown the host starts the installed executable with a private,
+single-use copy of the window list. Ordinary launch selection and recovery
+still apply.
+
+An empty list opens no window. Each window gets its frame at quit, even if
+the workspace saved a different frame. The host records `orderedWindows`
+and the key window, presents visible windows from back to front, activates
+once and returns focus to the key window. Minimized windows stay minimized.
+Full-screen mode and the opening URL of a named window are omitted, except
+that Settings keeps its opening URL so a request for the same window leaves
+the restored pane in place. The installed-app checks
+`relaunch_after_cancel` and `relaunch_windows` use a signed release from
+a loopback origin. The latter closes the primary window before restart,
+reuses Settings and waits for the new release to become healthy.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -1063,9 +1088,11 @@ Keep the text hidden while the image loads. Keep the same toolbar and content
 inset. Check a push, a title change, a sheet and Back with a second window
 open in `clear_toolbar_shows_the_detail_title`.
 
-When a sheet covers a clear bar, the parent window takes the presenting
-page’s document title, then the app’s title from `head`, then the heading.
-Only a Mac app with `head`, clear bars and route sheets needs this lookup.
+When a sheet opens, the parent window keeps the presenting page’s document
+title or the app’s title from `head`. A clear bar falls back to its heading.
+Link the presenter lookup for Mac apps with native toolbars, `head` and
+route sheets. Check both titles under a standard toolbar in
+`automatic_toolbar_keeps_the_presenting_title`.
 Check the archive and both host bindings in
 `only_a_possible_clear_bar_links_the_window_appearance`. Check the page and
 app titles, a loaded and a broken wordmark, tabs and a header without a
@@ -2970,7 +2997,9 @@ by HTTP, Ibex3 or a native store in the same window. Set `host.macos.workerEngin
 in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
-access keep Core on main.
+access keep Core on main. Compiled streams and source refreshes need that
+access. The display callback publishes samples into a window session,
+and the refresh handler asks its engine to reread a source.
 
 For `exact:http`, the window uses the same optional URLSession sender as
 iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes
