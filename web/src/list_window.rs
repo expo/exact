@@ -584,6 +584,7 @@ fn admit(
         _ => None,
     };
     let options = role.as_deref() == Some("listbox");
+    let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
     Some(Window {
         widget,
         options,
@@ -625,8 +626,8 @@ fn admit(
         recycle,
         item_only_key,
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
-        covered: document && crate::page_scroll::selected(plan) && crate::routes::layered(plan),
-        presented: document && crate::page_scroll::modal_presenter(plan),
+        covered,
+        presented: covered && crate::page_scroll::modal_presenter(plan),
         row_root: root,
     })
 }

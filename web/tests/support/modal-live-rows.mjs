@@ -93,11 +93,12 @@ component Full:
       button "Close Full" press=close
 `;
 const ROW = 50;
-// The rows that a list makes whole, and the ones it patches in their places.
+// Rows of a known height, and rows that the list measures. It keeps the measured heights for each visit.
 const lists = {
   fixed: source('', `text \`\${i}: \${price}\` height=${ROW} testId="row"`),
-  measured: source(' estimated-item-height=40', `row height=${ROW} testId="row":
-              text \`\${i}: \${price}\``),
+  measured: source(' estimated-item-height=40', `row testId="row":
+              row height=${ROW}:
+                text \`\${i}: \${price}\``),
 };
 
 // What stands in the window, whichever page covers it.
@@ -123,6 +124,15 @@ const press = async (page, name) => {
   await page.getByRole('button', {name, exact: true}).evaluate(node => node.click());
   await settle(page);
 };
+// Measures every row on the way.
+const walk = async (page, from, to) => {
+  for (let y = from; y !== to; y += Math.sign(to - y) * Math.min(400, Math.abs(to - y))) {
+    await page.evaluate(y => scrollTo(0, y), y);
+    await settle(page);
+  }
+  await page.evaluate(y => scrollTo(0, y), to);
+  await settle(page);
+};
 const filled = ({top, bottom, height}) => {
   expect(top).toBeLessThanOrEqual(1);
   expect(bottom).toBeGreaterThanOrEqual(height - 1);
@@ -132,16 +142,23 @@ const filled = ({top, bottom, height}) => {
 export function modalLiveRows({publish, published, test}) {
   for (const engine of ['chromium', 'firefox', 'webkit']) for (const [kind, app] of Object.entries(lists)) {
     published(`${kind} rows under a modal stay up to date in ${engine}`, `modal-rows-${kind}-${engine}`, app, '/', async page => {
-      await page.evaluate(() => scrollTo(0, 5020));
-      await settle(page);
+      await walk(page, 0, 5020);
       const before = await reading(page);
       filled(before);
       const shows = async (price, sold, inert) => {
-        const {prices, mounted, ...now} = await reading(page);
+        let seen = await reading(page);
+        // A page that shows again gets its place and its rows back over a few frames.
+        for (let tries = 20; tries-- && (seen.first !== 100 || seen.prices.join() !== `${price}`);) {
+          await settle(page);
+          seen = await reading(page);
+        }
+        const {prices, mounted, scroll, ...now} = seen;
         expect(now).toEqual({...start, sold, inert});
+        // When every row changes, a measured list drops its heights and holds the first row, not the offset.
+        if (kind === 'fixed' || !price) expect(scroll).toBe(5020);
         expect(prices).toEqual([`${price}`]);
       };
-      const {prices, mounted, ...start} = before;
+      const {prices, mounted, scroll, ...start} = before;
       expect(start).toMatchObject({first: 100, whole: true, sold: false, inert: false});
       await press(page, 'Open Viewer');
       // A wheel over the modal does not move the page below it.
@@ -149,11 +166,9 @@ export function modalLiveRows({publish, published, test}) {
       await page.mouse.wheel(0, 300);
       await settle(page);
       await shows(0, false, true);
-      await press(page, 'Reprice');
-      await shows(1, false, true);
       // The rows below a row that leaves move up, and the last one is new in the window.
       await press(page, 'Sell');
-      await shows(1, true, true);
+      await shows(0, true, true);
       // A second modal hides the list, which catches up when it shows again under the first.
       const {mounted: held} = await reading(page);
       await press(page, 'Open Second');
@@ -161,6 +176,8 @@ export function modalLiveRows({publish, published, test}) {
       await press(page, 'Restock Below');
       expect((await reading(page)).mounted).toEqual(held);
       await press(page, 'Close Second');
+      await shows(1, false, true);
+      await press(page, 'Reprice');
       await shows(2, false, true);
       await press(page, 'Close Viewer');
       await shows(2, false, false);
@@ -186,29 +203,35 @@ export function modalLiveRows({publish, published, test}) {
       try {
         for (const shadow of [true, false]) {
           const page = await browser.newPage();
+          const errors = [];
+          page.on('pageerror', error => errors.push(error.message));
           await page.goto(server.url.href);
           await page.evaluate(async shadow => {
             const {mount} = await import('/index.js');
             mount(document.getElementById('host'), {shadow});
           }, shadow);
-          await page.evaluate(() => scrollTo(0, 5020));
-          await settle(page);
+          await walk(page, 0, 12020);
+          await walk(page, 12020, 5020);
           await press(page, 'Open Viewer');
           const opened = await reading(page);
           expect([opened.scroll, opened.inert]).toEqual([5020, true]);
           filled(opened);
-          await press(page, 'Reprice');
-          const {prices, mounted, ...repriced} = await reading(page);
-          expect(prices).toEqual(['1']);
-          expect(opened).toMatchObject(repriced);
+          await press(page, 'Sell');
+          const {mounted, ...sold} = await reading(page);
+          expect({...opened, sold: true}).toMatchObject(sold);
           await page.evaluate(() => scrollTo(0, 12020));
           await settle(page);
           const scrolled = await reading(page);
-          expect(scrolled.first).toBe(opened.first + 7000 / ROW);
+          expect(scrolled.first).toBe(opened.first + 7000 / ROW + 1);
           expect(scrolled.inert).toBe(true);
           filled(scrolled);
+          await press(page, 'Reprice');
+          const repriced = await reading(page);
+          expect(repriced.prices).toEqual(['1']);
+          filled(repriced);
           await press(page, 'Close Viewer');
           filled(await reading(page));
+          expect(errors).toEqual([]);
           await page.close();
         }
       } finally {
