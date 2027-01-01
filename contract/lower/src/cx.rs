@@ -12,8 +12,8 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
-use exact_kernel_style::style::relative::Unit;
-use exact_kernel_style::style::{GridLine, GridPlacement};
+use exact_kernel_style::style::relative::{Unit, MEDIUM};
+use exact_kernel_style::style::{Env, GridLine, GridPlacement};
 use exact_kernel_style::{RowValue, StyleId, StyleProps, StyleValue, StyleValueError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -322,6 +322,69 @@ const FONT_SIZE_END: f32 = 3_355_443.;
 /// The largest binary32 number of pixels that the engine's sixty-fourths hold in 32 bits.
 const LENGTH_END: f32 = 33_554_430.;
 
+/// The largest percentage whose hundredths the engine holds in 32 bits.
+const PERCENT_END: f64 = 21_474_836.47;
+
+/// Whether the engine makes sixty-fourths of a `rem` or an `em` in `row` when it computes the
+/// style, and holds a percentage there in hundredths. Other rows keep the number as written.
+fn resolved_length(row: StyleId) -> bool {
+    use StyleId::*;
+    matches!(
+        row,
+        Width
+            | Height
+            | MinWidth
+            | MinHeight
+            | MaxWidth
+            | MaxHeight
+            | FlexBasis
+            | PaddingTop
+            | PaddingRight
+            | PaddingBottom
+            | PaddingLeft
+            | PaddingInlineStart
+            | PaddingInlineEnd
+            | MarginTop
+            | MarginRight
+            | MarginBottom
+            | MarginLeft
+            | MarginInlineStart
+            | MarginInlineEnd
+            | Top
+            | Right
+            | Bottom
+            | Left
+            | InsetInlineStart
+            | InsetInlineEnd
+            | ScrollMarginTop
+            | ScrollMarginRight
+            | ScrollMarginBottom
+            | ScrollMarginLeft
+            | ScrollPaddingTop
+            | ScrollPaddingRight
+            | ScrollPaddingBottom
+            | ScrollPaddingLeft
+            | LetterSpacing
+            | TextUnderlineOffset
+    )
+}
+
+/// Whether a length in `row` ends at [`LENGTH_END`].
+pub(crate) fn ends_at_length(row: StyleId) -> bool {
+    use StyleId::*;
+    resolved_length(row)
+        || matches!(
+            row,
+            RowGap
+                | ColumnGap
+                | LineHeight
+                | BorderWidthTop
+                | BorderWidthRight
+                | BorderWidthBottom
+                | BorderWidthLeft
+        )
+}
+
 /// Refuse a value that `probe` holds in `row` and the engine does not: the app would not start.
 pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleValueError> {
     use StyleId::*;
@@ -329,13 +392,18 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
         FontWeight if (1..=1000).contains(&probe.font_weight) => return Ok(()),
         FontWeight => return Err(StyleValueError::OutOfRange { style: row }),
         FontSize => FONT_SIZE_END,
-        RowGap | ColumnGap | LineHeight | BorderWidthTop | BorderWidthRight | BorderWidthBottom
-        | BorderWidthLeft => LENGTH_END,
+        row if ends_at_length(row) => LENGTH_END,
         _ => return Ok(()),
     };
     let pixels = match (probe.relative.get(row), probe.get(row)) {
-        // The root's size is the reader's; a browser's own is 16 pixels.
-        (Some((Unit::Rem, n)), _) => n * 16.,
+        // The root's size is the reader's, and an element's can follow it; a browser's own is 16
+        // pixels.
+        (Some((Unit::Rem | Unit::Em, n)), _) => n.abs() * MEDIUM,
+        (Some((unit @ Unit::FontMath(_), n)), _) => {
+            unit.px(n, MEDIUM, MEDIUM, 1., &Env::default())
+        }
+        // These rows hold any number of pixels.
+        _ if resolved_length(row) => return Ok(()),
         (None, RowValue::Number(n)) => n as f32,
         (None, RowValue::LineHeight(exact_kernel_style::LineHeight::Length(n))) => n,
         _ => return Ok(()),
@@ -413,6 +481,12 @@ impl StyleValidationCache {
                     check_extent(row, text)?;
                     check_range(row, probe)?;
                     valid.insert(text.as_ref().into());
+                }
+            }
+            StyleValue::Percent(n) => {
+                probe.set_dynamic(row, value)?;
+                if resolved_length(row) && n.abs() > PERCENT_END {
+                    return Err(StyleValueError::OutOfRange { style: row });
                 }
             }
             _ => probe.set_dynamic(row, value)?,
