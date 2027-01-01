@@ -343,6 +343,7 @@ pub(crate) fn script(
         let build_session = |deferred_local, has_continuation| {
             let options = crate::routes::Session {
                 deferred_local,
+                cold_opener: false,
                 has_continuation,
                 startup: startup && !has_continuation,
                 data_module,
@@ -517,7 +518,7 @@ pub(crate) fn script(
     for flag in [
         &f.view_each,
         &f.range_selection,
-        &f.fixed_text_range,
+        &f.mapped_range,
         &f.range_prior,
         &f.filtered_text,
         &f.filtered_rows,
@@ -560,7 +561,7 @@ pub(crate) fn script(
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
-        || plan.facts.fixed_text_range.get()
+        || plan.facts.mapped_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
     let ranges_only = if f.tx_split {
@@ -759,7 +760,7 @@ pub(crate) fn script(
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !sheet
-        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
+        && (!platform || plan.regions.len() == 1 && plan.facts.mapped_range.get());
     let cold_rows = !development
         && !variable_address
         && !ordered
@@ -1096,7 +1097,7 @@ pub(crate) fn script(
         page.rebind_controls = true;
     }
     head.push_str(&row_hooks.binding);
-    let plain = plan.facts.fixed_text_range.get()
+    let plain = plan.facts.mapped_range.get()
         && pins.is_empty()
         && !retire
         && row_hooks.mount.is_empty()
@@ -1137,7 +1138,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::changes_pages(plan) {
+    if routed && crate::routes::split::declared_sheets(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
