@@ -233,6 +233,8 @@ pub struct Sites {
     /// Calls that can share app files. A computed list has no literal entries.
     pub share_files:
         std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
+    /// The first `"#id"` in the `files=` of each share, keyed the same way.
+    pub share_pictures: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The path of each showFile call, with its value when literal.
@@ -302,6 +304,8 @@ pub struct Sites {
     pub tab_placement: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
+    /// First request for Android navigation button contrast.
+    pub navigation_icons: Option<Span>,
     /// First date picker that limits selection to listed days.
     pub list_only: Option<Span>,
     /// First `list` on a time, date and time or colour picker.
@@ -320,6 +324,8 @@ pub struct Sites {
     pub page_next: Option<Span>,
     /// First list offering a VoiceOver rotor.
     pub list_rotors: Option<Span>,
+    /// First button that shares its glass with others.
+    pub glass_unions: Option<Span>,
     /// First button with other spoken names.
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
@@ -377,11 +383,9 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
-    /// First one on an element that has a press or a link of its own.
-    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
-    /// First bottom bar that reserves room on a sibling scroller.
+    /// First bottom bar that reserves room on a named scroller.
     pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,

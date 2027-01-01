@@ -29,6 +29,7 @@ pub(crate) fn load_admitted(
 ) -> Result<Loaded, Vec<PreflightDiagnostic>> {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
+    let _phase = contract_syntax::progress::phase("load", || []);
     let EntrySource { key, text } = source;
     if let Some(target) = target {
         cx.page_target = Some(target.to_owned());
@@ -187,10 +188,23 @@ impl Loader<'_, '_> {
             );
         }
         if let Err(reason) = manifest.admit_data_actor(
-            matches!(target, None | Some("ios" | "linux" | "macos" | "web")),
+            matches!(
+                target,
+                None | Some("android" | "ios" | "linux" | "macos" | "web")
+            ),
             true,
         ) {
             issues.add("contract-module-target-unsupported", "/dataActor", reason);
+        }
+        if matches!(target, Some("android" | "ios" | "macos"))
+            && !manifest.data_actor().is_empty()
+            && crate::delivery_file(app_root).exists()
+        {
+            issues.add(
+                "contract-module-target-unsupported",
+                "/dataActor",
+                "Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.",
+            );
         }
         if let Some(host) =
             target.filter(|h| *h != "ios" && manifest.json.get("controls").is_some())
@@ -671,6 +685,11 @@ impl Loader<'_, '_> {
         }
         if let Some(module) = data_module.filter(|_| primary) {
             if let Err(errors) = self.load_data_packages(module, target, Some(manifest)) {
+                self.edge_errors.extend(errors);
+            }
+        }
+        if primary {
+            if let Err(errors) = self.load_compiled_packages(target) {
                 self.edge_errors.extend(errors);
             }
         }
@@ -1196,9 +1215,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked
-                        && (host == "linux"
-                            || host == "ios"
-                                && reader.name == local::calls::PACKAGE_ID)
+                        && (host == "linux" || local::runs_beside_collection(reader.name, host))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                     // The other hosts hear a click only in an app without a collection.
                     || (host, reader.name, name)

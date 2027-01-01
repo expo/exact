@@ -123,7 +123,7 @@ component App:
       text "Checkout" font-size="max(26px, 1.625rem)" font-weight=600
       button(
         "Save order", press=save, disabled=pending(saved), testId="save",
-        height=46, border-radius=10, border-width=0, appearance="none",
+        min-height=46, border-radius=10, border-width=0, appearance="none",
         display="flex", align-items="center", justify-content="center",
         font-size="max(16px, 1rem)", font-weight=600, color="light-dark(#ffffff, #17142e)",
         background-color="light-dark(#5342bd, #bcafff)"
@@ -138,7 +138,7 @@ The task observes the order result, so a failed report cannot trigger a loop.
 
 Use a fixed declaration name for `subject`. Choose `resource`, `mutation`
 or `collection` as appropriate. Use `write` for a named write. The helper keeps the standard
-`offline`, `timeout`, `refused`, `shape`, `storage` and `error` codes.
+`offline`, `unknown`, `timeout`, `refused`, `shape`, `storage` and `error` codes.
 Other codes become `domain`. Look in `contexts.contract` and the
 `exact.failure` tag. The report omits the message, reason and inputs.
 A settled request has no JavaScript stack. Use the TypeScript wrapper

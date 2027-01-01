@@ -100,6 +100,8 @@ pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
 pub use exact_core_eval::{same, Demand};
 pub use http::*;
+#[cfg(not(exact_core_product))]
+pub use link::DOCUMENT;
 pub use link::{
     data_link, selected_link, DataLink, Lower, Members, Run, DYNAMIC, HTTP_SENDS, READS, SOURCES,
 };
@@ -158,6 +160,17 @@ impl Failure {
             .and_then(Self::report)
             .cloned()
             .map_or(Value::NONE, Value::some)
+    }
+
+    /// The same failure with an empty message.
+    #[cfg(not(exact_core_product))]
+    pub fn without_message(self) -> Self {
+        let Cause::Report(Value::Record(fields)) = &self.0 else {
+            return self;
+        };
+        let mut fields = fields.to_vec();
+        fields[1] = Value::str("");
+        Self(Cause::Report(Value::record(fields)), self.1)
     }
 
     pub fn message(&self) -> Option<&str> {
@@ -234,8 +247,10 @@ enum SampleKind {
     Poll(usize),
     Account,
     Stream(u64),
-    /// A call that returned an iterator. Its next invocation can answer once.
+    /// A call that returned an iterator or latest-value stream. Its next invocation can answer once.
     Actor(u64),
+    /// A compiled every-value (lossless) stream whose samples drain immediate `change` tasks.
+    LosslessActor(u64),
     /// The number of the WebSocket connection that opened last.
     #[cfg(any(not(exact_core_product), exact_socket_streams))]
     Socket(u64),
@@ -259,6 +274,10 @@ struct Resource {
     pub binding: usize,
     sample: core::cell::Cell<SampleKind>,
     fetch: Option<(FetchesRow, FetchLink)>,
+    /// A document releases a read whose argument is not finite, so that its host fails that read
+    /// alone. Any other host refuses the turn.
+    #[cfg(not(exact_core_product))]
+    any_number: bool,
 }
 struct Baked {
     args: Items,
@@ -286,14 +305,18 @@ struct Asked {
 impl Resource {
     fn stream<const CALLS: bool>(&self) -> Option<u64> {
         match self.sample.get() {
-            SampleKind::Stream(n) | SampleKind::Actor(n) if CALLS => Some(n),
+            SampleKind::Stream(n) | SampleKind::Actor(n) | SampleKind::LosslessActor(n)
+                if CALLS =>
+            {
+                Some(n)
+            }
             _ => None,
         }
     }
 
     fn reset_stream(&self) {
         self.sample.set(match self.sample.get() {
-            SampleKind::Actor(_) => SampleKind::None,
+            SampleKind::Actor(_) | SampleKind::LosslessActor(_) => SampleKind::None,
             SampleKind::Stream(_) => SampleKind::Stream(0),
             _ => return,
         });
@@ -363,7 +386,12 @@ impl Resource {
         if let Some(value) = sample {
             return Ok((force || held.asked.is_none()).then_some(Question::Sample(value)));
         }
-        if !force && held.asked.as_deref() == Some(slice) {
+        if !force
+            && held
+                .asked
+                .as_deref()
+                .is_some_and(|asked| self.unchanged(asked, slice))
+        {
             return Ok(None);
         }
         let baked_hit = !force
@@ -409,8 +437,21 @@ impl Resource {
         for (i, (arg, slot)) in self.args.iter().zip(dst.iter_mut()).enumerate() {
             *slot = run(arg, plan, scope).map_err(|t| t.asking(QuestionSite::Argument(i)))?;
         }
+        #[cfg(not(exact_core_product))]
+        if self.any_number {
+            return Ok(dst);
+        }
         arguments(dst, None)?;
         Ok(dst)
+    }
+    fn unchanged(&self, asked: &[Value], now: &[Value]) -> bool {
+        // NaN is not equal to itself, so its read would never settle.
+        #[cfg(not(exact_core_product))]
+        if self.any_number && asked.len() == now.len() {
+            return (asked.iter().zip(now))
+                .all(|(a, b)| a == b || exact_core_eval::equivalent(a, b));
+        }
+        asked == now
     }
     fn arguments(&self, plan: &Plan, run: Run, scope: &mut dyn Scope) -> Result<Items, Trap> {
         let (mut stack, mut heap) = ([const { Value::Unit }; 4], Vec::new());
@@ -448,6 +489,8 @@ impl Resource {
                         _ => false,
                     });
             let picture = plan.answers_picture(row);
+            #[cfg(not(exact_core_product))]
+            let finite = args.iter().all(finite);
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
@@ -456,6 +499,8 @@ impl Resource {
                 picture: picture.then(Default::default),
                 #[cfg(exact_timeouts)]
                 timeout: plan.request_timeout(row.source),
+                #[cfg(not(exact_core_product))]
+                finite,
             })
         } else {
             Work::Call(Call {
@@ -463,6 +508,12 @@ impl Resource {
                 refresh: false,
                 target: self.name.clone(),
                 source: self.source.clone(),
+                #[cfg(not(exact_core_product))]
+                args: match self.any_number && !args.iter().all(finite) {
+                    true => encode_list(&args.iter().map(as_json).collect::<Vec<_>>()),
+                    false => encode_list(&args),
+                },
+                #[cfg(exact_core_product)]
                 args: encode_list(&args),
             })
         };
@@ -507,6 +558,20 @@ fn arguments(args: &[Value], pc: Option<usize>) -> Result<(), Trap> {
     match args.iter().position(|arg| !finite(arg)) {
         Some(argument) => Err(Trap::NonFiniteSourceArgument { pc, argument }),
         None => Ok(()),
+    }
+}
+
+/// The value with a unit for each number that is not finite. The byte form has no such number, and
+/// JSON has `null` for it.
+#[cfg(not(exact_core_product))]
+fn as_json(value: &Value) -> Value {
+    let all = |items: &Items| items.iter().map(as_json).collect::<Vec<_>>();
+    match value {
+        Value::Number(n) if !n.is_finite() => Value::Unit,
+        Value::Option(Some(value)) => Value::some(as_json(value)),
+        Value::List(items) => Value::list(all(items)),
+        Value::Record(items) => Value::record(all(items)),
+        value => value.clone(),
     }
 }
 

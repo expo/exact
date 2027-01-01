@@ -822,6 +822,7 @@ impl Emitter<'_> {
                     .map(|p| match p {
                         "modal" | "sheet" | "inspector" => "sheet",
                         "fullscreen" => "fullscreen",
+                        "peer" => "peer",
                         "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
                         _ => "push",
                     });
@@ -952,6 +953,34 @@ impl Emitter<'_> {
             Expr::Member(obj, field, _) => {
                 format!("(.member {} {})", self.expr(obj)?, string(field))
             }
+            // Lean's path call takes only captures. Query values use ordinary
+            // component encoding, which preserves separators and NUL.
+            Expr::Call(name, args, _)
+                if name == "path"
+                    && !shapes.fns.contains_key(name)
+                    && matches!(args.last(), Some(Expr::NamedArg(..))) =>
+            {
+                let n = args.partition_point(|a| !matches!(a, Expr::NamedArg(..)));
+                let positional = list(&args[..n], |arg| self.expr(arg))?;
+                let mut parts = vec![format!(r#"(.call "path" {positional})"#)];
+                let mut named = Vec::new();
+                for arg in &args[n..] {
+                    let Expr::NamedArg(key, value, _) = arg else {
+                        return Err(refuse("expected a named query argument", arg.span()));
+                    };
+                    named.push((key, value));
+                }
+                named.sort_by_key(|&(key, _)| key);
+                for (i, (key, value)) in named.into_iter().enumerate() {
+                    let sep = if i == 0 { '?' } else { '&' };
+                    parts.push(format!("(.str {})", string(&format!("{sep}{key}="))));
+                    parts.push(format!(
+                        r#"(.call "encodeURIComponent" [(.template [{}])])"#,
+                        self.expr(value)?
+                    ));
+                }
+                format!("(.template [{}])", parts.join(", "))
+            }
             Expr::Call(name, args, _) if name == "formatId" && !shapes.fns.contains_key(name) => {
                 format!("(.call \"toString\" [{}])", self.expr(&args[0])?)
             }
@@ -1021,6 +1050,12 @@ impl Emitter<'_> {
             }
             Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
                 return Err(refuse("keyed pending reads are outside the model", *span))
+            }
+            Expr::Call(name, _, span) if name == contract_syntax::ast::VISIT => {
+                return Err(refuse(
+                    "the status of one visit is outside the model",
+                    *span,
+                ))
             }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
@@ -1348,6 +1383,11 @@ impl Emitter<'_> {
             Stmt::More { span, .. } | Stmt::Retry { span, .. } => {
                 return Err(refuse("resource pagination is outside the model", *span))
             }
+            Stmt::Refresh {
+                visit: Some(_),
+                span,
+                ..
+            } => return Err(refuse("a refresh of one visit is outside the model", *span)),
             Stmt::Refresh { target, .. } => format!("(.refresh {})", string(target)),
             // Outside a merged record edit, emit the call by name so
             // difftest checks expansion against the Lean semantics (LLP 1089 D9).

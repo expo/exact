@@ -334,9 +334,15 @@ fn classify_compiled(
     );
     let signs = |grant: &str| grant == APPLE_SIGN_IN || local::signs_entitlements(grant);
     if local && strings(&manifest.json["grants"]).any(signs) {
-        for id in packages.values().filter(|id| local::slug(id).is_ok()) {
-            let schema = local::interface(req.app_dir, id)
-                .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        for id in packages.values() {
+            let schema = if local::provider_interface(id) == local::age_range::PACKAGE_ID {
+                local::age_range::schema()
+            } else if local::slug(id).is_ok() {
+                local::interface(req.app_dir, id)
+                    .map_err(|e| StampError::new("stamp.compile-failed", e))?
+            } else {
+                continue;
+            };
             for grant in schema.slices.iter().flat_map(|s| &s.grants) {
                 let GrantSpec::Capability { name } = grant else {
                     continue;
@@ -432,6 +438,13 @@ fn classify_compiled(
             && reasons
                 .iter()
                 .any(|r| matches!(r.kind.as_str(), "ibex_runtime_unlinked" | "app_data_source"));
+    if development && map.imports_module_stream() {
+        contract_reason(
+            &mut reasons,
+            "target_unsupported",
+            "Reading a module stream in app.ts needs a standalone iOS app. Build from an Exact checkout on a Mac.",
+        );
+    }
     let mut image_reader = false;
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
@@ -920,7 +933,14 @@ fn scan_dir(
             }
             if matches!(
                 s,
-                "app.rs" | "app.c" | "app.cpp" | "app.zig" | "app.lsr" | "app.blood" | "app.swift"
+                "app.rs"
+                    | "app.c"
+                    | "app.cpp"
+                    | "app.zig"
+                    | "app.lsr"
+                    | "app.blood"
+                    | "app.swift"
+                    | "app.aln"
             ) {
                 refuse(
                     "rust_app_code_unsupported",

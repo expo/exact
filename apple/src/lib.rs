@@ -48,6 +48,12 @@ mod drive;
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub mod identifiers;
+#[cfg(all(
+    target_vendor = "apple",
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_kept_mutations)
+))]
+pub mod kept_folder;
 #[cfg(any(
     exact_text_language,
     all(
@@ -73,8 +79,14 @@ pub use settings::account_settings;
 pub use settings::store as root_settings;
 #[cfg(exact_box_edges)]
 mod box_edges;
+#[cfg(exact_mac_combobox)]
+mod combobox;
 #[cfg(exact_focus_look)]
 mod focus_look;
+#[cfg(all(exact_native, exact_glass_unions))]
+mod glass_unions;
+#[cfg(exact_platform_paint)]
+mod gradient;
 #[cfg(exact_hover_look)]
 mod hover_look;
 #[cfg(exact_image_fade)]
@@ -971,6 +983,8 @@ pub fn departure_answer(discard: bool, saved: bool) -> DepartureAnswer {
 
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(all(test, exact_app_library, any(exact_app_http, exact_app_sockets)))]
+mod swift_test_library;
 /// Held by a test that opens hundreds of connections, and by one that a late network event would
 /// fail: Network.framework starts every connection of a process on one thread.
 #[cfg(all(test, target_os = "macos", any(exact_app_http, exact_app_sockets)))]
@@ -1070,6 +1084,8 @@ mod core_product;
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))
 ))]
 mod session_dates;
+#[cfg(all(exact_native_measure, not(exact_core_product)))]
+pub use core_product::measure_native;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
@@ -1405,6 +1421,8 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(any(test, exact_app_library))]
+mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
 #[cfg(any(
@@ -1416,7 +1434,11 @@ mod library_http;
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )
     )
 ))]

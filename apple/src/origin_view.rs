@@ -143,7 +143,6 @@ entry!(exact_origin_view_development_sites | exact_account_view_development_site
     v.call(|engine| engine.development_sites(table)).is_some()
 });
 
-#[cfg(target_os = "macos")]
 entry!(exact_origin_view_set_split_width | exact_account_view_set_split_width(s, route: u32, width: u32) -> i32 {
     s.report_layout(|engine| engine.set_split_width(route, width))
 });

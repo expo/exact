@@ -62,8 +62,10 @@ FrameFormsStubKt.class
 FullSizeSheetsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
+HintSizeStubKt.class
 HitSlopStubKt.class
 HoverLookStubKt.class
+IconBackStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
 ImageFadeStubKt.class
@@ -122,6 +124,7 @@ RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class
+RtlStripStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
 ScreenDumpStubKt.class
@@ -133,6 +136,8 @@ ScrollZoomStubKt.class
 SelectMenuStubKt.class
 SelectionEventsStubKt.class
 SettingsStubKt.class
+KeptMutationsStubKt.class
+KeptBuildKt.class
 ShapedSelectionStubKt.class
 SharePicturesStubKt.class
 ShareStubKt.class
@@ -168,6 +173,7 @@ UniformStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoCutsStubKt.class
 VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
@@ -176,6 +182,7 @@ VirtualHitTestStubKt.class
 WheelScrollStubKt.class
 WidgetValuesStubKt.class
 WindowSchemeStubKt.class
+WorldModelsStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
 images/LoadSizesStubKt.class

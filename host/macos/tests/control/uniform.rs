@@ -178,7 +178,8 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
     column width="100%" height="100%" background-color="#ffffff":
       column position="absolute" top=10 left=10 width=100 height=100 border-radius=20 overflow="hidden":
         scroll width=100 height=100:
-          box height=300 flex-shrink=0 background-color="#ff0000"
+          box height=300 flex-shrink=0 background-color="#ff0000":
+            image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNg+M8AAAICAQBF9FLUAAAAAElFTkSuQmCC" width=20 height=20 alt=""
         box position="absolute" top=50 left=0 width=100 height=50 background-color="#0000ff":
           image "symbol:sf/square.fill" width=40 height=40 alt="" color="#00ff00"
       box position="absolute" top=90 left=90 width=40 height=20 background-color="#000000"
@@ -194,11 +195,12 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
     window.send(r#"{"op":"resize","width":320,"height":240}"#);
     let png = app.path().join("page.png");
     let request = json!({"op": "snapshot", "path": png}).to_string();
-    // The list, the bar over it, the symbol in that, a corner that the card cuts, and a box over all of them that
-    // the card does not cut.
+    // The list, an image in it, the bar over it, the symbol in that, a corner that the card cuts, and a box over all
+    // of them that the card does not cut.
     let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
     let wanted = [
         ((60, 30), red),
+        ((26, 26), green),
         ((80, 80), blue),
         ((30, 80), green),
         ((12, 108), [255; 3]),
@@ -290,7 +292,8 @@ fn the_uniform_renderer_draws_what_an_engine_on_its_own_thread_says() {
     let options = crate::release_in(workspace_root().join("target/macos-drawn-rows"));
     let app = exact_macos::build_app(dir.path(), &options).unwrap();
     for (script, colours) in [
-        (None, [[0, 0, 255], [255, 0, 0]]),
+        // Without a script, the picture does not wait for the rows that the engine's thread still makes.
+        (Some(""), [[0, 0, 255], [255, 0, 0]]),
         (Some("press:flip"), [[0, 255, 0], [0, 255, 0]]),
     ] {
         let png = file("rows.png");
@@ -352,12 +355,30 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     column width="100%" height="100%" padding=20 background-color="canvas":
       text (on ? "New title" : "Title") testId="title" font-size=20
       text "A note to select" testId="note"
+      text testId="mixed":
+        text "Plain and "
+        text "bold" font-weight=700 testId="bold"
+        text " and " padding-left=3
+        if on:
+          text "a link" role="link" press=flip testId="link"
+      text testId="tabbed":
+        text "Reached by " testId="reached"
+        if on:
+          text "Tab" role="link" press=flip testId="tab"
       list virtualized=true testId="list" width="100%" height=60:
         for i in range(8) key=i:
           row height=20:
-            text `Row ${i}` testId=(i == 0 ? "row" : "")
+            row background-color="canvas" testId=(i == 0 ? "card" : ""):
+              text `Row ${i}` testId=(i == 0 ? "row" : "")
+              if i == 0:
+                image (on ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAAECAIAAADTbYKZAAAAEElEQVR42mNgYPiPG1FfDgC1HSPd01En8wAAAABJRU5ErkJggg==" : "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAECAIAAAAiZtkUAAAAEElEQVR42mNg+M+AjsgVAgCM6Rfpy9z/gQAAAABJRU5ErkJggg==") testId="photo" alt="Photo" align-self="start"
+              if i == 0:
+                image "https://example.invalid/late.png" testId="fading" alt="" fadeDuration=300 width=4 height=4
+            box width=4 height=4 background-color="canvas" opacity=0.5 testId=(i == 0 ? "faded" : "")
       button testId="flip" press=flip:
         text "Flip" testId="caption"
+      svg width=4 height=4 viewBox="0 0 4 4" -webkit-font-smoothing="antialiased":
+        rect width=4 height=4 fill="blue"
       if on:
         text "Later" testId="later"
 "#;

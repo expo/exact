@@ -165,6 +165,8 @@ pub(super) fn resolve_packages(
         let grants = access
             .names
             .iter()
+            // On macOS the app approves native writes. The SDK uses this name for removeFile.
+            .filter(|name| target != Target::Macos || *name != "fs.write")
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
@@ -352,6 +354,7 @@ pub(super) fn resolve_packages(
                 module: module.clone(),
                 name: name.clone(),
                 grants: grants.clone(),
+                stream: schema.streams.iter().any(|s| s.name == *name),
                 reads_picks: provider.picked_files && access.names.iter().any(|g| g == "fs.read"),
             });
         }

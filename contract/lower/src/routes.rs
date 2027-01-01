@@ -2,7 +2,22 @@
 
 use super::*;
 pub(crate) use contract_syntax::inline::routes::is_stack_list;
-use contract_types::routes::ANDROID_DETENTS;
+use contract_types::routes::{PathPart, Reservation, ANDROID_DETENTS};
+
+#[derive(Default)]
+pub(super) struct PathChoice<'a> {
+    prefixes: Vec<(&'a Expr, String)>,
+    last: Vec<PathPart<'a>>,
+    reservations: Vec<Reservation>,
+}
+
+impl PathChoice<'_> {
+    pub(super) fn starts_at(&self, test: &Expr) -> bool {
+        self.prefixes
+            .last()
+            .is_some_and(|(first, _)| std::ptr::eq(*first, test))
+    }
+}
 
 mod place;
 pub(crate) use place::{matches_id, split_placeholder, NavPlace};
@@ -151,22 +166,11 @@ pub(crate) fn entry_id_expr(entry_var: &str, span: Span) -> Expr {
 
 pub(crate) fn route_arm_match(cond: &Expr, entry: &str) -> Option<String> {
     use contract_syntax::BinOp;
-    // A provider group's disjunction wraps several routes. Only its inner arms own a root.
     if let Expr::Binary(BinOp::And, l, r, _) = cond {
         return route_arm_match(l, entry).or_else(|| route_arm_match(r, entry));
     }
-    let Expr::Binary(BinOp::Eq, l, r, _) = cond else {
-        return None;
-    };
-    match (&**l, &**r) {
-        (Expr::Member(receiver, field, _), Expr::Str(name, _))
-        | (Expr::Str(name, _), Expr::Member(receiver, field, _))
-            if field == "name" && matches!(&**receiver, Expr::Ident(var, _) if var == entry) =>
-        {
-            Some(name.clone())
-        }
-        _ => None,
-    }
+    // A provider group's disjunction also asks where the visit stands. Only its inner arms own a root.
+    contract_syntax::inline::routes::arm_route(cond, entry)
 }
 
 pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option<(&str, Span)> {
@@ -281,6 +285,52 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    pub(super) fn language_documents(&self) -> Result<bool, LowerError> {
+        let Some(routes) = &self.file.routes else {
+            return Ok(false);
+        };
+        let plan = self.b.plan();
+        let mut unbuilt = plan
+            .routes
+            .iter()
+            .filter(|r| r.render != exact_plan::RenderPolicy::Build);
+        let mut fixed = false;
+        for (index, row) in routes.rows.iter().enumerate() {
+            let mut fields = row.fields.iter().filter(|f| f.name == "lang");
+            let Some(field) = fields.next() else { continue };
+            let built = plan.routes.get(index).is_some_and(|r| {
+                plan.str(r.name) == row.name
+                    && r.render == exact_plan::RenderPolicy::Build
+                    && plan.str(r.pages) == exact_plan::STATIC_PAGES
+            });
+            let why = if !built || fields.next().is_some() {
+                "Use one `lang=` on a route with `render=build` and a list of paths in `pages=`"
+            } else if self.types.shapes.strings.is_none() {
+                "Add a strings table for `lang=` or remove the field"
+            } else if !plan.handlers.is_empty()
+                || !plan.timers.is_empty()
+                || !plan.resources.is_empty()
+            {
+                "Use `lang=` in a static site with no actions, timers or resources. Remove it for a live site"
+            } else if let Some(route) = unbuilt.next() {
+                if route.notfound {
+                    "Declare `notfound render=build` to use `lang=`"
+                } else {
+                    "Use `render=build` on every route or remove `lang=`"
+                }
+            } else {
+                fixed = true;
+                continue;
+            };
+            return Err(LowerError {
+                id: "lower-route-field",
+                message: format!("{why} (route `{}`)", row.name),
+                span: field.span,
+            });
+        }
+        Ok(fixed)
+    }
+
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
         let mut names: std::collections::BTreeSet<String> =
@@ -317,6 +367,7 @@ impl Lowerer<'_> {
                     self.b.route_inspector(id);
                     exact_plan::RoutePresentation::Sheet
                 }
+                Some("peer") => exact_plan::RoutePresentation::Peer,
                 Some("modal") => exact_plan::RoutePresentation::Sheet,
                 Some("fullscreen") => exact_plan::RoutePresentation::FullScreen,
                 Some("modal-on-compact") => exact_plan::RoutePresentation::ModalOnCompact,
@@ -613,16 +664,12 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    pub(crate) fn compile_path(
-        &mut self,
-        asm: &mut exact_plan::asm::Asm,
-        args: &[Expr],
+    pub(super) fn path_parts<'a>(
+        &self,
+        args: &'a [Expr],
         span: Span,
         scope: &Scope,
-        locals: &mut u16,
-    ) -> Result<Ty, LowerError> {
-        use contract_types::routes::PathPart;
-        use exact_plan::{Opcode, Stdlib};
+    ) -> Result<PathChoice<'a>, LowerError> {
         let lower = |e: contract_types::TypeError| LowerError {
             id: e.id,
             message: e.message,
@@ -637,24 +684,116 @@ impl Lowerer<'_> {
             }
             None => Vec::new(),
         };
+        Ok(PathChoice {
+            last: parts,
+            reservations,
+            prefixes: Vec::new(),
+        })
+    }
+
+    fn unguarded_path<'a>(&self, path: &'a Expr, scope: &Scope) -> Option<PathChoice<'a>> {
+        let Expr::Call(name, args, span) = path else {
+            return None;
+        };
+        if name != "path"
+            || args.len() < 2
+            || !args[1..].iter().all(|e| matches!(e, Expr::Ident(..)))
+        {
+            return None;
+        }
+        let path = self.path_parts(args, *span, scope).ok()?;
+        path.reservations.is_empty().then_some(path)
+    }
+
+    // Only a suffix ending at the default can share. Stop at the first
+    // mismatch from the right and carry that boundary down the else arms.
+    pub(super) fn path_choice<'a>(&mut self, mut e: &'a Expr, scope: &Scope) -> PathChoice<'a> {
+        let mut arms = Vec::new();
+        loop {
+            #[cfg(test)]
+            {
+                self.sharing.meter.path_arms += 1;
+            }
+            let Expr::Ternary(test, yes, no, _) = e else {
+                break;
+            };
+            arms.push((test.as_ref(), yes));
+            e = no;
+        }
+        let Some(mut choice) = self.unguarded_path(e, scope) else {
+            return PathChoice::default();
+        };
+        let tail = &choice.last[1..];
+        for (test, path) in arms.into_iter().rev() {
+            let Some(mut parts) = self.unguarded_path(path, scope) else {
+                break;
+            };
+            let [PathPart::Text(prefix), rest @ ..] = &mut parts.last[..] else {
+                break;
+            };
+            if rest.len() != tail.len()
+                || !rest.iter().zip(tail).all(|pair| match pair {
+                    (PathPart::Text(a), PathPart::Text(b)) => a == b,
+                    (
+                        PathPart::Segment(Expr::Ident(a, _)),
+                        PathPart::Segment(Expr::Ident(b, _)),
+                    ) => a == b,
+                    _ => false,
+                })
+            {
+                break;
+            }
+            choice.prefixes.push((test, std::mem::take(prefix)));
+        }
+        choice
+    }
+
+    pub(super) fn emit_path(
+        &mut self,
+        asm: &mut Asm,
+        choice: &PathChoice<'_>,
+        scope: &Scope,
+        locals: &mut u16,
+        span: Span,
+    ) -> Result<Ty, LowerError> {
+        use exact_plan::{Opcode, Stdlib};
+        let [PathPart::Text(prefix), tail @ ..] = &choice.last[..] else {
+            unreachable!("an absolute path starts with a literal")
+        };
+        if choice.prefixes.is_empty() {
+            asm.str(self.b.str(prefix));
+        } else {
+            let end = asm.label();
+            for (test, text) in choice.prefixes.iter().rev() {
+                crate::expr::compile(self, asm, test, scope, locals)?;
+                let next = asm.label();
+                asm.jump_if_false(next)
+                    .str(self.b.str(text))
+                    .jump(end)
+                    .place(next);
+            }
+            asm.str(self.b.str(prefix)).place(end);
+        }
         let base = *locals;
-        for (i, part) in parts.iter().enumerate() {
+        for part in tail {
             match part {
                 PathPart::Text(s) => {
                     asm.str(self.b.str(s));
                 }
                 PathPart::Segment(arg) | PathPart::Query(arg) => {
                     let ty = crate::expr::compile(self, asm, arg, scope, locals)?;
-                    if !ty.is_string()
+                    if matches!(ty, Ty::TaggedEnum(_)) {
+                        asm.field(0);
+                    } else if !ty.is_string()
                         && !matches!(ty, Ty::Id(_, contract_syntax::IdCarrier::String))
                     {
                         asm.call(Stdlib::ToString);
                     }
                     if matches!(part, PathPart::Segment(_)) {
-                        if !reservations.is_empty() {
+                        if !choice.reservations.is_empty() {
                             let value = next_local(locals, span)?;
                             asm.bind_local();
-                            self.guard_segment(asm, base, value, &reservations);
+                            self.guard_segment(asm, base, value, &choice.reservations);
                         }
                         asm.call(Stdlib::EncodeRouteSegment);
                     } else {
@@ -662,9 +801,7 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            if i != 0 {
-                asm.simple(Opcode::Concat);
-            }
+            asm.simple(Opcode::Concat);
         }
         while *locals > base {
             asm.drop_local();
@@ -747,6 +884,8 @@ fn route_policy(
             _ => "",
         };
         let refusal = match (field.name.as_str(), word) {
+            ("lang", _) if row.param(word).is_some_and(|p| !p.is_query && matches!(p.kind, contract_syntax::RouteParamKindAst::Text)) => continue,
+            ("lang", _) => "Give `lang=` the name of a text parameter in this path, such as `lang=tag` for `/:tag/terms`".to_owned(),
             ("render", "client") => {
                 render = RenderPolicy::Client;
                 continue;
@@ -796,7 +935,7 @@ fn route_policy(
             ("activate", _) => "`activate` is a word: idle, never or interaction".to_owned(),
             ("paint", _) => "`paint` is a word: settled or boot".to_owned(),
             (other, _) => format!(
-                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
+                "a route has no field `{other}`: it takes `render=`, `activate=`, `paint=`, `pages=`, `lang=`, `scroll=`, `restore=`, `detents=`, `{ANDROID_DETENTS}=`, `sizing=`, `-exact-sheet-placement=`, `undimmed=`, `edgeAttached=`, `scrollExpands=`, `widthFollowsPreferredContentSize=`, `width=`, `minWidth=`, `minPane=`, `maxPane=`, `empty=`, `pending=`, `handoff=`, or `window=`"
             ),
         };
         return err(
@@ -860,4 +999,68 @@ pub(super) fn receiver(
     ex.root.actions.iter().enumerate().position(|(i, a)| {
         ex.action_instances[i] == owner && contract_syntax::inline::calls::shown(&a.name) == name
     })
+}
+
+#[cfg(test)]
+pub(super) fn encoders(plan: &exact_plan::Plan) -> usize {
+    exact_plan::bytecode::instructions(plan.code(plan.actions[0].body))
+        .map(Result::unwrap)
+        .filter(|op| {
+            op.op == exact_plan::Opcode::Call
+                && op.args[0] == exact_plan::Stdlib::EncodeRouteSegment as u64
+        })
+        .count()
+}
+
+#[cfg(test)]
+const CHOICE: &str = r#"routes nav:
+  home "/"
+    red "/red/:id"
+    blue "/blue/:id"
+    gold "/gold/:id"
+  notfound render=build
+
+component App:
+  state tab = 0
+  state item = "a b"
+  state other = "c"
+  action visit:
+    nav = push(nav, tab == 0 ? path("red", item) : tab == 1 ? path("blue", item) : path("gold", item))
+  view:
+    column:
+      button "Visit" press=visit
+      text top(nav).url
+"#;
+
+#[cfg(test)]
+fn count(source: &str) -> usize {
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    encoders(&crate::lower(&checked, &analysis, None).unwrap())
+}
+
+#[test]
+fn a_path_choice_encodes_each_shared_segment_once() {
+    assert_eq!(
+        count(&CHOICE.replace(r#""gold", item"#, r#""gold", other"#)),
+        3
+    );
+    assert_eq!(count(CHOICE), 1);
+}
+
+#[test]
+fn a_path_choice_checks_every_separator_and_argument() {
+    let two = CHOICE
+        .replace("/:id", "/:id/by/:user")
+        .replace(", item)", ", item, other)");
+    assert_eq!(count(&two), 2);
+    assert_eq!(count(&two.replace("gold/:id/by", "gold/:id/for")), 6);
+    let query = CHOICE
+        .replace(r#":id""#, r#":id" ?q: string = """#)
+        .replace(", item)", ", item, q=other)");
+    assert_eq!(count(&query), 3);
+    assert_eq!(count(&CHOICE.replace(", item)", ", item.trim())")), 3);
+    let shadow = format!("fn path(name: string, id: string) -> string = name + id\n{CHOICE}");
+    assert_eq!(count(&shadow), 0);
 }

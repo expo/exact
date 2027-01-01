@@ -10,8 +10,9 @@
 
 use crate::components::component_inputs;
 use crate::components_empty::EmptyProps;
+use crate::components_svg_tint as svg;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
-use contract_types::{ComponentTypes, Ref, Scope, Ty, Types};
+use contract_types::{ComponentTypes, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
@@ -23,7 +24,7 @@ const FRAMED_BODY_TAGS: &[&str] = &[
 
 /// Root tags allowed for a Slice-B framed component.
 const FRAMED_ROOTS: &[&str] = &[
-    "view", "column", "row", "text", "svg", "progress", "button", "link", "list", "scroll",
+    "view", "column", "row", "text", "image", "svg", "progress", "button", "link", "list", "scroll",
 ];
 
 pub(crate) fn is_scroller(tag: &str) -> bool {
@@ -68,13 +69,25 @@ const FRAMED_ROLES: &[&str] = &[
     "separator",
 ];
 
+fn status(a: &Attr) -> bool {
+    a.name == "role" && matches!(&a.value, Expr::Str(role, _) if role == "status")
+}
+
 fn framed_placed(a: &Attr) -> bool {
     if a.name == "role" {
-        return !style_results(&a.value)
-            .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
+        return !status(a)
+            && !style_results(&a.value)
+                .all(|v| matches!(v, Expr::Str(r, _) if FRAMED_ROLES.contains(&r.as_str())));
     }
     crate::style_names::contains!(FRAMED_PLACED_ATTRS, a.name.as_str())
         || a.name.starts_with("navigation")
+}
+
+pub(crate) fn has_status(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::Element { attrs, .. }
+            if attrs.iter().any(status))
+    })
 }
 
 /// Whether an element of `c` has a role that keeps `c` out of a frame.
@@ -150,7 +163,7 @@ pub(crate) fn copyable(
             }
             if is_scroller(tag) && !in_svg {
                 scrolls = true;
-                if framed_scroller(attrs).is_err() {
+                if framed_scroller(attrs, styles, false).is_err() {
                     return false;
                 }
             }
@@ -173,23 +186,32 @@ pub(crate) fn copyable(
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
 }
 
-/// The parameters that a body supplies to each of its bare `action` props.
-pub(crate) type Signatures<'a> = BTreeMap<&'a str, Vec<Ty>>;
+/// A shared body and its caller lower separately. Only the keyed retry carries
+/// these defaults between them.
+pub(crate) fn sets_inherited_style(
+    tag: &str,
+    attrs: &[Attr],
+    styles: &BTreeMap<&str, &[Attr]>,
+) -> bool {
+    crate::attrs::sizing::sets_size(tag, attrs, styles)
+        || crate::system_spacing::declaration(attrs).is_some()
+}
 
 /// Return whether the body needs a frame, and what each retained use must bind its bare
-/// `action` props to. `draws` tells that the host can draw an `svg` that reads the call, and
+/// `action` props to. `ids` names components that declare an id directly or through a call,
 /// `scrolled` that a scroller of the body can hold its `children`, and `placed` that the host can
-/// read them at one place.
+/// read them at one place. `popover` keeps a part of a native popover in the body of its page.
 pub(crate) fn framed_candidate<'a>(
     c: &'a Component,
     (types, ct): (&Types, &ComponentTypes),
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, draws, scrolled, placed): (bool, bool, bool, bool, bool),
-    tied: &BTreeSet<&str>,
-    views: &BTreeMap<String, crate::DeclaredView>,
+    (keyed, strict, scrolled, placed, popover): (bool, bool, bool, bool, bool),
+    (tied, ids): (&BTreeSet<&str>, &BTreeSet<&str>),
+    options: &crate::LowerOptions,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
+    let views = &options.declared_views;
     let untyped = match signatures.get(c.name.as_str()) {
         None => Signatures::new(),
         Some(Some(untyped)) => untyped.clone(),
@@ -212,6 +234,7 @@ pub(crate) fn framed_candidate<'a>(
     let states_ok =
         ct.slots.iter().all(Ty::is_complete) && c.states.iter().all(|s| !c.persists(&s.name));
     let derives_ok = ct.derives.iter().all(Ty::is_complete);
+    let is_tied = tied.contains(c.name.as_str());
     let actions_ok = ct
         .actions
         .iter()
@@ -220,7 +243,14 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(&a.body, c, &action_props, tied.contains(c.name.as_str()))
+                && framed_statements(
+                    &a.body,
+                    c,
+                    &action_props,
+                    is_tied,
+                    options.web_target,
+                    popover,
+                )
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -236,6 +266,10 @@ pub(crate) fn framed_candidate<'a>(
     let mut saw_framed_feature =
         !c.states.is_empty() || !c.actions.is_empty() || !action_props.is_empty();
 
+    if popover && has_status(c) {
+        return Err("popover-part");
+    }
+    let grouped = !popover && grouped_sections(c);
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -261,7 +295,7 @@ pub(crate) fn framed_candidate<'a>(
                 if tag == "text" && holds() {
                     return Err("paragraph-children");
                 }
-                if strict && crate::attrs::sizing::sets_size(tag, attrs, styles) && holds() {
+                if strict && sets_inherited_style(tag, attrs, styles) && holds() {
                     return Err("styled-children");
                 }
                 // Call-sized boxes around `children` only affect `scroll` bounds; per-call-site
@@ -270,9 +304,9 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
-                    framed_scroller(attrs)?;
+                    framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
-                        return Err("placed-scroller");
+                        crate::components_slots::check_window(c, attrs, children)?;
                     }
                     if holds() && !(scrolled && plain_scroller(attrs)) {
                         return Err("scrolled-children");
@@ -281,17 +315,19 @@ pub(crate) fn framed_candidate<'a>(
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
                     framed_element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
+                } else if grouped && tag == "section" {
+                    framed_element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
                     placed_views |= declared;
                     framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
                 }
                 if tag == "svg" && !in_svg {
-                    if crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                    if svg::is_fixed_drawing(attrs, children) {
                         continue;
                     }
-                    // A native host bakes a drawing before a call supplies its arguments.
-                    if !draws {
+                    // Native hosts bake the drawing before a call supplies its arguments.
+                    if !options.web_target || svg::has_id(attrs, children, ids) {
                         return Err("computed-svg");
                     }
                     in_svg = true;
@@ -337,20 +373,70 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// Refuse a `list` or a `scroll` that reads its place or its call: a window sized by its
-/// parent, a grouped list, or the page's own scroll.
-fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
+/// A grouped list with its own text rows can build its sections once. A route that
+/// takes its background from such a list still needs the list in place.
+pub(crate) fn grouped_sections(c: &Component) -> bool {
+    let [Node::Element {
+        tag,
+        attrs,
+        children,
+        ..
+    }] = &c.view[..]
+    else {
+        return false;
+    };
+    tag == "list"
+        && matches!(
+            crate::grouped::style(tag, attrs),
+            Ok(Some("plain" | "grouped" | "inset-grouped"))
+        )
+        && children.iter().all(|n| {
+            matches!(n, Node::Element { tag, children, .. }
+            if tag == "section" && children.iter().all(|row| matches!(row,
+                Node::Element { tag, children, .. } if tag == "text" && children.is_empty())))
+        })
+}
+
+fn framed_scroller(
+    attrs: &[Attr],
+    styles: &BTreeMap<&str, &[Attr]>,
+    grouped: bool,
+) -> Result<(), &'static str> {
     let reads = |a: &Attr| match a.name.as_str() {
-        "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),
-        "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !attrs
-            .iter()
-            .any(|a| a.name == "height" && matches!(a.value, Expr::Number(n, _) if n > 0.)),
+        "listStyle" => !grouped && !matches!(&a.value, Expr::Str(style, _) if style == "none"),
+        "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !ends(attrs, styles),
         "virtualized" | "document" => !matches!(a.value, Expr::Bool(false, _)),
         "appearance" | "bind" | "refresh" => true,
         name => name.starts_with("reorder"),
     };
     let placed = attrs.iter().any(reads);
     (!placed).then_some(()).ok_or("placed-scroller")
+}
+
+/// Whether a virtualized list is a scrollport of its own wherever a call puts it. The parent can
+/// give it its size, which only layout reads. [`StyleCheckKind::ScrollLimit`] checks the heights
+/// that the calls supply.
+///
+/// [`StyleCheckKind::ScrollLimit`]: crate::components_inputs::StyleCheckKind::ScrollLimit
+fn ends(attrs: &[Attr], styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    use crate::scroll_bounds::{flex_bounds, has_height_limit, limits_height};
+    let Ok(class) = crate::class::rows(attrs, &|name| styles.get(name).copied(), &[]) else {
+        return false;
+    };
+    let mut rows = class.map_or_else(Vec::new, |(_, rows)| rows);
+    rows.extend_from_slice(attrs);
+    let attrs = rows.as_slice();
+    let height = attrs.iter().rfind(|a| a.name == "height").map(|a| &a.value);
+    if crate::collection::row_list(attrs) {
+        return matches!(height, Some(Expr::Number(n, _)) if *n > 0.);
+    }
+    let literal = |a: &Attr| matches!(a.value, Expr::Str(..) | Expr::Number(..));
+    let sizes = |a: &&Attr| {
+        a.name.starts_with("flex") || matches!(a.name.as_str(), "max-height" | "min-height")
+    };
+    height.is_some_and(limits_height)
+        || attrs.iter().filter(sizes).all(literal)
+            && (flex_bounds(attrs) || has_height_limit(attrs.iter()))
 }
 
 /// Whether a scroller lowers alike whatever it holds. A zoom, a swipe and a clip margin read the
@@ -372,6 +458,33 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
         Some("if") => 4,
         _ if nested => 1,
         _ => 2,
+    }
+}
+
+/// The components with an `image` at their root, also in an arm of a root `if` or through the
+/// component that is their root.
+pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
+    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
+        match view {
+            [Node::Element { tag, .. }] => tag == "image",
+            [Node::Use { name, .. }] => found.contains(name.as_str()),
+            [Node::WithStyle { body, .. }] => at_root(body, found),
+            [Node::When {
+                then, otherwise, ..
+            }] => at_root(then, found) || at_root(otherwise, found),
+            _ => false,
+        }
+    }
+    let mut found = BTreeSet::new();
+    loop {
+        let more: Vec<_> = (components.iter())
+            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .map(|c| c.name.as_str())
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
     }
 }
 
@@ -399,373 +512,28 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
     }
 }
 
-/// The parameters of an action prop. A bare `action` that takes any has them written into the
-/// types that lowering reads (`Prepared::types`).
-pub(crate) fn action_prop_params(ty: &Ty) -> Option<&[Ty]> {
-    match ty {
-        Ty::Action(Some(params)) => Some(params),
-        Ty::Action(None) => Some(&[]),
-        _ => None,
-    }
-}
-
-/// Give each bare `action` prop the parameters that its body supplies, as if the declaration
-/// had written them.
-pub(crate) fn with_signatures(
-    file: &contract_syntax::File,
-    types: &Types,
-    mut projected: Option<Types>,
-    untyped: &BTreeMap<&str, Signatures<'_>>,
-) -> Option<Types> {
-    for (ci, c) in file.components.iter().enumerate() {
-        let Some(signatures) = untyped.get(c.name.as_str()) else {
-            continue;
-        };
-        for (pi, p) in component_inputs(c).enumerate() {
-            if let Some(params) = signatures.get(p.name.as_str()).filter(|p| !p.is_empty()) {
-                let types = projected.get_or_insert_with(|| types.clone());
-                types.components[ci].props[pi] = Ty::Action(Some(params.clone()));
-            }
-        }
-    }
-    projected
-}
-
-/// What each component with bare `action` props supplies to them, or `None` when that is not
-/// one known signature for each prop. Only the handlers of a component in `tied` tell it.
-pub(crate) type AllSignatures<'a> = BTreeMap<&'a str, Option<Signatures<'a>>>;
-
-/// Leave a prop open for expansion when a slot exposes the name passed to it.
-fn slot_arguments(file: &contract_syntax::File) -> BTreeSet<(&str, &str)> {
-    let exposes: BTreeMap<_, _> = file
-        .components
-        .iter()
-        .filter(|c| !c.exposes.is_empty())
-        .map(|c| (c.name.as_str(), &c.exposes))
-        .collect();
-    let mut open = BTreeSet::new();
-    if exposes.is_empty() {
-        return open;
-    }
-    for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
-        let Node::Use { name, children, .. } = node else {
-            continue;
-        };
-        let Some(names) = exposes.get(name.as_str()) else {
-            continue;
-        };
-        let default = children
-            .iter()
-            .filter(|n| !matches!(n, Node::Section { .. }));
-        for child in default.flat_map(|n| Node::walk(std::slice::from_ref(n))) {
-            let Node::Use { name, args, .. } = child else {
-                continue;
-            };
-            for arg in args {
-                if let Expr::Ident(id, _) = &arg.value {
-                    if names.iter().any(|b| b.name == *id) {
-                        open.insert((name.as_str(), arg.name.as_str()));
-                    }
-                }
-            }
-        }
-    }
-    open
-}
-
-/// A handler can supply an optional event record. Only its callers can tell
-/// whether a bare action takes that record. Keep conflicting or incomplete
-/// bindings bare so lowering can decide which uses to share (LLP 1243.002).
-fn infer_untyped_action_props<'a>(
-    file: &'a contract_syntax::File,
-    types: &Types,
-    expanded: &Expanded,
-    tied: &BTreeSet<&str>,
-    all: &mut AllSignatures<'a>,
-) {
-    let open = slot_arguments(file);
-    let mut targets = BTreeMap::new();
-    for (ci, c) in file.components.iter().enumerate() {
-        if tied.contains(c.name.as_str()) || !matches!(all.get(c.name.as_str()), Some(Some(_))) {
-            continue;
-        }
-        for (pi, prop) in c.props.iter().enumerate() {
-            if matches!(types.components[ci].props[pi], Ty::Action(None))
-                && !open.contains(&(c.name.as_str(), prop.name.as_str()))
-            {
-                targets
-                    .entry(c.name.as_str())
-                    .or_insert_with(Vec::new)
-                    .push((ci, pi, prop.name.as_str()));
-            }
-        }
-    }
-    if targets.is_empty() {
-        return;
-    }
-
-    // Resolve names once, while the caller's lexical bindings are in scope.
-    let mut bindings = BTreeMap::new();
-    let mut forwarded = BTreeSet::new();
-    for (ci, c) in file.components.iter().enumerate() {
-        let caller = if ci == 0 { &expanded.root } else { c };
-        let scope = types.component_scope(caller, &types.components[ci]);
-        contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
-            let Node::Use { name, args, .. } = node else {
-                return;
-            };
-            let Some(props) = targets.get(name.as_str()) else {
-                return;
-            };
-            for &(target, pi, prop) in props {
-                let arg = args.iter().find(|a| a.name == prop);
-                let binding = arg.and_then(|a| {
-                    let Expr::Ident(id, _) = &a.value else {
-                        return None;
-                    };
-                    let (reference, ty) = scope.lookup(id)?;
-                    if let (Ref::Prop(i), Ty::Action(None)) = (reference, ty) {
-                        forwarded.insert((ci, i as usize));
-                        forwarded.insert((target, pi));
-                    }
-                    Some((ci, reference))
-                });
-                bindings
-                    .entry((target, pi))
-                    .or_insert_with(Vec::new)
-                    .push(binding);
-            }
-        });
-    }
-
-    // Standalone handlers keep the callee-side checks in bare_signature.
-    bindings.retain(|key, _| forwarded.contains(key));
-
-    // Each successful round resolves at least one prop. Cycles without a
-    // complete signature stop when no remaining binding can be resolved.
-    let mut resolved = BTreeMap::new();
-    loop {
-        let before = bindings.len();
-        bindings.retain(|&(target, pi), sources| {
-            let params = |source: &Option<(usize, Ref)>| {
-                let (ci, reference) = (*source)?;
-                let caller = &types.components[ci];
-                match reference {
-                    Ref::Action(i) => Some(&caller.actions[i as usize]),
-                    Ref::Prop(i) => match &caller.props[i as usize] {
-                        Ty::Action(Some(params)) => Some(params),
-                        Ty::Action(None) => resolved.get(&(ci, i as usize)),
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            };
-            let Some(first) = params(&sources[0]) else {
-                return true;
-            };
-            if !first.iter().all(Ty::is_complete)
-                || sources.iter().skip(1).any(|s| params(s) != Some(first))
-            {
-                return true;
-            }
-            resolved.insert((target, pi), first.clone());
-            false
-        });
-        if bindings.len() == before {
-            break;
-        }
-    }
-    for ((ci, pi), params) in resolved {
-        let c = &file.components[ci];
-        if let Some(Some(props)) = all.get_mut(c.name.as_str()) {
-            props.insert(&c.props[pi].name, params);
-        }
-    }
-}
-
-pub(crate) fn bare_signatures<'a>(
-    file: &'a contract_syntax::File,
-    types: &Types,
-    expanded: &Expanded,
-    tied: &BTreeSet<&str>,
-) -> AllSignatures<'a> {
-    let mut all = AllSignatures::new();
-    let bare = |ct: &ComponentTypes| ct.props.iter().any(|ty| matches!(ty, Ty::Action(None)));
-    if types.components.iter().any(bare) {
-        let components = file.components.iter().zip(&types.components);
-        let by_name = components.map(|(c, ct)| (c.name.as_str(), (c, ct)));
-        let by_name = by_name.collect();
-        for c in &file.components {
-            bare_signature(&c.name, &by_name, types, tied, &mut all);
-        }
-        infer_untyped_action_props(file, types, expanded, tied, &mut all);
-    }
-    all
-}
-
-/// What `name` supplies to each of its bare `action` props: the arguments of a handler, then
-/// the event's payload, the arguments of a statement, or what the component that it passes the
-/// prop on to supplies. No signature is known when two of them differ, a type is not known, or
-/// the prop is read anywhere else.
-fn bare_signature<'a>(
-    name: &str,
-    by_name: &BTreeMap<&'a str, (&'a Component, &ComponentTypes)>,
-    types: &Types,
-    tied: &BTreeSet<&str>,
-    all: &mut AllSignatures<'a>,
-) {
-    let Some((&name, &(c, ct))) = by_name.get_key_value(name) else {
-        return;
-    };
-    let bare: BTreeSet<&str> = component_inputs(c)
-        .zip(&ct.props)
-        .filter(|(_, ty)| matches!(ty, Ty::Action(None)))
-        .map(|(p, _)| p.name.as_str())
-        .collect();
-    // A component that calls itself finds no signature here.
-    if bare.is_empty() || all.contains_key(name) {
-        return;
-    }
-    all.insert(name, None);
-    for child in direct_use_targets(c) {
-        bare_signature(child, by_name, types, tied, all);
-    }
-    let tied = tied.contains(name);
-    let mut found = Signatures::new();
-    let mut agree = true;
-    let mut supply = |name: &'a str, params: Option<Vec<Ty>>| {
-        agree &= params
-            .is_some_and(|params| *found.entry(name).or_insert_with(|| params.clone()) == params);
-    };
-    let mut reads = BTreeSet::new();
-    for s in &c.states {
-        collect_expr_idents(&s.expr, &mut reads);
-    }
-    for d in &c.derives {
-        collect_expr_idents(&d.expr, &mut reads);
-    }
-    let scope = types.component_scope(c, ct);
-    for (a, params) in c.actions.iter().zip(&ct.actions) {
-        collect_stmt_idents(&a.body, &mut reads);
-        let params = a.params.iter().zip(params).enumerate();
-        let mut inner = scope.clone();
-        inner.push(
-            params
-                .map(|(i, (p, ty))| (p.name.clone(), Ref::Param(i as u32), ty.clone()))
-                .collect(),
-        );
-        let shapes = &types.shapes;
-        contract_types::visit_commands(&a.body, &inner, shapes, &mut |name, args, scope| {
-            if bare.contains(name) {
-                let known = args.is_empty() || !tied;
-                supply(name, argument_types(args, scope, types).filter(|_| known));
-            }
-        });
-    }
-    contract_types::visit_scoped(&c.view, &scope, &types.shapes, &mut |node, scope| {
-        let (tag, positional, attrs) = match node {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                ..
-            } => (tag, positional, attrs),
-            Node::Use { name, args, .. } => {
-                for a in args {
-                    let passed = split_action_arg(&a.value).filter(|(name, _)| bare.contains(name));
-                    let Some((prop, bound)) = passed else {
-                        collect_expr_idents(&a.value, &mut reads);
-                        continue;
-                    };
-                    bound
-                        .iter()
-                        .for_each(|e| collect_expr_idents(e, &mut reads));
-                    let rest = by_name.get(name.as_str()).and_then(|(child, types)| {
-                        let mut inputs = component_inputs(child).zip(&types.props);
-                        match inputs.find(|(p, _)| p.name == a.name)?.1 {
-                            Ty::Action(None) => {
-                                all.get(name.as_str())?.as_ref()?.get(a.name.as_str())
-                            }
-                            Ty::Action(params) => params.as_ref(),
-                            _ => None,
-                        }
-                    });
-                    let params = argument_types(bound, scope, types).zip(rest);
-                    let params = params.map(|(bound, rest)| [&bound[..], rest].concat());
-                    supply(prop, params.filter(|_| !tied));
-                }
-                return;
-            }
-            _ => {
-                for e in node.exprs() {
-                    collect_expr_idents(e, &mut reads);
-                }
-                return;
-            }
-        };
-        for e in positional {
-            collect_expr_idents(e, &mut reads);
-        }
-        for a in attrs {
-            let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
-            let called = split_action_arg(action)
-                .filter(|(name, _)| bare.contains(name) && types.shapes.is_host_handler(tag, a));
-            let Some((name, args)) = called else {
-                collect_expr_idents(&a.value, &mut reads);
-                continue;
-            };
-            for value in args.iter().chain(switch.map(|s| s.condition)) {
-                collect_expr_idents(value, &mut reads);
-            }
-            let control = contract_syntax::payload_control(tag, attrs);
-            supply(name, supplied(&a.name, control, args, scope, types));
-        }
-    });
-    for name in &bare {
-        found.entry(name).or_default();
-    }
-    if agree && reads.is_disjoint(&bare) {
-        all.insert(name, Some(found));
-    }
-}
-
-/// The types of `args`, if each is known without the caller.
-fn argument_types(args: &[Expr], scope: &Scope, types: &Types) -> Option<Vec<Ty>> {
-    let ty = |arg| contract_types::infer(arg, scope, &types.shapes).ok();
-    args.iter()
-        .map(|arg| ty(arg).filter(Ty::is_complete))
-        .collect()
-}
-
-/// The types of the values that a handler for `event` calls its action with, without the
-/// event's optional record.
-fn supplied(
-    event: &str,
-    control: Option<&str>,
-    args: &[Expr],
-    scope: &Scope,
-    types: &Types,
-) -> Option<Vec<Ty>> {
-    let mut params = argument_types(args, scope, types)?;
-    for (_, ty) in contract_types::handler_parameters(event, control) {
-        params.push(match ty {
-            "bool" => Ty::Bool,
-            "number" => Ty::Number,
-            "string" => Ty::String,
-            _ => return None,
-        });
-    }
-    let event = contract_syntax::typed_event(event, control);
-    contract_analyze::handler_accepts(event, args.len(), &params).then_some(params)
-}
-
 fn framed_statements(
     stmts: &[Stmt],
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
+    web: bool,
+    popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied);
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
+    // UIKit can read a literal or a direct prop at each call. Expansion can also
+    // fold a local derive or a template into a literal target or source.
+    let panel_id = |arg: &Expr| {
+        let value = match arg {
+            Expr::NamedArg(_, value, _) => value.as_ref(),
+            value => value,
+        };
+        match value {
+            Expr::Str(..) => true,
+            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
+            _ => false,
+        }
+    };
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -776,6 +544,23 @@ fn framed_statements(
         Stmt::Command { name, args, .. } => match name.as_str() {
             // Bare focus() brings a window forward; blur() and blur(id) both act on the active field.
             "blur" => args.len() <= 1,
+            "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
+            "copyText" => !popover && args.len() == 1,
+            "showPopover" | "hidePopover" => {
+                !popover
+                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
+                    && (web || args.iter().all(panel_id))
+            }
+            // A keyed seek needs the expanded list, and a completion needs its owning action.
+            "scrollIntoView" => {
+                !popover
+                    && crate::expr::command_then(args).is_none()
+                    && args
+                        .iter()
+                        .filter(|e| !matches!(e, Expr::NamedArg(..)))
+                        .count()
+                        == 1
+            }
             "focus" | "selectText" => args.len() == 1,
             "setSelectionRange" => {
                 matches!(args.len(), 3 | 4) && crate::expr::command_then(args).is_none()
@@ -962,9 +747,7 @@ pub(crate) fn prune_nested_dag(
                         && (has_children_slot(c)
                             || !inlineable_pure_child(target)
                             || by_name.get(target.as_str()).is_some_and(|child| {
-                                crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                    file, child, args,
-                                )
+                                svg::has_inline_unproved_svg_tint(file, child, args)
                             }))
                 }
                 _ => false,
@@ -1113,7 +896,7 @@ pub(crate) fn extra_framed_reads<'a>(
     }
 }
 
-fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
+pub(crate) fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
     for node in e.walk() {
         match node {
             Expr::Ident(n, _) => {
@@ -1127,7 +910,7 @@ fn collect_expr_idents<'a>(e: &'a Expr, names: &mut BTreeSet<&'a str>) {
     }
 }
 
-fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
+pub(crate) fn collect_stmt_idents<'a>(stmts: &'a [Stmt], names: &mut BTreeSet<&'a str>) {
     for s in stmts {
         for expr in s.exprs() {
             collect_expr_idents(expr, names);
@@ -1215,6 +998,8 @@ pub(crate) fn reachable_component_uses(
 /// Link each selectively inlined use to the same child of the same checked
 /// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
 /// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
+/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
+/// `selected`, which can be any of those that stand there.
 fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
     fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
         let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
@@ -1238,11 +1023,19 @@ fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<
             let parents = &corresponding[parent];
             let same = parents.iter().filter_map(|&at| checked[at].get(component));
             let originals: Vec<usize> = same.flatten().copied().collect();
-            let paired = parents.len() == 1 && siblings.len() == originals.len();
+            // At each parent, the call stands as often as the children selected for it.
+            let complete = !parents.is_empty()
+                && parents.iter().all(|&at| {
+                    let places = checked[at].get(component).into_iter().flatten();
+                    let places: usize = places.map(|&child| full.times(child)).sum();
+                    places == siblings.len() * full.times(at)
+                });
+            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+            let any = pruned || complete && full.repeats;
             for (i, &child) in siblings.iter().enumerate() {
                 if paired {
                     corresponding[child].push(originals[i]);
-                } else if pruned {
+                } else if any {
                     corresponding[child].clone_from(&originals);
                 }
             }
@@ -1266,10 +1059,20 @@ pub(crate) fn project_types(
     selected: &Expanded,
     pruned: bool,
 ) -> Result<Option<contract_types::Types>, ()> {
-    if !has_lifted(full) && !has_lifted(selected) {
+    let lifted = has_lifted(full) || has_lifted(selected);
+    let surfaces = types.components[0].has_surfaces();
+    if !lifted && !surfaces {
         return Ok(None);
     }
     let instances = checked_instances(full, selected, pruned);
+    let placed = surfaces.then(|| {
+        let mut types = types.clone();
+        types.components[0].place_surfaces(&instances);
+        types
+    });
+    if !lifted {
+        return Ok(placed);
+    }
     type Row<'a> = (&'a str, Span, u32);
     fn key((name, span, _): Row<'_>, owner: usize) -> (&str, Span, usize) {
         let name = name
@@ -1368,9 +1171,9 @@ pub(crate) fn project_types(
         && kept_order(&request_ids, root.resources.len())
         && kept_order(&mutation_ids, root.mutations.len())
     {
-        return Ok(None);
+        return Ok(placed);
     }
-    let mut projected = types.clone();
+    let mut projected = placed.unwrap_or_else(|| types.clone());
     let target = &mut projected.components[0];
     target.slots = pick(&root.slots, &slots);
     target.actions = action_ids
@@ -1381,6 +1184,10 @@ pub(crate) fn project_types(
     target.mutations = pick(&root.mutations, &mutation_ids);
     Ok(Some(projected))
 }
+
+pub(crate) use crate::components_signatures::{
+    action_prop_params, bare_signatures, with_signatures, AllSignatures, Signatures,
+};
 
 pub(crate) use crate::components_frames_exprs::{
     bundled_family, is_non_literal_symbol_expr, scoped_style_results, style_prop_reads,

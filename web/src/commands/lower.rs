@@ -96,6 +96,21 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        (exact_plan::OPEN_HERE, args) => {
+            // The page around the app is someone else's, and it can hold work in progress.
+            if plan.facts.route_options.hosted {
+                return Err("An app built with `--embed` or `--fragment` cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
+            }
+            if let Some(Ok(target)) = args.get(1).map(|id| serde_json::from_str::<String>(id)) {
+                crate::focus::validate(plan, handler.map(|site| site.node), &target, "openURL")?;
+            }
+            let key = pick(args.len() == 2, key);
+            let comma = pick(!key.is_empty(), ",");
+            return Ok(format!(
+                "browserCommands.push([openHere,[{}]{comma}{key}]);",
+                args.join(",")
+            ));
+        }
         ("canOpenURL" | "openURL", _) => {
             return Err(format!(
                 "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."
@@ -199,6 +214,7 @@ pub(crate) fn lower(
             }
             return Ok(format!("browserCommands.push([{name}ById,{id},{key}]);"));
         }
+        ("focus", []) => return Ok("browserCommands.push([()=>window.focus()]);".into()),
         ("requestFullscreen", []) => return Ok("browserCommands.push([enterFullscreen]);".into()),
         ("exitFullscreen", []) => return Ok("browserCommands.push([leaveFullscreen]);".into()),
         ("setRootFontSize", [value]) => {
@@ -222,9 +238,8 @@ pub(crate) fn lower(
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("removeAllRanges", []) => return Ok("browserCommands.push([clearSelection]);".into()),
-        ("focus" | "selectText", _) => {
-            return Err(format!("browser Command {name} needs one element id"))
-        }
+        ("focus", _) => return Err("browser Command focus takes at most one element id".into()),
+        ("selectText", _) => return Err("browser Command selectText needs one element id".into()),
         ("blur", _) => return Err("browser Command blur takes at most one element id".into()),
         _ => {}
     }

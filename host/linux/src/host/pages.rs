@@ -3,7 +3,7 @@ pub use super::asks::{Ask, Forms, Told};
 use super::Host;
 use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_core_plan::{frame_veto, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
 use exact_plan::NodesId;
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
@@ -143,10 +143,20 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// Whether the page is one of the web and not a document of the app.
-    pub fn web_page(&self, page: &Page) -> bool {
+    /// Whether the source is a web page, whether the app hears every navigation, and whether a step
+    /// of a web page waits for the action. The declaration alone decides these, so the window asks
+    /// once when it opens the page.
+    pub fn page_policy(&self, page: &Page) -> (bool, bool, bool) {
         let plan = self.engine.plan();
-        exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
+        let node = plan.node(NodesId(page.declaration - 1));
+        let web = exact_core_link::reader::web_page(plan, &node);
+        if web {
+            let veto = frame_veto(plan, node);
+            (web, veto != Some(false), veto.is_none())
+        } else {
+            let all = exact_core_link::reader::reports_all(plan, &node);
+            (web, all, false)
+        }
     }
 
     /// Add each `iframe` shown to the stops of the page.
@@ -238,11 +248,13 @@ impl<
         self.settle()
     }
 
-    /// A web page did something that the app can listen to.
-    pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<(), String> {
+    /// A web page did something that the app can listen to. Returns whether a step that waits for the
+    /// action may go on.
+    pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<bool, String> {
         let from = (page.session, page.target, page.declaration, &*page.source);
-        told.report(&mut self.engine, from)?;
-        self.settle_from(told.pressed())
+        let goes = told.report(&mut self.engine, from)?;
+        self.settle_from(told.pressed())?;
+        Ok(goes)
     }
 
     /// A shown document sent the app a text, or none when it has ended its messages.

@@ -4,6 +4,7 @@
 use crate::{share::skips_share, sources::Sources, BakeError, CompileError, RelatedLocation};
 use contract_lower::{CaptureSites, Declared, Origin, Sites};
 use contract_syntax::Span;
+use exact_plan::{NodesId, Plan};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -71,6 +72,7 @@ pub struct SourceMap {
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
+    language_routes: std::collections::BTreeSet<String>,
     declared_modals: Vec<String>,
     /// See [`contract_lower::walks_visits`].
     pub(crate) walks_visits: bool,
@@ -301,6 +303,13 @@ impl SourceMap {
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
             walks_visits: contract_lower::walks_visits(&file),
+            language_routes: file
+                .routes
+                .iter()
+                .flat_map(|table| &table.rows)
+                .filter(|row| row.fields.iter().any(|field| field.name == "lang"))
+                .map(|row| row.name.clone())
+                .collect(),
             declared_modals: file
                 .routes
                 .iter()
@@ -470,7 +479,7 @@ impl SourceMap {
     /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
         match self.admitted_manifest() {
-            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build linux`, `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build android`, `exact build linux`, `exact build ios --sdk simulator` or `exact build macos`.".into()),
             _ => Ok(()),
         }
     }
@@ -494,7 +503,7 @@ impl SourceMap {
                 matches!(host, "ios" | "windows") && !self.sites.shown_files.is_empty()
                     || self.shares_files_on(plan, host)
             })
-            .map_or_else(Default::default, |m| crate::grants::share(m))
+            .map_or_else(Default::default, |m| crate::grants::share(m, host))
     }
 
     /// The manifest selected for this compilation and its input bytes.
@@ -509,6 +518,16 @@ impl SourceMap {
     /// over the app's files merged.
     pub fn wrote_notfound(&self) -> bool {
         self.wrote_notfound
+    }
+
+    /// All links on a site with path languages open separate documents.
+    pub fn language_documents(&self) -> bool {
+        !self.language_routes.is_empty()
+    }
+
+    /// Whether the single parameter listed by `pages=` selects the document language.
+    pub fn language_route(&self, name: &str) -> bool {
+        self.language_routes.contains(name)
     }
 
     /// Routes written with `modal`, before stack normalization infers it from a column.
@@ -999,6 +1018,38 @@ impl SourceMap {
             let reason = node.button.as_ref()?.bare_reason.as_deref()?;
             Some((self.sources.path(node.span), node.span, reason))
         })
+    }
+
+    /// The buttons that lowering drew as a box in the route `header` that holds one of `nodes`,
+    /// each with the style that made it one. A platform's navigation bar has no place for a box.
+    pub fn boxed_bar_buttons(&self, plan: &Plan, nodes: &[NodesId]) -> Vec<(NodesId, String)> {
+        use exact_core_plan::{enclosing_row, literal_text, BindingKey};
+        use exact_kernel_style::PropId::{NavigationKey, SemanticTag};
+        let routed = |b| plan.binding(b).is_prop(NavigationKey);
+        // The box right below the route, if it is a `header`.
+        let bar = |id| {
+            std::iter::successors(Some(id), |&at| enclosing_row(plan, &plan.node(at)))
+                .take_while(|&at| !plan.node(at).bindings.iter().any(routed))
+                .last()
+                .filter(|&at| literal_text(plan, &plan.node(at), SemanticTag) == Some("header"))
+        };
+        let Some(header) = nodes.iter().find_map(|&id| bar(id)) else {
+            return Vec::new();
+        };
+        let boxed = (0..).map(NodesId).zip(&self.sites.nodes);
+        boxed
+            .filter_map(|(id, site)| Some((id, site.button.as_ref().filter(|b| !b.native)?)))
+            .filter(|(id, _)| bar(*id) == Some(header))
+            .map(|(id, button)| {
+                // A reason is a style's name, or a sentence whose later parts lead away from the bar.
+                let reason = button.bare_reason.as_deref().unwrap_or("appearance");
+                let first = reason.split("; ").next().filter(|part| part.contains('`'));
+                (
+                    id,
+                    first.map_or_else(|| format!("its `{reason}` draws a box"), str::to_owned),
+                )
+            })
+            .collect()
     }
 
     /// The authored declaration of a resource, including lifted component instances.

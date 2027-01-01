@@ -42,7 +42,13 @@ component App:
     let sends = module
         .replace("  action", "  mutation more as shape number\n  action")
         .replace("  view:", "    send more = articles(2)\n  view:");
-    for source in [module, copy, &*both, &*opens, &*sends] {
+    let windows = module
+        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
+        .replace(
+            "    send reading",
+            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
+        );
+    for source in [module, copy, &*both, &*opens, &*sends, &*windows] {
         assert_eq!(check(source, &[]), (0, String::new()), "{source}");
     }
     let grants = br#"fn grants(&self) -> &str { "secret.keep token\nfs.write app:/data" }"#;
@@ -50,21 +56,13 @@ component App:
         let kept = check(source, &[("data/src/lib.rs", &grants[..])]);
         assert_eq!(kept, (0, String::new()), "{source}");
     }
-    let windows = module
-        .replace("component App:", "routes nav:\n  home \"/\"\ncomponent App:")
-        .replace(
-            "    send reading",
-            "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
-        );
     let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
     let drawn = check(copy, &[("app.json", uniform)]);
     assert_eq!(drawn, (0, String::new()));
     for (source, more, reason) in [
-        // Without `openWindow` the app can open its address.
-        (&*windows, &[][..], "Linux commands require"),
         (
             copy,
-            &[("rust/answers.json", &b"{}"[..])],
+            &[("rust/answers.json", &b"{}"[..])][..],
             "in place of rust/answers.json",
         ),
         (
@@ -622,6 +620,31 @@ fn seeded_linux_document_builds_require_a_linked_store() {
 }
 
 #[test]
+fn linux_keeps_the_chat_token_beside_notifications() {
+    let files: Files = &[
+        (
+            "app.contract",
+            include_bytes!("../../../apps/chat-rust/app.contract"),
+        ),
+        (
+            "app.json",
+            include_bytes!("../../../apps/chat-rust/app.json"),
+        ),
+        ("app.rs", include_bytes!("../../../apps/chat-rust/app.rs")),
+        (
+            "Cargo.toml",
+            include_bytes!("../../../apps/chat-rust/Cargo.toml"),
+        ),
+        (
+            "Cargo.lock",
+            include_bytes!("../../../apps/chat-rust/Cargo.lock"),
+        ),
+    ];
+    let (answer, _) = run("exact check linux", files);
+    assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+}
+
+#[test]
 fn linux_takes_app_rs_whether_or_not_the_build_can_fix_its_answers() {
     let contract = include_str!("../../../apps/web-fixture/data-rust/app.contract");
     let manifest = include_bytes!("../../../apps/web-fixture/data-rust/app.json");
@@ -876,4 +899,20 @@ component App:
     let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
     let (out, _) = run("exact check linux", files);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+/// The take of the motion guide (LLP 1055.003).
+#[test]
+fn linux_and_windows_start_a_note_at_a_time_of_the_session() {
+    let guide = include_str!("../../../docs/site/pages/motion.md");
+    let (_, take) = guide.split_once("### Start with a sound").unwrap();
+    let take = take.split("```contract\n").nth(1).unwrap();
+    let take = take.split("```").next().unwrap();
+    assert!(take.contains("-exact-animation-start-time="));
+    let app = br#"{"app":{"id":"org.example.take","name":"Take"}}"#;
+    for command in ["exact check linux", "exact check windows"] {
+        let files: Files = &[("app.contract", take.as_bytes()), ("app.json", app)];
+        let (out, _) = run(command, files);
+        assert!(out.findings.is_empty(), "{command}: {:?}", out.findings);
+    }
 }

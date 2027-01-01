@@ -168,7 +168,8 @@ pub const FRAME_EVENTS: [EventKind; 5] = [
     EventKind::Navigateerror,
 ];
 
-/// A posted action can stop a link only when the host knows its answer in advance.
+/// Whether the action of `navigate=` stops every step of a page. `None` leaves it to a branch, which
+/// only a host that waits for the action can follow.
 pub fn frame_veto(plan: &Plan, node: exact_plan::NodesRow) -> Option<bool> {
     node.handlers
         .iter()
@@ -333,7 +334,7 @@ pub fn route_sheets(plan: &Plan) -> bool {
     let declared = |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
     plan.routes.iter().any(declared)
         || plan.router.is_some()
-            && plan.bindings.iter().any(|b| {
+            && plan.bindings.unique_iter().any(|b| {
                 let mut sheet = false;
                 b.is_prop(PropId::NavigationPresentation)
                     && (!crate::closed_words(plan, &b, |word| sheet |= word == "modal") || sheet)
@@ -432,7 +433,7 @@ pub fn modal_back_required(plan: &Plan) -> bool {
         !id.is_empty()
             && plan
                 .bindings
-                .iter()
+                .unique_iter()
                 .any(|b| b.is_prop(PropId::NavigationBack) && possible(&b, &|name| name == id))
     };
     plan.nodes.iter().any(|node| {
@@ -502,7 +503,7 @@ pub fn confirms_leave(plan: &Plan) -> bool {
 /// Select the Back reader from the route plan's authored bindings.
 pub fn back_guards_required(plan: &Plan) -> bool {
     plan.router.is_some()
-        && plan.bindings.iter().any(|b| {
+        && plan.bindings.unique_iter().any(|b| {
             b.is_prop(PropId::ConfirmLeave)
                 || (b.is_prop(PropId::NavigationBack)
                     && crate::native_tables::literal_string(plan, b.expr)
@@ -608,7 +609,7 @@ pub fn uses_activities(plan: &Plan) -> bool {
 
 /// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
 pub fn shows_time(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.kind == BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
@@ -652,7 +653,7 @@ pub fn never_wakes(plan: &Plan) -> bool {
             .iter()
             .all(|r| !r.reader && quiet_read(plan.str(r.source)))
         && actions_quiet
-        && plan.bindings.iter().all(|r| match r.kind {
+        && plan.bindings.unique_iter().all(|r| match r.kind {
             BindingKind::Prop => !matches!(
                 PropId::from_wire(r.id),
                 Some(PropId::ReorderFor | PropId::Datetime | PropId::Start | PropId::End)

@@ -49,6 +49,17 @@ pub(in super::super) fn field(
         scroll_margin_bottom: margins[1],
         ..FieldHints::default()
     };
+    #[cfg(all(
+        exact_selection_events,
+        not(any(exact_host_appkit, exact_android_canvas)),
+        any(not(exact_core_product), exact_composition)
+    ))]
+    if exact_core_plan::native_tables::takes_input_record(
+        _plan,
+        &_plan.node(exact_plan::NodesId(site.declaration)),
+    ) {
+        row.editor_events |= 1 << 16;
+    }
     #[cfg(any(not(exact_core_product), exact_inline_cancel))]
     if row.search != 0
         && exact_core_plan::handles(
@@ -223,7 +234,8 @@ pub(in super::super) fn transform(
                 tr.touch_action &= !4;
             }
             #[cfg(any(exact_layout_pan, exact_canvas_pans))]
-            if tr.touch_action & 4 != 0 {
+            if tr.touch_action & (4 | exact_core_plan::presentation::PAN_STOP) != 0 {
+                tr.touch_action &= !exact_core_plan::presentation::PAN_STOP;
                 if let Some(data) = row.properties.carried() {
                     if let Some(data) = crate::carried::column_text(data.as_ref(), PropId::Dataset)
                     {

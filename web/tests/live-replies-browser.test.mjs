@@ -377,15 +377,19 @@ test('the documents of a site share one Markdown reader',async()=>{
   about "/about"
 component App:
   state draft = "**one**"
+  state met = false
   action edit(text: string):
     draft = text
+  action meet:
+    met = true
   view:
     column navigationKey=\`\${top(nav).id}\`:
       if top(nav).name == "home":
         link "About" href="/about"
-        input value=draft input=edit aria-label="Draft"
+        input value=draft input=edit focus=meet aria-label="Draft"
         text \`fetch('/assets/reader.x" title="') \${draft.length}\`
         text draft markup="markdown" testId="preview"
+${Array.from({length:48},(_,i)=>`        text "Line ${i}"`).join('\n')}
       if top(nav).name == "note":
         h1 \`Note \${top(nav).params.id}\`
         input value=draft input=edit aria-label="Draft"
@@ -415,6 +419,8 @@ component App:
     page.setDefaultTimeout(4000);
     for(const path of ['/','/notes/7']){
       await page.goto(new URL(path,server.url).href);
+      // The first page adopts its elements by position. Its focus handler starts the script at once.
+      await page.getByTestId('preview').getByText('one',{exact:true}).waitFor();
       await page.getByLabel('Draft').fill('a *'+path+'* b');
       await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
       expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
@@ -429,6 +435,107 @@ component App:
     await until(()=>errors.some(text=>text.includes('Showing literal text.')),'refusal of the altered reader');
     expect(await page.getByTestId('preview').textContent()).toBe('a *b*');
   }finally{
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+},30000);
+
+test('a client shell loads the Markdown reader on first use, deduplicates requests and applies edits during loading',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-lazy-reader-')),app=join(root,'app'),out=join(root,'site');
+  let browser,server;
+  const errors=[],asked=[];
+  const release=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  try{
+    mkdirSync(app);
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      app:{id:'dev.exact.lazy',name:'Lazy'},name:'Lazy',
+      web_live_markdown:true,web_routes:{client_shell:true}
+    }));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+    note "/note"
+    write "/write"
+component App:
+  state draft = "**first**"
+  state count = 0
+  action open:
+    nav = push(nav, "/note")
+  action compose:
+    nav = push(nav, "/write")
+  action bump:
+    count = count + 1
+  action edit(text: string):
+    draft = text
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Count" press=bump
+        text count testId="count"
+        button "Open note" press=open
+        button "Write" press=compose
+      if top(nav).name == "note":
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview-a"
+        text draft markup="markdown" testId="preview-b"
+      if top(nav).name == "write":
+        textarea bind=draft markup="markdown" aria-label="Source"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const [reader,...others]=[...new Bun.Glob('assets/reader.*.wasm').scanSync(out)];
+    expect(others).toEqual([]);
+    const [session]=[...new Bun.Glob('assets/session.*.js').scanSync(out)];
+    expect(readFileSync(join(out,session),'utf8')).not.toContain('atob(');
+    const serve=staticPublication(out);
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {pathname}=new URL(req.url),{found}=await serve(pathname);
+      asked.push(pathname);
+      if(!found)return new Response('',{status:404});
+      if(pathname==='/'+reader){
+        started.resolve();
+        await release.promise;
+        return new Response(found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      }
+      const headers={'Content-Type':found.policy?'text/html; charset=utf-8':'text/javascript','Cache-Control':'no-store'};
+      if(found.policy)headers['Content-Security-Policy']=found.policy;
+      return new Response(found.body,{headers});
+    }});
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
+    page.setDefaultTimeout(4000);
+    await page.goto(server.url.href);
+    await page.getByRole('button',{name:'Count'}).click();
+    await until(async()=>await page.getByTestId('count').textContent()==='1','count updated');
+    // Unused Markdown must not trigger a reader Wasm download.
+    expect(asked.filter(p=>p==='/'+reader)).toEqual([]);
+    // Opening the Markdown view starts one fetch; edits while loading stay literal and deduplicate.
+    await page.getByRole('button',{name:'Open note'}).click();
+    await started.promise;
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='**first**','literal while loading');
+    await page.getByLabel('Draft').fill('*updated*');
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='*updated*','updated while loading');
+    await page.getByLabel('Draft').fill('**final**');
+    await until(async()=>await page.getByTestId('preview-b').textContent()==='**final**','final while loading');
+    expect(asked.filter(p=>p==='/'+reader)).toEqual(['/'+reader]);
+    // Once Wasm finishes loading, both previews render the latest text formatted.
+    release.resolve();
+    await until(async()=>await page.getByTestId('preview-a').textContent()==='final','formatted a');
+    await until(async()=>await page.getByTestId('preview-b').textContent()==='final','formatted b');
+    expect(Number(await page.getByTestId('preview-a').locator('span').evaluate(el=>getComputedStyle(el).fontWeight))).toBeGreaterThan(500);
+    expect(asked.filter(p=>p==='/'+reader)).toEqual(['/'+reader]);
+    // A field asks as it mounts, so its first Enter can continue a list.
+    await page.goto(server.url.href);
+    asked.length=0;
+    await page.getByRole('button',{name:'Write'}).click();
+    await until(()=>asked.includes('/'+reader),'reader for a field without focus');
+    expect(errors).toEqual([]);
+  }finally{
+    release.resolve();
     await browser?.close();
     server?.stop(true);
     rmSync(root,{recursive:true,force:true});

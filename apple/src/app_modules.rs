@@ -9,6 +9,9 @@ use exact_plan::{Plan, Value};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
+#[cfg(feature = "script-streams")]
+pub(crate) const YIELD: &str = "@yield";
+
 pub(crate) type ModuleResult = Result<Vec<u8>, CallFailure>;
 type Finish = Box<dyn FnOnce(Option<ModuleResult>) + Send>;
 
@@ -19,19 +22,88 @@ pub(crate) struct Nested<C> {
     pub(crate) complete: Completion,
 }
 
+enum LiveOwner<C> {
+    Engine {
+        capability: C,
+        complete: Option<Completion>,
+    },
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    CompiledCall {
+        alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        reply: Option<crate::library_services::CompiledCallReply>,
+    },
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    CompiledSub {
+        alive: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        on_event: Option<crate::library_services::CompiledSubEvent>,
+    },
+}
+
 struct Live<C> {
-    capability: C,
+    owner: LiveOwner<C>,
     shape: Shape,
     sequence: u64,
+    #[cfg(feature = "script-streams")]
+    reader: Option<u64>,
     stream: bool,
-    complete: Option<Completion>,
 }
 
 impl<C> Drop for Live<C> {
     fn drop(&mut self) {
-        if let Some(finish) = self.complete.take() {
-            (finish.send)(None);
+        match &mut self.owner {
+            LiveOwner::Engine { complete, .. } => {
+                if let Some(finish) = complete.take() {
+                    (finish.send)(None);
+                }
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { reply, .. } => {
+                if let Some(reply) = reply.take() {
+                    reply(Err(("E_CANCELLED".into(), "session closed".into())));
+                }
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledSub { on_event, .. } => {
+                if let Some(on_event) = on_event.take() {
+                    on_event(Err(None));
+                }
+            }
         }
+    }
+}
+
+/// AppKit can post both input and change before it reports one activation.
+/// Keep only the tickets issued by those inputs. A timer can run before either.
+#[derive(Default)]
+pub struct InputTickets {
+    released: Vec<exact_engine_api::Ticket>,
+    /// The prefix already authorized while the collection was opening.
+    pressed: usize,
+}
+
+impl InputTickets {
+    pub fn record(&mut self, engine: &CoreEngine) {
+        use exact_engine_api::{Cause, Event};
+        let Some(turn) = engine.latest_turn() else {
+            return;
+        };
+        if turn.verdict == Verdict::Accepted
+            && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }))
+        {
+            self.released.extend_from_slice(&turn.released);
+        }
+    }
+
+    pub fn take(&mut self, activated: bool, opening: bool) -> Vec<exact_engine_api::Ticket> {
+        if !activated {
+            self.released.truncate(self.pressed);
+        }
+        if opening {
+            self.pressed = self.released.len();
+            return Vec::new();
+        }
+        self.pressed = 0;
+        std::mem::take(&mut self.released)
     }
 }
 
@@ -39,6 +111,8 @@ pub struct Pending<C> {
     next: u64,
     #[cfg(feature = "ibex-carrier")]
     pub(crate) inbox: Vec<Nested<C>>,
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    pub(crate) compiled_inbox: Vec<crate::library_services::CompiledPackageRequest>,
     pub(crate) ordinary: Vec<Call<C>>,
     live: BTreeMap<u64, Live<C>>,
 }
@@ -49,6 +123,8 @@ impl<C> Default for Pending<C> {
             next: 0,
             #[cfg(feature = "ibex-carrier")]
             inbox: Vec::new(),
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            compiled_inbox: Vec::new(),
             ordinary: Vec::new(),
             live: BTreeMap::new(),
         }
@@ -102,11 +178,14 @@ fn named_element(target: &str, args: &[u8]) -> Option<String> {
 }
 
 pub fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, (CallFailureKind, String)> {
+    decode_sample(shape, body).map(|value| value.to_bytes())
+}
+
+fn decode_sample(shape: &Shape, body: &[u8]) -> Result<Value, (CallFailureKind, String)> {
     std::str::from_utf8(body)
         .map_err(|e| (CallFailureKind::BadArguments, e.to_string()))
         .and_then(|text| {
             exact_js_value::from_json_text(text, shape)
-                .map(|value| value.to_bytes())
                 .map_err(|e| (CallFailureKind::BadArguments, e))
         })
 }
@@ -152,6 +231,8 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
 type Ticket = <CoreEngine as Engine>::Capability;
 
 pub(crate) struct Completion {
+    #[cfg(feature = "script-streams")]
+    pub(crate) id: u64,
     #[cfg(feature = "data-actor")]
     pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
     pub(crate) send: Finish,
@@ -167,6 +248,8 @@ fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool
 
 /// Owned call data for a synchronous Swift callback, or for the AppKit worker mailbox.
 pub enum Notice {
+    #[cfg(feature = "script-streams")]
+    Pull(u64),
     Cancel(u64),
     Start {
         id: u64,
@@ -180,11 +263,42 @@ pub enum Notice {
 }
 
 impl Notice {
+    /// Return true when the provider has yet to see the start and needs no cancellation.
+    pub fn cancel_queued(notices: &mut Vec<Self>, id: u64) -> bool {
+        let mut unclaimed = false;
+        notices.retain(|notice| match notice {
+            Self::Start { id: queued, .. } if *queued == id => {
+                unclaimed = true;
+                false
+            }
+            #[cfg(feature = "script-streams")]
+            Self::Pull(reader) => *reader != id,
+            _ => true,
+        });
+        unclaimed
+    }
+
     /// # Safety
     /// The callbacks copy borrowed bytes synchronously and must not reenter the session.
     pub unsafe fn send(self, owner: *mut c_void, receive: Receive, cancel: Cancel) {
         match self {
             Self::Cancel(id) => cancel(owner, id),
+            // An empty target is a pull on an existing ticket. A provider name is never empty.
+            #[cfg(feature = "script-streams")]
+            Self::Pull(id) => receive(
+                owner,
+                id,
+                0,
+                0,
+                0,
+                false,
+                0,
+                0,
+                b"".as_ptr(),
+                0,
+                b"".as_ptr(),
+                0,
+            ),
             Self::Start {
                 id,
                 stamp,
@@ -211,32 +325,105 @@ impl Notice {
     }
 }
 
+fn live_owner(engine: &CoreEngine, owner: &LiveOwner<Ticket>) -> bool {
+    match owner {
+        LiveOwner::Engine {
+            capability,
+            complete,
+        } => live(engine, capability, complete.as_ref()),
+        #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+        LiveOwner::CompiledCall { alive, .. } | LiveOwner::CompiledSub { alive, .. } => {
+            alive.load(std::sync::atomic::Ordering::Acquire)
+        }
+    }
+}
+
+#[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+fn matches_package(plan_pkg: &str, req_pkg: &str) -> bool {
+    plan_pkg == req_pkg || plan_pkg.strip_prefix("local/") == Some(req_pkg)
+}
+
+#[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+fn frame_sidecars(views: &[exact_library_session::Table], json: &[u8]) -> Vec<u8> {
+    if views.is_empty() {
+        return json.to_vec();
+    }
+    let mut out =
+        Vec::with_capacity(5 + views.iter().map(|v| 4 + v.len()).sum::<usize>() + json.len());
+    out.push(0xfe);
+    out.extend_from_slice(&(views.len() as u32).to_le_bytes());
+    for view in views {
+        let slice = view.bytes();
+        out.extend_from_slice(&(slice.len() as u32).to_le_bytes());
+        out.extend_from_slice(slice);
+    }
+    out.extend_from_slice(json);
+    out
+}
+
+#[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+fn split_sidecars(bytes: &[u8]) -> (Vec<Vec<u8>>, &[u8]) {
+    if bytes.first().copied() != Some(0xfe) || bytes.len() < 5 {
+        return (Vec::new(), bytes);
+    }
+    let count = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;
+    let mut at = 5usize;
+    let mut views = Vec::with_capacity(count);
+    for _ in 0..count {
+        let Some(len_bytes) = bytes.get(at..at + 4) else {
+            return (Vec::new(), bytes);
+        };
+        at += 4;
+        let len = u32::from_le_bytes(len_bytes.try_into().unwrap()) as usize;
+        let Some(slice) = bytes.get(at..at + len) else {
+            return (Vec::new(), bytes);
+        };
+        at += len;
+        views.push(slice.to_vec());
+    }
+    (views, &bytes[at..])
+}
+
 #[derive(Default)]
 pub struct Inbox {
     #[cfg(feature = "ibex-carrier")]
     pub(crate) requests: Vec<Nested<Ticket>>,
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    pub(crate) compiled: Vec<crate::library_services::CompiledPackageRequest>,
 }
 
 impl Pending<Ticket> {
     pub fn accepts(&self, engine: &CoreEngine, ticket: u64) -> bool {
         self.live
             .get(&ticket)
-            .is_some_and(|request| live(engine, &request.capability, request.complete.as_ref()))
+            .is_some_and(|request| live_owner(engine, &request.owner))
     }
 
     pub fn issuer<'a>(&self, engine: &'a CoreEngine, ticket: u64) -> Option<&'a str> {
-        engine.issuer(&self.live.get(&ticket)?.capability)
+        match &self.live.get(&ticket)?.owner {
+            LiveOwner::Engine { capability, .. } => engine.issuer(capability),
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { .. } | LiveOwner::CompiledSub { .. } => None,
+        }
     }
 
     #[cfg(not(exact_host_appkit))]
     pub fn retire(&mut self, engine: &mut CoreEngine, ticket: u64) -> bool {
         let_or_return!(Some(request) = self.live.remove(&ticket) => false);
-        engine.retire_module_call(&request.capability) == Verdict::Accepted
+        match &request.owner {
+            LiveOwner::Engine { capability, .. } => {
+                engine.retire_module_call(capability) == Verdict::Accepted
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { .. } | LiveOwner::CompiledSub { .. } => false,
+        }
     }
 
     pub fn append(&mut self, _inbox: &mut Inbox) {
         #[cfg(feature = "ibex-carrier")]
         self.inbox.append(&mut _inbox.requests);
+        #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+        self.compiled_inbox.append(&mut _inbox.compiled);
     }
 
     pub fn take_ordinary(&mut self) -> Vec<Call<Ticket>> {
@@ -244,11 +431,30 @@ impl Pending<Ticket> {
     }
 
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
+        self.collect_matching(engine, activated, None)
+    }
+
+    /// A collection may hold its calls until its first read completes.
+    #[cfg(exact_host_appkit)]
+    pub fn collect_input(
+        &mut self,
+        engine: &mut CoreEngine,
+        tickets: &[exact_engine_api::Ticket],
+    ) -> Vec<Notice> {
+        self.collect_matching(engine, false, Some(tickets))
+    }
+
+    fn collect_matching(
+        &mut self,
+        engine: &mut CoreEngine,
+        activated: bool,
+        tickets: Option<&[exact_engine_api::Ticket]>,
+    ) -> Vec<Notice> {
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
         let calls = engine.take_module_calls(activated);
         self.live.retain(|ticket, request| {
-            let live = live(engine, &request.capability, request.complete.as_ref());
+            let live = live_owner(engine, &request.owner);
             if !live {
                 changes.push(Notice::Cancel(*ticket));
             }
@@ -264,15 +470,23 @@ impl Pending<Ticket> {
                 self.ordinary.push(call);
                 continue;
             };
-            let gesture = activated
-                && plan
-                    .mutations
-                    .iter()
-                    .any(|m| plan.str(m.name) == call.target);
+            let gesture = tickets.map_or(activated, |issued| {
+                issued.contains(&CoreEngine::info(&call.capability).ticket)
+            }) && plan
+                .mutations
+                .iter()
+                .any(|m| plan.str(m.name) == call.target);
             ready.push((call.capability, row, call.args, None, gesture, origin));
         }
+        #[cfg(feature = "script-streams")]
+        let mut controls = Vec::new();
         #[cfg(feature = "ibex-carrier")]
         for nested in self.inbox.drain(..) {
+            #[cfg(feature = "script-streams")]
+            if nested.request.operation.starts_with('@') {
+                controls.push(nested);
+                continue;
+            }
             let plan = engine.plan();
             let Some(row) = plan.modules.iter().find(|m| {
                 plan.str(m.package) == nested.request.package
@@ -326,13 +540,19 @@ impl Pending<Ticket> {
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
+            #[cfg(feature = "script-streams")]
+            let reader = complete.as_ref().filter(|_| row.live).map(|c| c.id);
             self.live.insert(
                 id,
                 Live {
-                    capability,
+                    owner: LiveOwner::Engine {
+                        capability,
+                        complete,
+                    },
                     shape,
-                    complete,
                     sequence: 0,
+                    #[cfg(feature = "script-streams")]
+                    reader,
                     stream: row.live,
                 },
             );
@@ -345,6 +565,152 @@ impl Pending<Ticket> {
                 target,
                 args,
             });
+            #[cfg(feature = "script-streams")]
+            if reader.is_some() {
+                changes.push(Notice::Pull(id));
+            }
+        }
+        #[cfg(feature = "script-streams")]
+        for control in controls {
+            self.control(engine, control, &mut changes);
+        }
+        #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+        {
+            let plan = engine.plan();
+            for req in self.compiled_inbox.drain(..) {
+                match req {
+                    crate::library_services::CompiledPackageRequest::Call {
+                        package,
+                        operation,
+                        args_bytes,
+                        views,
+                        alive,
+                        reply,
+                    } => {
+                        if !alive.load(std::sync::atomic::Ordering::Acquire) {
+                            continue;
+                        }
+                        let Some(row) = plan.modules.iter().find(|m| {
+                            matches_package(plan.str(m.package), &package)
+                                && plan.str(m.declared) == operation
+                        }) else {
+                            reply(Err((
+                                "E_UNAVAILABLE".into(),
+                                format!("package {package}.{operation} is not linked in this app"),
+                            )));
+                            continue;
+                        };
+                        let (args, shape) = match wire(plan, row, &args_bytes) {
+                            Ok(pair) => pair,
+                            Err(msg) => {
+                                reply(Err(("E_INVALID".into(), msg)));
+                                continue;
+                            }
+                        };
+                        let args = frame_sidecars(&views, &args);
+                        let target =
+                            format!("{}.{}", plan.str(row.package), plan.str(row.declared));
+                        self.next += 1;
+                        let id = self.next;
+                        let stamp = CapabilityInfo {
+                            ticket: id,
+                            session: 1,
+                            generation: 1,
+                            owner: 1,
+                            kind: exact_engine_api::Kind::OneShot,
+                        };
+                        self.live.insert(
+                            id,
+                            Live {
+                                owner: LiveOwner::CompiledCall {
+                                    alive,
+                                    reply: Some(reply),
+                                },
+                                shape,
+                                sequence: 0,
+                                #[cfg(feature = "script-streams")]
+                                reader: None,
+                                stream: false,
+                            },
+                        );
+                        changes.push(Notice::Start {
+                            id,
+                            stamp,
+                            stream: false,
+                            gesture: true,
+                            origin: None,
+                            target,
+                            args,
+                        });
+                    }
+                    crate::library_services::CompiledPackageRequest::Subscribe {
+                        package,
+                        event,
+                        args_bytes,
+                        views,
+                        alive,
+                        on_event,
+                    } => {
+                        if !alive.load(std::sync::atomic::Ordering::Acquire) {
+                            continue;
+                        }
+                        let Some(row) = plan.modules.iter().find(|m| {
+                            matches_package(plan.str(m.package), &package)
+                                && plan.str(m.declared) == event
+                        }) else {
+                            on_event(Err(Some((
+                                "E_UNAVAILABLE".into(),
+                                format!(
+                                    "package event {package}.{event} is not linked in this app"
+                                ),
+                            ))));
+                            continue;
+                        };
+                        let (args, shape) = match wire(plan, row, &args_bytes) {
+                            Ok(pair) => pair,
+                            Err(msg) => {
+                                on_event(Err(Some(("E_INVALID".into(), msg))));
+                                continue;
+                            }
+                        };
+                        let args = frame_sidecars(&views, &args);
+                        let target =
+                            format!("{}.{}", plan.str(row.package), plan.str(row.declared));
+                        self.next += 1;
+                        let id = self.next;
+                        let stamp = CapabilityInfo {
+                            ticket: id,
+                            session: 1,
+                            generation: 1,
+                            owner: 1,
+                            kind: exact_engine_api::Kind::OneShot,
+                        };
+                        self.live.insert(
+                            id,
+                            Live {
+                                owner: LiveOwner::CompiledSub {
+                                    alive,
+                                    on_event: Some(on_event),
+                                },
+                                shape,
+                                sequence: 0,
+                                #[cfg(feature = "script-streams")]
+                                reader: None,
+                                stream: true,
+                            },
+                        );
+                        changes.push(Notice::Start {
+                            id,
+                            stamp,
+                            stream: true,
+                            gesture: false,
+                            origin: None,
+                            target,
+                            args,
+                        });
+                    }
+                }
+            }
         }
         for (capability, failure) in rejections {
             let _ = engine.deliver(&capability, Reply::Called(Err(failure)));
@@ -353,18 +719,115 @@ impl Pending<Ticket> {
         changes
     }
 
+    #[cfg(feature = "script-streams")]
+    fn control(
+        &mut self,
+        engine: &mut CoreEngine,
+        nested: Nested<Ticket>,
+        changes: &mut Vec<Notice>,
+    ) {
+        use exact_js_ibex::carrier::{CLOSE, NEXT};
+        let Nested {
+            capability,
+            request,
+            complete,
+        } = nested;
+        if !engine.accepts_reply(&capability) {
+            return (complete.send)(None);
+        }
+        if request.operation == YIELD {
+            let sequence = request.id;
+            let accepted = (sequence != 1
+                || engine.open_actor_read(&capability) == Verdict::Accepted)
+                && Value::from_bytes(&request.args).is_ok_and(|value| {
+                    engine.publish_module_value(&capability, sequence, value) == Verdict::Accepted
+                });
+            let pull = accepted && engine.accepts_reply(&capability);
+            return (complete.send)(pull.then(|| Ok(Vec::new())));
+        }
+        // A stream number belongs to one invocation. Two readers can both start at one.
+        let Ok(Value::Number(opened)) = Value::from_bytes(&request.args) else {
+            return (complete.send)(None);
+        };
+        let Some((id, pending)) =
+            self.live
+                .iter_mut()
+                .find_map(|(&id, entry)| match &mut entry.owner {
+                    LiveOwner::Engine {
+                        capability: cap,
+                        complete,
+                    } if entry.reader == Some(opened as u64)
+                        && cap.ticket() == capability.ticket() =>
+                    {
+                        Some((id, complete))
+                    }
+                    _ => None,
+                })
+        else {
+            if request.operation != CLOSE {
+                (complete.send)(None);
+            }
+            return;
+        };
+        match request.operation.as_str() {
+            NEXT if pending.is_none() => {
+                *pending = Some(complete);
+                changes.push(Notice::Pull(id));
+            }
+            CLOSE => {
+                pending.take();
+                self.live.remove(&id);
+                changes.push(Notice::Cancel(id));
+            }
+            _ => (complete.send)(None),
+        }
+    }
+
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
-        return_if!(request.complete.is_some() => Verdict::Dropped);
-        let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
-        let decoded = exact_js_value::from_json_text(text, &request.shape);
-        let_or_return!(Ok(value) = decoded => Verdict::Dropped);
-        let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
-        let verdict = engine.publish_module_value(&request.capability, sequence, value);
-        if verdict == Verdict::Accepted {
-            request.sequence = sequence;
+        match &mut request.owner {
+            LiveOwner::Engine {
+                capability,
+                complete,
+            } => {
+                #[cfg(feature = "script-streams")]
+                if request.reader.is_some() {
+                    return_if!(!engine.accepts_reply(capability) => Verdict::Dropped);
+                    let_or_return!(Some(finish) = complete.take() => Verdict::Dropped);
+                    let value = decode_sample(&request.shape, body)
+                        .map(|value| Value::list(vec![value]).to_bytes())
+                        .map_err(|(kind, message)| CallFailure::new(kind, message));
+                    (finish.send)(Some(value));
+                    return Verdict::Accepted;
+                }
+                return_if!(complete.is_some() => Verdict::Dropped);
+                let_or_return!(Ok(text) = std::str::from_utf8(body) => Verdict::Dropped);
+                let decoded = exact_js_value::from_json_text(text, &request.shape);
+                let_or_return!(Ok(value) = decoded => Verdict::Dropped);
+                let_or_return!(Some(sequence) = request.sequence.checked_add(1) => Verdict::Dropped);
+                let verdict = engine.publish_module_value(capability, sequence, value);
+                if verdict == Verdict::Accepted {
+                    request.sequence = sequence;
+                }
+                verdict
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { .. } => Verdict::Dropped,
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledSub { alive, on_event } => {
+                if !alive.load(std::sync::atomic::Ordering::Acquire) {
+                    return Verdict::Dropped;
+                }
+                let (views, json_body) = split_sidecars(body);
+                let Ok(bytes) = decode_value(&request.shape, json_body) else {
+                    return Verdict::Dropped;
+                };
+                if let Some(cb) = on_event {
+                    cb(Ok((bytes, views)));
+                }
+                Verdict::Accepted
+            }
         }
-        verdict
     }
 
     pub fn complete(
@@ -374,17 +837,67 @@ impl Pending<Ticket> {
         result: Result<impl AsRef<[u8]>, CallFailure>,
     ) -> Verdict {
         let_or_return!(Some(mut request) = self.live.remove(&ticket) => Verdict::Dropped);
-        return_if!(!live(engine, &request.capability, request.complete.as_ref()) => Verdict::Dropped);
-        let value = result.and_then(|body| {
-            decode_value(&request.shape, body.as_ref())
-                .map_err(|(kind, message)| CallFailure::new(kind, message))
-        });
-        if let Some(finish) = request.complete.take() {
-            (finish.send)(Some(value));
-            return Verdict::Idle;
+        return_if!(!live_owner(engine, &request.owner) => Verdict::Dropped);
+        match &mut request.owner {
+            LiveOwner::Engine {
+                capability,
+                complete,
+            } => {
+                #[cfg(feature = "script-streams")]
+                if request.reader.is_some() {
+                    if let Some(finish) = complete.take() {
+                        (finish.send)(Some(result.map(|_| Value::list(vec![]).to_bytes())));
+                    }
+                    return Verdict::Idle;
+                }
+                let value = result.and_then(|body| {
+                    decode_value(&request.shape, body.as_ref())
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
+                if let Some(finish) = complete.take() {
+                    (finish.send)(Some(value));
+                    return Verdict::Idle;
+                }
+                engine.deliver(capability, Reply::Called(value))
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { reply, .. } => {
+                let value = result.and_then(|body| {
+                    let (views, json_body) = split_sidecars(body.as_ref());
+                    decode_value(&request.shape, json_body)
+                        .map(|bytes| (bytes, views))
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
+                if let Some(reply) = reply.take() {
+                    match value {
+                        Ok((bytes, views)) => reply(Ok((bytes, views))),
+                        Err(err) => {
+                            let code = err.failure_code().to_owned();
+                            reply(Err((code, err.message)));
+                        }
+                    }
+                }
+                Verdict::Idle
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledSub { on_event, .. } => {
+                let value = result.and_then(|body| {
+                    let (_views, json_body) = split_sidecars(body.as_ref());
+                    decode_value(&request.shape, json_body)
+                        .map_err(|(kind, message)| CallFailure::new(kind, message))
+                });
+                if let Some(on_event) = on_event.take() {
+                    match value {
+                        Ok(_) => on_event(Err(None)),
+                        Err(err) => {
+                            let code = err.failure_code().to_owned();
+                            on_event(Err(Some((code, err.message))));
+                        }
+                    }
+                }
+                Verdict::Idle
+            }
         }
-
-        engine.deliver(&request.capability, Reply::Called(value))
     }
 }
 
@@ -652,6 +1165,31 @@ unsafe fn deliver_module(
     result == Verdict::Accepted
 }
 
+#[cfg(feature = "script-streams")]
+#[test]
+fn cancelling_a_reader_withdraws_only_its_queued_pulls() {
+    let start = Notice::Start {
+        id: 1,
+        stamp: CapabilityInfo {
+            ticket: 1,
+            session: 1,
+            generation: 1,
+            owner: 1,
+            kind: exact_engine_api::Kind::Subscription,
+        },
+        stream: true,
+        gesture: false,
+        origin: None,
+        target: "local/workspace.frames".into(),
+        args: vec![],
+    };
+    let mut queue = vec![start, Notice::Pull(1), Notice::Pull(2)];
+    assert!(Notice::cancel_queued(&mut queue, 1));
+    assert!(matches!(queue.as_slice(), [Notice::Pull(2)]));
+    assert!(!Notice::cancel_queued(&mut queue, 2));
+    assert!(queue.is_empty());
+}
+
 #[test]
 fn stream_overflow_has_a_public_code_but_no_provider_message() {
     for (body, code) in [
@@ -662,4 +1200,92 @@ fn stream_overflow_has_a_public_code_but_no_provider_message() {
         assert_eq!(error.failure_code(), code);
         assert!(!error.message.contains("private"));
     }
+}
+
+#[cfg(all(test, exact_app_library, exact_app_packages))]
+#[test]
+fn compiled_package_call_preserves_text_at_zero_alongside_bytes() {
+    use exact_engine_api::Platform;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::TypeKind;
+    use exact_scene::Metrics;
+    use std::sync::{atomic::AtomicBool, Arc};
+
+    struct Fixed;
+    impl Platform for Fixed {
+        fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
+            Metrics {
+                width: size,
+                height: size,
+                baseline: size,
+            }
+        }
+    }
+
+    let mut b = PlanBuilder::from_plan(
+        contract::compile("component App:\n  view:\n    text \"ok\"\n").unwrap(),
+    );
+    let str_ty = b.primitive(TypeKind::String);
+    let unit_ty = b.primitive(TypeKind::Unit);
+    // Record fields in canonical alphabetical order: `data` (bytes), `label` (string).
+    let opts = b.record("UploadOptions", &[("data", str_ty), ("label", str_ty)]);
+    let src = b.source("upload", &[opts], unit_ty);
+    b.module(
+        src,
+        ("uploader", "local/uploader"),
+        "upload",
+        false,
+        false,
+        "",
+        "",
+        "",
+    );
+    let plan = b.finish().unwrap().encode();
+
+    let mut pending = Pending::<Ticket>::default();
+    let args_bytes = Value::list(vec![Value::record(vec![
+        Value::str("@0"),
+        Value::str("@0"),
+    ])])
+    .to_bytes();
+    pending
+        .compiled_inbox
+        .push(crate::library_services::CompiledPackageRequest::Call {
+            package: "local/uploader".into(),
+            operation: "upload".into(),
+            args_bytes,
+            views: vec![exact_library_session::Table::from_vec(b"PNGDATA".to_vec())],
+            alive: Arc::new(AtomicBool::new(true)),
+            reply: Box::new(|_| {}),
+        });
+
+    let mut engine =
+        crate::core_engine(&plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+    let notices = pending.collect(&mut engine, false);
+    let Notice::Start { args, gesture, .. } =
+        notices.into_iter().next().expect("one Notice::Start")
+    else {
+        panic!("expected Notice::Start");
+    };
+    assert!(
+        gesture,
+        "native Apple compiled package call must pass gesture: true so activation: true ops run without a press"
+    );
+    let json_slice = if args.first() == Some(&0xfe) {
+        // Skip 0xfe sidecar framing to inspect the JSON payload sent to Swift.
+        let count = u32::from_le_bytes(args[1..5].try_into().unwrap()) as usize;
+        let mut at = 5;
+        for _ in 0..count {
+            let len = u32::from_le_bytes(args[at..at + 4].try_into().unwrap()) as usize;
+            at += 4 + len;
+        }
+        &args[at..]
+    } else {
+        &args[..]
+    };
+    let parsed: serde_json::Value = serde_json::from_slice(json_slice).unwrap();
+    assert_eq!(
+        parsed["label"], "@0",
+        "text field literally containing @0 must NOT be replaced with bytes (got {parsed})"
+    );
 }

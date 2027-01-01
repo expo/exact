@@ -18,7 +18,7 @@ class TablesApp {
     fun echoItems(items: Table<Item>): Table<Item> = items
 
     fun sumItems(items: Table<Item>): String {
-        if (items.isEmpty) return "empty"
+        if (items.isEmpty()) return "empty"
         var sum = 0.0
         for (row in items) sum += row.id
         val first = items[0].label

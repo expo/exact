@@ -575,8 +575,8 @@ class SceneBoxView: SceneLayerNode {
     }
     guard !pointerEventsNone, expandedHitBounds.contains(local) else { return nil }
     if macHitsEveryBox(), bounds.contains(local) { return self }
-    // A disabled button absorbs the click. Its press and focus guards still apply.
-    if isPressable { return self }
+    // A disabled button or pan boundary must still shield the view behind it.
+    if isPressable || pointerTarget.stopsPan { return self }
     if isDisabled { return nil }
     if isFocusableNode || listensHover || pointerTarget.hits || windowRegion.hits
       || headerFace.pinned
@@ -1075,3 +1075,16 @@ final class SceneProgressView: SceneBoxView {
 @inline(__always) private func macCollectionElement<T>(_: T) -> Bool { false }
 
 @MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }
+
+@inline(__always) func withPlatformPaint<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) func platformFill<T>(_: T, _: Snapshot, _: UInt32, _ paint: ExactScenePaint?)
+  -> ExactScenePaint?
+{ paint }
+@inline(__always) func refreshPlatformFill<T>(_: T, _: Snapshot, _: UInt32, _: SceneBoxView) {}
+
+@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? {
+  nil
+}
+
+@inline(__always) func platformCaption<T>(_: SessionView, _: Snapshot, _ ink: T?) -> T? { ink }
+@inline(__always) func needsCaptionRefresh<T>(_: T, _: Snapshot) -> Bool { false }

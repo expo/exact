@@ -176,14 +176,16 @@ final class SessionView: UIView {
     var layers: [UInt32: CALayer] = [:]
     let groupedLines = GroupedLines()
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
-    private var needsAppearanceRefresh = false
+    var needsAppearanceRefresh = false
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
+    func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer ?? layers[id] }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       sceneHit(self, point, event)
     }
   #else
     private var needsAppearanceRefresh: Bool { false }
     var objectIDs: Set<UInt32> { Set(views.keys) }
+    func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer }
   #endif
   #if COLOUR_SCOPES
     var installedColourScopes = Set<UInt32>()
@@ -538,7 +540,10 @@ final class SessionView: UIView {
         enableListPlacement(raw)
         try prepareButtonMetrics(self, raw, openAtCreation)
         #if DEVELOPMENT
-          try Self.installDevelopmentSites(raw, table: liveDevSites(for: screen))
+          // Bundled and live source locations belong to their own plans.
+          if !runsDeliveredPlan(self) {
+            try Self.installDevelopmentSites(raw, table: liveDevSites(for: screen))
+          }
         #endif
         #if NOTES && !RESIDENT
           if !CommandLine.arguments.contains("--notes-suite") {
@@ -659,6 +664,9 @@ final class SessionView: UIView {
     refreshBodyFonts()
     let colourChanged = traitCollection.hasDifferentColorAppearance(comparedTo: previous)
     if colourChanged { scheduleHatchAppearanceRefresh(self) }
+    if colourChanged || traitCollection.displayScale != previous?.displayScale {
+      refreshButtonMenus(self)
+    }
     #if APPEARANCE
       // UIKit updates descendants after this callback. Resolve their layer colours at layout.
       if colourChanged { needsAppearanceRefresh = true }
@@ -973,6 +981,7 @@ final class SessionView: UIView {
     containerAccess.insert(ObjectIdentifier(view))
     // Rows come and go while VoiceOver stays inside, so UIKit asks each time.
     view.accessibilityElementsBlock = { [weak self] in self?.accessibleContent(id, inside: true) }
+    listForTests(view, id)
   }
   /// The elements in `root`, or only those below it when it is a scroller that gives its own list.
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false, inside: Bool = false)
@@ -1045,10 +1054,8 @@ final class SessionView: UIView {
           orderKeeps[key] = []
           return []
         }
-        let layer = view?.layer ?? layers[id]
-      #else
-        let layer = view?.layer
       #endif
+      let layer = mountedLayer(id)
       if view == nil { pending.append(contentsOf: (snapshot?.children(id) ?? []).reversed()) }
       if let layer, let i = at[ObjectIdentifier(layer)] {
         placed.append((ObjectIdentifier(layer), i))
@@ -1108,6 +1115,7 @@ private func defersAppSession<T: UIView>(_: T.Type) -> Bool { false }
 private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
+private func runsDeliveredPlan(_: some UIView) -> Bool { false }
 @MainActor private func liveDevPlan<T: UIViewController>(for _: T?) -> Data? { nil }
 @MainActor private func liveDevSites<T: UIViewController>(for _: T?) -> Data? { nil }
 
@@ -1120,6 +1128,7 @@ private func closeAuthHost(_: some UIView) {}
 private func closeIntersections(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
+private func refreshButtonMenus(_: some UIView) {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}

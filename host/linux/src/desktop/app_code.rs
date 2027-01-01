@@ -1,6 +1,6 @@
 //! Connect compiled app code (`app.rs`, `app.c`) to GTK presenters (LLP 1279).
 use super::*;
-use crate::app_code::AppCode;
+use crate::app_code::{AppCode, AppIdentity};
 #[cfg(feature = "desktop-script-app-code")]
 use crate::{app_code::ScriptWithAppCode, worker::Requests};
 use exact_plan::Plan;
@@ -13,7 +13,7 @@ fn library_path() -> Result<std::path::PathBuf, String> {
         .with_file_name(api::app_code::FILE))
 }
 
-fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
+pub(super) fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
     let code = app
         .app_code
         .as_ref()
@@ -51,8 +51,10 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
     let dev_nav = (dev && plan.router.is_some())
         .then(|| data_dir(&app).ok())
         .flatten();
+    let identity = AppIdentity::new(&app.id, app.dev);
     let open = move |plan: &Plan| {
-        Ok(AppCode::open_file(&path, Some(digest), plan, HTTP)?.with_dev_nav(dev_nav.clone()))
+        let opened = AppCode::open_file(&path, Some(digest), plan, HTTP, identity.clone())?;
+        Ok(opened.with_dev_nav(dev_nav.clone()))
     };
     windows::run::<true, _>(app, plan, entry, dev, open)
 }
@@ -91,9 +93,16 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
     let dev_nav = (dev && plan.router.is_some())
         .then(|| folder.as_ref().ok().cloned())
         .flatten();
+    let identity = AppIdentity::new(&app.id, app.dev);
     let open = move |plan: &Plan| {
-        let app_code = AppCode::open_file(&path, Some(digest), plan, HTTP && code_http)?
-            .with_dev_nav(dev_nav.clone());
+        let app_code = AppCode::open_file(
+            &path,
+            Some(digest),
+            plan,
+            HTTP && code_http,
+            identity.clone(),
+        )?
+        .with_dev_nav(dev_nav.clone());
         let files = S::default();
         files.keep(folder.clone());
         ScriptWithAppCode::open(app_code, plan.clone(), module.clone(), files)
@@ -134,8 +143,25 @@ impl crate::Calls for QueriesWithAppCode {
         self.app_code.poll();
     }
 
+    fn poll_frame(&mut self) {
+        self.app_code.poll_frame();
+    }
+
+    fn has_pending_latest_streams(&self) -> bool {
+        self.app_code.has_pending_latest_streams()
+    }
+
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.app_code.dev_nav_dir()
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        self.app_code.window_active(active);
+    }
+
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        self.app_code.attach_platform_main(hook);
     }
 
     fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
@@ -175,10 +201,12 @@ pub fn run_queries<const HTTP: bool>(provider: api::Provider) -> Result<(), Stri
         let images = std::mem::take(&mut app.images);
         let asks = app.clone();
         app.images = images;
+        let identity = AppIdentity::new(&app.id, app.dev);
         let result = windows::run::<false, _>(app, plan, entry, dev, move |plan| {
             let needs = start::query_needs(&asks)?;
             let (queries, supervisor) = crate::live::Queries::start(file.clone(), needs)?;
-            let app_code = AppCode::open_file(&lib_path, Some(digest), plan, code_http)?;
+            let app_code =
+                AppCode::open_file(&lib_path, Some(digest), plan, code_http, identity.clone())?;
             let mut started = started.lock().unwrap();
             started.retain(|s: &std::thread::JoinHandle<()>| !s.is_finished());
             started.push(supervisor);
@@ -192,7 +220,13 @@ pub fn run_queries<const HTTP: bool>(provider: api::Provider) -> Result<(), Stri
         return result;
     }
     let catalogue = vector::decode(&app)?;
-    let app_code = AppCode::open_file(&lib_path, Some(digest), &plan, code_http)?;
+    let app_code = AppCode::open_file(
+        &lib_path,
+        Some(digest),
+        &plan,
+        code_http,
+        AppIdentity::new(&app.id, app.dev),
+    )?;
     let (queries, supervisor) = crate::live::Queries::start(file, start::query_needs(&app)?)?;
     let calls = QueriesWithAppCode { app_code, queries };
     let result = facts::resource_window(app, plan, entry, dev, catalogue, calls);
@@ -208,7 +242,14 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     let provider = if cfg!(feature = "script") {
         #[cfg(feature = "script")]
         {
-            if HTTP {
+            if cfg!(feature = "script-actor") {
+                #[cfg(feature = "script-actor")]
+                {
+                    api::Provider::OriginScriptActor
+                }
+                #[cfg(not(feature = "script-actor"))]
+                unreachable!()
+            } else if HTTP {
                 api::Provider::OriginScriptHttp
             } else {
                 api::Provider::OriginScript
@@ -253,15 +294,27 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     {
         options.surfaces = surface::App::new(&app);
     }
-    #[cfg(feature = "app-code-direct")]
+    #[cfg(feature = "script-actor")]
+    let client = script::actor::Client::take(&mut app)?;
+    #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
     let module = match &mut app.payload {
         Some(api::Payload::DeviceScript(_, module)) => Some(std::mem::take(module)),
         _ => None,
     };
+    #[cfg(not(feature = "script-actor"))]
     let folder = data_dir(&app);
+    let identity = AppIdentity::new(&app.id, app.dev);
     let connect: script::Connect = Box::new(move |plan, input| {
-        let app_code = AppCode::open_file(&path, Some(digest), plan, HTTP && code_http)?;
-        #[cfg(feature = "app-code-direct")]
+        let app_code = AppCode::open_file(
+            &path,
+            Some(digest),
+            plan,
+            HTTP && code_http,
+            identity.clone(),
+        )?;
+        #[cfg(feature = "script-actor")]
+        return client.collect_beside(app_code, plan, input);
+        #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
         if let Some(module) = module {
             #[cfg(feature = "app-http")]
             let calls: Box<dyn crate::Calls + Send> = if HTTP {
@@ -293,8 +346,11 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
             };
             return Ok(script::CollectionCalls::app_code(calls, input));
         }
-        let _ = folder;
-        Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
+        #[cfg(not(feature = "script-actor"))]
+        {
+            let _ = folder;
+            Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
+        }
     });
     window(app.name.clone(), options, move |font, channels| {
         origin::run::<MOTION>(

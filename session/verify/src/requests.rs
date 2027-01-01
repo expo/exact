@@ -9,12 +9,13 @@ use exact_session::{Carries, Provenance};
 
 pub use crate::failure_view::Target;
 
-const FAILURES: [FailureKind; 5] = [
+const FAILURES: [FailureKind; 6] = [
     FailureKind::Network,
     FailureKind::Timeout,
     FailureKind::Refused,
     FailureKind::Status,
     FailureKind::Decode,
+    FailureKind::Unsent,
 ];
 
 pub(crate) fn refused_after_delivery(turn: &Turn, ticket: Ticket) -> bool {
@@ -99,6 +100,11 @@ impl Checks {
                 self.cancelled += 1;
                 continue;
             };
+            if ctx.plan.kept_mutations.iter().any(|r| {
+                ctx.plan.str(ctx.plan.mutations[r.mutation.0 as usize].name) == request.target
+            }) {
+                continue;
+            }
             self.requests += 1;
             let Some(target) = Target::of(ctx.plan, &request.target) else {
                 self.gap.get_or_insert_with(|| {
@@ -181,7 +187,11 @@ impl Checks {
         calls: bool,
     ) -> Claim {
         let mut walked = walk.walked.clone();
-        walked.varied.push("each live HTTP capability receives one Network, Timeout, Refused, Status or Decode failure in a separate fork".into());
+        let requests = if ctx.plan.kept_mutations.is_empty() { "HTTP" } else { "ordinary HTTP" };
+        walked.varied.push(format!("each live {requests} capability receives one Network, Timeout, Refused, Status, Decode or Unsent failure in a separate fork"));
+        if !ctx.plan.kept_mutations.is_empty() {
+            walked.fixed.push("kept mutation requests belong to kept-interruptions and receive no ordinary failure probe".into());
+        }
         walked.fixed.retain(|x| !x.starts_with("HTTP answers"));
         walked.fixed.push("one failure per path; every other HTTP reply is withheld; inspect the settled scene before more input; a release already cancelled at the turn boundary gets no failure".into());
         let mut coverage = format!("{} failure outcomes delivered for {} live HTTP releases; {} already cancelled at their release boundary", self.outcomes, self.requests, self.cancelled);

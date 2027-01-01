@@ -141,6 +141,15 @@ struct MacScrollGeometry {
             true, "size_t", "list_rows", "void *, uint32_t, double *" => "let appListRows";
             true, "bool", "placed", "void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool" => "let appListPlaced";
         }
+        if selected.archive_plan.list_text && selected.native_hints {
+            bindings! { header, swift, prefix;
+                true, "size_t", "row_place", "void *, uint32_t" => "let appRowPlace";
+                true, "bool", "row_words", "void *, uint32_t, size_t, size_t, void *, void (*)(void *, size_t, uint32_t, const uint8_t *, size_t)" => "let appRowWords";
+                true, "void", "hold_rows", "void *, uint32_t" => "let appHoldRows";
+                true, "bool", "holds_rows", "void *" => "let appHoldsRows";
+            }
+            swift.push_str(include_str!("../swift/RowWords.swift"));
+        }
         writeln!(header, "{result} {prefix}place_lists(void *, double);").unwrap();
         writeln!(swift, r#"typealias ListPlacementRow = ExactSceneScrollPlacement
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {{ snapshot?.row(id, .scrollplacement) }}
@@ -447,10 +456,70 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    if selected.archive_plan.box_transforms {
+        let forms = selected.form_controls && selected.native_hints;
+        for (enabled, class) in [
+            (selected.field, "SceneTextField"),
+            (selected.field, "SceneSecureTextField"),
+            (selected.field, "SceneTextAreaView"),
+            (selected.field, "SceneTextAreaScroll"),
+            (forms, "MacFormView"),
+            (forms, "MacSwitch"),
+            (forms, "MacCheckbox"),
+            (forms, "MacSlider"),
+            (forms, "MacSelectButton"),
+            (forms && selected.archive_plan.date_picker, "MacTimePicker"),
+            (forms && selected.day_picker, "MacDatePicker"),
+            (forms && selected.archive_plan.file_picker, "MacFilePicker"),
+            (forms && selected.archive_plan.color_well, "MacColorWell"),
+            (forms && selected.stepper, "MacStepper"),
+        ] {
+            if enabled {
+                writeln!(
+                    swift,
+                    r#"extension {class} {{
+  override func accessibilityFrame() -> NSRect {{
+    projectedFrame() ?? super.accessibilityFrame()
+  }}
+}}"#
+                )
+                .unwrap();
+            }
+        }
+    } else {
+        swift.push_str("typealias MacListView = NSView\n");
+        swift_sources!(swift; selected.links && (selected.inline_paragraphs || selected.origin) => [
+            "extension NSView { @inline(__always) func projectedFrame(_: NSRect) -> NSRect? { nil } }\n"
+        ]);
+    }
     swift_sources!(swift; selected.archive_plan.mac_access_sets => [
         &format!("private let macTreeExpanded: UInt32 = {}, macTreeCollapsed: UInt32 = {}\n", exact_scene::state::EXPANDED, exact_scene::state::COLLAPSED),
         include_str!("../swift/AccessSets.swift")
-    ] else include_str!("../swift/NoAccessSets.swift"));
+    ] else if selected.archive_plan.box_transforms {
+        "typealias MacCollectionView = MacListView\nextension NSView { @inline(__always) func clearMacCollection() {} }\n"
+    } else {
+        include_str!("../swift/NoAccessSets.swift")
+    });
+    if selected.archive_plan.choice_keys {
+        header.push_str(exact_apple_tool::selection::CHOICE_HEADER);
+        writeln!(
+            swift,
+            "let choiceUnavailable: UInt32 = {}",
+            exact_scene::state::ARIADISABLED | exact_scene::state::HIDDEN
+        )
+        .unwrap();
+        swift.push_str(include_str!("../../../apple/scene/ChoiceKeys.swift"));
+        swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
+    } else if selected.archive_plan.mac_key_groups {
+        swift.push_str(r#"
+func choiceControlled(_: Snapshot, _: UInt32) -> Bool { false }
+func choiceHidden(_: Snapshot, _: UInt32, _: UInt32) -> Bool { false }
+extension MacKeyGroups {
+  static func choiceInput(_: NSEvent) -> String? { nil }
+  static func choiceCommand(_: NSEvent, _: SessionView, _: Snapshot, _: FocusGroup, _: FocusStop) -> Bool { false }
+}
+"#);
+    }
     if selected.archive_plan.mac_key_groups {
         header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
@@ -1081,7 +1150,7 @@ fn emit_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
-  @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
+  @inline(__always) func show(_: MacButtonFace, _: SessionView, _: Snapshot, _: inout MacUpdateFonts) {}
 }
 typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }

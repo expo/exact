@@ -123,7 +123,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), in an app that uses a Swift provider, including one from a standard package. An installed toolchain refuses every app with this setting. A [seeded Swift preview](#seed-a-swift-preview) has UIKit’s drawing.
 - `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
-- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
+- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 
@@ -313,6 +313,8 @@ cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.co
 If `apple.environment` reports a missing catalogue or a stale stamp, rerun the prebuild before building again. If the prebuild itself reports the same error, move `target/skelios/published/simulator/<hash>` aside and retry both commands. Use the hash after `inputs` in the message.
 
 For a large app, measure a fresh launch of the standalone build up to the first screen you can use. Record the time to open a second tab separately. Exact checks computed styles even in a closed tab. When the same property uses the same compiled expression many times, Exact can reuse the check during launch. Each view still reads the current value when it appears.
+
+When you build an iOS release with a Core host compiled for your app, Exact optimizes the plan reader for speed at 65,536 binding rows or more. Rebuild the app to pick up this change. Sending a new plan to an installed host leaves its reader unchanged.
 
 In this example, measure launch up to the “Details” button, then tap it to mount the two bars. You can keep both widths bound to the same state.
 

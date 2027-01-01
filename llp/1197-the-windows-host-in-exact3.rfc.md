@@ -178,7 +178,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
   once while it stays mounted. A completed picture wakes the window
-  even when the app has no data reads. Keep 32 MiB of decoded pictures for
+  even when the app has no data reads. Follow redirects by the policy of
+  LLP 1240.003 D1. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.
@@ -5033,8 +5034,10 @@ entry.
     Keep passwords outside TSF. Qualify voice and touch input separately.
   - Accept a literal `placeholder` on ordinary inputs and textareas in
     the [private form](../host/windows/form/letter.contract). Draw it
-    with the empty field’s DirectWrite format only while the live store
-    is empty and outside composition. Use the light `::placeholder`
+    with the empty field’s DirectWrite format, or at a literal size of its
+    own (LLP 1271.002 D1), up to 16 in an input, whose box cuts taller
+    letters. Draw it only while the live store is empty and outside
+    composition. Use the light `::placeholder`
     color from the same display revision (LLP 1211 D3) or `#58697a`.
     Redraw the whole field interior when the hint appears or disappears.
     Keep the authored name. Expose the hint as [HelpText](https://learn.microsoft.com/en-us/uwp/api/windows.ui.xaml.automation.automationproperties.helptext).

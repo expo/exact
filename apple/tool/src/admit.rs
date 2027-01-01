@@ -14,7 +14,7 @@ use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
-use exact_schema::{ControlKind, NodeType, PropId};
+use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
@@ -67,6 +67,12 @@ pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
+/// The uniform renderer paints a glyph atlas without a separate outline pass.
+pub fn uniform_stroke_refusal(plan: &Plan) -> Option<&'static str> {
+    plan.bindings.unique_iter().any(|b| b.is_style(StyleId::TextStrokeWidth) || b.is_style(StyleId::TextStrokeColor))
+        .then_some("The uniform renderer cannot draw `-webkit-text-stroke`. Remove `renderer` from app.json or remove the stroke.")
+}
+
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
@@ -82,7 +88,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
-        ("value.style.animation", "Use a named keyframes rule. On Android, remove `visibility` from the stops. On iOS and macOS, animate visibility once from visible to hidden on a page box, as in `fadeAway 600ms both`. Remove other animations, `visibility`, `transition` and any `motion(..., then=...)` wait on that box."),
+        ("value.style.animation", "Use a named keyframes rule. On Android, iOS and macOS, set visibility at every stop on a page box outside SVG drawings and use a whole number of plays. Use a keyword easing such as `linear` on the animation and omit easing on the stops. iOS and macOS also accept `steps(2, end)`. Only opacity can share the visibility track. On Android, combine them only in a single two-stop fade from visible to hidden, as in `fadeAway 600ms both`. Remove other animations, `transition` and any `motion(..., then=...)` wait on that box."),
         ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
@@ -95,6 +101,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.fit", TEXT_FIT_HINT),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
         ("value.style.background_image", r#"Use one to four literal gradients on a view, as in background-image="linear-gradient(white, black)". Keep stops within 16777216px of the start. On Android, use only linear and radial gradients with percentage stops."#),
+        ("value.style.text_stroke", "Apply `-webkit-text-stroke` to a standalone horizontal text label. Remove selection, markup, ellipsis and rolling digits."),
+        ("style.text_stroke_", "Remove `-webkit-text-stroke` or use a standalone AppKit, UIKit or web label."),
         ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a `textarea`, or on an `input` with `-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
@@ -102,7 +110,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
         ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
         ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
-        ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
+        ("value.style.scroll_behavior", r#"On iOS and macOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
         ("list.window-insets", "put padding and gap on the row wrapper inside the virtualized `<list>` rather than `padding`/`gap` directly on `<list>`"),
@@ -114,7 +122,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.truncationchange", "Build a standalone UIKit app to hear whether a text is cut, or always offer the full text."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
-        ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
+        ("handlers.toggle-target", "Only the web, macOS, Windows and Linux report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
@@ -796,7 +804,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "For an HTTPS page, set `height`, `sandbox` and `navigate=`. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(
@@ -1064,25 +1072,33 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
-                Role::Row => {
+                Role::Row | Role::Toolbar => {
                     node.node_type == NodeType::View as u8
                         && !exact_core_plan::has_press_action(plan, &node)
-                }
-                Role::Toolbar => {
-                    last_prop(plan, &node, PropId::ToolbarPlacement)
-                        .and_then(|b| single_constant_word(plan, &b))
-                        .as_deref()
-                        == Some("bottom")
+                        && (role == Role::Row
+                            || last_prop(plan, &node, PropId::ToolbarPlacement).is_none_or(|b| {
+                                single_constant_word(plan, &b).as_deref() == Some("bottom")
+                            }))
                 }
                 Role::Spinbutton if hosts_spinbutton(plan, &node) => true,
+                Role::Combobox if node.node_type == NodeType::TextInput as u8 => {
+                    !exact_core_plan::vertical_input(plan, &node)
+                        && last_prop(plan, &node, PropId::SemanticTag).is_none_or(|b| {
+                            selection::literal_string(plan, b.expr) != Some("textarea")
+                        })
+                        && last_prop(plan, &node, PropId::Type)
+                            .is_none_or(|b| selection::literal_string(plan, b.expr) == Some("text"))
+                }
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
                 }
                 _ => role.presented(Host::Uikit),
             };
-            let closed =
-                exact_core_plan::closed_string_words(plan, rb, |raw| match Role::authored(raw) {
+            let closed = exact_core_plan::closed_string_words(
+                plan,
+                rb,
+                |raw| match Role::authored(raw) {
                     Ok(Some(role)) if !presented(role) => {
                         let name = role.name();
                         let key = format!("host.ios.unpresented-role.{name}");
@@ -1097,6 +1113,18 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 key,
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
+                            );
+                        } else if role == Role::Toolbar {
+                            refuse(
+                                key,
+                                "UIKit needs a container for `role=\"toolbar\"`.".into(),
+                                "Put the role on a row or column and the press action on each button. Omit `toolbarPlacement` in the page or use `bottom` for the native bar.",
+                            );
+                        } else if role == Role::Combobox {
+                            refuse(
+                                key,
+                                r#"UIKit needs a text field for `role="combobox"`."#.into(),
+                                r#"Put role="combobox" on a single-line input with type="text" or no type."#,
                             );
                         } else if role == Role::Row {
                             refuse(
@@ -1120,7 +1148,8 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                         format!("iOS (UIKit) refuses invalid `role=\"{raw}\"`: {err}"),
                         "use a valid UIKit-presented role from `scene/tables/scene.json`",
                     ),
-                });
+                },
+            );
             if !closed {
                 refuse(
                     "host.ios.unproven-role".into(),

@@ -8,7 +8,12 @@ pub(super) type NodeSet =
     std::collections::HashSet<u32, BuildHasherDefault<exact_schema::IdHasher>>;
 
 /// A node and its generation.
-#[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+#[cfg(any(
+    feature = "dialogs",
+    feature = "focus-groups",
+    feature = "popover-actions",
+    feature = "status-item"
+))]
 pub(super) type Mount = (u32, u32);
 
 pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
@@ -17,7 +22,11 @@ pub(crate) fn displayed(scene: &exact_scene::Snapshot, node: u32) -> bool {
 
 /// Whether `showPicker` can open a control that nothing covers or makes inert. The engine has
 /// refused a disabled one. `gtk` is false for the window that paints its own controls.
-#[cfg(all(feature = "status-item", feature = "kept-window"))]
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
 pub(crate) fn opens_picker<const D: bool, const E: bool, const R: bool, const S: u32>(
     scene: &exact_scene::Snapshot,
     companion: &TerminalCompanion,
@@ -47,7 +56,12 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    #[cfg(any(feature = "dialogs", feature = "focus-groups"))]
+    #[cfg(any(
+        feature = "dialogs",
+        feature = "focus-groups",
+        feature = "popover-actions",
+        feature = "status-item"
+    ))]
     pub(super) fn mount(&self, node: u32) -> Option<Mount> {
         Some((node, self.snapshot.item(node)?.node.generation))
     }

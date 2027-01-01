@@ -155,7 +155,7 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
 pub(super) fn provider(_app: &App, _plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
     if exact_core_plan::native_tables::plan_uses_transfers(_plan)
-        || presenter::needs_commands(_plan)
+        || presenter::needs_commands(_plan, &interactions(_plan, false))
         || cfg!(feature = "tray") && status_item(_plan)
         || interactions(_plan, false).motion
         || transport(_app, _plan) != Transport::Offline

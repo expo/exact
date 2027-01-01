@@ -76,6 +76,7 @@ fn verify_runner(
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::PictureCache => " --features picture-cache",
+            api::Runner::Sounds => " --features sounds",
             api::Runner::AppCode => " --features app-code",
             api::Runner::AppCodeHttp => " --features app-code-http",
             api::Runner::Script => " --features script",
@@ -185,7 +186,10 @@ pub(super) fn check(
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
         app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
@@ -379,7 +383,10 @@ pub(super) fn compile_with(
     let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
-        app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
+        app.app_code = Some(
+            api::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names()),
+        );
         app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     if testing && !root.join("app.json").exists() {
@@ -804,7 +811,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         "host": {"runner": runner, "protocol": api::protocol(package.runner)},
     });
     if portable && (!release || package.modules.is_none()) {
-        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query or uniform renderer). Use a folder for --out instead.".into());
+        return Err("A single .exe needs --release and an app compiled with Cargo (compiled app code, a surface, native module, Rust query, declared sound or uniform renderer). Use a folder for --out instead.".into());
     }
     let name = package.app.file_name();
     let bundle = output.join(&name);
@@ -1135,7 +1142,7 @@ export function ask(token: string): string {
     }
 
     #[test]
-    fn setup_needs_each_general_program_and_no_picture_cache() {
+    fn setup_needs_each_general_program_and_none_for_a_single_need() {
         let without = |missing: api::Runner| {
             general(|runner| match runner == missing {
                 true => Err(runner.program()),
@@ -1143,6 +1150,7 @@ export function ask(token: string): string {
             })
         };
         without(api::Runner::PictureCache).unwrap();
+        without(api::Runner::Sounds).unwrap();
         without(api::Runner::Standard).unwrap_err();
         without(api::Runner::Sockets).unwrap_err();
         without(api::Runner::Video).unwrap_err();

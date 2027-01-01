@@ -243,8 +243,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             table.unsigned.insert(ticket);
                         }
                         if self.test_live(ticket) {
+                            // A kept mutation hears that no server has it, and is sent again.
+                            let kept = self.engine.read_engine().is_kept_request(ticket);
                             let reply = Reply::Failed {
-                                kind: exact_engine_api::FailureKind::Refused,
+                                kind: if kept {
+                                    exact_engine_api::FailureKind::Unsent
+                                } else {
+                                    exact_engine_api::FailureKind::Refused
+                                },
                                 message: unsigned.why,
                             };
                             if let Err(why) = self.test_delivery(ticket, reply, false) {
@@ -271,7 +277,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.subscribe_asked(faults);
         let mut table = faults.lock();
-        served | self.serve_stream(&mut table) | self.show_reminder(&mut table)
+        served | self.serve_stream(&mut table) | self.show_reminder(&mut table) | self.end_motion()
     }
 
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An

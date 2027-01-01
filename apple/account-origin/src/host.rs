@@ -557,7 +557,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             let owed = inbox.clone();
             let picture = work.picture().cloned();
             #[cfg(feature = "account-actor")]
-            let peer = work.actor_address();
+            let peers = work.actor_addresses();
             #[cfg(feature = "account-actor")]
             let stream = work.actor_stream().map(|body| {
                 let task = BodyTask(Arc::downgrade(&carrier), id);
@@ -568,7 +568,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 let request = crate::Request {
                     picture,
                     #[cfg(feature = "account-actor")]
-                    peer,
+                    peers,
                     #[cfg(feature = "account-actor")]
                     stream,
                     id,
@@ -578,7 +578,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     body: out.body.to_vec(),
                 };
                 #[cfg(feature = "account-actor")]
-                let bearer = peer.and_then(|_| {
+                let bearer = request.peers.as_ref().and_then(|_| {
                     request.headers.iter().find_map(|(name, value)| {
                         (name == "Authorization")
                             .then(|| value.strip_prefix("Bearer "))
@@ -703,6 +703,11 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
     /// Requests the origin told the carrier to cancel.
     pub fn cancelled(&self) -> u64 {
         self.cancelled
+    }
+
+    #[cfg(feature = "account-modules")]
+    pub(crate) fn window_of(&self, mount: u64) -> u64 {
+        W::showing(&self.shown, mount)
     }
 
     /// The engine shown as `mount`, when it still is: a view of an earlier mount is refused,
@@ -885,6 +890,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountOrigin<B, D
     /// saved.
     pub fn close_window(&mut self, id: u64) {
         self.shown.close(id);
+        #[cfg(feature = "account-modules")]
+        self.providers.close(id);
         #[cfg(feature = "app-sources")]
         if let Some(app) = &mut self.app {
             app.close(id);

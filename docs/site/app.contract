@@ -49,6 +49,7 @@ routes nav:
   stocktake "/docs/examples/stocktake" render=build
   sentry "/docs/examples/sentry" render=build
   sentryDiagnostics "/docs/examples/sentry/diagnostics" render=build
+  softwear "/docs/examples/softwear" render=build
   shop "/docs/examples/shop" render=build
   sdui "/docs/examples/sdui" render=build
   terminalHarness "/docs/examples/terminal-harness" render=build
@@ -75,11 +76,13 @@ routes nav:
   blood "/docs/learn/blood" render=build
   swift "/docs/learn/swift" render=build
   kotlin "/docs/learn/kotlin" render=build
+  alien "/docs/learn/alien" render=build
   forma "/docs/learn/forma" render=build
   styles "/docs/learn/styles" render=build
   motion "/docs/learn/motion" render=build
   studio "/docs/learn/studio" render=build
   data "/docs/learn/data" render=build
+  orders "/docs/learn/orders" render=build
   webData "/docs/learn/data-on-the-web" render=build
   rustData "/docs/learn/rust-data" render=build
   serverDrivenUi "/docs/learn/server-driven-ui" render=build
@@ -224,6 +227,7 @@ routes nav:
   docsReferencePitfallsAccessHatches "/docs/reference/pitfalls/access-hatches" render=build
   docsReferencePitfallsWebsites "/docs/reference/pitfalls/websites" render=build
   docsReferencePitfallsDrivingAndTesting "/docs/reference/pitfalls/driving-and-testing" render=build
+  docsReferencePitfallsBuilding "/docs/reference/pitfalls/building" render=build
   contractFunctions "/docs/reference/contract-functions" render=build
   controls "/docs/reference/controls" render=build
   elements "/docs/reference/elements" render=build
@@ -242,7 +246,6 @@ routes nav:
   gameEffects "/docs/reference/game-effects" render=build
   gameCrates "/docs/reference/game-crates" render=build
   gamePitfalls "/docs/reference/game-pitfalls" render=build
-  components "/dev-components" render=build
   agents "/docs/agents" render=build
   contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build

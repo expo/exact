@@ -43,6 +43,8 @@ pub enum PaintValue {
     None,
     Current,
     Pair([u32; 2]),
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    Platform(u16, [u32; 2]),
     /// A role's pair where the platform draws that role in the accent.
     Accent([u32; 2]),
     Origin([u32; 2], u8),
@@ -71,7 +73,19 @@ pub enum PaintValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxList {
     pub text: alloc::borrow::Cow<'static, str>,
-    pub matrix: [u32; 6],
+    pub matrix: BoxMatrix,
+}
+
+#[cfg(any(not(exact_core_product), exact_box_transforms))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMatrix {
+    Affine([u32; 6]),
+    /// Degrees and reciprocal camera distance, both stored as float bits.
+    Tilt {
+        about_x: bool,
+        degrees: u32,
+        inverse: u32,
+    },
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -87,6 +101,13 @@ pub fn rotates(b: &BindingsRow) -> bool {
 /// millisecond, and refuses a time past 2^53, where an `f64` no longer counts each one.
 pub fn session_ms(at: f64) -> Option<u32> {
     (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
+}
+
+/// The milliseconds from `start`, a [`session_ms`], to `now` on the session clock. Below zero
+/// before the start.
+pub fn since_start(now: f64, start: u32) -> f64 {
+    let whole = now as i64;
+    f64::from((whole as u32).wrapping_sub(start) as i32) + (now - whole as f64)
 }
 
 pub fn symbol_level(value: f32) -> u32 {
@@ -159,8 +180,10 @@ pub struct ColourScope {
 impl PaintInputs<'_> {
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub fn matrix(&self) -> Option<[f32; 6]> {
-        self.transform_list
-            .map(|list| list.matrix.map(f32::from_bits))
+        self.transform_list.and_then(|list| match list.matrix {
+            BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
+            BoxMatrix::Tilt { .. } => None,
+        })
     }
 
     pub fn colour_scope(&self) -> Option<ColourScope> {
@@ -227,7 +250,13 @@ pub struct ScaleOrigin {
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
     pub drop_shadows: &'a [ShadowLayer],
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_width: f32,
+    #[cfg(any(not(exact_core_product), exact_text_line_ink, exact_core_dynamic))]
+    pub text_stroke_color: Option<[u32; 2]>,
     pub text_shadow: Option<&'a ShadowLayer>,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub platform_background: Option<u16>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -530,6 +559,11 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                    V::Platform(key, pair) => {
+                        detail[0] = key.into();
+                        pair
                     }
                     V::RolePair(role, pair) => {
                         detail[0] = role.into();
@@ -1005,6 +1039,18 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             #[cfg(exact_theme_modes)]
             Op::Moded { .. } => return None,
             Op::Empty => {}
+        }
+    }
+    #[cfg(exact_visibility_keyframes)]
+    {
+        const START: u16 = crate::vocab::StyleId::AnimationStartTime as u16;
+        // A start that the app chooses leaves the number of its choice there, not a time.
+        let chosen = |s: &Source| matches!(s, Source::Choice(START, _));
+        if !out.animations[0].is_empty()
+            && out.animation_start.is_none()
+            && !entries.iter().any(chosen)
+        {
+            out.animation_start = props.style_choice(START);
         }
     }
     Some(out)

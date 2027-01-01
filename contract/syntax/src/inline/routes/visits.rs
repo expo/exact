@@ -29,7 +29,13 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
+    let mut seen = errors.len();
     'request: for (resource, r) in root.resources.iter().enumerate() {
+        // A second source follows the first one and has its gate, so one refusal stands for both.
+        let refused = errors.len() > std::mem::replace(&mut seen, errors.len());
+        if refused && r.name.contains("@else") {
+            continue;
+        }
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
@@ -50,10 +56,20 @@ pub(in crate::inline) fn visit_inputs(
                 }
             };
             let Some(&slot) = slots.get(name.as_str()) else {
-                if visits.contains_key(&name)
-                    || (before.is_some() && settled.contains(name.as_str()))
-                {
+                if before.is_some() && settled.contains(name.as_str()) {
                     errors.push(refuse("before its input state initializes"));
+                    continue 'request;
+                }
+                if let Some((source, _)) = visits.get(&name) {
+                    if source == owner && root.resources[..resource].iter().any(|r| r.name == name)
+                    {
+                        continue;
+                    }
+                    errors.push(match source == owner {
+                        true if authored(&name) == authored(&r.name) => own(r),
+                        true => later(r, &name),
+                        false => refuse("unless it is an earlier resource of this visit"),
+                    });
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
@@ -88,14 +104,78 @@ pub(in crate::inline) fn visit_inputs(
     inputs
 }
 
-/// List of all active `Entry` visits currently on route `route_name`.
+/// `refresh all` names a resource that each visit of a route's screen has for itself.
+pub(in crate::inline) fn shared_refreshes(
+    body: &[crate::Stmt],
+    resources: &[crate::ast::ResourceDecl],
+    visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
+    errors: &mut Vec<super::SyntaxError>,
+) {
+    for stmt in body {
+        match stmt {
+            crate::Stmt::Refresh {
+                target,
+                all: true,
+                span,
+                ..
+            } if !visits.contains_key(target) && resources.iter().any(|r| r.name == *target) => {
+                let name = target.split('#').next().unwrap();
+                errors.push(super::SyntaxError {
+                    id: "syntax-refresh-all",
+                    message: format!(
+                        "`refresh all` asks for every open visit of a route's screen, and no such \
+                         screen declares `{name}`. Write `refresh {name}`, which asks for all of it."
+                    ),
+                    span: *span,
+                });
+            }
+            _ => {}
+        }
+        for block in stmt.blocks() {
+            shared_refreshes(block, resources, visits, errors);
+        }
+    }
+}
+
+/// The name that the author wrote, also for a request of a resource with a second source.
+fn authored(name: &str) -> &str {
+    name.split(['#', '@']).next().unwrap()
+}
+
+fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
+    let resource = r.name.split('#').next().unwrap();
+    super::SyntaxError {
+        id: "syntax-child-request-state",
+        message: format!(
+            "Route resource `{resource}` cannot read its own answer or status to decide what it \
+             asks. Keep what it needs in a state, or read another resource declared above it."
+        ),
+        span: r.span,
+    }
+}
+
+fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
+    let resource = r.name.split('#').next().unwrap();
+    let input = read.split('#').next().unwrap();
+    super::SyntaxError {
+        id: "syntax-child-request-state",
+        message: format!(
+            "Route resource `{resource}` reads `{input}`, which is declared below it. The requests \
+             of a screen run in the order of their declarations, so declare `{input}` above \
+             `{resource}`."
+        ),
+        span: r.span,
+    }
+}
+
+/// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.
 /// When `file` declares settled route guards, returns `[]` while `@route_hold` is true
 /// so lifted visit-owned `resources.each` fire 0 protected requests during `Hold`
 /// (`LLP 1212.001` D2).
 pub(in crate::inline) fn route_visits_expr(
     file: &File,
     routes: &RoutesDecl,
-    route_name: &str,
+    names: &[String],
     span: Span,
 ) -> Expr {
     let tabbed = routes.rows.iter().any(|r| r.tab);
@@ -130,16 +210,10 @@ pub(in crate::inline) fn route_visits_expr(
             span,
         )
     };
-    let name_eq = Expr::Binary(
-        BinOp::Eq,
-        Box::new(Expr::Member(
-            Box::new(Expr::Ident("@re".into(), span)),
-            "name".into(),
-            span,
-        )),
-        Box::new(Expr::Str(route_name.into(), span)),
-        span,
-    );
+    let rows: Vec<_> = (routes.rows.iter())
+        .filter(|row| names.contains(&row.name))
+        .collect();
+    let name_eq = visits_any("@re", &rows, span);
     let pred = if settled_guards {
         Expr::Binary(
             BinOp::And,
@@ -150,8 +224,8 @@ pub(in crate::inline) fn route_visits_expr(
     } else {
         name_eq
     };
-    let row = routes.rows.iter().find(|row| row.name == route_name);
-    let pred = match row.and_then(|row| not_refused(file, routes, row, "@re")) {
+    // Routes that share an arm share their guards.
+    let pred = match not_refused(file, routes, rows[0], "@re") {
         Some(asked) => Expr::Binary(BinOp::And, Box::new(pred), Box::new(asked), span),
         None => pred,
     };
@@ -169,34 +243,77 @@ pub(in crate::inline) fn route_visits_expr(
     )
 }
 
+/// The answer at `index` of a resource over a list, as a list of at most one value. `at` would
+/// put an optional answer inside a second option, which no type can hold.
+fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
+    let name = Expr::Ident(name.into(), span);
+    let one = |subject: Expr| Expr::Match {
+        subject: Box::new(subject),
+        var: "@val".into(),
+        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
+        none: Box::new(Expr::List(Vec::new(), span)),
+        span,
+    };
+    if !matches!(shape, TypeExpr::Option(..)) {
+        return one(Expr::Call("at".into(), vec![name, index], span));
+    }
+    let next = Expr::Binary(
+        BinOp::Add,
+        Box::new(index.clone()),
+        Box::new(Expr::Number(1.0, span)),
+        span,
+    );
+    let member = Expr::Call("slice".into(), vec![name, index, next], span);
+    let present = Expr::Arrow {
+        params: vec!["@member".into()],
+        body: Box::new(one(Expr::Ident("@member".into(), span))),
+        span,
+    };
+    let mapped = Expr::Call("map".into(), vec![member, present], span);
+    Expr::Call("flat".into(), vec![mapped], span)
+}
+
+/// The first of `answers`, or `fallback`. An optional answer needs no fallback: its zero is `none`.
+fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> Expr {
+    let first = Expr::Call("first".into(), vec![answers], span);
+    if matches!(shape, TypeExpr::Option(..)) {
+        return first;
+    }
+    Expr::Match {
+        subject: Box::new(first),
+        var: "@hit".into(),
+        some: Box::new(Expr::Ident("@hit".into(), span)),
+        none: Box::new(fallback),
+        span,
+    }
+}
+
+/// The optional answer that the row at `index` asked for.
+pub(in crate::inline) fn optional_row_answer(
+    name: &str,
+    index: Expr,
+    shape: &TypeExpr,
+    span: Span,
+) -> Expr {
+    let answers = answer_at(name, index, shape, span);
+    first_answer(answers, shape, Expr::None(span), span)
+}
+
 /// Lookup expression selecting the single visit-owned member from lifted
 /// `each` resource `lifted_name` whose visit id matches `visit_id_expr`.
 pub(in crate::inline) fn route_resource_lookup_expr(
     visits: &Expr,
     lifted_name: &str,
     visit_id_expr: Expr,
+    shape: &TypeExpr,
     fallback: Expr,
     span: Span,
 ) -> Expr {
-    let at_item = Expr::Call(
-        "at".into(),
-        vec![
-            Expr::Ident(lifted_name.into(), span),
-            Expr::Ident("@ri".into(), span),
-        ],
-        span,
-    );
-    let some_list = Expr::Match {
-        subject: Box::new(at_item),
-        var: "@val".into(),
-        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
-        none: Box::new(Expr::List(Vec::new(), span)),
-        span,
-    };
+    let some_list = answer_at(lifted_name, Expr::Ident("@ri".into(), span), shape, span);
     let eq_id = Expr::Binary(
         BinOp::Eq,
         Box::new(Expr::Member(
-            Box::new(Expr::Ident("@rv".into(), span)),
+            Box::new(Expr::Ident("@candidate".into(), span)),
             "id".into(),
             span,
         )),
@@ -208,7 +325,7 @@ pub(in crate::inline) fn route_resource_lookup_expr(
         vec![
             visits.clone(),
             Expr::Arrow {
-                params: vec!["@rv".into(), "@ri".into()],
+                params: vec!["@candidate".into(), "@ri".into()],
                 body: Box::new(Expr::Ternary(
                     Box::new(eq_id),
                     Box::new(some_list),
@@ -221,14 +338,7 @@ pub(in crate::inline) fn route_resource_lookup_expr(
         span,
     );
     let flat = Expr::Call("flat".into(), vec![mapped], span);
-    let first = Expr::Call("first".into(), vec![flat], span);
-    Expr::Match {
-        subject: Box::new(first),
-        var: "@hit".into(),
-        some: Box::new(Expr::Ident("@hit".into(), span)),
-        none: Box::new(fallback),
-        span,
-    }
+    first_answer(flat, shape, fallback, span)
 }
 
 /// Construct the zero (or `else empty(...)` overridden) value expression for a
@@ -240,16 +350,38 @@ pub(in crate::inline) fn zero_expr_for_type(
     span: Span,
 ) -> Expr {
     let mut visiting = BTreeSet::new();
-    let overrides: Vec<&Expr> = placeholder
+    let overrides = placeholder
         .filter(|p| p.source == "empty")
-        .map(|p| p.args.iter().collect())
+        .map(|p| p.args.as_slice())
         .unwrap_or_default();
-    build_zero_expr(ty, &overrides, file, span, &mut visiting)
+    build_zero_expr(ty, overrides, file, span, &mut visiting)
+}
+
+// A lookup needs a value expression. Only a resource declaration can call `empty`.
+fn field_value(ty: &TypeExpr, value: &Expr, file: &File, visiting: &mut BTreeSet<String>) -> Expr {
+    match (ty, value) {
+        (_, Expr::Call(name, args, at)) if name == "empty" => {
+            build_zero_expr(ty, args, file, *at, visiting)
+        }
+        (TypeExpr::Option(inner, _), Expr::Some(v, at)) => {
+            Expr::Some(Box::new(field_value(inner, v, file, visiting)), *at)
+        }
+        (TypeExpr::List(inner, _) | TypeExpr::BoundedList(inner, ..), Expr::List(items, at)) => {
+            Expr::List(
+                items
+                    .iter()
+                    .map(|v| field_value(inner, v, file, visiting))
+                    .collect(),
+                *at,
+            )
+        }
+        _ => value.clone(),
+    }
 }
 
 fn build_zero_expr(
     ty: &TypeExpr,
-    overrides: &[&Expr],
+    overrides: &[Expr],
     file: &File,
     span: Span,
     visiting: &mut BTreeSet<String>,
@@ -267,7 +399,9 @@ fn build_zero_expr(
                     let mut args = Vec::with_capacity(shape.fields.len());
                     for field in &shape.fields {
                         let override_val = overrides.iter().find_map(|a| match a {
-                            Expr::NamedArg(n, v, _) if n == &field.name => Some((**v).clone()),
+                            Expr::NamedArg(n, v, _) if n == &field.name => {
+                                Some(field_value(&field.ty, v, file, visiting))
+                            }
                             _ => None,
                         });
                         let val = override_val.unwrap_or_else(|| {

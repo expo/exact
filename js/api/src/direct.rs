@@ -103,6 +103,8 @@ pub enum DirectReturn {
         fields: Vec<ReturnField>,
     },
     Table(TableSchema),
+    Unit,
+    String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,10 +144,15 @@ impl DirectReturn {
                     field_offsets: offsets,
                 }
             }
-            Self::Table(_) => ReturnLayout {
+            Self::Table(_) | Self::String => ReturnLayout {
                 // Matches `exact_library_abi::View` (`u64` handle + `Bytes { data, length }`).
                 size: 8 + core::mem::size_of::<usize>() * 2,
                 align: 8,
+                field_offsets: Vec::new(),
+            },
+            Self::Unit => ReturnLayout {
+                size: 0,
+                align: 1,
                 field_offsets: Vec::new(),
             },
         }
@@ -193,6 +200,8 @@ impl DirectFunction {
                 out.push('}');
             }
             DirectReturn::Table(s) => s.write_canonical(&mut out),
+            DirectReturn::Unit => out.push_str("unit"),
+            DirectReturn::String => out.push_str("string"),
         }
         out
     }
@@ -254,6 +263,8 @@ impl DirectTrailer {
                     out.push(4);
                     encode_table(&mut out, s);
                 }
+                DirectReturn::Unit => out.push(5),
+                DirectReturn::String => out.push(6),
             }
         }
         out
@@ -287,6 +298,8 @@ impl DirectTrailer {
                     })?,
                 },
                 4 => DirectReturn::Table(r.table()?),
+                5 => DirectReturn::Unit,
+                6 => DirectReturn::String,
                 _ => return None,
             };
             Some(DirectFunction { name, params, ret })

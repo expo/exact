@@ -134,7 +134,7 @@ fn admission() -> String {
                 _ if matches!(id, StyleId::Translate | StyleId::TranslatePercent | StyleId::TranslateZ) => {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }
-                styles::Disposition::Attribute => "Shows the first child that fits the width of the box".into(),
+                styles::Disposition::Attribute => "Shows the first child that fits the width (`horizontal`), the height after wrapping (`vertical`) or each sibling control’s available width together (`horizontal-group`)".into(),
                 styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
                 styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
@@ -204,7 +204,7 @@ fn author_admission_is_current() {
     } else {
         assert!(
             generated == expected,
-            "Run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
+            "{REFERENCE} is generated. Edit its sentences in web/tests/support/author.rs, then run EXACT_BLESS=1 cargo test -p exact-static-web --lib author_admission_is_current"
         );
     }
 }
@@ -402,11 +402,18 @@ fn author_static_translate_requires_a_zero_z_offset() {
 fn element_reference_examples_publish() {
     let reference =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE)).unwrap();
-    let [link, listbox, label, disclosure] = blocks(&reference, "contract")
+    let [link, list, listbox, label, disclosure] = blocks(&reference, "contract")
         .try_into()
-        .expect("the link, listbox, label and disclosure examples in the element reference");
+        .expect("the link, list, listbox, label and disclosure examples in the element reference");
     let markdown = guide();
     let manifest = blocks(&markdown, "json")[0];
+    let rows = checked_site(manifest, list, false).unwrap();
+    contains(
+        &rows.path().join("site"),
+        "index.html",
+        &[">Save<", ">Bread<"],
+    )
+    .unwrap();
     checked_site(manifest, label, false).unwrap();
     let section = checked_site(manifest, disclosure, false).unwrap();
     contains(

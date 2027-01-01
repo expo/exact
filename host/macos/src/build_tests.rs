@@ -174,6 +174,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let plain = "component App:\n  view:\n    dialog aria-label=\"Review\":\n      ::backdrop:\n        background-color=\"#0006\"\n      text \"Review\"";
     let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\" aria-label=\"Review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
@@ -196,6 +197,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (backdrop, &hello, false, false),
+        (plain, &hello, false, false),
         (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
@@ -218,7 +220,10 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
-            ("exact_apple_backdrop", source == backdrop),
+            (
+                "exact_apple_backdrop",
+                source == backdrop || source == plain,
+            ),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -227,9 +232,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
         for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
-            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+            assert_eq!(
+                read("Links.swift").contains(code),
+                source == backdrop || source == plain
+            );
+        }
+        for symbol in [
+            "backdropClasses",
+            "exact_snapshot_backdrop_colour",
+            "class MacBackdropTint",
+        ] {
+            assert_eq!(read("Links.swift").contains(symbol), source == backdrop);
         }
         let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_backdrop_colour")),
+            source == backdrop
+        );
         assert_eq!(
             args.iter().any(|a| a.contains("exact_popovers")),
             source == modal
@@ -1109,11 +1128,14 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 #[test]
 fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
     let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
-    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    // A virtual list gives a page an engine on its own thread.
+    let picture = format!(
+        "{text}      image \"https://example.com/a.png\" width=9 height=9\n      list virtualized=true height=99:\n        for i in range(8) key=i:\n          text \"Row\"\n"
+    );
     for (source, uniform) in [(text, false), (text, true), (&picture, true)] {
         let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
-        config.uniform = uniform;
+        (config.uniform, config.worker_engine) = (uniform, true);
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
         let (header, links) = crate::links::emit_with_updates(&selected, true, false, true);
         assert_eq!(header.contains("#include \"Uniform.h\""), uniform);
@@ -1129,6 +1151,11 @@ fn an_app_that_chooses_the_uniform_renderer_links_it_and_every_row_it_reads() {
         ] {
             assert_eq!(args.contains(flag), uniform, "{flag}: {args}");
         }
+        // Such an engine draws on that thread.
+        assert_eq!(
+            links.contains("exact_worker_set_ahead(session"),
+            source == picture
+        );
         // The host asks each text whether it has links or is in a dialog.
         let work = tempfile::tempdir().unwrap();
         super::write_host_headers(work.path(), &selected, (header, links), false).unwrap();
@@ -1369,4 +1396,97 @@ component App:
         assert_eq!(report.contains("set_presented_dialogs"), linked);
         assert_eq!(report.contains("host?.take()"), linked);
     }
+}
+
+#[test]
+fn mac_delivery_observes_staging_and_drains_manual_checks() {
+    let config = super::MacosAppConfig::defaults_for("Updates");
+    for field in [
+        "staged: bool",
+        "checkStatus: string",
+        "refusedSeq: number",
+        "seq: number",
+        "seq: number, stream: string",
+    ] {
+        for manual in [false, true] {
+            let action = if manual {
+                "  action check:\n    deliveryCheck()\n"
+            } else {
+                ""
+            };
+            let control = if manual {
+                "button \"Check\" press=check"
+            } else {
+                "text \"Updates\""
+            };
+            let source = format!("type Update = {{ {field} }}\ncomponent App:\n  resource release = exactDelivery() as shape Update\n{action}  view:\n    {control}\n");
+            let plan = contract::compile(&source).unwrap();
+            let (mut selected, _) = super::preview_recipe_args(&plan, &config, true).unwrap();
+            super::finish_session(&mut selected, false, true);
+            let observes = manual || !field.starts_with("seq:");
+            let (header, swift) = crate::links::emit_with_updates(&selected, true, false, true);
+            assert_eq!(selected.manual_update, manual);
+            assert_eq!(
+                swift.contains("observeChecks"),
+                observes,
+                "{field}, {manual}"
+            );
+            assert_eq!(
+                header.contains("ExactDeliveryStatus"),
+                field.starts_with("refused")
+            );
+            assert_eq!(
+                selected
+                    .archive_plan
+                    .product_rustflags()
+                    .contains(&"exact_delivery_check"),
+                manual || field.starts_with("checkStatus")
+            );
+            selected.core_links(&plan).unwrap();
+        }
+    }
+}
+
+#[test]
+fn mac_delivery_requires_a_signed_origin_and_takes_no_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let manual = "component App:\n  action check:\n    deliveryCheck()\n  view:\n    button \"Check\" press=check\n";
+    let status = "type Update = { checkStatus: string }\ncomponent App:\n  resource release = exactDelivery() as shape Update\n  view:\n    text release.checkStatus\n";
+    let refused = |source: &str, key: &str, remedy: &str| {
+        let plan = contract::compile(source).unwrap();
+        let errors = crate::admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some(key) && r.message.contains(remedy)),
+            "{errors:?}"
+        );
+    };
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"test.app","name":"Updates"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    for (source, feature) in [(manual, "deliveryCheck()"), (status, "checkStatus")] {
+        let plan = contract::compile(source).unwrap();
+        let error = super::embedded_swift(dir.path(), &plan, &dir.path().join("host")).unwrap_err();
+        assert!(
+            error.contains(feature) && error.contains("standalone"),
+            "{error}"
+        );
+    }
+    refused(manual, "command.deliveryCheck", "delivery.json");
+    refused(status, "resource.exactDelivery", "delivery.json");
+    refused(
+        &manual.replace("deliveryCheck()", "deliveryCheck(\"url\")"),
+        "command.deliveryCheck",
+        "without arguments",
+    );
+    refused(
+        &manual.replace("deliveryCheck()", "relaunch()\n    deliveryCheck(1)"),
+        "command.deliveryCheck",
+        "without arguments",
+    );
+    fs::write(dir.path().join("delivery.json"), "{}").unwrap();
+    refused(status, "resource.exactDelivery", "delivery.json");
 }

@@ -98,11 +98,25 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         {
             return Err(Trap::Malformed { pc });
         }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if self.allowed.is_some_and(|(plan, _)| {
+            plan.kept_mutations
+                .iter()
+                .any(|r| r.mutation.0 as usize == index)
+        }) {
+            self.turn.kept_order.push(kept_mutations::Intent::Send {
+                index,
+                source,
+                args: args.clone(),
+            });
+        }
         self.turn.sends.push(exact_core_data::Send {
             pc,
             index,
             source,
             args,
+            #[cfg(exact_kept_mutations)]
+            kept_reply: false,
             #[cfg(exact_send_keys)]
             key: self.turn.send_key.take(),
         });
@@ -206,6 +220,17 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if !DATA || self.allowed.is_none() {
             return Err(Trap::Malformed { pc });
         }
+        // The action stored its visit for this request only, so the store ends here.
+        #[cfg(exact_visit_status)]
+        let demand = match self.turn.writes.last() {
+            Some(&(slot, Value::Number(visit)))
+                if demand == Demand::Refresh && self.state.asks_for_visit(slot, index) =>
+            {
+                self.turn.writes.pop();
+                Demand::Visit(visit.to_bits())
+            }
+            _ => demand,
+        };
         self.turn
             .demands
             .entry(index)
@@ -245,6 +270,19 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
                 .last_write_pcs
                 .borrow_mut()
                 .push((slot, (u64::from(action) << 32) | pc as u64));
+        }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if value == Value::NONE {
+            if let Some((plan, _)) = self.allowed {
+                for row in &plan.kept_mutations {
+                    let index = row.mutation.0 as usize;
+                    if plan.mutations[index].slot == slot {
+                        self.turn
+                            .kept_order
+                            .push(kept_mutations::Intent::Forget(index));
+                    }
+                }
+            }
         }
         self.turn.writes.push((slot, value));
         Ok(())

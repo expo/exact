@@ -1,0 +1,11 @@
+--- a/cli/src/ops/release/push.rs
++++ b/cli/src/ops/release/push.rs
+@@ -174,7 +174,7 @@
+ ) -> Result<(), String> {
+     if manifest.target == "macos-arm64" {
+         if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
+-            if prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
++            if false && prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
+                 return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
+             }
+         }

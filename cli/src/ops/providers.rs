@@ -31,11 +31,20 @@ pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
     pub custom_sidebar: bool,
+    /// Link the share panel of Windows.
+    pub share: bool,
+    pub pull_refresh: bool,
+    /// Link the store of `host.windows.pictureCache`.
+    pub keeps_pictures: bool,
+    /// Link the player of declared sounds.
+    pub sounds: bool,
     pub provider_images: bool,
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
     pub taskbar_badge: bool,
     pub toasts: bool,
+    pub toast_identity: bool,
+    pub toast_activation: bool,
     pub clipboard_rgba: bool,
     pub clipboard_read_text: bool,
     pub clipboard_rich: bool,
@@ -167,6 +176,12 @@ pub fn package() -> Result<Package, String> {{
         digest.update(protocol);
         if self.custom_sidebar {
             digest.update(b"custom-sidebar");
+        }
+        if self.share {
+            digest.update(b"share");
+        }
+        if self.pull_refresh {
+            digest.update(b"pull-refresh");
         }
         for (path, data) in &self.files {
             digest.update(Sha256::digest(path.as_bytes()));

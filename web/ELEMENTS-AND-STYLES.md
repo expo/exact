@@ -14,7 +14,7 @@ A `scale` can give separate horizontal and vertical factors, as in `scale="0.4 0
 
 A `transform` on a box takes up to 8 of CSS's 2D functions in any order, as in `transform="skewX(-3deg) scaleY(1.06)"`, and is written to the page as CSS. It animates with `transition="transform 300ms ease"` and in a keyframe.
 
-On a `row`, `column` or `box`, `transform="perspective(800px) rotateY(6deg)"` or `transform="rotateY(6deg)"` tilts the box about its vertical axis. Write a literal, or a choice between literal tilts and `"none"`. Exact refuses other functions in the same `transform`, a literal or chosen `transition` of `transform` or `all`, and `transform` in the keyframes of a literal or chosen `animation` or `-exact-exit-animation`. The box can still have its own `translate`, `rotate` and `scale`. See the card in [Gestures and pointer events](../docs/site/pages/interactions.md#gestures-and-pointer-events) for a tilt that follows a drag.
+On a `row`, `column` or `box`, `transform="perspective(800px) rotateY(6deg)"`, `transform="rotateY(6deg)"`, `transform="perspective(600px) rotateX(30deg)"` or `transform="rotateX(30deg)"` tilts the box about its vertical or horizontal axis. Write a literal, or a choice between literal tilts and `"none"`. Exact refuses other functions in the same `transform`, a literal or chosen `transition` of `transform` or `all`, and `transform` in the keyframes of a literal or chosen `animation` or `-exact-exit-animation`. The box can still have its own `translate`, `rotate` and `scale`. See the card in [Gestures and pointer events](../docs/site/pages/interactions.md#gestures-and-pointer-events) for a tilt that follows a drag.
 
 Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rule that ends at `opacity=0`. Use a literal or choose between complete strings.
 
@@ -32,7 +32,7 @@ Keep the box free of video, canvas, embedded frames and custom views. A copy can
 
 Both styles establish a containing block for absolutely positioned descendants. Exact draws a default button with a layout transition or a color-changing exit. Passing either style through a prop expands the shared component for each use.
 
-On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing.
+On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `filter="url(#raised)"`. A fixed filter needs no script. To move a shadow, bind its offset to numeric state with `feOffset dy=shift`. A horizontal path has a bounding box of zero height. Use `filterUnits="userSpaceOnUse"` and give the filter a region that covers the stroke, such as `x=0 y=0 width=160 height=80` for a `viewBox="0 0 160 80"` drawing. Each copy of a component and each row of a `for` can define its own `filter`, gradient, `mask` or `clipPath` under one literal id.
 
 ## Text, dates, images and lists
 
@@ -50,6 +50,24 @@ text:
 The web publisher rejects `rel` on a run without `href` (`<span>`) and on standalone `text` (`<div>`), even with `role="tab"`.
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
+
+When a list changes, give each item a stable key. In this example, Save adds a heading and inserts Tea before Bread. If the browser interrupts the update, press Save again. The page matches Bread by its key and shows each item once.
+
+```contract
+type Window = { width: number }
+component App:
+  resource window = exactViewport() as shape Window
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      button "Save" press=save
+      if saved:
+        text (window.width < 480 ? "Saved" : "Shopping list saved")
+      for item in (saved ? ["Tea", "Bread"] : ["Bread"]) key=item:
+        text item
+```
 
 For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
 
@@ -85,6 +103,8 @@ For a local image that changes, give the publisher each complete path. For examp
 The name of a symbol can come from a record or a state, as in `image tab.icon alt=""`. The page carries a drawing for each symbol that the app's source names. Any other symbol name leaves an empty square. If the source names no symbol at all, a name from a server is a missing picture, so give the image an `alt`.
 
 To show a format that the browser cannot read, such as HEIC outside Safari, give a module of the app [a decoder](../modules/AUTHORING.md#decode-pictures-on-the-web).
+
+A `video` is one HTML video element. When the app [changes the part of a file](../modules/BUILTINS.md#play-video-and-audio) that plays, the page can use two video elements in one box.
 
 To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 
@@ -259,7 +279,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
-| `-exact-view-that-fits` | Shows the first child that fits the width of the box |
+| `-exact-view-that-fits` | Shows the first child that fits the width (`horizontal`), the height after wrapping (`vertical`) or each sibling control’s available width together (`horizontal-group`) |
 | `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |

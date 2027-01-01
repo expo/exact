@@ -62,10 +62,7 @@ impl Linked {
         describe_with_app_code(root, plan, dev, Some(Payload::Providers(self)), app_code)
     }
 
-    pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
-        self.envelope_for(false)
-    }
-
+    /// The collection before the app is described. [`origin::collection`] reads a described app.
     pub fn envelope_for(
         &self,
         has_app_code: bool,
@@ -255,7 +252,7 @@ impl WindowServices {
             "network requests and remote images"
         } else if self.features.contains(&"account") && images::pastes(plan) {
             "readImage"
-        } else if presenter::commands(plan).open_window {
+        } else if opens_windows(plan) {
             "openWindow"
         } else if !plan.views.is_empty()
             || uses(&|package| {
@@ -312,7 +309,7 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
                 if data.collection.is_none() && (app.images.remote() || !plan.fetches.is_empty()) {
                     return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
                 }
-                app_code::verify_script(plan, module, &code.sources)?;
+                app_code::verify_script(plan, module, &code.sources, script::keeps_client(app))?;
                 return Ok(());
             }
         }
@@ -338,8 +335,14 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         }
         #[cfg(feature = "script")]
         if let Some(module) = &data.module {
+            let keeps = script::keeps_client(app);
+            if keeps {
+                script::IbexAppCarrier::verify_sending_and_keeping(plan, module, &[])?;
+            }
             if data.collection.is_some() {
-                script::verify(plan, module, &[])?;
+                if !keeps {
+                    script::verify(plan, module, &[])?;
+                }
             } else if app.images.remote() || !plan.fetches.is_empty() {
                 return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
             } else {
@@ -451,11 +454,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
     };
-    #[cfg(feature = "app-code")]
-    let has_app_code = header.app.app_code.is_some();
-    #[cfg(not(feature = "app-code"))]
-    let has_app_code = false;
-    let plan = match linked.envelope_for(has_app_code)? {
+    let plan = match linked.envelope_for(header.app.has_app_code())? {
         Some(envelope) => envelope.into_plan(),
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };

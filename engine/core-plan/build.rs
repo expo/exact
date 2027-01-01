@@ -36,6 +36,11 @@ fn properties(confirm_leave: bool) -> impl Iterator<Item = PropId> {
                 || opens_any_plan()
                 || env::var_os("CARGO_CFG_EXACT_LIST_ROTORS").is_some()
         })
+        .filter(|&id| {
+            id != PropId::GlassUnion
+                || opens_any_plan()
+                || env::var_os("CARGO_CFG_EXACT_GLASS_UNIONS").is_some()
+        })
         .filter(|&id| id != PropId::AccessibilityAction || accessibility_actions())
         .filter(move |&id| interest || id != PropId::Interestfor)
         .filter(move |&id| {
@@ -113,7 +118,9 @@ macro_rules! admission {
         fn styles() -> Vec<StyleId> {
             let [inline, grid_rows, order, text_fit, face_options, text_limit, numerals, decoration_ink, fits] = product::style_readers();
             let views = product::marked("exact_view_timelines", product::code_links::VIEW_TIMELINES);
+            let stroke = opens_any_plan() || env::var_os("CARGO_CFG_EXACT_TEXT_LINE_INK").is_some();
             StyleId::ALL.into_iter()
+                .filter(|id| stroke || !matches!(id, StyleId::TextStrokeWidth | StyleId::TextStrokeColor))
                 .filter(|id| views || !matches!(id, StyleId::ViewTimelineName | StyleId::ViewTimelineAxis | StyleId::ViewTimelineInset))
                 .filter(|id| grid_rows || *id != StyleId::GridTemplateRows)
                 .filter(|id| order || *id != StyleId::Order)
@@ -353,6 +360,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
@@ -362,6 +370,7 @@ fn main() {
     product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_bar_styles)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -379,6 +388,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_live_options)");
     let confirm_leave = product::marked("exact_confirm_leave", product::code_links::CONFIRM_LEAVE);
     product::marked("exact_visit_visible", product::code_links::VISIT_VISIBLE);
+    product::marked("exact_visit_status", product::code_links::VISIT_STATUS);
     product::fixed_boxes();
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked(
@@ -405,6 +415,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_line_ink)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_popover)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
@@ -495,6 +506,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_relaunch)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
@@ -519,6 +531,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_hint_size)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_hint_choices)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
@@ -534,7 +548,9 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_text)");
     if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_text");
         println!("cargo:rustc-cfg=exact_list_selection");
         println!("cargo:rustc-cfg=exact_list_primary");
     }
@@ -652,6 +668,9 @@ fn main() {
     }
     if !selected.restoration_state {
         tables.retain(|t| t["name"] != "restoration_state");
+    }
+    if !selected.kept_mutations {
+        tables.retain(|t| t["name"] != "kept_mutations");
     }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");

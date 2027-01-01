@@ -46,6 +46,72 @@ pub fn sources(app: &Path) -> Result<Vec<String>> {
     exact_library_build::sources(app)
 }
 
+/// Collects extra Android manifest permissions, features, queries, and optional
+/// `android/AndroidManifest.xml` fragment declared for compiled app code (LLP 1279 step 5c).
+pub fn manifest_contributions(
+    app: &Path,
+    config: &serde_json::Value,
+) -> Result<Vec<exact_module_schema::BundleContribution>> {
+    use exact_module_schema::BundleContribution;
+    if !present(app) {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    if let Some(perms) = config
+        .pointer("/android/permissions")
+        .and_then(|v| v.as_array())
+    {
+        for p in perms {
+            if let Some(name) = p.as_str().filter(|s| !s.is_empty()) {
+                out.push(BundleContribution::AndroidPermission {
+                    name: name.to_owned(),
+                });
+            }
+        }
+    }
+    if let Some(features) = config
+        .pointer("/host/android/features")
+        .and_then(|v| v.as_array())
+    {
+        for f in features {
+            if let Some(name) = f["name"].as_str().filter(|s| !s.is_empty()) {
+                let required = f["required"].as_bool().unwrap_or(false);
+                out.push(BundleContribution::AndroidFeature {
+                    name: name.to_owned(),
+                    required,
+                });
+            }
+        }
+    }
+    if let Some(queries) = config
+        .pointer("/host/android/queries")
+        .and_then(|v| v.as_array())
+    {
+        for q in queries {
+            if let Some(action) = q["action"].as_str().filter(|s| !s.is_empty()) {
+                out.push(BundleContribution::AndroidQueryAction {
+                    name: action.to_owned(),
+                });
+            }
+            if let Some(pkg) = q["package"].as_str().filter(|s| !s.is_empty()) {
+                out.push(BundleContribution::AndroidQueryPackage {
+                    name: pkg.to_owned(),
+                });
+            }
+        }
+    }
+    let fragment = app.join("android/AndroidManifest.xml");
+    if fragment.is_file() {
+        let xml =
+            fs::read_to_string(&fragment).map_err(|e| format!("{}: {e}", fragment.display()))?;
+        out.push(BundleContribution::AndroidManifestFragment {
+            path: "android/AndroidManifest.xml".into(),
+            xml,
+        });
+    }
+    Ok(out)
+}
+
 fn has_rust_module_queries(app: &Path) -> Result<bool> {
     if !app.join("app.json").is_file() {
         return Ok(false);
@@ -863,6 +929,55 @@ pub const App = struct {
         fs::write(
             dir.path().join("app.lsr"),
             "use exact_app\nuse exact_types\n\nconst EXACT_SOURCES = \"greeting\"\n\nrecord App:\n\t_unused: u32\n\nfn greeting(edit app: App, call: u64):\n\tanswer_greeting(call, \"laser-ok\")\n",
+        )
+        .unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let out_so = work.path().join("libexact_app_code.so");
+        build(
+            dir.path(),
+            work.path(),
+            "aarch64-linux-android",
+            26,
+            true,
+            &out_so,
+        )
+        .unwrap();
+        assert!(out_so.is_file());
+        let out = Command::new(&nm)
+            .args(["--dynamic", "--defined-only", "--format=posix"])
+            .arg(&out_so)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut names: Vec<_> = crate::verify::export_names(&stdout).collect();
+        names.sort_unstable();
+        assert_eq!(names, [EXPORT]);
+    }
+
+    #[test]
+    fn builds_app_alien_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if !exact_library_build::test_compiler(Language::Alien) {
+            return;
+        }
+        let Ok(bin) = ndk_bin() else {
+            return;
+        };
+        let nm = bin.join("llvm-nm");
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.alien","name":"Alien"},"grants":["net.fetch http://127.0.0.1:4799"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            "component App:\n  resource g = greeting() as shape string\n  view:\n    text g\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.aln"),
+            "(import exact_app)\n(def exact-sources () -> str \"greeting\")\n(def greeting () -> Task (task-ok \"alien-ok\"))\n",
         )
         .unwrap();
         let work = tempfile::tempdir().unwrap();

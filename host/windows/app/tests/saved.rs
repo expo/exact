@@ -116,7 +116,7 @@ fn seeded_a_persisted_value_outlives_the_process_and_a_changed_type_does_not() {
 }
 
 #[test]
-fn seeded_a_kept_record_returns_only_under_the_same_fields() {
+fn seeded_a_kept_record_is_read_by_the_names_of_its_fields() {
     let source = r#"type Game = { title: string, by: string }
 component App:
   state games: Game[4] = [] persist
@@ -142,10 +142,10 @@ component Edit(shown: Game[4], setShown: action(Game[4])):
     let (display, _) = start(source, folder.path());
     assert_eq!(display.host.text("told").as_deref(), Some("held t!"));
     drop(display);
-    // The fields change places, so each would take the other's value.
+    // The fields change places. Read by place, each would take the other's value.
     let moved = source.replace("title: string, by: string", "by: string, title: string");
     let (display, _) = start(&moved, folder.path());
-    assert_eq!(display.host.text("told").as_deref(), Some("held "));
+    assert_eq!(display.host.text("told").as_deref(), Some("held t!"));
 }
 
 #[test]

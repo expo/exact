@@ -1,3 +1,36 @@
+#[test]
+fn the_family_starts_empty_and_each_visit_gets_its_own_placeholder() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/" Home
+type Meta = { id: string }
+type Item = { meta: Meta, previous: option<Meta>, tags: Meta[] }
+source load() -> Item:
+  url "https://notes.example/id"
+source details(id: string) -> string:
+  url "https://notes.example/details/{id}"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  resource item = load() as shape Item else empty(meta=empty(id="loading"), previous=some(empty(id="old")), tags=[empty(id="tag")])
+  resource detail = details(item.meta.id) when item.meta.id != "loading" as shape string
+  view:
+    text detail
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let family = &plan.resources[0];
+    let member = super::family_member(&plan, family).unwrap();
+    assert_eq!(super::resource(&plan, family).unwrap(), "[]");
+    assert_eq!(
+        super::resource(&plan, &member).unwrap(),
+        r#"[["loading"],["old"],[["tag"]]]"#
+    );
+}
+
 /// Static data lowers to a derive in a component. The first request needs its value before the
 /// first view.
 #[test]
@@ -254,7 +287,7 @@ component App:
     .unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let app = super::decode_app(&plan, ty, "items", Some("1")).unwrap();
+    let app = super::decode_app(&plan, ty, "items", Some("1"), super::Marks::Strict).unwrap();
     let json = super::decode(&plan, ty, "v", None).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
@@ -275,7 +308,7 @@ component App:
           if (fields.size !== 2) throw Error('field tables: ' + fields.size);
         }}"#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::app_fields(&plan),
     ));
 }
 
@@ -290,7 +323,14 @@ component App:
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let decoder = super::decode_app(&plan, plan.resources[0].ty, "group", Some("app")).unwrap();
+    let decoder = super::decode_app(
+        &plan,
+        plan.resources[0].ty,
+        "group",
+        Some("app"),
+        super::Marks::Strict,
+    )
+    .unwrap();
     assert_eq!(
         decoder.matches(r#"["label","enabled","rank"]"#).count(),
         1,
@@ -308,7 +348,7 @@ component App:
         if(error!=='field `first`: field `label` is missing'||n!==2)throw Error(error);
         "#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::app_fields(&plan),
     ));
 }
 
@@ -326,7 +366,13 @@ fn a_deep_tree_of_sibling_lists_reads_each_type_once() {
         let compiled = contract::compile(&source).unwrap();
         let plan = crate::plan::Plan::new(&compiled);
         let ty = plan.resources[0].ty;
-        done.send(super::decode_app(&plan, ty, "tree", Some("app")))
+        done.send(super::decode_app(
+            &plan,
+            ty,
+            "tree",
+            Some("app"),
+            super::Marks::Strict,
+        ))
     });
     let limit = std::time::Duration::from_secs(30);
     let decoder = decoded.recv_timeout(limit).expect("a finished reader");
@@ -372,7 +418,7 @@ component App:
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let ty = plan.resources[0].ty;
-    let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    let decoder = super::decode_app(&plan, ty, "item", Some("app"), super::Marks::Strict).unwrap();
     // Required scalars share the validator even beside an optional field and a default.
     assert!(!decoder.contains("v=>$scalar("), "{decoder}");
     let json = super::decode(&plan, ty, "v", None).unwrap();
@@ -405,7 +451,7 @@ component App:
         refuses({{id:1n}},'field `id`: expected a string, got a bigint');
         refuses(()=>1,'expected an object, got a function');"#,
         super::helpers(&plan),
-        super::engine_words(&plan, super::APP_FIELDS.into()),
+        super::app_fields(&plan),
     );
     crate::tests::run_js(&script);
 }
@@ -580,4 +626,61 @@ gates();
 if(!Object.is(family.value[1],-0))throw Error('changed answer');
 "#;
     crate::tests::run_js(&format!("{gates}{check}"));
+}
+
+#[test]
+fn page_source_decoder_refuses_unknown_checked_enum_members() {
+    let source = r#"type Reply = {
+  status: enum<"open", "closed">,
+  verified: bool,
+}
+
+source getReply() -> Reply:
+  url "https://sources.example/reply"
+
+component App:
+  resource reply = getReply() as shape Reply
+  view:
+    text reply.status
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(super::extended(&plan));
+    let ty = plan.resources[0].ty;
+    let status = plan.fields[plan.type_(ty).fields.iter().next().unwrap().0 as usize].ty;
+    assert!(exact_plan::Value::str("open").conforms(&compiled, status));
+    assert!(!exact_plan::Value::str("outside").conforms(&compiled, status));
+    for status in ["\"outside\"", "42"] {
+        let answer = exact_data_seam::Outcome::Response(exact_data_seam::Response {
+            status: 200,
+            headers: vec![],
+            body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
+        });
+        let error =
+            exact_data_seam::fetches::decode_source_reply(&compiled, ty, "getReply", answer)
+                .unwrap_err();
+        assert!(
+            matches!(error, exact_data_seam::DataError::Failed(code, _, _) if code.name() == "shape"),
+            "{error:?}"
+        );
+    }
+    let decoder = super::decode(&plan, ty, "answer", Some("reply")).unwrap();
+    let script = format!(
+        "{}\nconst decode = answer => {decoder};
+        const good = decode({{status:'open',verified:true}});
+        if(good[0]!=='open' || good[1]!==true) throw Error('control did not decode');
+        for(const status of ['outside',42]) {{
+            let refused=false;
+            try {{
+                decode({{status,verified:true}});
+            }} catch(error) {{
+                if(!error.message.includes('status')) throw error;
+                refused=true;
+            }}
+            if(!refused)throw Error('accepted an invalid enum member: '+status);
+        }}
+        ",
+        super::helpers(&plan)
+    );
+    crate::tests::run_js(&script);
 }

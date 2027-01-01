@@ -161,9 +161,10 @@ impl Opening {
         if cfg!(feature = "uniform") {
             return opening;
         }
-        // A command window can revoke its entire cache and restart.
-        let single =
-            !cfg!(feature = "commands") && plan.router.is_none() && plan.component_uses.is_empty();
+        // A window with commands or an account can revoke its entire cache and restart.
+        let single = !cfg!(any(feature = "commands", feature = "account"))
+            && plan.router.is_none()
+            && plan.component_uses.is_empty();
         opening.fixed_tree = single && plan.regions.is_empty();
         let inputs = &mut opening.inputs;
         if scale != 1 || inputs.files.is_empty() {
@@ -264,7 +265,7 @@ fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a 
 }
 
 /// The source that `row` shows until its own picture is ready, or an empty one.
-fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
+pub(super) fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
     let row = scene.row::<exact_scene::ImageStandIn>(row.node);
     row.map_or("", |(_, source)| source)
 }
@@ -338,8 +339,13 @@ impl Cache {
         }
     }
 
-    #[cfg(feature = "commands")]
-    pub fn revoke(&mut self, host: &impl backend::Backend) {
+    /// Let go of the pixels of a screen that has ended.
+    #[cfg(any(feature = "account", feature = "commands"))]
+    pub fn revoke(
+        &mut self,
+        #[cfg_attr(not(feature = "commands"), allow(unused))] host: &impl backend::Backend,
+    ) {
+        #[cfg(feature = "commands")]
         self.imports.revoke(host);
         // Keep serials and the in-flight count until old callbacks retire.
         self.current.clear();
@@ -690,6 +696,15 @@ impl Cache {
                 (File::Drawing(graphic.clone(), dark), size)
             }
         })
+    }
+
+    /// The source of the last picture that this image showed.
+    #[cfg(feature = "uniform")]
+    pub fn last(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow) -> Option<&str> {
+        let generation = scene.item(row.node)?.node.generation;
+        self.displayed
+            .get(&(row.node, generation))
+            .map(String::as_str)
     }
 
     /// The state of the picture of `row` itself.

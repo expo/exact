@@ -2443,9 +2443,9 @@ output = '{"type":"object","required":["capabilities"],"properties":{"capabiliti
 verb = "check"
 summary = "Check Contract and hosts."
 description = """
-Use --strict for preview and --stdin with --stdin-as for editor buffers."""
+Preview with --strict. Check buffers with --stdin --stdin-as."""
 handler = "crate::ops::check::run"
-hosts = ["web", "ios", "macos", "android", "linux", "windows"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows", "tvos"]
 without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
@@ -2602,40 +2602,41 @@ output = '''
 verb = "build"
 summary = "Build an app."
 description = """
-Mobile stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
-.deb (with --version) or zip. Share IPAs and APKs with --profile app-drop."""
+Stores need --release, --store-input, --expect and a fresh --out.
+Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
+Share IPA/APK with --profile app-drop."""
 handler = "crate::ops::release::build"
-hosts = ["web", "ios", "android", "macos", "windows", "linux"]
+hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Release build." },
-  { name = "plan", help = "Blockers and source errors." },
+  { name = "release", help = "Release." },
+  { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
-  { name = "export-host-pack", help = "Export Mac Core and manifest." },
-  { name = "dmg", help = "Mac release disk image." },
+  { name = "export-host-pack", help = "Mac Core and manifest." },
+  { name = "dmg", help = "Mac release image." },
 ]
 args = [
-  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
+  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
-  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
+  { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
-  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default)." },
+  { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default). tvOS simulator." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted host pack." },
   { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
-  { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
-  { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
+  { name = "version", type = "string", required = false, help = "Debian or CFBundleShortVersionString." },
+  { name = "build-number", type = "string", required = false, help = "Linux or CFBundleVersion." },
   { name = "notary-key", type = "string", required = false, help = "Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY)." },
   { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
-  { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
-  { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
+  { name = "notary-issuer", type = "string", required = false, help = "Issuer UUID (EXACT_NOTARY_ISSUER)." },
+  { name = "notary-profile", type = "string", required = false, help = "Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
-  { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
-  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per provisioned iOS or macOS bundle." },
+  { name = "installer-identity", type = "string", required = false, help = "Mac App Store signer." },
+  { name = "extension-product", type = "string", required = false, many = true, omit_if_absent = true, help = "iOS bundleId=/path/Product.appex." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per provisioned bundle." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]
@@ -2771,9 +2772,9 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Use --against to build and sign a Mac update from source. Mobile decoding stays pending."""
+Use --against to check an iOS plan and its capabilities or sign a Mac update."""
 handler = "crate::ops::release::push"
-hosts = ["macos"]
+hosts = ["ios", "macos"]
 without_host = "uses app.json or prepared files"
 flags = [
   { name = "check", help = "Check only." },
@@ -2781,12 +2782,12 @@ flags = [
   { name = "stage", help = "Stage a signed update." },
 ]
 args = [
-  { name = "against", type = "string", required = false, omit_if_absent = true, help = "Shipped .app or its delivery.json." },
+  { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
   { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
   { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
-  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions and selected styles for RECORD_SHA256:EXECUTABLE." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },
   { name = "fleet-sha256", type = "string", required = false, help = "Require the entire pinned fleet." },
   { name = "profile", type = "string", required = false, help = "Policy check or direct for Mac." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
@@ -2799,12 +2800,13 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]}}}} }'
+refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}}}} }'
 output = '''
 {
   "type": "object",
   "additionalProperties": false,
   "anyOf": [
+    {"required":["state","target","bootstrap_sha256","plan_decoding","ios_expressions","ios_styles","ios_kinds"]},
     {"required":["state","target","bootstrap_sha256","bootstrap_provenance","plan_decoding","recovery","release","manifest_sha256","manifest_bytes","comparison"]},
     {"required":["profile","admitted","published","verdict"]},
     {"required":["state","target","manifest_sha256","manifest_bytes","bootstrap_provenance","plan_decoding","sequence"]},
@@ -2819,8 +2821,20 @@ output = '''
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
+    "saved_states": { "enum": [
+      "checked", "not checked",
+      "shipped build",
+      "shipped build and newest release",
+      "shipped build; newest release not compared (plan cannot be read)",
+      "shipped build; newest release not compared (installed binary cannot run it)",
+      "shipped build not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read) and newest release",
+      "shipped build not compared (plan cannot be read); newest release not compared (plan cannot be read)",
+      "shipped build not compared (plan cannot be read); newest release not compared (installed binary cannot run it)"
+    ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
-    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]}} },
+    "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
+    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}} },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },

@@ -66,9 +66,13 @@ mod orientation;
 mod pan;
 #[path = "jvm/quiet.rs"]
 mod quiet;
+#[path = "jvm/share_target.rs"]
+mod share_target;
 #[path = "jvm/steps.rs"]
 mod steps;
-use steps::{TempDir, collect_files, native_event_tags, repo_root, run_checked};
+use steps::{
+    collect_files, names_no_settings_stub, native_event_tags, repo_root, run_checked, TempDir,
+};
 #[cfg(exact_window_requests)]
 #[path = "jvm/window_requests.rs"]
 mod window_requests;
@@ -109,6 +113,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     let mut shell_java = Vec::new();
     collect_files(
         &root.join("android/shell/java"),
+        "java",
+        None,
+        &mut shell_java,
+    );
+    collect_files(
+        &root.join("android/shell/models"),
         "java",
         None,
         &mut shell_java,
@@ -227,13 +237,16 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageRedirectTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageStartTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/StackedVideoTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/VideoCutsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListPlacementTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/WallClockTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/VideoControlsTest.kt"));
@@ -256,16 +269,15 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
     let surface_classes = stage.0.join("surface-classes");
-    assert!(
-        !full_classes
-            .join("exact/android/QueryFolders.class")
-            .exists()
-    );
+    assert!(!full_classes
+        .join("exact/android/QueryFolders.class")
+        .exists());
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
                 && !file.ends_with("pickers/FileFolders.kt")
+                && !file.ends_with("world/WorldModels.kt")
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
@@ -352,6 +364,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/BaseDirectionTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFadeTest.java"));
@@ -559,6 +572,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         jdk.command("java")
             .arg("-cp")
             .arg(&gesture_run_cp)
+            .arg("exact.android.BaseDirectionTest"),
+        "java BaseDirectionTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
             .arg("exact.android.PixelGridTest"),
         "java PixelGridTest",
     );
@@ -612,6 +632,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
                                 | "SurfaceKeyboardStub.kt"
+                                | "WorldModelsStub.kt"
                                 // These need the page of an iframe.
                                 | "FrameFormsStub.kt"
                                 | "FrameTabsStub.kt"
@@ -660,11 +681,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     );
     let controller =
         fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
-    assert!(
-        !controller
-            .windows(b"motionTracks".len())
-            .any(|w| w == b"motionTracks")
-    );
+    assert!(!controller
+        .windows(b"motionTracks".len())
+        .any(|w| w == b"motionTracks"));
     // The length before the name tells a class reference from the source map of an inlined call.
     let stub = b"\0\x1fexact/android/TileReorderStubKt";
     assert!(!controller.windows(stub.len()).any(|w| w == stub));

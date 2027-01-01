@@ -6,10 +6,12 @@ readings_ms = [830, 600, 670, 760, 660]
 gate = true
 package = "exact-windows-app"
 paths = [
+  "contract/reference/docs/recipes/combobox.md",
     "cli/src/ops/windows/display_fixture.rs",
     "markdown/tests/commands/cases.rs",
     "host/windows",
     "host/linux/api/tests/window-frames.contract",
+    "host/linux/src/http_tests.rs",
     "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
     "apps/apple-alerts",

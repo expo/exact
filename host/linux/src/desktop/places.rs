@@ -25,8 +25,9 @@ impl Span {
 }
 
 /// The elements in the order of the tree. Frames have them in the order of painting. A scroller
-/// stands both before and after what it holds.
-pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<(u32, Span)> {
+/// stands both before and after what it holds. An open panel follows its opener, as in HTML
+/// ("focus navigation scope owner"): each of `panels` is an opener and what it opened.
+pub(super) fn reading(scene: &exact_scene::Snapshot, panels: &[(u32, u32)]) -> Vec<(u32, Span)> {
     let mut order: Vec<(u32, Span)> = Vec::new();
     let mut next: Vec<_> = scene.roots().iter().rev().map(|&id| (id, None)).collect();
     while let Some((id, start)) = next.pop() {
@@ -38,13 +39,17 @@ pub(super) fn reading(scene: &exact_scene::Snapshot) -> Vec<(u32, Span)> {
             let from = at as u32;
             order.push((id, Span { from, to: from }));
             next.push((id, Some(at)));
-            next.extend(item.children.iter().rev().map(|&child| (child, None)));
+            let children = item.children.iter().rev();
+            let inline = children.filter(|&&child| !panels.iter().any(|&(_, root)| root == child));
+            next.extend(inline.map(|&child| (child, None)));
             continue;
         };
         order[start].1.to = at as u32;
         if item.node.flags & exact_scene::flag::SCROLLS != 0 {
             order.push(order[start]);
         }
+        let opened = panels.iter().rev().filter(|&&(opener, _)| opener == id);
+        next.extend(opened.map(|&(_, root)| (root, None)));
     }
     order
 }
@@ -135,7 +140,7 @@ impl Spot {
         }
         let on = self.stops && self.widget.is_mapped() && self.widget.is_sensitive();
         let takes = || match self.holds {
-            true => self.widget.is_focusable(),
+            true => native::front(&self.widget).is_focusable(),
             false => within(&self.widget),
         };
         on && !native::concealed(&self.widget) && takes()
@@ -151,7 +156,7 @@ fn around(widget: &Widget) -> impl Iterator<Item = Widget> {
 }
 
 /// Whether its `visibility` hides the control, or leaves of a box only what it holds.
-fn hidden(widget: &Widget) -> bool {
+pub(super) fn hidden(widget: &Widget) -> bool {
     let label = || widget.is::<Label>() && !widget.is_child_visible();
     native::concealed(widget) || native::hollowed(widget) || label()
 }
@@ -240,7 +245,11 @@ impl Groups {
     /// The neighbour that takes the place of a dialog's opener in its toolbar or grid.
     pub(super) fn neighbour(&self) -> Option<Widget> {
         let (_, group) = self.places.opener.get()?;
-        self.last_of(group?)
+        let last = self.last_of(group?)?;
+        match hidden(&last) {
+            true => self.beside(&last),
+            false => Some(last),
+        }
     }
 
     /// After a frame is mounted: if its page took the focus from the control at `focus`, or a
@@ -323,7 +332,7 @@ impl Groups {
         // The focus of a field is in the text inside it.
         let listed = focus.iter().flat_map(around).find_map(|w| {
             let at = order.iter().rposition(|spot| spot.widget == w)?;
-            Some((at, focus.as_ref() == Some(&w)))
+            Some((at, focus.as_ref() == Some(native::front(&w))))
         });
         let (mut before, mut after) = (order.len(), 0);
         if let Some((at, own)) = listed {
@@ -392,10 +401,14 @@ fn walk<'a>(
     let mut entered = Vec::new();
     for spot in spots.filter(|spot| spot.stops) {
         let Spot { widget, holds, .. } = spot;
-        if !widget.is_mapped() || passed.contains(widget) || native::concealed(widget) {
+        if !widget.is_mapped()
+            || passed.contains(native::front(widget))
+            || native::concealed(widget)
+        {
             continue;
         }
-        let here = on.filter(|(w, _)| *w == widget || !holds && w.is_ancestor(widget));
+        let here =
+            on.filter(|(w, _)| *w == native::front(widget) || !holds && w.is_ancestor(widget));
         // The walk can start inside a scroller, and then meets it only once.
         let empty = || {
             !on.is_some_and(|(w, _)| w.is_ancestor(widget))
@@ -410,7 +423,7 @@ fn walk<'a>(
             entered.push(widget);
             false
         } else {
-            widget.is_focusable() && widget.grab_focus()
+            native::front(&widget).is_focusable() && widget.grab_focus()
         };
         if taken {
             // GTK scrolls over several frames, and a row out of view cannot be lifted.

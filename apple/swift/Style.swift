@@ -59,7 +59,7 @@ private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: U
 
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
-  var hasClipMask = false
+  var hasClipMask = false, givesList = false
   #if BOX_PAINT && SCROLL
     fileprivate var portBorder: CGFloat = 0
 
@@ -234,7 +234,8 @@ private func sceneHitChild(
   guard
     let target = contextLabel(child, p, event)
       ?? (takesSceneHit(child) ? sceneHit(child, p, event) : child.hitTest(p, with: event)),
-    cssCanReceive(target), let hit = menuHitHook(child, target)
+    cssCanReceive(target) || disabledPanHit(target, event),
+    let hit = menuHitHook(child, target)
   else { return nil }
   let panSurface = (event?.type ?? .touches) == .touches && isSceneScrollSurface(hit)
   if panSurface && resolvingLocalDrop(hit) { return hit }
@@ -307,7 +308,10 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
-  guard cssCanTraverse(view) || titleHit(view, point, event) else { return nil }
+  guard cssCanTraverse(view) || titleHit(view, point, event) else {
+    // Keep a disabled boundary in the touch path without enabling its controls or children.
+    return disabledPanHit(view, event) && view.point(inside: point, with: event) ? view : nil
+  }
   let inside = view.point(inside: point, with: event)
   let inMargin = inScrollMargin(view, point)
   if !inside && (view.clipsToBounds || inMargin) { return nil }
@@ -611,6 +615,9 @@ extension SessionView {
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
+    if let snapshot, let pair = platformPair(self, snapshot, ink.node, true) {
+      return dynamicColor(pair.0, pair.1)
+    }
     let pair = systemPair(self, ink.light, ink.dark)
     return dynamicColor(pair.0, pair.1)
   }
@@ -748,6 +755,7 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
+    applyPlatformFill(self, snapshot, id, &p)
     #if UNIFORM
       if !UniformPages.isGround(self, id, p) {
         guard let view = views[id] else { return removePaintLayer(id) }
@@ -880,7 +888,10 @@ extension SessionView {
   }
   func refreshStyles() {
     let styled = Set(views.keys).union(layers.keys)
-    for id in styled { style(id) }
+    for id in styled {
+      style(id)
+      refreshPlatformText(self, id)
+    }
     refreshLinkedStyles(self)
     refreshChromeBadges(self, nil, nil)
     settleRoundedClips(self, styled)
@@ -1216,6 +1227,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
   false
 }
 @inline(__always) private func takesKeyFocus(_: some UIView) -> Bool { false }
+@inline(__always) private func disabledPanHit(_: some UIView, _: UIEvent?) -> Bool { false }
 @inline(__always) private func titleHit(_: some UIView, _: CGPoint, _: UIEvent?) -> Bool { false }
 @inline(__always) private func isTitleProbe<T>(_: T) -> Bool { false }
 @inline(__always) private func contextLabel(_: some UIView, _: CGPoint, _: UIEvent?) -> UIView? {
@@ -1249,3 +1261,11 @@ private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIVi
 {
   child.convert(point, from: view)
 }
+
+@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (
+  UInt32, UInt32
+)? { nil }
+@inline(__always) func applyPlatformFill<T>(_: T, _: Snapshot?, _: UInt32, _: inout ExactScenePaint)
+{}
+
+@inline(__always) private func refreshPlatformText<T>(_: T, _: UInt32) {}

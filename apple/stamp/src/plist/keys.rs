@@ -135,29 +135,57 @@ pub fn ios_info_keys(manifest: &Value) -> Result<BTreeMap<String, Value>, String
 
 /// Reads plist dictionary entries declared under `code.swift.<field>` and
 /// `code.swift.<host>.<field>` in `app.json` (used for `infoPlist` and `entitlements`).
+///
+/// String values may be written as `{"env": "ENV_VAR"}` to inject secret keys from the build
+/// environment without storing them in `app.json`.
 pub fn swift_code_dict(
     manifest: &Value,
     host: &str,
     field: &str,
 ) -> Result<BTreeMap<String, Value>, String> {
-    fn validate_value(val: &Value, ctx: &str) -> Result<(), String> {
+    fn resolve_value(val: &Value, ctx: &str) -> Result<Value, String> {
         match val {
             Value::Null => Err(format!("app.json: `{ctx}` cannot be null.")),
-            Value::Bool(_) | Value::Number(_) | Value::String(_) => Ok(()),
+            Value::Bool(b) => Ok(Value::Bool(*b)),
+            Value::Number(n) => Ok(Value::Number(n.clone())),
+            Value::String(s) => {
+                super::validate_plist_xml_string(ctx, s)?;
+                Ok(Value::String(s.clone()))
+            }
             Value::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
                 for item in items {
-                    validate_value(item, ctx)?;
+                    out.push(resolve_value(item, ctx)?);
                 }
-                Ok(())
+                Ok(Value::Array(out))
             }
             Value::Object(map) => {
+                if map.len() == 1 {
+                    if let Some(env_val) = map.get("env") {
+                        let var = env_val
+                            .as_str()
+                            .filter(|s| !s.trim().is_empty())
+                            .ok_or_else(|| {
+                                format!("app.json: `{ctx}.env` must be a non-empty environment variable name.")
+                            })?;
+                        let resolved = std::env::var(var).map_err(|_| {
+                            format!(
+                                "app.json: `{ctx}` reads environment variable `{var}`, which is not set."
+                            )
+                        })?;
+                        super::validate_plist_xml_string(ctx, &resolved)?;
+                        return Ok(Value::String(resolved));
+                    }
+                }
+                let mut out = serde_json::Map::with_capacity(map.len());
                 for (k, v) in map {
                     if k.trim().is_empty() {
                         return Err(format!("app.json: `{ctx}` cannot contain an empty key."));
                     }
-                    validate_value(v, &format!("{ctx}.{k}"))?;
+                    super::validate_plist_xml_string(ctx, k)?;
+                    out.insert(k.clone(), resolve_value(v, &format!("{ctx}.{k}"))?);
                 }
-                Ok(())
+                Ok(Value::Object(out))
             }
         }
     }
@@ -182,9 +210,86 @@ pub fn swift_code_dict(
             if k.trim().is_empty() {
                 return Err(format!("app.json: `{ctx}` cannot contain an empty key."));
             }
-            validate_value(v, &format!("{ctx}.{k}"))?;
-            out.insert(k.clone(), v.clone());
+            super::validate_plist_xml_string(&ctx, k)?;
+            let resolved = resolve_value(v, &format!("{ctx}.{k}"))?;
+            out.insert(k.clone(), resolved);
         }
     }
     Ok(out)
+}
+
+/// Unions a string-array key from `extra` into `base`, removing the key from `extra` so it is
+/// emitted once without duplicate `<key>` entries.
+pub(super) fn merge_string_array_key(
+    extra: &mut BTreeMap<String, Value>,
+    key: &str,
+    base: &[String],
+) -> Vec<String> {
+    let mut merged = base.to_vec();
+    if let Some(Value::Array(items)) = extra.get(key) {
+        if items.iter().all(Value::is_string) {
+            if let Some(Value::Array(items)) = extra.remove(key) {
+                for item in items {
+                    if let Value::String(s) = item {
+                        if !merged.contains(&s) {
+                            merged.push(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    merged
+}
+
+impl super::Entitlements {
+    /// Merges extra entitlements from `code.swift.<host>.entitlements`, routing first-class fields
+    /// into their typed slots so no duplicate `<key>` is ever emitted in `entitlements.plist`.
+    pub fn merge_extra(&mut self, extra: BTreeMap<String, Value>) {
+        fn extend_unique(dst: &mut Vec<String>, items: &[Value]) {
+            for s in items.iter().filter_map(Value::as_str) {
+                if !dst.iter().any(|x| x == s) {
+                    dst.push(s.to_owned());
+                }
+            }
+        }
+        for (k, v) in extra {
+            match (k.as_str(), &v) {
+                ("com.apple.security.application-groups", Value::Array(items)) => {
+                    extend_unique(&mut self.application_groups, items);
+                }
+                ("keychain-access-groups", Value::Array(items)) => {
+                    extend_unique(&mut self.keychain_access_groups, items);
+                }
+                ("com.apple.developer.associated-domains", Value::Array(items)) => {
+                    extend_unique(&mut self.associated_domains, items);
+                }
+                ("com.apple.developer.applesignin", Value::Array(items)) => {
+                    extend_unique(&mut self.apple_sign_in, items);
+                }
+                ("aps-environment", Value::String(s)) => {
+                    self.aps_environment = Some(s.clone());
+                }
+                ("com.apple.developer.mail-client", Value::Bool(b)) => {
+                    self.mail_client = *b;
+                }
+                _ => match self.devices.entry(k) {
+                    std::collections::btree_map::Entry::Occupied(mut e) => {
+                        if let (Value::Array(dst), Value::Array(src)) = (e.get_mut(), &v) {
+                            for item in src {
+                                if !dst.contains(item) {
+                                    dst.push(item.clone());
+                                }
+                            }
+                        } else {
+                            e.insert(v);
+                        }
+                    }
+                    std::collections::btree_map::Entry::Vacant(e) => {
+                        e.insert(v);
+                    }
+                },
+            }
+        }
+    }
 }

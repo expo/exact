@@ -72,6 +72,8 @@ mod jni;
 mod jni_measure;
 #[cfg(any(test, exact_app_secrets))]
 mod kept_secrets;
+#[cfg(exact_app_library)]
+pub(crate) mod library_factory;
 #[cfg(all(exact_app_library, exact_app_http))]
 pub mod library_http;
 #[cfg(any(
@@ -83,7 +85,11 @@ pub mod library_http;
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )
     )
 ))]
@@ -132,7 +138,7 @@ pub mod sounds;
 mod sources;
 #[cfg(exact_event_streams)]
 pub mod streams;
-#[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+#[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
 mod surfaces;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
@@ -322,6 +328,22 @@ fn resize_error(engine: &ActiveEngine, name: &str, verdict: Verdict) -> Option<S
     Some(format!("{name} refused: {verdict:?} {why}"))
 }
 
+/// Gives the page the whole window with its insets, or the part inside them. A page that opens in the size that the
+/// host's first [`Session::resize_window`] reports is laid out once.
+#[cfg(exact_native)]
+fn fit(
+    engine: &mut ActiveEngine,
+    window: Viewport,
+    bars: SafeAreaInsets,
+    cover: bool,
+) -> Option<String> {
+    let inside =
+        Some(window::inside(window, bars)).filter(|it| !cover && it.width > 0. && it.height > 0.);
+    let (page, edges) = inside.map_or((window, bars), |page| (page, SafeAreaInsets::default()));
+    let verdict = engine.resize_with_insets(page, edges);
+    resize_error(engine, "resize", verdict)
+}
+
 impl Session {
     #[inline]
     fn engine(&self) -> &ActiveEngine {
@@ -445,7 +467,7 @@ impl Session {
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]
         let preferences = preferences | u32::from(inputs.reduced_motion);
-        #[cfg(any(test, exact_screen_turn))]
+        #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
         let preferences = preferences | window::screen_bits(inputs.screen_turn);
         if preferences != 0
             && !matches!(
@@ -467,10 +489,9 @@ impl Session {
         // The window opens without what it refuses, and the host logs why.
         let mut errors = Vec::new();
         #[cfg(exact_native)]
-        if insets != SafeAreaInsets::default() {
-            let verdict = engine.resize_with_insets(viewport, insets);
-            errors.extend(resize_error(&engine, "resize", verdict));
-        }
+        let cover = engine.viewport_cover();
+        #[cfg(exact_native)]
+        errors.extend(fit(&mut engine, viewport, insets, cover));
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
         let kept = inputs.kept.filter(|b| !b.is_empty());
@@ -499,6 +520,11 @@ impl Session {
         };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             errors.extend(engine.restore_nav_snapshot(bytes).err());
+        }
+        // The plan told only what the root always has. A conditional value is known now.
+        #[cfg(exact_native)]
+        if engine.viewport_cover() != cover {
+            errors.extend(fit(&mut engine, viewport, insets, !cover));
         }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
@@ -533,6 +559,14 @@ impl Session {
             engine,
             #[cfg(exact_native)]
             shown_identity,
+            #[cfg(all(
+                exact_android_world,
+                any(
+                    exact_world_models,
+                    all(exact_android_open_url, not(target_os = "android"))
+                )
+            ))]
+            models: Default::default(),
             loader: Loader::new(BODY_CEILING),
             transport: QueueTransport::new(),
             #[cfg(exact_rust_sources)]
@@ -566,8 +600,8 @@ impl Session {
             #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
             leaving: Vec::new(),
             dark,
-            #[cfg(any(test, exact_screen_turn))]
-            screen_turn: preferences & exact_plan::orientation::SCREEN,
+            #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
+            screen_turn: preferences & window::SCREEN_SAMPLE,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
@@ -658,7 +692,7 @@ impl Session {
             native_view_colours: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
-            #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+            #[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
             shown_surfaces: Vec::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,

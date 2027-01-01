@@ -3,6 +3,9 @@ use super::display::Travel;
 use super::interaction::Amount;
 use super::{damage::Region, *};
 
+#[path = "hint_tests.rs"]
+mod hint_tests;
+
 struct Window {
     host: Model,
     pages: Vec<u8>,
@@ -19,7 +22,10 @@ impl Window {
     }
 
     fn launch(source: &str, scale: u32, data: Option<&std::path::Path>) -> Self {
-        let plan = contract::compile(source).unwrap();
+        Self::start(contract::compile(source).unwrap(), scale, data)
+    }
+
+    fn start(plan: exact_plan::Plan, scale: u32, data: Option<&std::path::Path>) -> Self {
         let settings = settings::open(&plan, || data.map(Into::into).ok_or("no home".into()));
         assert!(supports(&plan));
         let (wake, woken) = UnixStream::pair().unwrap();
@@ -47,9 +53,13 @@ impl Window {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             frames,
             input: input.clone(),
             events,
+            #[cfg(feature = "sounds")]
+            speaker: Default::default(),
         };
         // A page with other pictures shows none of them here.
         let symbols = api::Images::symbols(&plan).unwrap_or_default();
@@ -313,6 +323,87 @@ fn seeded_a_touchpad_moves_and_flings_the_page_as_gtk_does() {
     assert!(window.host.fling.is_some());
     window.host.drag(100., 150., 4., 30);
     assert_eq!(window.host.offsets.values().copied().sum::<f64>(), 34.);
+}
+
+#[test]
+fn seeded_a_gesture_stays_with_the_scroller_where_it_began() {
+    let source = r##"component App
+  view
+    scroll width="100%" height="100%"
+      scroll height=100 flex-shrink=0 EDGE
+        view height=300 flex-shrink=0
+      view height=900 flex-shrink=0
+"##;
+    // How far the inner scroller and the page have moved after each step.
+    let along = |app: &str, steps: &[(f32, Travel)]| {
+        let mut window = Window::open(app, ONE);
+        let mut offsets = Vec::new();
+        for &(y, step) in steps {
+            window.host.wheel(100., y, step);
+            let ports = window
+                .host
+                .frame
+                .controls
+                .iter()
+                .filter(|c| c.port.is_some());
+            let mut at: Vec<_> = ports
+                .map(|c| (c.rect.h, window.host.offsets[&c.target]))
+                .collect();
+            at.sort_by_key(|(height, _)| *height);
+            offsets.push((at[0].1, at[1].1));
+        }
+        offsets
+    };
+    let plain = source.replace("EDGE", "");
+    let contained = source.replace("EDGE", r#"overscroll-behavior-y="contain""#);
+    let finger = |pixels, ended| Travel {
+        pixels,
+        ended,
+        finger: true,
+        ..Travel::default()
+    };
+    let swipes = [
+        finger(100., false),
+        finger(20., false),
+        finger(0., true),
+        finger(20., false),
+        finger(-8., false),
+    ];
+    let swipes = swipes.map(|step| (50., step));
+    // A pixel of the touchpad moves the page 2.5.
+    let stays = [(200., 0.), (200., 0.), (200., 0.), (200., 50.), (200., 30.)];
+    assert_eq!(along(&plain, &swipes), stays);
+    let turn = |notches, time| Travel {
+        notches,
+        time,
+        ..Travel::default()
+    };
+    let turns = [turn(20., 0), turn(1., 400), turn(1., 800), turn(1., 1400)];
+    let turns = turns.map(|step| (50., step));
+    let turned = along(&plain, &turns);
+    assert_eq!(turned[..3], [(200., 0.); 3]);
+    assert!(turned[3].0 == 200. && turned[3].1 > 0.);
+    // Some wheels report only pixels.
+    let roll = |pixels, time| Travel {
+        pixels,
+        time,
+        ..Travel::default()
+    };
+    let rolls = [roll(100., 0), roll(20., 400), roll(20., 1000)];
+    assert_eq!(
+        along(&plain, &rolls.map(|step| (50., step))),
+        [(200., 0.), (200., 0.), (200., 50.)]
+    );
+    assert_eq!(along(&contained, &swipes)[3..], [(200., 0.), (180., 0.)]);
+    assert_eq!(along(&contained, &turns)[3], (200., 0.));
+    // A wheel gesture ends ten pixels from its first turn, even over the same scroller.
+    let drift = [(50., rolls[0]), (59., rolls[1]), (60., roll(20., 410))];
+    assert_eq!(along(&plain, &drift), [(200., 0.), (200., 0.), (200., 50.)]);
+    // The first turn after a pause has no room. The pointer then crosses the bottom edge.
+    let edge = [(98., rolls[0]), (98., rolls[2]), (101., roll(20., 1100))];
+    assert_eq!(along(&contained, &edge), [(200., 0.); 3]);
+    let fits = contained.replace("height=300", "height=50");
+    assert_eq!(along(&fits, &edge), [(0., 0.); 3]);
 }
 
 #[test]
@@ -1183,7 +1274,9 @@ fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
 
 #[test]
 fn keys_move_in_groups_on_wayland() {
-    let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
+    // This presenter leaves an app with `direction` to GTK, so the radio buttons run left to right.
+    let source = crate::desktop::groups::EXAMPLE.replace(" direction=\"rtl\"", "");
+    let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     let mut shown = access::Shown::default();
     let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
@@ -1195,6 +1288,7 @@ fn keys_move_in_groups_on_wayland() {
     assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
+        let name = if words == "Thick" { "Right" } else { name };
         window.key(name);
         while name == "space" && window.find("Beta").is_some() {
             window.next();
@@ -1378,3 +1472,6 @@ fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
     window.key("Tab");
     assert_eq!(window.host.focused, window.find("Inside"));
 }
+
+#[path = "pressed_tests.rs"]
+mod pressed_boxes;

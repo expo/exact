@@ -14,18 +14,18 @@ use crate::{
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read, movers};
-use exact_scene::{Kind, Placed, Revision, Snapshot};
+use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
 };
 use exact_vector::shapes;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::{CString, c_char, c_int},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, mpsc::Receiver},
 };
 
 /// The number of the page among what a view shows.
@@ -181,7 +181,7 @@ pub struct View {
     /// The scroller that it stretched.
     pulled: Option<u32>,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
 }
 
 impl View {
@@ -190,9 +190,11 @@ impl View {
         Gpu::prepare(cache);
     }
 
-    /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
-    pub fn open(cache: PathBuf) -> Result<Self, String> {
-        Ok(Self {
+    /// Opens a view that keeps its compiled shaders in a file, which only this app can write. What it gives besides is as
+    /// [`Gpu::open`] says.
+    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+        let (gpu, compiled) = Gpu::open(cache)?;
+        let view = Self {
             scene: Snapshot::default(),
             first: None,
             ahead: None,
@@ -214,7 +216,7 @@ impl View {
             wanted: vec![],
             drawing: None,
             scrolled: QuickMap::default(),
-            gpu: Gpu::open(cache)?,
+            gpu,
             surfaces: QuickMap::default(),
             ended: vec![],
             roots: QuickMap::default(),
@@ -226,8 +228,9 @@ impl View {
             stands: vec![],
             ground: [0; 3],
             pulled: None,
-            said: HashSet::new(),
-        })
+            said: Said::default(),
+        };
+        Ok((view, compiled))
     }
 
     /// The face of a letter that waits for its font, which is in the app.
@@ -1056,6 +1059,7 @@ impl View {
             if let Some(ahead) = ahead.filter(|it| {
                 whole
                     && self.looks.all().is_empty()
+                    && !self.looks.contrast
                     && (it.look, it.palette) == (look, self.palette)
             }) {
                 (surface.tiles, surface.lowered) = (ahead.tiles, Some(look));
@@ -1106,8 +1110,9 @@ impl View {
         let has_controls = display.iter().any(is_control);
         if has_controls {
             let at = (look.scale, look.by);
+            let filled = colours::picker(&self.scene, self.palette.as_ref());
             self.controls
-                .show(display.to_mut(), node, at, &mut self.pictures);
+                .show(display.to_mut(), node, at, filled, &mut self.pictures);
         }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {
@@ -1151,10 +1156,15 @@ impl View {
         let Some((surface, look)) = surface.and_then(|it| Some((it, it.lowered?))) else {
             return vec![0; 4];
         };
-        surface.shown(node, |node| {
+        let corner = |node| {
             let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
             [(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale]
-        })
+        };
+        let scrolls = |node| {
+            let item = self.scene.item(node);
+            item.is_some_and(|item| item.node.flags & flag::SCROLLS != 0)
+        };
+        surface.shown(node, corner, scrolls)
     }
 
     /// The textures that are gone, as [`Gpu::gone`] gives them.
@@ -1189,9 +1199,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             log(&format!("The uniform renderer leaves this out: {why}"));
-            self.said.insert(why);
         }
     }
 }

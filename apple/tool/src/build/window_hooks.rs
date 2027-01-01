@@ -414,7 +414,7 @@ pub(super) const BORDER_PATTERNS: &str = "apple/border/BorderPatterns.swift";
 /// creation (compiling to `@inline(__always)` zero-cost stubs when unselected, `P9`).
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // An account scene lives for one mount. Never export its navigation to another login.
-    let activity = hooks.window_host && !hooks.account_view;
+    let activity = hooks.window_host && !hooks.account_view && !hooks.local_collection;
     let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
     let cases = |scope: &str, specs: &[(u32, Vec<String>)]| {
@@ -458,8 +458,9 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         !body.is_empty(), "declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [UISheetPresentationController.Detent]?" =>
             &body, "nil";
     }
-    emit_activity_hooks(
+    activity_hooks(
         out,
+        hooks.local_collection,
         activity,
         scenes,
         hooks.restoration_lookup,
@@ -520,6 +521,17 @@ pub fn emit_activity_hooks(
     lookup: bool,
     state_only: bool,
 ) {
+    activity_hooks(out, false, activity, scenes, lookup, state_only);
+}
+
+fn activity_hooks(
+    out: &mut String,
+    local: bool,
+    activity: bool,
+    scenes: bool,
+    lookup: bool,
+    state_only: bool,
+) {
     if activity {
         let host = swift(lookup, "RestoringWindowHost", "WindowHost");
         let _ = writeln!(out, "  private func ensureWindowHost() -> WindowHost {{ if let h = windowHost as? WindowHost {{ return h }}; let h = {host}(); windowHost = h; return h }}");
@@ -528,7 +540,7 @@ pub fn emit_activity_hooks(
         activity, "disposeWindowHost()" => "(windowHost as? WindowHost)?.withdraw()";
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
         activity || scenes, "drainWindowIntents()" =>
-            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
+            if local { "OriginScenes.open(askedBy: self)" } else if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
         activity || state_only, "exportWindowRestorationActivity() -> NSUserActivity?" =>
             if state_only { "SceneRecord.export(self)" } else { "SceneRecord.export(self, target: ensureWindowHost().committedTargetId)" }, "nil";
@@ -1293,6 +1305,21 @@ pub(crate) fn attach_text_selection(
     }
 }
 
+pub(crate) fn attach_gradients(
+    hooks: &super::SwiftHooks,
+    plan: &exact_plan::Plan,
+    reloadable: bool,
+    sources: &mut Vec<PathBuf>,
+) {
+    if reloadable || exact_core_link::plan_uses_gradient(plan) {
+        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+        let named = hooks.platform_paint
+            && !hooks.uniform
+            && (reloadable || exact_core_plan::uses_platform_gradient(plan, "ios"));
+        sources.swift(named, "colours/GradientPaint");
+    }
+}
+
 pub(crate) fn attach_effect_hosts(
     hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
@@ -1304,8 +1331,8 @@ pub(crate) fn attach_effect_hosts(
     if enabled(exact_core_plan::uses_text_selection) {
         attach_text_selection(hooks, plan, reloadable, sources);
     }
-    if enabled(exact_core_link::plan_uses_gradient) {
-        sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+    if !canvas {
+        attach_gradients(hooks, plan, reloadable, sources);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));

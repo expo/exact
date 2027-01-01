@@ -5,15 +5,22 @@ pub use crate::swipes::*;
 pub use crate::translate::UIKIT_GROUPED_ROW_INSET;
 
 mod css_transitions;
+mod dataset;
 mod gestures;
 pub mod literals;
 pub use crate::code::VIEWPORT_GUARD;
 use crate::sites::{enclosing, literal_prop, node_bindings, BindingKey};
 use crate::{code::scalar_choice, AdmissionHost, Declaration, StyleLink, BOUND_STYLE, GUARD_CALLS};
 pub use css_transitions::*;
+#[cfg(not(exact_core_no_std))]
+pub(crate) use dataset::is_dataset_value;
+#[cfg(not(exact_core_no_std))]
+pub use dataset::only_hint_size;
+use dataset::{dataset_key, DatasetKey};
+pub(crate) use dataset::{holds_dataset_key, may_have_dataset_key};
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 use exact_plan::{
-    BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId, Value,
+    BindingKind, BindingsId, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, Value,
 };
 pub use exact_scene::TransitionTiming;
 use exact_schema::{PropId, StyleId};
@@ -59,13 +66,21 @@ pub fn hears_pan(plan: &Plan) -> bool {
 
 /// A native pan reads its dataset when a condition or a start band governs recognition.
 pub fn conditional_pan(plan: &Plan) -> bool {
-    ["exact-pan", "exact-pan-start"].into_iter().any(|key| {
-        plan.strings.iter().any(|s| s == key)
-            && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
-                dataset_key::<false>(plan, &node, key, None) != Some(DatasetKey::Absent)
-            })
-    })
+    let reads = |node: &NodesRow, key| {
+        dataset_key::<false>(plan, node, key, None) != Some(DatasetKey::Absent)
+    };
+    hears_pan(plan)
+        && (plan.strings.iter().any(|s| s == "exact-pan")
+            && crate::native_tables::listeners(plan, EventKind::Pan)
+                .any(|(_, node)| reads(&node, "exact-pan"))
+            || plan.strings.iter().any(|s| s == PAN_START)
+                && plan.nodes.iter().any(|node| reads(&node, PAN_START)))
 }
+
+const PAN_START: &str = "exact-pan-start";
+
+/// The bits of [`pan_start`] for `none`: a side without a length.
+pub const PAN_STOP: u32 = 1 << 6;
 
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
@@ -515,15 +530,6 @@ pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
                     .is_some()))
 }
 
-/// A reduced-motion rule with no base transition selects an absent value
-/// on the other branch (LLP 1223.001 D2).
-pub fn transition_text(value: &Value) -> Option<&str> {
-    match value {
-        Value::Option(None) => Some("none"),
-        _ => value.as_str().map(str::trim),
-    }
-}
-
 /// The duration in seconds that a mount's layout timing text selects.
 pub fn layout_duration(text: &str) -> Option<f32> {
     let mut policy = Presentation::default();
@@ -543,13 +549,13 @@ fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
 /// A layout declaration that can move a box selects the Android presenter.
 pub fn uses_layout_motion(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
 }
 
 /// A full turn leaves the canvas at identity, even in a computed arm.
 pub fn uses_planar_rotation(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Rotate)
             && matches!(
                 angles::<ROTATION_GUARDS>(plan, &b, true),
@@ -692,13 +698,13 @@ pub fn has_section_disclosures(plan: &Plan) -> bool {
 }
 
 pub fn has_grouped_counts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_count(&b))
+    plan.bindings.unique_iter().any(|b| grouped_count(&b))
 }
 
 pub use crate::translate::grouped_margin;
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_row(&b))
+    plan.bindings.unique_iter().any(|b| grouped_row(&b))
 }
 
 pub fn grouped_row(b: &BindingsRow) -> bool {
@@ -822,6 +828,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let selection = crate::uses_selection_group(plan, uikit);
     let grouped = host == AdmissionHost::UIKit && has_grouped_rows(plan);
     let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let stops_pan = hears_pan(plan) && plan.strings.iter().any(|s| s == PAN_START);
     let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
@@ -955,6 +962,11 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             if hears(EventKind::Pancancel) {
                 row.touch |= 16;
             }
+        } else if stops_pan
+            && dataset_key::<false>(plan, &node, PAN_START, None) != Some(DatasetKey::Absent)
+        {
+            // The engine reads whether the value is `none` now.
+            row.touch |= PAN_STOP;
         }
         if selection {
             let id = NodesId(i as u32);
@@ -1035,13 +1047,6 @@ pub fn may_have_gesture(plan: &Plan, node: &NodesRow) -> bool {
     gesture_owner::<false>(plan, node) != Some(DatasetKey::Absent)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DatasetKey {
-    Absent,
-    Optional,
-    Present,
-}
-
 /// A gesture row takes the transform while its key is present. NativeProps
 /// omits an absent optional value, so a changing gesture can need both presenters.
 pub fn uses_box_transform(plan: &Plan, node: &NodesRow, vector: bool) -> bool {
@@ -1092,6 +1097,12 @@ pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
     fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
 }
 
+/// Whether the dataset of `node` can say where its `pan` starts.
+#[cfg(not(exact_core_no_std))]
+pub fn starts_pan_at_side(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_dataset_key(plan, node, "exact-pan-start")
+}
+
 /// A data value may spell the reserved key. Only fall back to the string pool
 /// when the other bindings make the dataset opaque.
 pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
@@ -1111,47 +1122,6 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
         }) && dataset_key::<false>(plan, &node, MARKDOWN_LINKS, Some("true"))
             != Some(DatasetKey::Absent)
     })
-}
-
-/// Whether the dataset of `node` can hold `key`. Code that cannot be read may hold any key of
-/// the string pool.
-pub(crate) fn may_have_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> bool {
-    holds_dataset_key(plan, node, key).unwrap_or_else(|| plan.strings.iter().any(|s| s == key))
-}
-
-/// Whether the dataset of `node` can hold `key`, `None` for code that cannot be read.
-pub(crate) fn holds_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> Option<bool> {
-    dataset_key::<true>(plan, node, key, None).map(|found| found != DatasetKey::Absent)
-}
-
-/// Whether `key` always holds the literal `value` in the dataset of `node`.
-#[cfg(not(exact_core_no_std))]
-pub(crate) fn is_dataset_value(plan: &Plan, node: &NodesRow, key: &str, value: &str) -> bool {
-    dataset_key::<true>(plan, node, key, Some(value)) == Some(DatasetKey::Present)
-}
-
-fn dataset_key<const PRESENCE: bool>(
-    plan: &Plan,
-    node: &NodesRow,
-    key: &str,
-    expected: Option<&str>,
-) -> Option<DatasetKey> {
-    let mut datasets = node_bindings(plan, node).filter(|b| b.is_prop(PropId::Dataset));
-    let Some(dataset) = datasets.next() else {
-        return Some(DatasetKey::Absent);
-    };
-    if datasets.next().is_some() {
-        return None;
-    }
-    if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
-        let value = exact_core_eval::native_props::string_property(json, key);
-        return Some(if value.is_some_and(|v| expected.is_none_or(|e| e == v)) {
-            DatasetKey::Present
-        } else {
-            DatasetKey::Absent
-        });
-    }
-    dataset_expression::<PRESENCE>(plan, node.arm, dataset.expr, key, expected)
 }
 
 /// Fixed values of `data-pane-layout`. An axis limits which folds divide an overlay.
@@ -1255,12 +1225,15 @@ fn pan_policy(open: u32) -> u32 {
 }
 
 /// Bits 6 and 7 of the transform's touch policy name the physical side. The high
-/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto.
+/// 22 bits carry a positive length rounded to 14 fraction bits. Zero means auto. Bit 6 without a
+/// length is `none`: a pan around the element does not start in it.
 pub fn pan_start(dataset: &str, rtl: bool) -> u32 {
-    let Some(value) = exact_core_eval::native_props::string_property(dataset, "exact-pan-start")
-    else {
+    let Some(value) = exact_core_eval::native_props::string_property(dataset, PAN_START) else {
         return 0;
     };
+    if value == "none" {
+        return PAN_STOP;
+    }
     let Some((side, length)) = value.split_once(' ') else {
         return 0;
     };
@@ -1307,140 +1280,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
 pub fn markdown_links(dataset: &str) -> bool {
     exact_core_eval::native_props::string_property(dataset, MARKDOWN_LINKS).as_deref()
         == Some("true")
-}
-
-// Dataset keys are unconditional literals. A branch may compute a value,
-// but a key written on just one path cannot establish its presence.
-fn dataset_expression<const PRESENCE: bool>(
-    plan: &Plan,
-    arm: Option<exact_plan::ArmsId>,
-    code: exact_plan::Code,
-    key: &str,
-    expected: Option<&str>,
-) -> Option<DatasetKey> {
-    use exact_plan::{bytecode::instructions_of, Opcode as Op, Stdlib, TypeKind, TypesId};
-    #[derive(Clone, Copy, PartialEq)]
-    enum Input {
-        Literal(StrId),
-        Present,
-        Optional,
-    }
-    use Input::*;
-    fn merge(stack: &mut [Input], other: &[Input]) -> Option<()> {
-        if stack.len() != other.len() {
-            return None;
-        }
-        for (a, b) in stack.iter_mut().zip(other) {
-            if a != b {
-                *a = if *a == Optional || *b == Optional {
-                    Optional
-                } else {
-                    Present
-                };
-            }
-        }
-        Some(())
-    }
-    let scalar = |kind| matches!(kind, TypeKind::String | TypeKind::Bool | TypeKind::Number);
-    let mut stack = Vec::new();
-    let mut joins: BTreeMap<usize, Vec<Input>> = BTreeMap::new();
-    let mut callback_end = 0;
-    let mut falls_through = true;
-    let mut ops = instructions_of(plan.code_at(code));
-    while let Some(instruction) = ops.next() {
-        let op = instruction.ok()?;
-        if op.pc < callback_end {
-            continue;
-        }
-        if let Some(incoming) = joins.remove(&op.pc) {
-            if falls_through {
-                merge(&mut stack, &incoming)?;
-            } else {
-                stack = incoming;
-                falls_through = true;
-            }
-        } else if !falls_through {
-            continue;
-        }
-        let id = op.args[0] as usize;
-        let pop = match op.op {
-            Op::NativeProps => {
-                if !joins.is_empty()
-                    || stack.len() != 2 * id
-                    || ops.next()?.ok()?.op != Op::Return
-                    || ops.next().is_some()
-                {
-                    return None;
-                }
-                let mut found = DatasetKey::Absent;
-                for pair in stack.chunks_exact(2) {
-                    let Literal(name) = pair[0] else { return None };
-                    if plan.str(name) != key || found == DatasetKey::Present {
-                        continue;
-                    }
-                    found = match (expected, pair[1]) {
-                        (Some(value), Literal(id)) if plan.str(id) != value => continue,
-                        (_, Optional) => DatasetKey::Optional,
-                        _ => DatasetKey::Present,
-                    };
-                }
-                return Some(found);
-            }
-            Op::Jump | Op::JumpIfFalse | Op::JumpIfNone => {
-                if op.op == Op::JumpIfFalse {
-                    stack.pop()?;
-                }
-                if let Some(incoming) = joins.get_mut(&id) {
-                    merge(incoming, &stack)?;
-                } else {
-                    joins.insert(id, stack.clone());
-                }
-                falls_through = op.op != Op::Jump;
-                continue;
-            }
-            Op::Map | Op::Filter => {
-                callback_end = id;
-                1
-            }
-            Op::DropLocal => continue,
-            Op::Pop | Op::BindLocal => {
-                stack.pop()?;
-                continue;
-            }
-            Op::Call => Stdlib::from_wire(id as u8)?.arity(),
-            Op::List => id,
-            Op::Record => plan.type_(TypesId(id as u32)).fields.len as usize,
-            #[cfg(exact_functions)]
-            Op::CallFn => usize::from(plan.functions.get(id)?.arity),
-            op => exact_core_eval::fixed_inputs(op)?,
-        };
-        let start = stack.len().checked_sub(pop)?;
-        stack.truncate(start);
-        stack.push(match op.op {
-            Op::Str if joins.is_empty() => Literal(StrId(id as u32)),
-            Op::Str | Op::Bool | Op::Number | Op::Some | Op::Concat => Present,
-            Op::LoadSlot if PRESENCE && scalar(plan.type_(plan.slots.get(id)?.ty).kind) => Present,
-            Op::LoadItem | Op::LoadBound | Op::LoadIndex
-                if PRESENCE
-                    && crate::code::frame_kind(plan, arm, op.op, op.args[0])
-                        .is_some_and(scalar) =>
-            {
-                Present
-            }
-            // At-read derives and component arguments can bypass settlement's type check.
-            Op::LoadDerive
-                if PRESENCE
-                    && plan
-                        .derives
-                        .get(id)
-                        .is_some_and(|d| !d.unsettled && scalar(plan.type_(d.ty).kind)) =>
-            {
-                Present
-            }
-            _ => Optional,
-        });
-    }
-    None
 }
 
 /// Keep native captions and precomputed rows on the same whitespace policy.

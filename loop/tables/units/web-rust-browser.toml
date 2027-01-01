@@ -1,17 +1,22 @@
 prepare = "bun install --frozen-lockfile"
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "CHROME_NO_SANDBOX=1 bun test --timeout 120000 web/tests/rust-module-browser.test.mjs web/tests/rust-upload-browser.test.mjs"
+check = '''
+set -e
+export CHROME_NO_SANDBOX=1
+bun test --timeout 120000 web/tests/rust-module-browser.test.mjs web/tests/rust-stream-browser.test.mjs web/tests/rust-upload-browser.test.mjs
+EXACT_TS_BUNDLER=bun bun test --timeout 120000 web/tests/rust-module-browser.test.mjs modules/packages/barcode-scanner/web/barcode-scanner.test.mjs
+'''
 
 builds = "Build the publisher before Chromium opens the Rust module and upload fixtures."
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 package = "exact-static-web"
-paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/packages/barcode-scanner/web", "modules/rust-runtime", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
 requires = [
     "command -v bun",
     "rustup target list --installed | grep -qx wasm32-unknown-unknown",
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
 ]
 
-reason = "Check module calls, worker failures, offline use and uploads from a picked file in Chromium."
+reason = "Check module calls and streams, worker failures, offline use and uploads from a picked file in Chromium. Bun also bundles the module and the barcode scanner."

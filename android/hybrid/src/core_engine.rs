@@ -16,8 +16,10 @@ use exact_plan::Plan;
 ))]
 extern crate alloc;
 
-#[cfg(exact_core_product)]
+#[cfg(all(exact_core_product, not(exact_core_dynamic)))]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
+#[cfg(all(exact_core_product, exact_core_dynamic))]
+const LINKS: exact_core_plan::Links = exact_core_link::ANDROID_STYLES;
 
 #[cfg(all(exact_native, exact_core_product))]
 pub(crate) const SNAP: bool = matches!(LINKS.native, Some(tables) if tables.snap.is_some());
@@ -133,7 +135,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
-    if exact_core_plan::visibility::declared(plan) {
+    if exact_core_plan::visibility::declared(plan) || exact_core_plan::visibility::fades(plan) {
         if let Some(issue) = link::android_presenter_refusals(plan)
             .find(|r| r.key.starts_with("host.android.visibility"))
         {
@@ -170,6 +172,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_video_start) && native_tables::video_start(plan) {
         "-exact-video-start requires --cfg exact_video_start"
+    } else if !cfg!(exact_video_cuts) && native_tables::video_cuts(plan) {
+        "-exact-video-cuts requires --cfg exact_video_cuts"
     } else if !cfg!(exact_video_part) && native_tables::video_parts(plan).next().is_some() {
         "startTime and endTime require --cfg exact_video_part"
     } else if !cfg!(all(exact_canvas_images, exact_video_poster))
@@ -191,6 +195,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
         "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
+    } else if !(native && cfg!(any(exact_hint_size, not(target_os = "android"))))
+        && native_tables::hint_size(plan)
+    {
+        "a placeholder size requires --cfg exact_native --cfg exact_hint_size"
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"
     } else if cfg!(target_os = "android")
@@ -522,8 +530,12 @@ pub(crate) fn open_ibc_carrier(
             });
             #[cfg(exact_app_secrets)]
             let carrier = carrier.and_then(crate::kept_secrets::keep);
+            #[cfg(exact_local_calls)]
+            let carrier = carrier.map(crate::local_calls::configure);
+            #[cfg(not(exact_local_calls))]
+            let carrier = carrier.map(|carrier| carrier.with_local_arrays());
             carrier
-                .map(|carrier| Some(carrier.with_local_arrays()))
+                .map(Some)
                 .map_err(|e| format!("open_ibex_carrier: {e}"))
         }
         None if needs_ibc && !cfg!(exact_app_library) => {

@@ -339,7 +339,7 @@ fn the_transaction_selects_owners_failure_handlers_and_newest_sends() {
         let source = request_template(include_str!("mutation.js"), |choice| {
             choice == "writes" || chosen.contains(&choice)
         });
-        crate::routes::select_template(&source, "delivery", true)
+        super::super::kept::plain(&crate::routes::select_template(&source, "delivery", true))
     };
     let newest = emit(&[]);
     let queued = emit(&["queues", "scheduled"]);
@@ -494,7 +494,7 @@ fn seeded_window_turn_requires_the_draft_and_acceptance_points() {
     .unwrap();
     let plan = crate::plan::Plan::new(&compiled);
     let runtime = full_transaction();
-    let wire = |template| crate::window_mode::turn(&plan, template, false);
+    let wire = |template| crate::window_mode::turn(&plan, template, false, &Default::default());
     let installed = wire(runtime.clone()).unwrap();
     assert!(installed.contains("commitView();/*cache.accept*/publishMode(mode);"));
     for anchor in [

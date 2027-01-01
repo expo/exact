@@ -18,7 +18,7 @@ const SCRIPT: BoxScript = BoxScript {
                 .is_some_and(|b| crate::projection::props::artwork::address(plan, site, b.expr))
     },
     added: "",
-    ended: "sources.disconnect();boxes.disconnect();root.removeEventListener('error',failed,true);root.removeEventListener('load',loaded,true);for(const decoder of decoders)decoder.free();",
+    ended: "sources.disconnect();boxes.disconnect();root.removeEventListener('error',failed,true);root.removeEventListener('load',loaded,true);for(const decoder of decoders)decoder.free();/*sources{*/for(const src of answers.keys())URL.revokeObjectURL(src);/*}else{*//*}sources*/",
 };
 
 pub(crate) fn has_images(plan: &Plan) -> bool {
@@ -35,7 +35,7 @@ fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) ->
         files.map(|file| crate::resource::quote(&crate::modules::address(plan, file, standalone)));
     // An embedded module finds the files beside itself, also on a page of another origin.
     let script = crate::control_emission::select_template(&script, "embed", embed);
-    let script = crate::control_emission::select_template(&script, "probe", plan.has_pictures());
+    let script = crate::control_emission::select_template(&script, "sources", plan.has_pictures());
     script.replace(
         "/*decoders*/[]",
         &format!("[{}]", crate::resource::comma(files)),
@@ -43,7 +43,7 @@ fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) ->
 }
 
 pub(crate) fn embedded(plan: &Plan) -> String {
-    with_addresses(plan, SCRIPT.embedded(), true, false)
+    with_addresses(plan, SCRIPT.embedded(plan), true, false)
         .replace("/*signal*/stop.signal", "__sig(stop.signal)")
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page, census: &crate::census::Cens
         return;
     }
     let root = crate::embed_build::script_root(census.fragment.as_deref());
-    let script = SCRIPT.script(&root, live, "");
+    let script = SCRIPT.script(plan, &root, live, "");
     let script = with_addresses(plan, script, false, census.fragment.is_none());
     page.open_with(&script);
 }

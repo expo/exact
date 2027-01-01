@@ -64,11 +64,11 @@ const watch = () => {
   };
   requestAnimationFrame(frame);
 };
-async function open(name, source, flags, run) {
+async function open(name, source, flags, run, manifest = {}) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fits","id":"org.example.fits"}}');
+  writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { name: 'Fits', id: 'org.example.fits' }, ...manifest }));
   const page = await publishedPage(app, join(app, 'out'), browser, { flags, init: watch });
   try {
     await run(page);
@@ -396,3 +396,269 @@ test('an embedded module that has ended leaves no listener', async () => {
     await page.context().close();
   }
 }, 60000);
+
+test('vertical fits the wrapped message above the focused button', () => open('vertical', `component App:
+  state large = false
+  state message = "We need your permission to continue. Check the settings on this device."
+  action resize:
+    large = !large
+  view:
+    column height="100dvh":
+      view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box" padding=5 box-sizing="border-box":
+        column gap=8 testId="full":
+          view width=64 height=64
+          text message font-size=(large ? 32 : 16) testId="label"
+        scroll testId="short":
+          text message font-size=(large ? 32 : 16)
+      button "Continue" height=40 press=resize testId="next"
+`, [], async page => {
+  const button = page.getByTestId('next');
+  await button.focus();
+  const check = async (width, height, version) => {
+    await page.setViewportSize({ width, height });
+    await frames(page);
+    expect(await shown(page, 'full', 'short'), `${width} × ${height}`).toEqual([version]);
+    expect(await button.evaluate(node => node === document.activeElement)).toBe(true);
+  };
+  await check(280, 500, 'full');
+  const natural = await page.getByTestId('full').evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+  const fits = natural + 10 + 40;
+  await check(280, fits, 'full');
+  await check(280, fits - 1, 'short');
+  await check(160, fits, 'short');
+  await check(280, fits, 'full');
+  await button.press('Enter');
+  await check(280, fits, 'short');
+  await check(280, 90, 'short');
+  const port = await page.getByTestId('short').evaluate(node => {
+    node.scrollTop = 10;
+    return [node.clientHeight, node.scrollTop];
+  });
+  expect(port).toEqual([40, 10]);
+  await button.press('Enter');
+  await check(280, fits, 'full');
+  expect(await page.evaluate(() => [window.wrong, window.changes])).toEqual([[], 4]);
+}), 60000);
+
+test('vertical versions use the panel height for scrolling and nested choices', () => open('vertical-nested', `component App:
+  state tall = 60
+  state first = 80
+  action grow:
+    tall = 80
+  action change:
+    first = 81
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall:
+        view height=100 testId="art"
+        scroll testId="port":
+          view height=500
+        view height=10 testId="last"
+      view -exact-view-that-fits="vertical" height=tall:
+        view -exact-view-that-fits="vertical" height="100%":
+          view height=first testId="full"
+          view height=20 testId="short"
+        view height=20 testId="outer"
+      button "Grow" press=grow testId="to-grow"
+      button "Change" press=change testId="to-change"
+`, [], async page => {
+  const ids = ['art', 'port', 'last', 'full', 'short', 'outer'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['port', 'short']);
+  await press(page, 'grow');
+  expect(await shown(page, ...ids)).toEqual(['port', 'full']);
+  await press(page, 'change');
+  expect(await shown(page, ...ids)).toEqual(['port', 'short']);
+  expect(await page.getByTestId('port').evaluate(node => [node.clientHeight, node.scrollHeight])).toEqual([80, 500]);
+}), 60000);
+
+test('vertical compares the margin box to the content height', () => open('vertical-margins', `component App:
+  state tall = 50
+  action less:
+    tall = tall - 1
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall padding=5 box-sizing="content-box":
+        view height=45 margin-top=2 margin-bottom=3 testId="first"
+        view height=49 testId="second"
+        view height=80 testId="last"
+      view -exact-view-that-fits="vertical" height=tall testId="plain":
+        view height=45 margin-top=2 margin-bottom=3 testId="full"
+        view height=10 testId="short"
+      button "Less" press=less testId="to-less"
+`, [], async page => {
+  const ids = ['first', 'second', 'last', 'full', 'short'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['first', 'full']);
+  expect(await page.getByTestId('plain').evaluate(node => node.firstElementChild.getBoundingClientRect().top - node.getBoundingClientRect().top)).toBe(2);
+  await press(page, 'less');
+  expect(await shown(page, ...ids)).toEqual(['second', 'short']);
+  await press(page, 'less');
+  expect(await shown(page, ...ids)).toEqual(['last', 'short']);
+}), 60000);
+
+test('a resized inner box changes the vertical choice around it', () => open('vertical-ancestor', `component App:
+  view:
+    view -exact-view-that-fits="vertical" height=60:
+      view -exact-view-that-fits="vertical" height=50 testId="full":
+        view height=45
+        view height=10
+      view height=20 testId="short"
+`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'full', 'short')).toEqual(['full']);
+  await page.addStyleTag({ content: '[data-testid=full]{height:70px!important}' });
+  await frames(page);
+  expect(await shown(page, 'full', 'short')).toEqual(['short']);
+}), 60000);
+
+test('vertical maximum height keeps margins inside and lets percentages follow content', () => open('vertical-limit', `component App:
+  state limit = 100
+  action resize:
+    limit = (limit == 100 ? 99 : 100)
+  view:
+    view:
+      view -exact-view-that-fits="vertical" max-height=limit testId="box":
+        view height=80 margin-top=10 margin-bottom=10 testId="full"
+        view height=20 testId="short"
+      view -exact-view-that-fits="vertical" max-height=limit:
+        view height="100%" testId="percent":
+          view height=50
+        view height=60
+        view height=20
+      button "Resize" press=resize testId="to-resize"
+`, [], async page => {
+  await frames(page);
+  const height = id => page.getByTestId(id).evaluate(n => n.clientHeight);
+  const sizes = () => Promise.all([height('box'), height('full'), height('short'), height('percent')]);
+  const initial = await sizes();
+  await press(page, 'resize');
+  const smaller = await sizes();
+  await press(page, 'resize');
+  expect([initial, smaller, await sizes()]).toEqual([[100, 80, 0, 50], [20, 0, 20, 50], [100, 80, 0, 50]]);
+}), 60000);
+
+test('sibling buttons keep focus and shortcuts when only the first label runs out of room', () => open('actions', `component App:
+  state presses = 0
+  action add:
+    presses = presses + 1
+  view:
+    column:
+      row gap=8 testId="pair" width=232:
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="First" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="one":
+              text "+" width=16
+              text "First" width=80
+            row gap=2 testId="a":
+              text "+" width=16
+              text "A"
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="Second" aria-keyshortcuts="F2" testId="second":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="two":
+              text "+" width=16
+              text "Next" width=42
+            row gap=2 testId="b":
+              text "+" width=16
+              text "B"
+      text \`\${presses}\` testId="count"
+`, [], async page => {
+  await page.getByTestId('second').evaluate(button => {
+    button.focus();
+    button.onblur = () => window.errors.push('lost focus');
+  });
+  let count = 0;
+  for (const w of [232, 230, 232]) {
+    await page.getByTestId('pair').evaluate((pair, w) => pair.style.width = w + 'px', w);
+    await frames(page);
+    expect(await width(page, 'second')).toBe((w - 8) / 2);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(w === 232 ? ['one', 'two'] : ['a', 'b']);
+    expect(await page.getByRole('button').count()).toBe(2);
+    expect(await page.getByTestId('second').evaluate(b => b === document.activeElement)).toBe(true);
+    for (const key of ['F2', 'F3']) {
+      expect(await page.locator(`button[aria-keyshortcuts="${key}"]`).count()).toBe(1);
+      await page.keyboard.press(key);
+      await frames(page);
+      expect(await page.getByTestId('count').textContent()).toBe(String(++count));
+    }
+  }
+  // Editing one full label must update its peer, even when neither box resizes.
+  for (const size of [81, 80]) {
+    await page.getByTestId('one').evaluate((row, n) => row.lastElementChild.style.width = n + 'px', size);
+    await frames(page);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(size === 80 ? ['one', 'two'] : ['a', 'b']);
+  }
+}, { web_shortcuts: {} }));
+
+test('a group follows participating controls without measuring unrelated choices', () => open('group', `component App:
+  state extra = false
+  action toggle:
+    extra = !extra
+  view:
+    column:
+      row:
+        view width=100 testId="left":
+          view -exact-view-that-fits="horizontal-group" testId="choice":
+            view width=101 height=10 testId="one"
+            view width=90 height=10 testId="two"
+            view width=80 height=10 testId="three"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group":
+            view width=90 height=10 testId="first"
+            view width=80 height=10 testId="last"
+        if extra:
+          view width=100:
+            view -exact-view-that-fits="horizontal-group":
+              view width=90 height=10 testId="start"
+              view width=101 height=10 testId="middle"
+              view width=80 height=10 testId="end"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group"
+        view width=100:
+          view -exact-view-that-fits="horizontal" testId="other":
+            view width=90 height=10 testId="alone"
+            view width=80 height=10
+      button "Toggle" press=toggle testId="to-toggle"
+`, [], async page => {
+  const ids = ['one', 'two', 'three', 'first', 'last', 'start', 'middle', 'end', 'alone'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  await page.getByTestId('other').evaluate(other => {
+    window.measures = 0;
+    new MutationObserver(rows => window.measures += rows.length)
+      .observe(other, { attributeFilter: ['data-exact-fit-measure'] });
+  });
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['three', 'last', 'end', 'alone']);
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  for (const display of ['none', 'block']) {
+    await page.getByTestId('left').evaluate((node, value) => node.style.display = value, display);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(display === 'none' ? ['first', 'alone'] : ['two', 'last', 'alone']);
+  }
+  // A recycled view can stop sharing its choice without changing size.
+  for (const axis of ['', 'horizontal-group']) {
+    await page.getByTestId('choice').evaluate((node, axis) => node.setAttribute('data-exact-view-that-fits', axis), axis);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(['two', axis ? 'last' : 'first', 'alone']);
+  }
+  await page.getByTestId('one').evaluate(node => node.style.width = '100px');
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['one', 'first', 'alone']);
+  expect(await page.evaluate(() => window.measures)).toBe(0);
+}), 60000);
+
+test('views without a grandparent choose alone', () => open('standalone', `component App:
+  view:
+    column:
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=101 height=10 testId="one"
+        view width=80 height=10 testId="a"
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=90 height=10 testId="two"
+        view width=80 height=10 testId="b"
+`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(['two', 'a']);
+}), 60000);

@@ -38,6 +38,8 @@ pub(crate) struct SharedInputs<'a> {
     /// every call site passes a proved static non-`var(` string literal, pure fn, unshadowed
     /// caller derive, or forwarded proved prop.
     pub(crate) dimension_props: BTreeMap<&'a str, crate::components_svg_tint::StyleUse>,
+    /// Whether a string needs expansion because the web cannot enumerate it for this style.
+    pub(crate) open_dimension: bool,
     /// Optional SVG paint props (`option<string>`) mapped to the exact `StyleId`s that
     /// consume them (`Fill`, `Stroke`), validated strictly per consumer style.
     pub(crate) optional_paint_props: BTreeMap<&'a str, BTreeSet<exact_kernel_style::StyleId>>,
@@ -295,6 +297,7 @@ pub(crate) fn shared_inputs<'a>(
     };
     let numbers = std::cell::OnceCell::new();
     let scroller = |node: &Node| matches!(node, Node::Element { tag, .. } if crate::components_frames::is_scroller(tag));
+    let limits = |name: &str| matches!(name, "height" | "max-height");
     let scrolls = std::cell::LazyCell::new(|| Node::walk(&c.view).any(scroller));
 
     let reads_prop = |value: &Expr| {
@@ -566,6 +569,7 @@ pub(crate) fn shared_inputs<'a>(
                                 matches!(props.get(name), Some(Ty::Number | Ty::String))
                             })
                         {
+                            inputs.open_dimension |= !(limits(name) && scroller(node));
                             for name in read {
                                 if matches!(props.get(name), Some(Ty::String)) {
                                     inputs
@@ -609,6 +613,11 @@ pub(crate) fn shared_inputs<'a>(
                                         .or_default()
                                         .extend(rows.iter().copied());
                                 } else {
+                                    use exact_kernel_style::StyleId::{
+                                        BackgroundColor, Fill, Stroke,
+                                    };
+                                    inputs.open_dimension |=
+                                        !matches!(rows, [Fill | Stroke | BackgroundColor]);
                                     inputs
                                         .dimension_props
                                         .entry(name)
@@ -635,10 +644,7 @@ pub(crate) fn shared_inputs<'a>(
                 {
                     return None;
                 }
-                let check = if matches!(name, "height" | "max-height")
-                    && *scrolls
-                    && !infers(&a.value, Ty::Number)
-                {
+                let check = if limits(name) && *scrolls && !infers(&a.value, Ty::Number) {
                     StyleCheckKind::ScrollLimit { seen: false }
                 } else {
                     StyleCheckKind::Value
@@ -952,6 +958,7 @@ pub(crate) fn expanded_input_refusals<'a>(
     {
         work.walks += 1;
     }
+    let _phase = contract_syntax::progress::phase("inputs", || [("candidates", candidates.len())]);
     // Lowering declares these with the design, after admission: bind this file's own
     // profiles, axes and tokens, never what an earlier compile on this thread left.
     let _profiles = crate::color_profile::lint_scope(file);
@@ -1029,10 +1036,12 @@ pub(crate) fn expanded_input_refusals<'a>(
             // Check every substitution before reusing a cached style verdict.
             if let StyleCheckKind::ScrollLimit { seen } = kind {
                 *seen = true;
-                let value = crate::labelled_by::untyped(&a.value);
-                if !matches!(value, Expr::Str(..) | Expr::Number(..))
-                    || !crate::scroll_bounds::limits_height(value)
-                {
+                let limits = |value: &Expr| {
+                    let value = crate::labelled_by::untyped(value);
+                    matches!(value, Expr::Str(..) | Expr::Number(..))
+                        && crate::scroll_bounds::limits_height(value)
+                };
+                if !style_results(&a.value).all(limits) {
                     refused.insert(name);
                     continue;
                 }

@@ -5,24 +5,16 @@ pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
 }
 
-/// Whether one of those elements has a press or a link of its own.
-pub fn pressed_access_actions(plan: &Plan) -> bool {
-    use crate::vocab::{NodeType, PropId};
-    let pressed = [NodeType::Pressable as u8, NodeType::Control as u8];
-    plan.nodes.iter().any(|node| {
-        let binds = |prop| node_bindings(plan, &node).any(|b| b.is_prop(prop));
-        binds(PropId::AccessibilityActions)
-            && (pressed.contains(&node.node_type)
-                || handles(plan, &node, exact_plan::EventKind::Press)
-                || binds(PropId::Href))
-    })
+/// Whether an element keeps the focus while it names another as the active one.
+pub fn active_descendants(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActiveDescendant)
 }
 
 /// Whether an app has a table, builds its own list box, tree or grid, or describes the place of an
 /// element in one. A role that the plan does not close can be one of them.
 pub fn access_sets(plan: &Plan) -> bool {
     use crate::vocab::PropId;
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         let Some(prop) = PropId::from_wire(b.id).filter(|_| b.kind == BindingKind::Prop) else {
             return false;
         };
@@ -46,7 +38,7 @@ pub fn access_sets(plan: &Plan) -> bool {
 /// Whether an element is on or off: a checkbox, a switch, or an element that has or can get a role of one.
 pub fn two_states(plan: &Plan) -> bool {
     needs_toggle(plan)
-        || plan.bindings.iter().any(|b| {
+        || plan.bindings.unique_iter().any(|b| {
             let mut found = false;
             b.is_prop(crate::vocab::PropId::AccessibilityRole)
                 && (!closed_words(plan, &b, |words| {
@@ -62,7 +54,7 @@ pub fn two_states(plan: &Plan) -> bool {
 
 /// Whether an element can be a group whose keys a desktop host supplies.
 pub fn key_groups(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         let mut found = false;
         b.is_prop(crate::vocab::PropId::AccessibilityRole)
             && (!closed_words(plan, &b, |words| {
@@ -175,6 +167,11 @@ pub fn access_options(plan: &Plan) -> bool {
         || button_value(plan)
 }
 
+/// Whether a button names the glass that it shares with its neighbours.
+pub fn glass_unions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::GlassUnion)
+}
+
 /// Whether a keyed list offers a named subset to VoiceOver.
 pub fn list_rotors(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ListRotor)
@@ -186,7 +183,7 @@ pub fn window_rotor(binding: &exact_plan::BindingsRow) -> bool {
 }
 
 pub fn window_rotors(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| window_rotor(&b))
+    plan.bindings.unique_iter().any(|b| window_rotor(&b))
 }
 
 /// Whether a button has other names for Voice Control.
@@ -214,7 +211,7 @@ pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
-/// On a scroll port the inset sets margins. On a sibling it names the
+/// On a scroll port the inset sets margins. On a bottom bar it names the
 /// port, even when the chosen ID depends on a component argument.
 pub fn has_bottom_bar(plan: &Plan) -> bool {
     use crate::vocab::{NodeType, PropId};

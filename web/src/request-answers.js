@@ -6,14 +6,14 @@ arrived?.remove();
 function readAnswers(/*asked*/){
 const sent=arrived?.dataset;
 if(/*plan*/||sent.exactUrl!==routeTop()[2])return;
-/*answered*/
+/*answered*//*any*/
 const answers=JSON.parse(arrived.textContent);
 for(let left=+sent.exactWaves;;left--){
 /*gates*/
 /*feeds*/
 if(!left)break;
-for(const row of resources){
-const entry=row.active,id=row.family??entry?.resource,reply=entry&&answers[id]?.[entry.request.url];
+for(const /*rows*/row of resources/*each*/){
+const entry=row.active/*app*/,id=row.family??entry?.resource,reply=entry&&answers[id]?.[/*address*/entry.request.url];
 if(!reply)continue;
 const answer=decodeReply(entry,reply);
 /*failure*/
@@ -23,5 +23,5 @@ if(!answer.failure)row.value=answer.value;
 /*guards*/
 }
 }
-/*settled*/
+/*asks*//*settled*/
 }

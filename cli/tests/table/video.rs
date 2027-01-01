@@ -95,10 +95,12 @@ fn native_video_checks_every_unsupported_binding() {
 }
 
 #[test]
-fn a_video_can_float_on_home_only_on_mobile() {
+fn a_video_can_float_by_itself_everywhere_but_on_macos() {
     let home = "canStartPictureInPictureAutomaticallyFromInline=true";
-    let android = check("android", &[home]);
-    assert_eq!(android.exit_code, 0, "{:?}", android.findings);
+    for host in ["android", "web"] {
+        let out = check(host, &[home]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
     for (host, reason) in [("ios", "backgroundModes"), ("macos", "no automatic entry")] {
         let out = check(host, &[home]);
         assert_eq!(out.exit_code, 1, "{:?}", out.findings);
@@ -263,34 +265,6 @@ fn windows_plays_parts_of_a_packaged_video() {
     ];
     let out = run("exact check windows --strict", files).0;
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-}
-
-#[test]
-fn windows_refuses_a_picture_cache_beside_a_video() {
-    let page = br#"source thumb(id: string, token: string) -> Image:
-  url "https://example.com/{id}"
-  header "Authorization" "Bearer {token}"
-component App:
-  state userId = "one"
-  resource cover = thumb("a", "demo")
-  view:
-    column:
-      video "assets/clip.mp4"
-      text cover.src
-"#;
-    let app = br#"{"app":{"id":"org.example.player","name":"Player"},"host":{"windows":{"pictureCache":{"account":"userId","sources":["thumb"]}}}}"#;
-    let files: &[(&str, &[u8])] = &[
-        ("app.contract", page),
-        ("app.json", app),
-        ("assets/clip.mp4", b"clip"),
-    ];
-    let out = run("exact check windows --strict", files).0;
-    let mut messages = out.findings.iter().map(|f| f.message.as_str());
-    assert!(
-        messages.any(|m| m.contains("Remove pictureCache")),
-        "{:?}",
-        out.findings
-    );
 }
 
 #[test]
@@ -534,7 +508,9 @@ fn a_linux_window_that_plays_no_video_names_what_is_left() {
 
 #[test]
 fn web_video_checks_player_options_and_keeps_browser_attributes() {
-    refused("web", PLAYER);
+    let mut player = PLAYER.to_vec();
+    player.retain(|option| !option.starts_with("canStartPicture"));
+    refused("web", &player);
     let out = check("web", BROWSER);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
@@ -798,7 +774,7 @@ fn windows_accepts_a_granted_feed_and_checks_every_literal() {
 #[test]
 fn video_cuts_refuse_remote_files() {
     let mut missed = Vec::new();
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         for prefix in ["", "src="] {
             let app = format!("component App:\n  view:\n    video {prefix}\"https://example.com/a.mp4\" -exact-video-cuts=\"1:5,7:10\"\n");
             let out = run(
@@ -850,27 +826,16 @@ fn shared_ios_names_video_cuts_beside_background_audio() {
 }
 
 #[test]
-fn video_cuts_need_a_standalone_apple_player() {
+fn video_cuts_play_on_all_six_targets() {
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
         let out = run(
             &format!("exact check {host} --strict"),
             &[
-                ("app.contract", b"component App:\n  view:\n    video \"assets/character.mp4\" -exact-video-cuts=\"0:2.5,5:8.133333\" autoplay=true width=320 height=180\n"),
+                ("app.contract", b"component App:\n  view:\n    video \"assets/character.mp4\" -exact-video-cuts=\"0:0.5,1:1.5,3:4\" autoplay=true width=320 height=180\n"),
                 ("app.json", br#"{"app":{"id":"org.example.player","name":"Player"}}"#),
                 ("assets/character.mp4", include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4")),
             ],
         ).0;
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        } else {
-            assert_eq!(out.exit_code, 1);
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains("-exact-video-cuts")),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }

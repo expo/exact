@@ -847,11 +847,13 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.is_live(cap) && self.admitted(cap)
     }
 
+    /// Whether the provider can start the call now. One that answers for the `device` needs no
+    /// login.
     #[cfg(feature = "account-modules")]
-    pub fn accepts_module(&mut self, cap: &DoorCapability) -> bool {
+    pub fn accepts_module(&mut self, cap: &DoorCapability, device: bool) -> bool {
         self.follow();
         !self.contended
-            && self.phase() == Phase::Inside
+            && (device || self.phase() == Phase::Inside)
             && !self.leaving()
             && self.module_admitted(cap)
     }
@@ -903,7 +905,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     }
 
     pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
-        self.follow();
+        // A lease can become available between samples, before the scheduled pump.
+        if cfg!(any(feature = "account-modules", feature = "account-actor"))
+            && !self.replies.is_empty()
+        {
+            self.pump();
+        } else {
+            self.follow();
+        }
         if self.contended {
             self.replies.push((capability.clone(), reply));
             return Verdict::Queued;

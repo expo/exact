@@ -122,6 +122,9 @@ pub(crate) struct Page {
     pub destructive_ink: props::destructive::Ink,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
+    /// A page that no other covers has a Markdown text or field that the reader in the browser
+    /// formats.
+    pub(crate) shows_live_markdown: bool,
     pub elements: BTreeMap<String, Range>,
     /// What the media events of the document's own nodes need.
     pub(crate) media: crate::media::Early,
@@ -394,7 +397,7 @@ pub(crate) fn project_plan<'p>(
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
-        host_head: pick(census.prepare_requests, crate::head::METADATA_END).to_owned()
+        host_head: pick(census.prepare_requests.is_some(), crate::head::METADATA_END).to_owned()
             + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
             + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
@@ -666,6 +669,7 @@ pub(crate) fn project_plan<'p>(
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
     crate::image_fade::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
+    crate::wakelock::SCRIPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);

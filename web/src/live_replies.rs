@@ -74,6 +74,7 @@ pub(crate) struct Replies {
     pub field_press: bool,
     /// The texts that draw atoms.
     pub atom_texts: BTreeSet<usize>,
+    pub(crate) icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
     reader_inputs: HashSet<Code>,
@@ -131,6 +132,20 @@ impl Replies {
         if self.upgrades() {
             dom.before(create, &format!("{}?styledEditor():", self.upgrade_row()))?;
         }
+        let adopt = "if(row.text===undefined";
+        if self.editor {
+            // An editor needs the reader before its first key.
+            let start =
+                "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs)ensureReader(node);";
+            dom.before(anchor, start)?;
+            if cold_patch {
+                dom.before(adopt, start)?;
+            }
+        }
+        if cold_patch && !self.sites.is_empty() {
+            // Adoption by position does not format the opening text.
+            dom.before(adopt, "if(row.reader&&row.text)ensureReader(node);")?;
+        }
         for (used, project) in [
             (self.atoms, "if(row.atoms)syncAtoms(node,row);else "),
             (self.handles(), "if(row.handles)node._styled?.sync();else "),
@@ -140,7 +155,7 @@ impl Replies {
                 dom.before(anchor, project)?;
                 if cold_patch {
                     // The editor owns its spans even during adoption by position.
-                    dom.before("if(row.text===undefined", project)?;
+                    dom.before(adopt, project)?;
                 }
             }
         }
@@ -157,15 +172,49 @@ impl Replies {
         Ok(dom)
     }
 
-    pub fn style(&self, css: &mut String) {
-        // A `div` takes the box and the scrolling that browsers give a `textarea`.
-        css.push_if(self.fonts, FONTS);
+    pub fn atom_style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+        // Only names the app supplies can select artwork. Runtime data never enters CSS.
+        for icon in icons {
+            if icon.contains(['"', '\\', '<', '>']) || icon.contains(char::is_control) {
+                continue;
+            }
+            let paint = if let Ok(symbol) = props::symbol(plan, icon) {
+                format!("background:currentColor;mask:{}", symbol.atom_mask())
+            } else {
+                let url = if let Some((name, suffix)) = crate::assets::local_asset(icon) {
+                    if suffix.contains(char::is_whitespace) {
+                        continue;
+                    }
+                    let Some(path) = plan.facts.asset_urls.get(name) else {
+                        continue;
+                    };
+                    let root = crate::embed_build::root(plan);
+                    format!("{root}{}{suffix}", crate::assets::encoded_path(path))
+                } else if icon.starts_with("https://")
+                    && !icon.contains(char::is_whitespace)
+                    && props::image_url(icon).is_ok()
+                    && url::Url::parse(icon).is_ok()
+                {
+                    icon.clone()
+                } else {
+                    continue;
+                };
+                format!(r#"background:url("{url}") center/contain no-repeat"#)
+            };
+            let selector = format!(r#"[data-exact-atom][data-exact-icon="{icon}"]"#);
+            css.push_str(&format!("{selector}{{display:inline-block;white-space:pre!important}}{selector}::before{{content:'';display:inline-block;width:1cap;height:1cap;margin-inline-end:.25em;{paint}}}"));
+        }
         // The label wraps with the words around it.
         css.push_if(!self.atom_texts.is_empty(), "[data-exact-atom]{border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent);-webkit-box-decoration-break:clone;box-decoration-break:clone}");
         css.push_if(
             !self.atom_texts.is_empty() || self.field_press,
             "[data-exact-atom-press]{cursor:pointer}",
         );
+    }
+    pub fn style(&self, plan: &Plan, icons: &BTreeSet<String>, css: &mut String) {
+        self.atom_style(plan, icons, css);
+        // A `div` takes the box and the scrolling that browsers give a `textarea`.
+        css.push_if(self.fonts, FONTS);
         css.push_if(self.atoms, "[data-exact-editor] [data-exact-atom]{display:inline-block;white-space:pre;border-radius:1em;padding-inline:.35em;background:color-mix(in srgb,currentColor 14%,transparent)}");
         css.push_if(self.handles(), "@media (any-hover:hover){:where([data-exact-block-handles][contenteditable=plaintext-only]){\
             box-sizing:border-box;padding-inline-start:28px;--exact-padding-inline-start:28px;\
@@ -239,6 +288,9 @@ impl Replies {
         self.handle_sites.retain(shown);
         self.markdown_editor &= areas(PropId::Markup);
         self.atoms &= areas(PropId::Atoms);
+        if !self.icons.is_empty() {
+            self.icons = crate::assets::atom_icons(page);
+        }
         self.editor = self.markdown_editor || self.atoms;
         self.fonts &= (0..page.nodes.len()).any(|i| crate::decorations::change_letters(page, i));
         self.styled &= self.editor;
@@ -476,8 +528,11 @@ pub(crate) fn reopen(plan: &Plan, mut runtime: String) -> Result<String, String>
 /// first event leaves the placeholder, which is not.
 pub(crate) fn reads_current(plan: &Plan) -> bool {
     let streams = &plan.facts.replies.streams;
-    let mut read = crate::resource::sources::failures(plan).current.iter();
-    read.any(|&id| streams.contains_key(&plan.resources[id].name))
+    let read = crate::resource::sources::failures(plan).current.iter();
+    let told = plan.visit_status();
+    let told = told.filter(|row| row.2 == exact_plan::VisitStatus::Current);
+    (read.copied().chain(told.map(|(_, id, _)| id.0 as usize)))
+        .any(|id| streams.contains_key(&plan.resources[id].name))
 }
 
 /// Choose the sections for `current` and for a stream that is the one member of a family. On a
@@ -531,14 +586,36 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-/// Asks for the shared reader in the head of a document whose script loads it, because a page
-/// can start that script as late as its first input.
-pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
+/// Whether the reader in the browser works on a node of the markup: a field that it edits, or a
+/// text that it formats and that is not empty.
+pub(crate) fn opens(
+    plan: &Plan,
+    site: usize,
+    tag: &str,
+    props: &exact_kernel_style::PropList,
+) -> bool {
+    let replies = &plan.facts.replies;
+    if tag == "textarea" {
+        return replies.editor
+            && [PropId::Atoms, PropId::Markup]
+                .into_iter()
+                .any(|prop| props::has_prop(plan, site, prop));
+    }
+    replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
+}
+
+/// Asks for the shared reader in the head of a document whose page in view needs it, because its
+/// script can start as late as the first input. A client shell also opens at the addresses
+/// of other views, so its script asks.
+pub(crate) fn preload(plan: &Plan, page: &crate::projection::Page) -> Option<String> {
+    if !page.shows_live_markdown || plan.facts.route_options.client_shell {
+        return None;
+    }
     let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
     // The script can also contain text of the app, so only a published path counts.
     let path = files
         .keys()
-        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
+        .find(|path| page.activation.contains(&format!("fetch('/{path}'")))?;
     Some(format!(
         r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
     ))
@@ -627,7 +704,8 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
             .any(|&site| crate::markup::preview_paragraph(plan, site));
         let read = replies.reads_atoms();
         let formats = replies.formats(plan);
-        let mapped = preview && !formats;
+        let icons = !replies.icons.is_empty();
+        let mapped = (preview || read && icons) && !formats;
         let module: &'static [u8] = if replies.editor {
             let select = |source: &str| select_template(source, "atoms", replies.atoms);
             if replies.styled || replies.upgrades() {
@@ -696,12 +774,18 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
         let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
+        let reader = select_template(&reader, "iconRange", mapped);
+        let reader = select_template(&reader, "icons", read && icons);
         let reader = select_template(&reader, "atoms", read);
         let reader = select_template(&reader, "editor", formats);
         let reader = select_template(&reader, "preview", preview);
         let reader = select_template(&reader, "mapped", mapped);
-        let reader = select_template(&reader, "ranges", mapped || formats);
+        let reader = select_template(&reader, "offsets", mapped || formats);
+        let reader = select_template(&reader, "ranges", preview || formats);
         let reader = select_template(&reader, "dev", development);
+        let pages = crate::focus::pages(plan);
+        let reader = select_template(&reader, "covered", pages.is_some())
+            .replace("COVERED", pages.map_or("", |pages| pages.covered));
         let reader = select_template(&reader, "file", replies.files.is_some());
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         if let Some(files) = &replies.files {
@@ -718,6 +802,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         if replies.atoms {
             let atoms = select_template(include_str!("atoms.js"), "theme", themed);
+            let atoms = select_template(&atoms, "icons", icons);
             js.push_str(&select_template(&atoms, "press", replies.field_press));
         }
     }

@@ -78,7 +78,9 @@ fn find(widget: &Widget, is: &dyn Fn(&Widget) -> bool) -> Option<Widget> {
 
 /// The widget of the box of this size, which no other box of the page has.
 fn sized(window: &Window, size: (i32, i32)) -> Option<Widget> {
-    find(window.upcast_ref(), &|w| (w.width(), w.height()) == size)
+    let widget = find(window.upcast_ref(), &|w| (w.width(), w.height()) == size)?;
+    // GTK gives the states to the button that an element with `aria-actions` holds.
+    Some(native::front(&widget).clone())
 }
 
 /// Where the pixels of a box are not of its colour, or those around it are.
@@ -319,6 +321,158 @@ fn a_clear_heading_has_no_background() {
     headed("uniform::tests::a_clear_heading_has_no_background", "clear");
 }
 
+/// Opens a page as the build packages it, with these files beside it.
+fn packaged(
+    name: &str,
+    page: &str,
+    files: &[(&str, &[u8])],
+    hand: impl std::future::Future<Output = ()> + 'static,
+) {
+    let plan = contract::compile(page).unwrap();
+    alone(name, hand, |name| {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("assets")).unwrap();
+        let app = br#"{"app":{"id":"org.example.page","name":"Page"},"renderer":"uniform"}"#;
+        for (path, bytes) in files.iter().copied().chain([("app.json", &app[..])]) {
+            std::fs::write(root.path().join(path), bytes).unwrap();
+        }
+        let mut app = api::describe(root.path(), &plan, false).unwrap();
+        app.name = name;
+        start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+/// A picture file of one pixel.
+fn teal() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 1, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&TEAL).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn an_image_shows_its_stand_in_while_its_picture_is_away() {
+    let page = r##"component App:
+  view:
+    column width="100%":
+      image "https://127.0.0.1:9/lake.png" placeholder="assets/small.png" alt="" width=77 height=33
+      button aria-label="First" appearance="none" width=101 height=51
+"##;
+    let name = "uniform::tests::an_image_shows_its_stand_in_while_its_picture_is_away";
+    packaged(name, page, &[("assets/small.png", &teal())], async {
+        shows(&window().await, LAST, TEAL).await;
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn an_image_keeps_its_picture_until_the_next_one_is_there() {
+    // What the page reads allows it to change a picture to one from there.
+    let page = r##"source word() -> string:
+  url "https://127.0.0.1:9/word.json"
+component App:
+  state left = false
+  resource name = word() as shape string else empty()
+  action leave:
+    left = true
+  view:
+    column width="100%":
+      image (left ? "https://127.0.0.1:9/lake.png" : "assets/small.png") alt=name width=77 height=33
+      button press=leave aria-label="First" appearance="none" width=101 height=51 background-color=(left ? "#0a62d6" : "#b4361e")
+"##;
+    let name = "uniform::tests::an_image_keeps_its_picture_until_the_next_one_is_there";
+    packaged(name, page, &[("assets/small.png", &teal())], async {
+        let window = window().await;
+        shows(&window, LAST, TEAL).await;
+        sized(&window, FIRST).unwrap().activate();
+        shows(&window, FIRST, ROW).await;
+        for _ in 0..40 {
+            assert_eq!(misplaced(&window, LAST, TEAL), None);
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_symbol_of_the_theme_is_in_the_page_too() {
+    let page = r##"component App:
+  view:
+    column width="100%" background-color="#ffffff" color="#ff00ff":
+      image "symbol:search" alt="Search" width=77 height=33
+      button aria-label="Find" appearance="none" width=78 height=33:
+        image "symbol:search" alt="" width=30 height=30
+      button aria-label="First" appearance="none" width=101 height=51 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_symbol_of_the_theme_is_in_the_page_too";
+    packaged(name, page, &[], async {
+        let window = window().await;
+        let first = shows(&window, FIRST, ROW).await;
+        let page = scroller(&first).unwrap();
+        let icon = find(page.upcast_ref(), &|w| w.is::<gtk4::Image>());
+        assert!(icon.is_none(), "GTK shows one");
+        let (all, across) = pixels(&window).unwrap();
+        for width in [77, 78] {
+            let place = sized(&window, (width, 33)).unwrap();
+            let place = place.compute_bounds(&window).unwrap();
+            let [left, top] = [place.x(), place.y()].map(|side| side as usize);
+            let rows = (top..top + 33).map(|y| &all[(y * across + left) * 4..][..77 * 4]);
+            let ink = rows
+                .flat_map(|row| row.chunks(4))
+                .filter(|it| it[..3] == [0xff, 0, 0xff]);
+            assert!(ink.count() > 40, "nothing at {place:?}");
+        }
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_box_that_rests_larger_has_sharp_edges() {
+    let page = r##"component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      column width=60 height=22 transform="scale(4)" transform-origin="0 0":
+        button aria-label="Edge" appearance="none" width=23 height=22 margin-left=10.25 border-radius=11 background-color="#0a62d6"
+      button aria-label="First" appearance="none" width=101 height=51 margin-top=78
+      button aria-label="Top" appearance="none" width=120 height=36 margin-top=40 margin-left=40 scale=1.5 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_box_that_rests_larger_has_sharp_edges";
+    let hand = async {
+        let window = window().await;
+        let edge = sized(&window, (23, 22)).unwrap();
+        let place = edge.compute_bounds(&window).unwrap();
+        assert_eq!(place.width(), 92.);
+        let y = (place.y() + 44.) as usize;
+        let top = sized(&window, (120, 36)).unwrap();
+        let top = top.compute_bounds(&window).unwrap();
+        let at = (top.x() + 150.) as usize;
+        let mut counts = [0; 3];
+        for _ in 0..200 {
+            let (all, across) = pixels(&window).unwrap_or_default();
+            let row = all.chunks(4).skip(y * across).take(200);
+            let column = all.chunks(4).skip(at).step_by(across.max(1));
+            let is = |colour: [u8; 3]| move |it: &&[u8]| it[..3] == colour;
+            // The left and the right end of the first each have a pixel between the colours at most.
+            let [blue, white] =
+                [ROW, [0xff; 3]].map(|colour| row.clone().filter(is(colour)).count());
+            counts = [blue, white, column.filter(is(ROW)).count()];
+            if blue >= 90 && white >= 106 && counts[2] == 54 {
+                std::process::exit(0);
+            }
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        panic!("the edges are not sharp: {counts:?}");
+    };
+    in_moving_window(name, page, hand);
+}
+
 const STATES: &str = r##"style key:
   background-color="#5856d6"
   :hover:
@@ -327,15 +481,24 @@ const STATES: &str = r##"style key:
     background-color="#1c7a3c"
   :active:
     background-color="#b4361e"
+style sinks:
+  background-color="#5856d6"
+  :active:
+    scale=0.5
 style shy:
   opacity=0
   :hover:
     opacity=1
 
 component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
   view:
     column width="100%" background-color="#ffffff":
-      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="First" id="first" press=play appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="Acts" press=play aria-actions="first" appearance="none" width=102 height=51 margin=20 flex-shrink=0 style=key
+      button aria-label="Sinks" press=play aria-actions="first" appearance="none" width=104 height=52 margin=20 flex-shrink=0 style=sinks
       row width=77 height=33 flex-shrink=0 style=shy:
         box width=60 height=30 background-color="#0f766e"
 "##;
@@ -347,16 +510,25 @@ fn a_widgets_states_change_the_page() {
     in_window(name, contract::compile(STATES).unwrap(), async {
         use gtk4::StateFlags as Flags;
         let window = window().await;
-        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
-        first.set_state_flags(Flags::PRELIGHT, false);
-        shows(&window, FIRST, [0x0a, 0x62, 0xd6]).await;
-        first.set_state_flags(Flags::ACTIVE, false);
-        shows(&window, FIRST, [0xb4, 0x36, 0x1e]).await;
-        first.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
-        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        for size in [FIRST, (102, 51)] {
+            let button = shows(&window, size, [0x58, 0x56, 0xd6]).await;
+            button.set_state_flags(Flags::PRELIGHT, false);
+            shows(&window, size, [0x0a, 0x62, 0xd6]).await;
+            button.set_state_flags(Flags::ACTIVE, false);
+            shows(&window, size, [0xb4, 0x36, 0x1e]).await;
+            button.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
+            shows(&window, size, [0x58, 0x56, 0xd6]).await;
 
-        first.add_css_class("exact-keyed");
-        shows(&window, FIRST, [0x1c, 0x7a, 0x3c]).await;
+            button.add_css_class("exact-keyed");
+            shows(&window, size, [0x1c, 0x7a, 0x3c]).await;
+        }
+
+        let sinks = shows(&window, (104, 52), [0x58, 0x56, 0xd6]).await;
+        sinks.set_state_flags(Flags::ACTIVE, false);
+        while sinks.compute_bounds(&window).unwrap().width() != 52. {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        shows(&window, (104, 52), [0x58, 0x56, 0xd6]).await;
 
         // What is in a box takes the box's opacity.
         let shy = sized(&window, LAST).unwrap();

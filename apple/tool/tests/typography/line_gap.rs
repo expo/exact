@@ -47,11 +47,15 @@ fn line_sources(entry: &str) -> [String; 8] {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
-        ["GrowingTextArea", "InsetTextField"]
+        ["GrowingTextArea", "Field", "InsetTextField"]
             .map(|name| {
                 let source = read(&format!("swift/{name}.swift"));
-                let (control, _) = source.split_once("extension SessionView").unwrap();
-                control.to_owned()
+                let end = if name == "Field" {
+                    "/// Fields and text areas"
+                } else {
+                    "extension SessionView"
+                };
+                source.split_once(end).unwrap().0.to_owned()
             })
             .join("\n"),
         [
@@ -91,6 +95,62 @@ fn reader_files(tmp: &tempfile::TempDir, mut sources: [String; 8]) -> Vec<PathBu
         files.push(copy);
     }
     files
+}
+
+#[test]
+#[ignore = "checks the font sources of embedded labels and fields on iOS"]
+fn embedded_fonts_without_a_text_area() {
+    let lines = |view: &str| {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        exact_apple_tool::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+            .emit(&plan)
+            .unwrap()
+            .required_sources
+            .into_iter()
+            .filter(|path| path.ends_with("NormalBox.swift") || path.ends_with("NormalLine.swift"))
+            .collect::<Vec<_>>()
+    };
+    assert!(lines(r#"text "Heading""#).is_empty());
+    let fonts = lines(r#"text "Heading" font-family="Arial, sans-serif""#);
+    assert_eq!(
+        fonts,
+        lines(r#"input aria-label="Name" font-family="Arial, sans-serif""#)
+    );
+    assert_eq!(fonts.len(), 2, "{fonts:?}");
+    let tmp = tempfile::tempdir().unwrap();
+    let (header, scene) =
+        exact_apple_tool::build::scene_headers(false, false, true, true, false, false);
+    let bridge = tmp.path().join("Scene.h");
+    let swift = tmp.path().join("Scene.swift");
+    fs::write(&bridge, header).unwrap();
+    fs::write(&swift, scene).unwrap();
+    let probe = tmp.path().join("Probe.swift");
+    fs::write(
+        &probe,
+        r#"import UIKit
+@main struct Probe {
+  static func main() {
+    let font = UIFont(name: "ArialMT", size: 64)!
+    let expected = font.ascender.rounded() - font.descender.rounded() + font.leading.rounded()
+    let label = NSAttributedString(string: "Name", attributes: [.font: font])
+    precondition(normalLineHeight(label, font) == expected)
+    precondition(normalLineHeight(font, "Name") == expected)
+    print("PASS")
+  }
+}"#,
+    )
+    .unwrap();
+    let bin = tmp.path().join("probe");
+    compile_swift_with(&[], &[&bridge, &swift, &probe, &fonts[0], &fonts[1]], &bin);
+    let sim = Simulator::fresh_named("embedded-fonts").unwrap();
+    assert!(simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+        .unwrap()
+        .contains("PASS"));
 }
 
 #[test]
@@ -304,6 +364,42 @@ fn every_line_has_the_height_that_its_fonts_give() {
 
     for (at, find, replace, expected) in [
         (
+            MEASURE,
+            "if minimum { metrics.width = width }",
+            "",
+            "FAIL: editor width",
+        ),
+        (
+            LABELS,
+            "if font.leading > 0 { editor.textLayoutManager?",
+            "if true { editor.textLayoutManager?",
+            "FAIL: editor fit",
+        ),
+        (
+            LABELS,
+            "ceil(ink.maxY) + headroom",
+            "box.above",
+            "FAIL: editor ink",
+        ),
+        (
+            EDITOR,
+            "editorFallback(textLayoutManager, fallback)",
+            "editorFallback(textLayoutManager, fallback && hints?.content_sizing == 1)",
+            "FAIL: fixed text area lost a tall line under padding",
+        ),
+        (
+            EDITOR,
+            "(hints?.markdown ?? 0)",
+            "hints?.markdown",
+            "FAIL: fixed text area missing hints",
+        ),
+        (
+            EDITOR,
+            "hints?.content_sizing == 1 && lineRoom",
+            "lineRoom",
+            "FAIL: fixed text area overrode authored height",
+        ),
+        (
             EDITOR,
             "editorFallback(",
             "ignoreFallback(",
@@ -311,14 +407,14 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "guard box != own else { continue }",
-            "guard box != own, row.length == text.length else { continue }",
+            "guard box != own else { return }",
+            "guard box != own, row.length == text.length else { return }",
             "FAIL: text area wrapped",
         ),
         (
             LABELS,
-            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-            "text.length : text.length",
+            "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
+            "text.length - start",
             "FAIL: text area wrapped",
         ),
         (MEASURE, " && p.field < 2", "", "FAIL: text area breaks"),
@@ -330,8 +426,56 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             EDITOR,
-            "var contentInsets = UIEdgeInsets.zero",
-            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true } }",
+            "height = ceil(ink.maxY) - font.descender",
+            "height = 0",
+            "FAIL: input cuts",
+        ),
+        (
+            EDITOR,
+            "if rise > 0 { size.height = normalHeight }",
+            "",
+            "FAIL: input resized",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            ".offsetBy(dx: 0, dy: -rise / 2)",
+            "",
+            "FAIL: input baseline moved",
+        ),
+        (
+            EDITOR,
+            "guard markedTextRange == nil, let font else",
+            "guard let font else",
+            "FAIL: input changed marked text",
+        ),
+        (
+            EDITOR,
+            "empty ? placeholder :",
+            "empty ? (isSecureTextEntry ? nil : placeholder) :",
+            "FAIL: password placeholder",
+        ),
+        (
+            EDITOR,
+            "(self as? FittedField)?.resetLine()",
+            "",
+            "FAIL: recycled input kept tall marks",
+        ),
+        (
+            EDITOR,
+            "if line.update == .deferred { resetLine() }",
+            "",
+            "FAIL: input reused the old font or padding",
+        ),
+        (
+            EDITOR,
+            "var contentInsets = UIEdgeInsets.zero {",
+            "var contentInsets = UIEdgeInsets.zero { didSet { clipsToBounds = true }",
             "FAIL: input cuts",
         ),
         (
@@ -384,8 +528,8 @@ fn every_line_has_the_height_that_its_fonts_give() {
         ),
         (
             LABELS,
-            "height == 0 || font.leading <= 0",
-            "true",
+            "usesFontLeading = height == 0",
+            "usesFontLeading = true",
             "FAIL: text area",
         ),
         (

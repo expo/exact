@@ -3,7 +3,7 @@
 use super::motion_ends::{tracks, Ends};
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
-use exact_core_plan::paint::Calculation;
+use exact_core_plan::paint::{since_start, Calculation};
 use exact_core_plan::{
     binding_closed_values, literal_value, node_bindings,
     presentation::{planar_degrees, transition_text},
@@ -49,6 +49,8 @@ pub struct Motion {
     #[cfg(feature = "motion-ends")]
     exits: Option<Box<exits::Exits>>,
     engine: Engine,
+    /// The session start that each play has joined. Only for a page that declares one.
+    starts: Option<Box<HashMap<u64, u32>>>,
     revision: u64,
     /// Only for a page with visibility declarations or keyframes.
     hidden: Option<Box<BTreeSet<u32>>>,
@@ -176,6 +178,11 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            starts: plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::AnimationStartTime))
+                .then(Box::default),
             revision: 0,
             #[cfg(feature = "motion-ends")]
             exits: plan
@@ -314,6 +321,8 @@ impl Motion {
         let refused = |why| format!("motion: {why:?}");
         #[cfg(feature = "motion-ends")]
         let previous = self.exits.as_ref().map_or(0, |exits| exits.count());
+        #[cfg(feature = "motion-ends")]
+        let mut addresses = HashMap::new();
         let skip = crate::skip_transitions(&host.companion, self.revision);
         let mut hidden = BTreeSet::new();
         let mut effects = HashMap::with_capacity(self.effects.len());
@@ -379,6 +388,8 @@ impl Motion {
                 continue;
             }
             let calculation = paint.calculation();
+            #[cfg(feature = "motion-ends")]
+            let new = before.is_none();
             let same = before.is_some_and(|(_, held)| calculation.stays(*held));
             nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
@@ -404,7 +415,22 @@ impl Motion {
             if at_once {
                 crate::end_at_once(&mut animations);
             }
-            (self.engine.set_animations(key, &animations)).map_err(refused)?;
+            match (&mut self.starts, paint.animation_start) {
+                (Some(starts), Some(start)) => {
+                    let now = self.engine.sample_time() * 1000.;
+                    let elapsed = since_start(now, start) / 1000.;
+                    let restart = starts.insert(key, start) != Some(start);
+                    self.engine
+                        .set_animations_at(key, &animations, elapsed, restart)
+                }
+                (starts, _) => {
+                    if let Some(starts) = starts {
+                        starts.remove(&key);
+                    }
+                    self.engine.set_animations(key, &animations)
+                }
+            }
+            .map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
             let own = || host.companion.node(id).map_or(1., |meta| meta.opacity);
@@ -455,6 +481,17 @@ impl Motion {
                 }
             } else {
                 self.lists.remove(&key);
+            }
+            #[cfg(feature = "motion-ends")]
+            if let Some(exits) = self.exits.as_ref().filter(|_| has_exit) {
+                let same = self.revision == host.companion.revision;
+                let read = || host.engine.exit_address(id, generation);
+                if let Some(address) = exits.address(key, same, read) {
+                    if new {
+                        self.turn(&host.snapshot, key, &address, previous);
+                    }
+                    addresses.insert(key, address);
+                }
             }
             let list = self.lists.get_mut(&key).map(|track| {
                 if at_once {
@@ -517,6 +554,7 @@ impl Motion {
             let leaving =
                 self.leave(&host.snapshot, shown, host.engine.plan(), density, previous)?;
             if let Some(exits) = &mut self.exits {
+                exits.addresses = addresses;
                 exits.save(&host.view(), navigation, &effects, host.stale() || changed);
             }
             leaving
@@ -532,6 +570,9 @@ impl Motion {
                     continue;
                 }
                 self.engine.remove(key(id, generation));
+                if let Some(starts) = &mut self.starts {
+                    starts.remove(&key(id, generation));
+                }
                 self.lists.remove(&key(id, generation));
                 #[cfg(feature = "motion-ends")]
                 if let Some(ends) = &mut self.ends {

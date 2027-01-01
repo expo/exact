@@ -135,6 +135,44 @@ fn a_type_that_changes_cannot_become_a_colour() {
     assert!(message.contains("`color`"), "{message}");
 }
 
+#[test]
+fn a_field_takes_a_hint_size_and_no_other_data() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("app.contract");
+    std::fs::write(
+        folder.path().join("app.json"),
+        r#"{"name":"Mail","app":{"id":"org.example.mail","name":"Mail"},"data":["kind"]}"#,
+    )
+    .unwrap();
+    let field = |tag: &str, more: &str| {
+        let source = format!("component App:\n  view:\n    {tag} placeholder=\"Hint\" aria-label=\"Search\"{more}:\n      ::placeholder:\n        font-size=16\n");
+        std::fs::write(&path, source).unwrap();
+        match contract::compile_path_ported_for_target(&path, "windows") {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+            Ok(_) => panic!("the app has no collection"),
+            Err(errors) => panic!("{}", contract::format_compile_errors(&errors)),
+        }
+    };
+    for tag in ["input", "textarea", "input type=\"password\""] {
+        assert_eq!(refused(&field(tag, "")), "", "{tag}");
+    }
+    let sized = refused(&field("textarea", " field-sizing=\"content\""));
+    assert!(sized.contains("field-sizing"), "{sized}");
+    let more = refused(&field("input", " data-kind=\"search\""));
+    assert!(more.contains("Dataset"), "{more}");
+    for size in ["0", "128", "x"] {
+        let mut plan = field("input", "");
+        let at = plan.strings.iter().position(|s| s == "16").unwrap();
+        plan.strings.set(at, size);
+        assert!(refused(&plan).contains("Dataset"), "{size}");
+    }
+    // A colour well has no hint. The compiler refuses this, so the plan is changed by hand.
+    let mut plan = field("input type=\"email\"", "");
+    let at = plan.strings.iter().position(|s| s == "email").unwrap();
+    plan.strings.set(at, "color");
+    assert!(refused(&plan).contains("Dataset"));
+}
+
 const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
 component Example:
   state draft = "let x = 1;\n// note"
@@ -216,6 +254,18 @@ fn a_decorated_package_needs_a_runner_that_knows_ranges() {
         header(&package(&pad.replace("isPrimary", "target"))),
         header(&keys)
     );
+    for source in [
+        pad.replace("isPrimary", r#"getModifierState("ScrollLock")"#),
+        pad.replace("PointerEvent", "MouseEvent")
+            .replace("box width", r#"button "Go" width"#)
+            .replace("pointerdown", "press")
+            .replace("isPrimary", "isTrusted"),
+    ] {
+        let bytes = package(&source);
+        assert_eq!(header(&bytes), header(&keys));
+        decode(&bytes, Runner::Standard).unwrap();
+    }
+    assert_ne!(header(&keys), format!("{}/event-facts", header(&plain)));
     assert_eq!(header(&both), exact_windows_api::protocol(Runner::Standard));
     assert_ne!(header(&decorated), header(&plain));
     for bytes in [&plain, &decorated, &keys, &both] {

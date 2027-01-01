@@ -473,6 +473,15 @@ component Page
             .filter(|k| support::keys().any(|name| name == k.as_str()))
             .cloned(),
     );
+    let peers = contract::compile(
+        "routes nav:\n  tab feed \"/\"\n    newest \"/new\" peer\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Feed:\n  view:\n    text \"Feed\"\n",
+    )
+    .unwrap();
+    let peers = DYNAMIC.admit(&peers).unwrap();
+    assert!(peers.missing.is_empty(), "{:?}", peers.missing);
+    let peer = "routes.presentation.peer";
+    assert_eq!(peers.used.get(peer), Some(&1));
+    keys.insert(peer.into());
     let poll_src = r#"
 type Reading = {
   timestamp: number,
@@ -640,6 +649,7 @@ component App:
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
     positive.insert("table.send_keys".into());
+    positive.insert("table.skipped_lists".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -765,6 +775,10 @@ component App:
         }
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                if host == AdmissionHost::AppKit && key == "style.scroll_behavior" {
+                    assert_eq!(lookup(key), Some(Lower::Metadata));
+                    continue;
+                }
                 // The Android canvas blurs images and shades the text of a label.
                 if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
                     || host == AdmissionHost::AppKit && key == "style.text_shadow"
@@ -831,9 +845,12 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), apple_canvas);
-        assert!(apple_canvas || expected.remove(start));
+        let starts = apple_canvas || host == AdmissionHost::Gtk;
+        assert_eq!(lookup(start).is_some(), starts);
+        assert!(starts || expected.remove(start));
         for key in [
+            "style.text_stroke_color",
+            "style.text_stroke_width",
             "style.max_text_size",
             "style.content_transition",
             "style.font_variant_caps",
@@ -894,8 +911,13 @@ component App:
             } else {
                 assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
-            assert!(expected.remove("style.overscroll_behavior_y"));
-            assert!(lookup("style.overscroll_behavior_y").is_none());
+            let contains = "style.overscroll_behavior_y";
+            if host == AdmissionHost::Gtk {
+                assert!(lookup(contains).is_some());
+            } else {
+                assert!(expected.remove(contains));
+                assert!(lookup(contains).is_none());
+            }
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
@@ -915,6 +937,9 @@ component App:
             )
         {
             expected.insert("prop.confirmLeave".into());
+        }
+        if cfg!(exact_kept_mutations) {
+            assert!(expected.insert("table.kept_mutations".into()));
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));

@@ -666,7 +666,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .env
             .as_deref()
             .map_or(0., |b| b.env.keyboard_gap);
-        self.resize_placed(sample_in, gap)
+        let verdict = self.resize_placed(sample_in, gap);
+        #[cfg(all(exact_engine_development, exact_motion_results))]
+        self.play_motions();
+        verdict
     }
 
     /// A pane changes the page constraints without changing the window that
@@ -739,7 +742,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(next_insets) = core_env.safe_area_units() else {
             return Verdict::AppRefused;
         };
-        let prev_env = self.window.layout_env();
+        let mut prev_env = self.window.layout_env();
+        // Unless something reads the window exactly, it is kept in layout units, and a host measures in fractions.
+        if self.window.env.is_none()
+            && (next, next_insets) == (self.window.viewport, self.window.insets)
+        {
+            (prev_env.viewport, prev_env.safe_area) = (core_env.viewport, core_env.safe_area);
+        }
         core_env.display_corner = prev_env.display_corner;
         #[cfg(exact_mac_margins)]
         {

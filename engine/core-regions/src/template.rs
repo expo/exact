@@ -19,6 +19,7 @@ mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
 pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
+pub use selectors::{over_tabs, same_tab};
 pub(crate) use store::{eval_literal, ExecBody};
 
 type Body = Vec<Step>;
@@ -349,6 +350,8 @@ pub trait Sole {
     /// A window row can read an enclosing item directly through the fill's caller.
     fn entered_fill(&self);
     fn keeps_window(&self, region: u32) -> bool;
+    /// Whether it can keep any window. A render that keeps none looks into no `children`.
+    fn windows(&self) -> bool;
     fn begin(&mut self);
 
     /// Charge the enclosing traversal before it evaluates the next site.
@@ -938,8 +941,8 @@ impl Forest {
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
-    /// The region's subject where it has fewer than `least` items, with its reads in the
-    /// scope. The render of any other evaluates the subject again, and reports its trap.
+    /// A short list that benefits from a site per row, with its reads in the scope.
+    /// A kept list evaluates its subject with its own reads.
     pub(crate) fn short(
         &self,
         region: u32,
@@ -947,6 +950,9 @@ impl Forest {
         p: &Plan,
         scope: &mut dyn Scope,
     ) -> Option<Value> {
+        if self.independent_rows(p, region) {
+            return None;
+        }
         let earlier = scope.reads().map(|reads| reads.clone());
         let items = (self.region_exec(p, region))
             .and_then(|region| region.subject(p, scope, &mut Default::default()));

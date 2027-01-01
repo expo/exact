@@ -15,6 +15,7 @@ use exact_kernel_style::{PropId, StyleCodec, StyleId};
 /// A prop's literal value grammar, shared by its refusal and `contract vocab`.
 pub fn accepts(prop: PropId) -> Option<&'static str> {
     match prop {
+        PropId::StatusBarStyle | PropId::NavigationBarStyle => Some(r#""light-content" for a dark surface, "dark-content" for a light surface or "auto""#),
         PropId::DeferredGestureEdges => Some(r#""none" or a space-separated list of distinct physical edges (top, left, bottom, right)"#),
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::Screenbrightness => Some("a number from 0 (the dimmest) to 1 (the brightest)"),
@@ -40,6 +41,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
         "margin-inline" => Some(
             r#"Write `margin-inline="-exact-card"` directly on a section header or footer in an `inset-grouped` or `grouped` list to measure padding from the card edges. Horizontal padding then defaults to zero."#,
+        ),
+        "-exact-navigation-bar-style" => Some(
+            "Android only. Choose the navigation icons independently of the status bar. Without a declaration they follow the system theme. With `auto` they follow the local colour scheme.",
         ),
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
@@ -85,6 +89,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-accessibility-action" => Some(
             "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
+        ),
+        "-exact-glass-union" => Some(
+            "On iOS and macOS, sibling buttons that give the same name share one glass shape: `button \"Next\" buttonStyle=\"glass\" -exact-glass-union=\"pages\"`. The shape stays one when a button is disabled, and takes its new size when one comes or goes. `\"none\"` joins nothing. The name counts among the children of one element, so each row can use it again.",
         ),
         "-exact-rotor" => Some(
             "On iOS and macOS, offer a named subset of a list in row order. The list can use `virtualized=true`. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
@@ -164,8 +171,11 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         "searchScopeActivation" => Some(
             r#""text-entry" on the `select` with `toolbarPlacement="search"` in a route's `header`, on iOS. The scopes appear with the first character instead of with the search, and stay until Cancel."#,
         ),
+        "-exact-return-presses" => Some(
+            r#"On macOS, "descendants" lets Return activate the focused button and "none" restores the default keyboard behavior. On the web, both leave Return to the focused control. Put the attribute on a link, a disclosure summary, a focusable press target or a container around them or a button. Only iOS and macOS accept "default" on an alert or header button."#,
+        ),
         "wakelock" => Some(
-            r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
+            r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. A visible web page asks through the Screen Wake Lock API and releases the lock when hidden. The browser may decline."#,
         ),
         "screencapture" => Some(
             r#""none" keeps the window out of screenshots, recordings, casts and the list of recent apps while the element is mounted and displayed on a visible route. `display: none` on the element or an ancestor, a closed `dialog` and a page above it withdraw the request; a sheet over its route does not. To ask only in some state, put the element in an `if`; an empty `column` is enough. Only Android has it so far. The web, iOS, macOS, Linux and Windows refuse it at target admission (LLP 1172.008.001)."#,
@@ -199,6 +209,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: crate::system_spacing::DEFAULT_GAP,
+        accepts: r#"the literal "-exact-system" or 0"#,
+        only: "a container",
+        note: "Set the default gap for this and nested rows and columns. Zero restores the usual defaults. An explicit gap overrides the default on that stack alone.",
+    },
+    CompileAttr {
         name: "fetch",
         accepts: "an async operation from a local package with its last argument omitted, as in fetch=illustration(book)",
         only: r#"an `iframe` with sandbox="" on macOS"#,
@@ -230,9 +246,9 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::dataset::PAN_START,
-        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
-        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android",
-        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+        accepts: r#""auto", "none", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android. Use `none` on a layout box (such as a `row` or `column`), button or link inside it",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point. A drag that starts on an element with none starts no `pan` around that element.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
@@ -369,6 +385,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("rowspan", "`th` or `td`, a whole number from 0 (the rest of its row group) to 65534"),
     ("scope", "`th`: \"col\" or \"row\""),
     ("partition", "`iframe`"),
+    ("-exact-navigation", "`iframe`"),
     ("messageOrigins", "`iframe`"),
     ("zoom", "`iframe`"),
     ("currententrychange", "`iframe`"),
@@ -390,7 +407,7 @@ pub fn collection_edge_refusal(event: &str) -> String {
 
 /// What `transform` is on a box (LLP 1055.000 D5), printed by `contract
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
-pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other 2D lists at rest, in `keyframes` and in transitions. On the web a `row`, `column` or `box` can also choose between `none` and literal Y turns, as in `rotateY(6deg)` or `perspective(800px) rotateY(6deg)`";
+pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is `none` or CSS's list of at most 8 2D functions, applied after the box's `translate`, `rotate` and `scale`: `translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`, `rotate`, `skew`, `skewX`, `skewY` and `matrix`, in any order, as a literal or a choice between literals. Lengths take `px`, angles `deg`, `rad`, `grad` or `turn`, and commas separate arguments. A list of `translate`, `rotate` and `scale`, each at most once and in that order, is those properties (`transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`) and draws on every host. In `keyframes` it plays as those properties where nothing else transforms the box. The web, iOS, macOS, Android canvas boxes and Linux draw other 2D lists at rest, in `keyframes` and in transitions. On the web, iOS and macOS, a `row`, `column` or `box` can also choose between `none` and literal turns about X or Y, as in `rotateX(6deg)` or `perspective(800px) rotateY(6deg)`";
 
 /// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {

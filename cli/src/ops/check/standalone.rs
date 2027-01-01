@@ -59,6 +59,19 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    let products = match request.args.get("extension-product") {
+        Some(Some(exact_op::Arg::Strings(values))) => values.as_slice(),
+        _ => &[],
+    };
+    if !products.is_empty()
+        && (!standalone
+            || store_input
+            || !map
+                .admitted_manifest()
+                .is_some_and(|(m, _)| m.json.pointer("/host/ios/extensions").is_some()))
+    {
+        return Err("Declare host.ios.extensions and use --extension-product with a standalone iOS build from source.".into());
+    }
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
@@ -87,8 +100,14 @@ pub(super) fn check_standalone(
             let compiled = if has_products {
                 let id = plist::declared_bundle_id(manifest)
                     .ok_or("Set app.id before using host.ios.extensions.")?;
-                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator)
-                    .map_err(|e| e.to_string())?
+                extensions::check(
+                    root,
+                    manifest,
+                    id,
+                    sdk == SdkTarget::Simulator,
+                    (request.verb != "check").then_some(products),
+                )
+                .map_err(|e| e.to_string())?
             } else {
                 Vec::new()
             };
@@ -212,16 +231,7 @@ pub(super) fn check_standalone(
             return Err(prebuilt(name));
         }
     }
-    if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
-        if host != "ios" {
-            if manifest.json["share_target"]["claim"] == "acknowledged" {
-                return Err("Remove share_target, including share_target.claim, for this host. Only a standalone iOS app can acknowledge a share.".into());
-            }
-            if manifest.json["share_target"].get("handle").is_some() {
-                return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
-            }
-            return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
-        }
+    if host == "ios" && manifest.json.get("share_target").is_some() {
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
@@ -240,8 +250,20 @@ pub(super) fn check_standalone(
             return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
     }
-    if host != "linux" {
-        manifest.admit_data_actor(standalone, !release && direct)?;
+    if host == "android" && !manifest.data_actor().is_empty() {
+        if cfg!(windows)
+            || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+            || arg("host-pack").is_some()
+            || flag("export-host-pack")
+            || profile.eq_ignore_ascii_case("play")
+        {
+            return Err("Android dataActor requires a standalone APK. Run `exact build android` from a source checkout on macOS or Linux without a host pack or the Play profile, or remove dataActor from app.json.".into());
+        }
+        exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+    } else if host != "linux" {
+        let mac_release =
+            host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
+        manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)

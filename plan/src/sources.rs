@@ -36,7 +36,53 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
 /// a picture's bytes and not JSON.
 pub const PICTURE: &str = "image/*";
 
+/// The request-template marker filled with the operation id at send time.
+pub const OPERATION_MARKER: &str = "{operation}";
+
+/// The name that the author gave `source`, for a message. The compiler ends the name of a copy of
+/// a declared source with `@optional` (LLP 1212).
+pub fn authored_source(source: &str) -> &str {
+    source.strip_suffix("@optional").unwrap_or(source)
+}
+
 impl crate::Plan {
+    /// Named answer types that an update and its rollback must both read.
+    pub fn kept_answers(&self) -> impl Iterator<Item = (&str, crate::TypesId)> {
+        #[cfg(exact_kept_mutations)]
+        return self.kept_mutations.iter().map(|row| {
+            let mutation = &self.mutations[row.mutation.0 as usize];
+            (self.str(mutation.name), mutation.ty)
+        });
+        #[cfg(not(exact_kept_mutations))]
+        core::iter::empty()
+    }
+    /// Whether the plan declares operations that survive interruption.
+    pub fn has_kept_mutations(&self) -> bool {
+        #[cfg(exact_kept_mutations)]
+        return !self.kept_mutations.is_empty();
+        #[cfg(not(exact_kept_mutations))]
+        false
+    }
+
+    /// Whether this request uses the reserved marker rather than an authored parameter.
+    pub fn fetch_uses_operation(&self, fetch: &crate::FetchesRow) -> bool {
+        !self
+            .fetch_parts(fetch.params)
+            .any(|(name, _)| name == "operation")
+            && (self.str(fetch.url).contains(OPERATION_MARKER)
+                || self
+                    .fetch_parts(fetch.headers)
+                    .any(|(_, value)| value.contains(OPERATION_MARKER)))
+    }
+
+    /// Whether a declared request includes a reserved operation id.
+    pub fn source_uses_operation(&self, source: crate::SourcesId) -> bool {
+        self.fetches
+            .iter()
+            .find(|f| f.source == source)
+            .is_some_and(|f| self.fetch_uses_operation(f))
+    }
+
     /// Whether the reply to `fetch` is a picture. Its host keeps the bytes and answers the resource
     /// with the JSON of an `Image`: `src`, `width` and `height`.
     pub fn answers_picture(&self, fetch: &crate::FetchesRow) -> bool {

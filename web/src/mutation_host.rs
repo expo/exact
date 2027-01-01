@@ -34,7 +34,12 @@ pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
             }
             if let Some(slot) = used {
                 let sends = op.op == Opcode::Send;
-                if done.contains(&(slot, !sends)) {
+                if done.contains(&(slot, !sends))
+                    && !plan
+                        .kept_mutations
+                        .iter()
+                        .any(|r| plan.mutations[r.mutation.0 as usize].slot == slot)
+                {
                     let name = plan.str(plan.slot(slot).name);
                     return Err(format!(
                         "An action cannot send and assign the same mutation (`{name}`) in one run, and an action it calls is part of that run. Put the send and the assignment in branches that exclude each other, or start them from separate events."
@@ -210,7 +215,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
             census.sites.iter().any(|s| s.get("tuple").is_some()),
             "hostSites[node.dataset.site].tuple??",
         );
-        let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}node.closest('[data-exact-mode]')?.dataset.exactMode;");
+        let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}(node.closest('[data-exact-mode]')??r.host)?.dataset.exactMode;");
         runtime.push_str(include_str!("host-mode.js"));
     }
     if crate::resource::sources::keyed(plan) {
@@ -405,7 +410,7 @@ pub(super) fn page_request_template(
         );
         template.push_str(&crate::events::compact_script(&script));
     }
-    template
+    super::kept::select(plan, &template)
 }
 
 /// Selects the forms that `needs` names. A choice stands before each one that contains it.
@@ -444,12 +449,12 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
 
 /// The transaction with every record and queue, for a page that sends writes or only reads.
 fn whole_template(source: &str, writes: bool) -> String {
-    request_template(source, |choice| match choice {
+    super::kept::plain(&request_template(source, |choice| match choice {
         "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
         | "preparation" => false,
         "batch" | "mixed" | "scheduled" | "writes" => writes,
         _ => true,
-    })
+    }))
 }
 
 fn reference_transaction(source: &str, local: bool, writes: bool) -> Checked<String> {
@@ -543,6 +548,20 @@ pub(super) fn transaction_with_requests(
 
 const LARGE_TABLE: usize = 128 * 1024;
 
+/// The tables of a page whose views load apart. A row brings its fixed style. The positions in the
+/// source shift with almost every edit, so they are a file of their own, which the page reads when
+/// something first asks for one. The readers are synchronous.
+const SPLIT_TABLES: &str = concat!(
+    "const hostStyles={},hostStyle=(site,css)=>{hostStyles[site]??=css;return '';};",
+    "const hostLazySites=()=>{let rows;const read=()=>{if(rows)return rows;",
+    "const path='/'+r.exactViews.paths.$sites,file=new XMLHttpRequest();",
+    "file.open('GET',path,false);file.send();",
+    "if(file.status!==200)throw Error('Could not load '+path+'; reload the page');",
+    "return rows=JSON.parse(file.responseText);};",
+    "return new Proxy([],{get:(_,key)=>read()[key],has:(_,key)=>key in read()});};",
+    "let hostSites=hostLazySites();r.exactViews.renewed=()=>{hostSites=hostLazySites();};",
+);
+
 #[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
@@ -560,6 +579,7 @@ pub(super) fn install_inspector(
             &census.styles,
             census.inspector_documents,
             census.edit_only,
+            census.data_regions,
         )
     });
     // A failed fetch must disable the session surface after its hooks are installed.
@@ -636,7 +656,14 @@ impl Inspector {
         styles: &std::collections::BTreeMap<usize, String>,
         documents: usize,
         edit_only: bool,
+        split: bool,
     ) -> Self {
+        if split {
+            return Self {
+                declarations: SPLIT_TABLES.into(),
+                asset: None,
+            };
+        }
         if edit_only {
             return Self {
                 declarations: String::new(),

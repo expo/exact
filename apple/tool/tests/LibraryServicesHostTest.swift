@@ -65,6 +65,8 @@ struct LibraryServicesHostTest {
     testAttachLifePusherRacingWithStop()
     testIosBackgroundTaskWaitAndEarlyExpiration()
     testMacBackgroundOpRequestAndClosedGuard()
+    testPlatformMainRunsOnMainAndDropsOnceOnCancel()
+    testWatchBackgroundPlannerAndLifeDedup()
     print("LibraryServicesHostTest passed")
   }
 
@@ -83,6 +85,74 @@ struct LibraryServicesHostTest {
       log.fires.count == 2 && log.fires[0] == (true, 42) && log.fires[1] == (false, 0),
       "ExpireBox fires mismatch: \(log.fires)"
     )
+  }
+
+  static func testPlatformMainRunsOnMainAndDropsOnceOnCancel() {
+    final class Probe: @unchecked Sendable {
+      let lock = NSLock()
+      var invoked = 0
+      var dropped = 0
+      var sawMain = false
+      var sawKind: UInt8 = 255
+      var doneOk = false
+      var doneCount = 0
+      let sem = DispatchSemaphore(value: 0)
+    }
+
+    let invokeCb: MainClosureBox.Invoke = { ctx, kind, _, _, _, _ in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock {
+        p.invoked += 1
+        p.sawMain = Thread.isMainThread
+        p.sawKind = kind
+      }
+    }
+    let dropCb: MainClosureBox.DropFn = { ctx in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock { p.dropped += 1 }
+    }
+    let doneCb: MainClosureBox.Done = { ctx, ok, _, _ in
+      guard let ctx else { return }
+      let p = Unmanaged<Probe>.fromOpaque(ctx).takeUnretainedValue()
+      p.lock.withLock {
+        p.doneOk = ok
+        p.doneCount += 1
+      }
+      p.sem.signal()
+    }
+
+    // 1. Live host runs closure on main thread and invokes done(true) once without dropping.
+    let host = ExactLibraryServicesHost(presenter: nil)
+    let p1 = Probe()
+    let raw1 = Unmanaged.passUnretained(p1).toOpaque()
+    let box1 = MainClosureBox(
+      closureCtx: raw1, invoke: invokeCb, dropFn: dropCb, replyCtx: raw1, done: doneCb)
+    DispatchQueue.global().async { host.runPlatformMain(box1) }
+    // Pump main runloop briefly so DispatchQueue.main.async executes during the CLI test.
+    let deadline = Date(timeIntervalSinceNow: 2.0)
+    while p1.lock.withLock({ p1.doneCount == 0 }) && Date() < deadline {
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+    }
+    check(
+      p1.lock.withLock {
+        p1.invoked == 1 && p1.dropped == 0 && p1.sawMain && p1.doneOk && p1.doneCount == 1
+      },
+      "platformMain live run mismatch")
+    check(p1.lock.withLock { p1.sawKind == 2 }, "expected macOS platform kind (2)")
+
+    // 2. Closed host never runs closure and invokes dropFn + done(false) strictly once.
+    host.stop()
+    let p2 = Probe()
+    let raw2 = Unmanaged.passUnretained(p2).toOpaque()
+    let box2 = MainClosureBox(
+      closureCtx: raw2, invoke: invokeCb, dropFn: dropCb, replyCtx: raw2, done: doneCb)
+    host.runPlatformMain(box2)
+    check(p2.sem.wait(timeout: .now() + 1.0) == .success, "closed platformMain did not reply")
+    check(
+      p2.lock.withLock { p2.invoked == 0 && p2.dropped == 1 && !p2.doneOk && p2.doneCount == 1 },
+      "platformMain closed cancel mismatch")
   }
 
   static func testExactBgCancelConcurrency() {
@@ -459,5 +529,54 @@ struct LibraryServicesHostTest {
     let afterStop = host.macBackgroundOp(
       action: 1, taskId: "sync", source: "bg_sync", earliestMs: 60_000, invoke: { _, _ in })
     check(afterStop == "session closed", "macBackgroundOp after stop must return session closed")
+  }
+
+  static func testWatchBackgroundPlannerAndLifeDedup() {
+    var planner = WatchBackgroundPlanner()
+
+    // 1. Registering a later task must keep scheduling the earliest due task (B.7).
+    let n1 = planner.register(taskId: "fast", source: "bgFast", intervalSec: 60, now: 1000)
+    check(n1?.taskId == "fast" && n1?.fireEpoch == 1060, "expected fast at 1060, got \(String(describing: n1))")
+    let n2 = planner.register(taskId: "slow", source: "bgSlow", intervalSec: 300, now: 1000)
+    check(n2?.taskId == "fast" && n2?.fireEpoch == 1060, "registering slow must keep earliest fast at 1060")
+
+    // 2. Wake at 1060 runs fast and reschedules fast for 1120 BEFORE returning (repeating!).
+    let w1 = planner.handleWake(wokenTaskId: "fast", now: 1060)
+    check(w1.sources == ["bgFast"], "expected [bgFast], got \(w1.sources)")
+    check(w1.next?.taskId == "fast" && w1.next?.fireEpoch == 1120, "repeating fast must reschedule to 1120")
+
+    // 3. Second wake at 1305: BOTH fast (1120) and slow (1300) are due -> runs BOTH and schedules next earliest (fast at 1365).
+    let w2 = planner.handleWake(wokenTaskId: "fast", now: 1305)
+    check(w2.sources == ["bgFast", "bgSlow"], "expected both due tasks, got \(w2.sources)")
+    check(w2.next?.taskId == "fast" && w2.next?.fireEpoch == 1365, "expected next fast at 1365")
+
+    // 4. One-shot request on slow for t=1320 overrides earliest without clobbering slow's repeating schedule (1605).
+    let req = planner.request(taskId: "slow", sourceOverride: "", delaySec: 15, now: 1305)
+    check(req.error == nil && req.next?.taskId == "slow" && req.next?.fireEpoch == 1320, "expected one-shot slow at 1320")
+    let w3 = planner.handleWake(wokenTaskId: "slow", now: 1320)
+    check(w3.sources == ["bgSlow"], "expected one-shot bgSlow, got \(w3.sources)")
+    check(w3.next?.taskId == "fast" && w3.next?.fireEpoch == 1365, "after one-shot, earliest must return to fast at 1365")
+    check(planner.tasks["slow"]?.nextRepeatingEpoch == 1605, "one-shot must preserve repeating epoch 1605")
+
+    // 5. Unregistered task firing later must run NOTHING (never fall back to taskId or first registered source).
+    _ = planner.unregister(taskId: "fast")
+    let wUnreg = planner.handleWake(wokenTaskId: "fast", now: 1400)
+    check(wUnreg.sources.isEmpty, "unregistered task must run nothing, got \(wUnreg.sources)")
+    check(wUnreg.next?.taskId == "slow" && wUnreg.next?.fireEpoch == 1605, "slow must remain scheduled at 1605")
+
+    // 6. Request on an unregistered task must fail.
+    let badReq = planner.request(taskId: "fast", sourceOverride: "", delaySec: 10, now: 1400)
+    check(badReq.error != nil, "request on unregistered watch task must fail")
+
+    // 7. Watch life deduplicator suppresses double FOREGROUND from willEnterForeground + didBecomeActive (B.8).
+    var filter = WatchLifeFilter()
+    check(filter.shouldDeliver(1) == true, "first FOREGROUND delivers")
+    check(filter.shouldDeliver(1) == false, "duplicate FOREGROUND suppressed")
+    check(filter.shouldDeliver(3) == true, "MEMORY_WARNING always delivers")
+    check(filter.shouldDeliver(3) == true, "second MEMORY_WARNING always delivers")
+    check(filter.shouldDeliver(2) == true, "BACKGROUND delivers after FOREGROUND")
+    check(filter.shouldDeliver(2) == false, "duplicate BACKGROUND suppressed")
+    check(filter.shouldDeliver(1) == true, "FOREGROUND delivers after BACKGROUND")
+    check(filter.shouldDeliver(1) == false, "duplicate FOREGROUND suppressed again")
   }
 }

@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
+    /// The strings that the calls of a shared component pass for each prop.
+    passed: RefCell<HashMap<u32, Option<Value>>>,
     reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
     writes: Cell<crate::plan::NumberChecks>,
 }
@@ -89,6 +91,12 @@ impl Entry {
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
         use Opcode as O;
+        if scope.numeric_style.is_none()
+            && scope.svg_length.is_none()
+            && !(scope.optional_style && scope.component_def.is_some() && op.op == O::LoadDerive)
+        {
+            return;
+        }
         let id = op.args[0] as usize;
         self.style_type = match op.op {
             O::LoadResource => payload(plan, plan.resources[id].ty),
@@ -112,7 +120,48 @@ impl Entry {
             }
             _ => return,
         };
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+            self.among = passed(plan, id as u32);
+            self.from_prop = self.among.is_some();
+        }
     }
+}
+
+/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+fn passed(plan: &Plan, id: u32) -> Option<Value> {
+    let (def, prop) = plan.component_prop(id)?;
+    if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
+        return known.clone();
+    }
+    let mut probe = plan.unselected();
+    probe.facts.styles.clone_from(&plan.facts.styles);
+    let mut found = Vec::new();
+    let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
+    let closed = calls.all(|call| {
+        let mut scope = Scope::at_use(&probe, call);
+        scope.string_choices = true;
+        scope.validate_only = true;
+        // Any style makes lowering keep the types of the values.
+        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
+        let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
+        finite_lower(
+            &probe,
+            arg,
+            &scope,
+            &mut |value| {
+                if !found.contains(value) {
+                    found.push(value.clone());
+                }
+                Ok(String::new())
+            },
+            None,
+        )
+        .is_ok()
+    });
+    let known = closed.then(|| Value::list(found));
+    (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
+    known
 }
 
 fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
@@ -450,7 +499,19 @@ fn numeric_css(
             };
             checked_in(plan, value, js, prop, domain)
         };
+        // The leaf adds the paint order to a width above zero, unless the text sets its own.
+        let order = if id == TextStrokeWidth {
+            let one = map(&Value::Number(1.0))?;
+            one.split_once(';')
+                .map_or("", |(_, rest)| rest.trim_end_matches('"'))
+                .to_owned()
+        } else {
+            String::new()
+        };
         let print = |css: String, number: String, unit: &str| match id {
+            _ if !order.is_empty() => {
+                format!("((v)=>(v?'{order}':'')+{css}+v+'{unit}{end}')({number})")
+            }
             // A literal zero is no perspective. The browser reads `0px` as the nearest one.
             Perspective => format!("({css}+((v)=>v?v+'px':'none')({number})+'{end}')"),
             // As for a literal. A browser drops a limit below 1.
@@ -707,10 +768,19 @@ pub(crate) fn finite_lower(
                 crate::projection::styles::css_name(id),
                 if matches!(id, X | Y) { "" } else { "||v<0" },
             ))
-        } else if let Some(id) = cx.scope.numeric_style.filter(|_| numeric) {
+        } else if let Some(id) = cx
+            .scope
+            .numeric_style
+            .filter(|_| numeric && !cx.scope.validate_only)
+        {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
-        } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
+        } else if let Some(Swatch { id, reset, arm }) = cx
+            .scope
+            .swatch
+            .as_ref()
+            .filter(|_| !value.from_prop || value.option)
+        {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
             let row = match id {
@@ -743,7 +813,9 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
-            // The item is one of the list's, so its CSS is one of theirs.
+            if value.from_prop && items.len() == 1 && !*cx.traps {
+                return map(&items[0]);
+            }
             let mut arms = String::new();
             for item in items.iter() {
                 let key = super::literal(item).ok_or("choose between literal values")?;

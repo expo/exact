@@ -18,13 +18,34 @@ pub(crate) fn release_single_session(
         crate::list_hint::literal_range_count(plan, r.subject) >= Some(48)
     };
     let large = || plan.nodes.len() >= 48 || plan.regions.iter().any(large_range);
-    !options.development
-        && options.fragment.is_none()
+    options.fragment.is_none()
+        && whole_release(plan, options.development, census)
+        && (tx_split || large() || shared_columns(plan, census))
+}
+
+fn whole_release(plan: &Plan, development: bool, census: &crate::census::Census) -> bool {
+    !development
         && census.embed.is_none()
         && !census.edit_only
         && !census.split_regions
         && !crate::window_mode::repaints(plan)
-        && (tx_split || large() || shared_columns(plan, census))
+}
+
+/// Without a length in the source, a list whose rows hold state can be long. An edit in
+/// one of its rows must cost the same however many there are, on a small page too.
+pub(crate) fn open_row_edits(
+    plan: &Plan,
+    development: bool,
+    census: &crate::census::Census,
+) -> bool {
+    use crate::list_hint::{literal_list_count, literal_range_count};
+    census.fragment.is_none()
+        && whole_release(plan, development, census)
+        && crate::bindings::stateful_lists(plan).any(|id| {
+            let subject = plan.region(id).subject;
+            literal_range_count(plan, subject).is_none()
+                && literal_list_count(plan, subject).is_none()
+        })
 }
 
 // Copies of one shared column add data, so crossing the size threshold
@@ -130,26 +151,26 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
             .all(|m| !active::writable(plan).contains(&m.slot.0))
     {
         // Sending a mutation alone never queues a write to its result slot.
-        "function applyWrite(i,v,a){a[i]=v;}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;}"
     } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
-        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
     } else if !plan.conditional_mutations().is_empty() {
-        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
-        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
     } else if no_resources(plan, development)
         || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
     {
-        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
-        "function applyWrite(i,v,a){a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
+        "function applyWrite(i,v,a){/*kept.apply-write*/a[i]=v;if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
     }
 }
 
 /// The function that reads a mutation's answer. app.ts and HTTP can answer the same mutation, so
 /// its caller says which one did.
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
-    use crate::resource::sources::{decode_app, sends_app};
+    use crate::resource::sources::{decode_app, sends_app, Marks};
     let row = &plan.mutations[mutation];
     if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
         // `null` is an empty option. Unit is `undefined`, so a named mutation that settled reads
@@ -162,7 +183,8 @@ fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
         .into());
     }
     let app = sends_app(plan, mutation).then_some("app");
-    let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let marks = Marks::sent(plan, mutation)?;
+    let decode = decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");
     Ok(format!("{takes}=>{decode}"))
 }
@@ -514,21 +536,16 @@ pub(crate) fn door_address(plan: &Plan, deferred: bool) -> String {
     }
 }
 
-fn tab_entries(plan: &Plan) -> String {
-    crate::resource::comma(
-        crate::routes::stacks(plan)
-            .enumerate()
-            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name)))),
-    )
-}
-
 /// Small tab tables cost less to print than to reconstruct at startup.
 pub(crate) fn tab_index(plan: &Plan, mut source: String) -> String {
     if let Some(index) = source
         .lines()
         .find(|line| line.starts_with("const routeTabIndex="))
     {
-        let table = format!("const routeTabIndex={{{}}};", tab_entries(plan));
+        let table = format!(
+            "const routeTabIndex={{{}}};",
+            crate::routes::tab_entries(plan)
+        );
         if table.len() < index.len() {
             source = source.replacen(index, &table, 1);
         }
@@ -558,7 +575,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
             "const routeTabIndex={{{}}};\
 {lookup}\
 function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return routeTab(this.tabs,this.tab)?.[1]||[];}},set(x){{routeTab(this.tabs,this.tab)[1]=x;}},enumerable:true}},0:{{get(){{return this.tab;}}}},1:{{get(){{return this.tabs;}}}},2:{{get(){{return this.next;}}}}}});}}",
-            tab_entries(plan)
+            crate::routes::tab_entries(plan)
         )
     } else {
         String::new()
@@ -631,7 +648,7 @@ pub(crate) fn cold_nav_init(
     let tabs = crate::routes::stacks(plan);
     let mut chain: Vec<_> = crate::regions::opened_stack(plan, target_idx).collect();
     chain.reverse();
-    let root_idx = chain[0];
+    let root_idx = crate::routes::peer_tab(&plan.routes[chain[0]]).unwrap_or(chain[0]);
     let root_name = plan.str(plan.routes[root_idx].name);
 
     boot.wrapped_shape = crate::routes::expanded(plan);
@@ -657,11 +674,14 @@ pub(crate) fn cold_nav_init(
             js.push_if(id > 0, ",");
             let name = plan.str(row.name);
             write!(js, "[{},[", q(name)).unwrap();
-            visit(&mut js, id, idx, name);
+            let has_default = idx != root_idx || idx == chain[0];
+            if has_default {
+                visit(&mut js, id, idx, name);
+            }
             if idx == root_idx {
-                for &child in &chain[1..] {
-                    js.push(',');
-                    visit(&mut js, next, child, name);
+                for (i, &page) in chain.iter().enumerate().skip(usize::from(has_default)) {
+                    js.push_if(i > 0, ",");
+                    visit(&mut js, next, page, name);
                     next += 1;
                 }
             }

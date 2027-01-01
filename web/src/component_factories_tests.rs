@@ -1315,185 +1315,87 @@ component Card(id: string, open: bool):
     }
 }
 
-/// `select` reads nothing of its row, so an unchanged card keeps its bindings when the rows move.
-/// `mark` reads the card that passes it on, so each card gives `Mark` its own function.
-#[test]
-fn a_moved_row_keeps_a_callback_that_reads_no_local_value() {
-    let source = r#"component App:
-  state names = ["a", "b", "c", "d"]
-  state picked = ""
-  action select(name: string):
-    picked = `${picked}${name}`
-  action rotate:
-    names = names.slice(1, names.length).concat(names.slice(0, 1))
-  view:
-    column:
-      button "Next" press=rotate
-      text `picked ${picked}`
-      for name in names key=name:
-        Card(name=name, pick=select)
-        Card(name=name, pick=select)
-component Card(name: string, pick: action(string)):
-  state marked = false
-  action mark:
-    marked = !marked
-    pick(name)
-  view:
-    column:
-      Mark(label=(marked ? "Marked" : name), tap=mark)
-      Mark(label=name, tap=mark)
-component Mark(label: string, tap: action):
-  view:
-    row:
-      button label press=tap
-"#;
-    let page = super::tests::component_page(CALLS, source);
-    let js = super::component_dom::extract_scripts(&page);
-    let patch = "function patch(parent,rows){";
-    assert_eq!(js.matches(patch).count(), 1);
-    super::component_dom::run(
-        &js.replace(patch, &format!("{patch}globalThis.patches++;")),
-        r#"
-const assert = require('node:assert/strict');
-const press = at => { globalThis.patches = 0; buttons(root)[at].onclick(ev()); return patches; };
-press(3);
-assert.deepEqual(walk(root).slice(1, 6), ['picked a', 'a', 'a', 'Marked', 'a']);
-// The root, its column and the scripts of the page. No card is drawn again.
-const moved = press(0);
-assert(moved < 8, `${moved} patches`);
-assert.deepEqual(walk(root).slice(-4), ['a', 'a', 'Marked', 'a']);
-press(1);
-press(16);
-assert.equal(walk(root)[1], 'picked aba');
-"#,
-    );
-}
+#[path = "component_list_tests.rs"]
+mod lists;
 
-/// The callbacks bind their own arguments and call one copy of the action. The button that runs
-/// the action itself calls that copy too.
 #[test]
-fn callbacks_with_their_own_arguments_share_the_action() {
-    let source = r#"component App:
-  state names = ["a", "b"]
-  state picked = ""
-  action pick(from: string, name: string):
-    picked = `${picked} picked ${name} from the display case of ${from};`
+fn a_shared_button_draws_its_own_corners_and_paint() {
+    let source = r##"component App:
   view:
     column:
-      text picked
-      button "Own" press=pick("App", "own")
-      for name in names key=name:
-        Card(name=name, choose=pick(name))
-        Card(name=name, choose=pick("shop"))
-component Card(name: string, choose: action(string)):
+      Pad(paint="#2563eb"):
+        text "Save"
+      Pad(paint="#475569"):
+        text "Send"
+component Pad(paint: string, id: string = ""):
+  slot
+  state down = false
+  action toggle:
+    down = !down
+  derive ink = paint
+  derive radius = down ? 8 : 20
   view:
-    row:
-      button name press=choose(name)
-"#;
-    for development in [false, true] {
-        let (dir, result) = crate::tests::build_app(CALLS, source, development);
-        assert_eq!(result.exit_code, 0, "{result:?}");
-        let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
-        let js = super::component_dom::extract_scripts(&page);
-        assert_eq!(js.matches("from the display case of").count(), 1);
-        if development {
-            continue;
+    button id=id press=toggle appearance="none" position="relative" background-color=(down ? ink : "transparent"):
+      svg width=100 height=40:
+        rect x=0 y=0 width=100 height=40 rx=radius ry=radius fill=ink stroke=ink transition="rx 200ms ease, ry 200ms ease"
+      row:
+        children
+"##;
+    runs_alike(
+        "Pad",
+        source,
+        2,
+        "for (const i of [0,1,0]) { buttons(root)[i].onclick(ev()); show(); }",
+    );
+    let wrapped = source.replace("      Pad(", "      Wrapper(")
+        + "component Wrapper(paint: string):\n  slot\n  derive tint = paint\n  view:\n    Pad(paint=tint):\n      children\n";
+    let page = super::tests::component_page(CALLS, &wrapped);
+    assert!(page.contains("function _c"));
+    for color in ["#2563eb", "#475569"] {
+        for property in ["fill", "stroke", "background-color"] {
+            assert!(
+                page.contains(&format!("{property}:{color}")),
+                "{property} {color}"
+            );
         }
-        super::component_dom::run(
-            &js,
-            r#"
-const assert = require('node:assert/strict');
-for (const at of [0, 3, 4]) buttons(root)[at].onclick(ev());
-const from = (name, place) => ` picked ${name} from the display case of ${place};`;
-assert.equal(walk(root)[0], from('own', 'App') + from('b', 'b') + from('b', 'shop'));
-"#,
-        );
     }
-}
-
-/// A large callback that reads its row leaves its body outside the view, even with one use. One
-/// that reads nothing of its view is passed by name, with no second function around it.
-#[test]
-fn a_large_callback_stays_out_of_the_view() {
-    let padding = |letter: &str| letter.repeat(crate::chunk_api::HOIST_THRESHOLD_BYTES);
-    let (long, other) = (padding("x"), padding("y"));
-    let source = format!(
-        r#"component App:
-  state names = ["a", "b"]
-  state picked = ""
-  action pick(from: string, name: string):
-    picked = name == "" ? "{long}" : `${{from}}:${{name}}`
-  action only(name: string):
-    picked = name == "" ? "{other}" : `only:${{name}}`
-  view:
-    column:
-      text picked
-      for name in names key=name:
-        Card(name=name, choose=pick(name))
-        Card(name=name, choose=only)
-component Card(name: string, choose: action(string)):
-  view:
-    row:
-      button name press=choose(name)
-"#
-    );
-    let page = super::tests::component_page(CALLS, &source);
-    let js = super::component_dom::extract_scripts(&page);
-    let spans = super::tests::collect_function_spans(&js);
-    crate::chunk_api::check_chunk_ratchets(js.len(), &spans).unwrap();
-    let before = &js[..js.find(&other).unwrap()];
-    let (_, only) = before.rsplit_once("function ").unwrap();
-    let (name, _) = only.split_once('(').unwrap();
-    assert!(js.contains(&format!("[{name}]")), "{name}");
-    super::component_dom::run(
-        &js,
-        r#"
-const assert = require('node:assert/strict');
-for (const [at, text] of [[2, 'b:b'], [3, 'only:b'], [0, 'a:a']]) {
-  buttons(root)[at].onclick(ev());
-  assert.equal(walk(root)[0], text);
-}
-"#,
+    let single = super::tests::component_page(CALLS, &source.replace("#475569", "#2563eb"));
+    assert!(single.contains("fill:#2563eb"));
+    assert!(!single.contains(r##"v==="#2563eb""##));
+    let duplicate = source.replace("      Pad(", "      Pad(id=\"dup\", ");
+    let result = crate::tests::build_app(CALLS, &duplicate, false).1;
+    assert!(
+        result.findings.iter().any(|f| f
+            .message
+            .contains(r#"id "dup" matches 2 elements; give each target a distinct id"#)),
+        "{:?}",
+        result.findings
     );
 }
 
 #[test]
-fn ten_virtual_lists_share_one_factory() {
-    let calls: String = (0..10)
-        .map(|i| format!("      Feed(id=\"f{i}\")\n"))
-        .collect();
-    let source = format!(
-        r#"component App:
+fn indexed_background_colors_keep_the_lookup_and_hex_check() {
+    for n in [1, 20] {
+        let colors = (0..n)
+            .map(|i| format!(r##""#{i:06x}""##))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!(
+            r##"component App:
+  state idx = 30
+  action next:
+    idx = idx + 1
   view:
     column:
-{calls}component Feed(id: string):
-  state selected = -1
-  action pick(item: number):
-    selected = item
-  view:
-    list id=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
-      for item in range(100) key=item:
-        button press=pick(item) height=30 appearance="none" testId=`${{id}}-${{item}}`:
-          text `${{item}} ${{selected}}`
-"#
-    );
-    let shared = super::tests::component_page(CALLS, &source);
-    let copied = super::tests::component_page(CALLS, &apart(&source, "Feed"));
-    assert_eq!(shared.matches("..._c0(").count(), 10);
-    assert!(!copied.contains("function _c"));
-    assert!(shared.len() < copied.len());
-    super::component_dom::run(
-        &super::component_dom::extract_scripts(&shared),
-        r#"
-const assert = require('node:assert/strict');
-const feeds = root.children.at(-1).children;
-for (const feed of feeds) Object.assign(feed, {clientHeight: 90, scrollTop: 0});
-frame(1);
-buttons(feeds[0])[1].onclick(ev());
-frame(2);
-buttons(feeds[9])[2].onclick(ev());
-frame(3);
-assert.deepEqual(feeds.map(feed => walk(feed)[0]), ['0 1', ...Array(8).fill('0 -1'), '0 2']);
-"#,
-    );
+      button "Next" press=next background-color=([{colors}].at(idx) ?? "#abcdef")
+"##
+        );
+        let page = component_page(CALLS, &src);
+        assert!(
+            page.contains("Expected #RRGGBB for background-color"),
+            "{n} colors"
+        );
+        assert!(!page.contains(r##"v==="#000000""##));
+        assert!(page.contains("#abcdef"));
+    }
 }

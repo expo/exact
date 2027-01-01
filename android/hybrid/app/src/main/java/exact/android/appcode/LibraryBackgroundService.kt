@@ -49,6 +49,7 @@ class LibraryBackgroundService : JobService() {
         activeCancels.put(jobId, cancel)?.trigger()
         try {
             executor.execute {
+                bindKotlinAndroidContext(applicationContext)
                 val host = LibraryServicesHost(applicationContext, activity = null)
                 var needsReschedule = false
                 try {
@@ -62,6 +63,7 @@ class LibraryBackgroundService : JobService() {
                         host.files.cachesDir(),
                         host.files.tempDir(),
                         createLibraryHttpFactory(applicationContext),
+                        createLibrarySocketsFactory(),
                     )
                     Log.i("ExactLibBg", "ExactBg: completed source=$source jobId=$jobId rc=$rc")
                     needsReschedule = rc != 0

@@ -104,9 +104,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
     match attr {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
-        "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "contextmenu" => {
-            Some("PointerEvent")
-        }
+        "pointerdowncapture" | "pointerdown" | "pointerup" | "pointercancel" | "pointermove"
+        | "contextmenu" => Some("PointerEvent"),
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
         "hover" => Some("HoverEvent"),
@@ -723,7 +722,7 @@ const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 21] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 22] = [
     "ClipboardEvent.items",
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
@@ -735,6 +734,7 @@ pub const OPTIONAL_EVENT_FIELDS: [&str; 21] = [
     "MouseEvent.pointerType",
     "MouseEvent.target",
     "MouseEvent.defaultPrevented",
+    "MouseEvent.isTrusted",
     r#"MouseEvent.getModifierState("CapsLock")"#,
     r#"MouseEvent.getModifierState("NumLock")"#,
     "PointerEvent.target",

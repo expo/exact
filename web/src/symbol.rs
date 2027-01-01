@@ -327,6 +327,20 @@ pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
 }
 
 impl Symbol {
+    /// A CSS mask keeps the ink of the surrounding text.
+    pub(crate) fn atom_mask(&self) -> String {
+        use base64::Engine;
+        if let Some((_, mask)) = &self.mask {
+            return mask.replace("var(--exact-mask-size)", "contain");
+        }
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{}">{}</svg>"#,
+            self.view_box, self.content
+        );
+        let data = base64::engine::general_purpose::STANDARD.encode(svg);
+        format!("url(data:image/svg+xml;base64,{data}) center/contain no-repeat")
+    }
+
     pub(crate) fn at_site(mut self, plan: &Plan, site: NodesId) -> Self {
         if let Some((retry @ Retry::Template, _)) = &mut self.mask {
             if fixed_tint(plan, &plan.node(site)) {
@@ -444,10 +458,7 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     let published = plan.facts.asset_urls.get(file).ok_or_else(|| {
         format!("Supply the declared icon file {file} under the app's assets directory")
     })?;
-    let url = url::form_urlencoded::byte_serialize(published.as_bytes())
-        .collect::<String>()
-        .replace("%2F", "/")
-        .replace('+', "%20");
+    let url = crate::assets::encoded_path(published);
     let root = crate::embed_build::root(plan);
     // The external image applies its own viewBox origin.
     let size = view_box
@@ -814,19 +825,21 @@ pub(crate) fn namespace(ns: &str, node: &NodesRow, deferred: bool) -> String {
     format!(",ns:{}{methods}", quote(ns))
 }
 
+pub(crate) fn symbol_name(s: &str) -> Option<&str> {
+    s.strip_prefix("symbol:")
+        .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
+}
+
 /// Only declared portable art reaches data-symbol. A live string selects an
 /// entry or takes the normal guarded browser URL path.
 pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     let mut sources = BTreeMap::new();
     let mut masks = false;
-    let keys =
-        plan.icons
-            .iter()
-            .map(|icon| plan.str(icon.name))
-            .chain(plan.strings.iter().filter_map(|s| {
-                s.strip_prefix("symbol:")
-                    .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
-            }));
+    let keys = plan
+        .icons
+        .iter()
+        .map(|icon| plan.str(icon.name))
+        .chain(plan.strings.iter().filter_map(symbol_name));
     let symbols = keys.map(|name| format!("symbol:{name}"));
     // A choice beside a template can build a symbol name that is no literal of the app.
     let mut built = BTreeSet::new();

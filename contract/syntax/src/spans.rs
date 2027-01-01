@@ -36,6 +36,14 @@ impl<T: VisitSpans> VisitSpans for Vec<T> {
     }
 }
 
+impl VisitSpans for crate::Nodes {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for item in self {
+            item.visit_spans(visit);
+        }
+    }
+}
+
 impl<T: VisitSpans> VisitSpans for Option<T> {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         if let Some(item) = self {
@@ -85,6 +93,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketAnswer,
     crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
@@ -130,6 +139,9 @@ impl VisitSpans for VNextSyntax {
         }
         for value in self.field_defaults.values_mut() {
             visit(&mut value.span);
+        }
+        for span in self.skipped_fields.values_mut() {
+            visit(span);
         }
         for v in self.enum_vocabs.values_mut() {
             v.span.visit_spans(visit);
@@ -221,7 +233,7 @@ macro_rules! structs {
 }
 structs! {
     FetchAssertion { prefix, method, check }
-    NameSpans { extents, names, sources, margin_values, expressions, collections, vnext }
+    NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
@@ -249,7 +261,7 @@ structs! {
     PropertyDecl { span, kind, name, lines }
     PropertyLine { span, form }
     FnDecl { name, params, ret, body, span }
-    SourceDecl { name, params, profile, shape, lines, streamed, span }
+    SourceDecl { name, params, profile, shape, lines, streamed, skips, span }
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
@@ -287,7 +299,9 @@ structs! {
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
-    MutationDecl { name, shape, mode, refreshes, then, failed, span }
+    MutationDecl { name, shape, mode, keep, closes, refreshes, then, failed, span }
+    MutationKeep { ms, owner, span }
+    MutationClose { source, ms, span }
     Param { name, ty, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }
@@ -330,7 +344,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
-        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
@@ -341,7 +355,7 @@ record_variants! {
         Pick { target, paths, failed, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
-        ScreenshotRegion { target, rect, name, within, span },
+        ScreenshotRegion { target, rect, name, within, except, span },
         RememberLayout { target, name, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
@@ -376,8 +390,8 @@ impl VisitSpans for crate::MidiStep {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, key, span }, Refresh { target, span },
-        More { target, span }, Retry { target, span },
+        Send { target, source, args, key, span }, Refresh { target, all, visit, span },
+        More { target, span }, Retry { target, visit, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },

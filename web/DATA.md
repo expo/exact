@@ -62,7 +62,7 @@ Use `on failed(e)` to act once per accepted failure. The handler gets that send'
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `reason` is `""`; `code` is `"unknown"` for a mutation answered 502 or 504, otherwise `"error"`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 
@@ -70,13 +70,58 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 
 To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
+
+### Open a hosted checkout in this tab
+
+`openURL(url, target="_self")` opens the address in the current tab. It opens no window, so it needs no active gesture and can follow the answer to a request.
+
+```contract
+type Checkout = { url: string }
+api store:
+  url "https://api.example.com"
+  source checkout() -> Checkout:
+    post "/checkout"
+
+component App:
+  state blocked = false
+  mutation order as shape Checkout then follow
+  action start:
+    blocked = false
+    send order = store.checkout()
+  action cancel:
+    order = none
+  action follow:
+    match order:
+      case some(v)
+        openURL(v.url, "pay", target="_self")
+      case none
+        cancel()
+  action opened(result: string):
+    blocked = result == "failed"
+  view:
+    column id="pay" change=opened:
+      button "Continue" press=start
+      button "Cancel" press=cancel
+      if pending(order):
+        text "Preparing checkout"
+      if failed(order) || blocked:
+        text "Could not open checkout"
+```
+
+- `follow` does not run for a request that `cancel` ended, for one that a second Continue replaced, or after the component that declares `order` has left the screen. In an app with routes, declare the mutation in a component that only the checkout page shows.
+- The address passes the same checks as for a new tab. Any `https://` host passes, so let your server choose the address.
+- An address of your own site loads from the server, also where the app has a route for it. To move inside the app, set its router, as in `nav = push(nav, "/cart")`.
+- With an `id`, which must name one element on the page, that element's `change` receives `"failed"` if the address is refused and `"opened"` if the browser took it. `"opened"` does not say that the page loaded or that anybody paid.
+- Every other host opens the address as `openURL` without `target` does. Only iOS and macOS answer an `id` there, so leave it out in an app that you share with Android, Windows or Linux.
+- `target` takes `"_self"` or `"_blank"`, written out. `"_blank"` is the default.
+- A build with `--embed` or `--fragment` refuses `target="_self"`, because the page around the app is not the app's own and can hold unsaved work.
 
 ### Trusted browser sources
 
 If a source needs browser APIs, opt in with `"modules": ["app-sources"]` in `app.json`. This gives the module the page's full origin privileges. Publish only trusted code and keep secrets out of the module and its assets.
 
-Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild. Functions can share module state and call a helper with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
+Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild, or [with Bun](../docs/site/pages/typescript.md#check-your-code) if you set `EXACT_TS_BUNDLER=bun`. Functions can share module state and call a helper with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
 
 In this mode, named TypeScript sources can read `import.meta.storage.fs` in the entry or an imported helper. The publisher includes this adapter only when selected. The browser stores bytes in IndexedDB under the site's origin and `app.id`. On an account page the database also depends on the configured issuer and the signed-in subject. File calls fail while signed out. Returning to an account reopens its files.
 
@@ -234,6 +279,21 @@ Methods take positional arguments and may return promises. Contract checks the r
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
 
+#### Download a lazy import early
+
+A helper behind `await import("./src/editor")` is downloaded when a source first calls it. If people are likely to need it soon after the page opens, name it in `app.json`:
+
+```json
+{
+  "modules": ["app-sources"],
+  "web_module_preload": ["./src/editor"]
+}
+```
+
+Once the page has loaded and is idle, or at most two seconds later, the browser downloads that file and the files it imports statically, at low priority. They run at the `import()`, as before. Write the import as `app.ts` does. If another file has the `import()`, give the path from the directory of `app.ts`. The build refuses a name that no `import()` has.
+
+Name only what most visits use, because the page downloads these files even if nobody needs them. With the browser's data saver on, the page downloads them at the `import()`. The setting needs lazy imports in files of their own. The build refuses it with account operations, `dataActor` or the `vision` package, which keep `app.ts` in one file, and with a `modules/web` entry.
+
 ### Read how a share ended
 
 Send `share` to a mutation of a string when the app has something to do afterwards. It takes the same arguments as the command, by name.
@@ -264,7 +324,7 @@ component App:
 
 A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
 
-Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Android, Linux and Windows refuse a share sent to a mutation.
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Windows also reports both, or `"handoff"` when the chosen app does not say how it ended. Android and Linux refuse a share sent to a mutation.
 
 ### Share a file
 
@@ -342,7 +402,7 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 
 A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
 
-For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Any change to the fields of a saved record does this. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
+For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, declare the state with [`restore`](../docs/site/pages/data.md#keep-a-value-with-its-window) instead of listing it. A listed `persist` state can do the same with `"draft": {"scope": "window"}`, for example to import an older sessionStorage key. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON and accepts any `persist` type, including records. `restore` accepts only a number, string, bool, string enum or ID, or one option or list of those.
 
@@ -570,7 +630,7 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. In a release of an app with routes and without `client_shell`, the pages load it from one file, `/assets/reader.<hash>.wasm`, so the browser fetches it once if the host lets it keep `/assets/`. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. If the request fails, the page asks again when the browser is back online, when another such text or field appears, and after pauses that double from two seconds to an hour. A page that another covers asks only when it is shown. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the browser refuses to run the reader, the source stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -620,13 +680,23 @@ component App:
 
 `e.kind` is the name of the declaration, `e.source` the Markdown of the label, and `e.start` and `e.end` its UTF-16 offsets in the text. Tab moves between the labels and Enter presses one. Space also presses a label whose role is `"button"`, the default. A press on a label does not reach a `press` around the text. A label with `role="none"` cannot be pressed. It is words of the text, so a press on it goes to what is around it.
 
-Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. The web does not draw a face's `icon`. The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
+Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. Set `icon` as in [the mention field](#edit-plain-text-with-mentions). The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
 
 If the text or its faces change in the page, set `"web_live_markdown": true` as for [any Markdown that changes](#preview-a-selected-markdown-document). Until the reader loads, the page shows the Markdown source. A text in a [preview column](#quote-across-a-markdown-preview) cannot have `atoms`.
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. A prefix token becomes a pill when it starts a word, ends in whitespace and has a matching face. The field keeps the original text, including any Markdown punctuation.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.` and `请找 @ada，谢谢`, the punctuation [stays outside the pill](../docs/site/pages/contract-grammar.md#atoms). The longest face wins, so you can also name a file such as `@src/lib.rs`.
+
+```contract
+atom mention prefix="@" role="none"
+
+component Message:
+  view:
+    text "Hi @ada" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+```
+
+A plain field keeps the original text, including any Markdown punctuation. You can supply a face when the person edits the field.
 
 ```contract
 atom mention prefix="@" role="none"
@@ -636,16 +706,18 @@ component Recipients:
   state faces: AtomFace[] = []
   action edit(v: string):
     draft = v
-    faces = [AtomFace(source="@ada", label="Ada", icon="", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
+    faces = [AtomFace(source="@ada", label="Ada", icon="symbol:person", title="Ada", color="", backgroundColor="", direction="", ariaLabel="")]
   view:
     column:
       textarea aria-label="Message" value=draft input=edit atoms="mention" atomFaces=faces
       text draft
 ```
 
-Here the first edit draws `@ada` as “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
+Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. When you select the pill, Copy, Cut and drag give other apps `Ada` as plain text and HTML. Another field with `atoms` gets `@ada` when the browser keeps the source, and `Ada` when it keeps only plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
-For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message). The web field draws text labels only.
+For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message).
+
+For both a field and a Markdown `text`, name a portable symbol such as `symbol:person`, a picture under `assets/` or an HTTPS image URL in the app. A face can switch between those names as data changes. A symbol takes the label’s color. A picture keeps its colors and its place while it loads. The icon sits before the label, on the right for `direction="rtl"`. It adds nothing to the spoken name. Use `icon=""` for a label alone. An unknown symbol or a name supplied only at runtime leaves the label alone. A local path such as `assets/face.svg` must name an existing file or a declared `web_image_templates` entry. A missing file stops the build.
 
 To run an action when a person presses a pill, add `atompress=pressed` to the field, with `action pressed(e: AtomEvent)`. The press leaves the focus and the selection as they are. A pill with `role="none"` still selects its source. [Press a pill](../docs/site/pages/contract-grammar.md#press-a-pill) lists the fields of the event.
 

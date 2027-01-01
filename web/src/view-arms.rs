@@ -75,28 +75,40 @@ pub(super) fn initializers(
     initializers
 }
 
-// A sibling push replaces the tab's stack. A visit that reads no tab item
-// can keep its descriptor and membership inputs on the same lexical values.
-fn unused_tab(plan: &Plan, scope: &Scope, visit: RegionsId) -> bool {
-    let Some(tab) = crate::route_scroll::entry_tabs(plan, visit).flatten() else {
-        return false;
+// A sibling push replaces the tab's stack. A visit that reads no more of the tab than its
+// name can keep its descriptor and membership inputs on the same lexical values. These are
+// the visit's outer items then, without the stack.
+fn without_stack(
+    plan: &Plan,
+    scope: &Scope,
+    visit: RegionsId,
+    index: bool,
+) -> Option<&'static str> {
+    let tab = crate::route_scroll::entry_tabs(plan, visit).flatten()?;
+    let reads = plan.facts.outer_item_reads.borrow();
+    let named = match reads.get(&(tab, visit)) {
+        None => false,
+        Some(fields) if fields.iter().eq([&Some(0)]) => true,
+        Some(_) => return None,
     };
-    if !scope.only_item_frame(tab)
-        || plan
-            .facts
-            .outer_item_reads
-            .borrow()
-            .contains_key(&(tab, visit))
-    {
-        return false;
+    if !scope.only_item_frame(tab) {
+        return None;
     }
     // A surrounding declaration can read the tab from its own scope even
     // when the visit only reads the declaration's result.
     let inherited = |owner: Option<ArmsId>| {
         owner.is_some_and(|arm| scope.in_region_scope(plan.arm(arm).region))
     };
-    !plan.slots.iter().any(|slot| inherited(slot.owner))
-        && !plan.derives.iter().any(|derive| inherited(derive.owner))
+    if plan.slots.iter().any(|slot| inherited(slot.owner))
+        || plan.derives.iter().any(|derive| inherited(derive.owner))
+    {
+        return None;
+    }
+    Some(match (named, index) {
+        (false, false) => ",[],",
+        (false, true) => ",items.map((v,i)=>i%2?v:undefined)",
+        (true, _) => ",items.map((v,i)=>i?v:[v[0]])",
+    })
 }
 
 fn group_field(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<(u64, Option<u64>)> {
@@ -321,18 +333,19 @@ pub(super) fn emit(
         }
         let mut params = vec!["k".to_owned()];
         params.extend(names);
-        let name = census
-            .view_functions
-            .declare(&params.join(","), &format!("return {expr}"));
+        let (params, body) = (params.join(","), format!("return {expr}"));
+        let name = if census.route_targets.contains(id) {
+            census.view_functions.declare_view(&params, &body)
+        } else {
+            census.view_functions.declare(&params, &body)
+        };
         format!("{name}(k{args})")
     };
     // The documents together determine the routes that can select this arm.
     let selects = |census: &mut Census, yes: &str| {
         if census.route_targets.contains(id) {
             if let Some((arm, _)) = yes.split_once('(') {
-                census
-                    .route_selectors
-                    .insert((subject.into(), arm.into()), id);
+                census.select_route(subject, arm, id);
             }
         }
     };
@@ -383,14 +396,11 @@ pub(super) fn emit(
                 key(&item_scope)?
             };
             let row = RegionsId(id as u32);
-            let parent = if joined && scope.instances && unused_tab(plan, scope, row) {
-                // Only the tab index may still be read in this visit.
-                choose(
-                    index.is_some(),
-                    ",items.map((v,i)=>i%2?v:undefined)",
-                    ",[],",
-                )
-                .into()
+            let unread = (joined && scope.instances)
+                .then(|| without_stack(plan, scope, row, index.is_some()))
+                .flatten();
+            let parent = if let Some(items) = unread {
+                items.into()
             } else if lazy.is_none()
                 && (joined
                     || compact
@@ -808,7 +818,7 @@ fn enter_arm(
         // own item, except when they omit part of the outer frame.
         let row = RegionsId(region.id as u32);
         if region.inputs.is_some()
-            && !(scope.instances && unused_tab(plan, scope, row))
+            && !(scope.instances && without_stack(plan, scope, row, false).is_some())
             && group_inputs(plan, scope, row).is_none()
         {
             inner.enclosing_kept = region.inputs.as_ref().map(|inputs| inputs.rows.clone());

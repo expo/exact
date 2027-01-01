@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Selection {
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
-    /// The toolbars and grids whose keys Exact supplies.
+    /// The groups marked with data-exact-arrows.
     supplied: BTreeSet<u32>,
     guarded_openers: BTreeSet<u32>,
     /// The elements whose keys keep Up and Down for the grid or vertical toolbar around them.
@@ -37,15 +37,21 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
     pub(crate) inert: Inert,
-    /// A dialog can stand in a group. While it is modal, its arrows are not the group's.
+    /// A dialog can stand inside a group and keep its own keys.
     pub(crate) dialogs: bool,
+    /// A modal dialog can return focus to a toolbar or grid.
+    pub(crate) returns: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
     /// A menu takes Home, End, Page Up and Page Down.
     pub(crate) menu_ends: bool,
-    /// Exact supplies the keys of a toolbar or a grid.
+    /// At least one group uses data-exact-arrows.
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
+    pub(crate) listbox: bool,
+    pub(crate) tree: bool,
+    /// Only the page can tell whether a field controls a listbox or a tree.
+    pub(crate) popups: bool,
     /// A grid with authored keys separates its controls from toolbar and menu keys.
     pub(crate) own_grid: bool,
     /// A group or menu button hears arrows before an enclosing action can stop them.
@@ -76,6 +82,10 @@ impl Selection {
         crate::control_emission::pick(self.menus(), "if(e._exactArrow)e._exactArrow();else ")
     }
 
+    pub(crate) fn supplies(&self, site: u32) -> bool {
+        self.supplied.contains(&site)
+    }
+
     pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
         if self.authored.contains(&site) {
             Some("data-exact-key")
@@ -83,7 +93,7 @@ impl Selection {
             Some("data-exact-keyup")
         } else if self.group_keys.contains(&site) {
             Some("data-exact-group-keys")
-        } else if self.supplied.contains(&site) {
+        } else if self.supplies(site) {
             Some("data-exact-arrows")
         } else {
             None
@@ -181,8 +191,12 @@ struct Member {
     handles_keys: bool,
     focusable: bool,
     button: bool,
-    /// Arrows can reach it in a toolbar or a grid.
+    /// The element can take an arrow key in its group.
     stop: bool,
+}
+
+fn choices(roles: &BTreeSet<String>) -> bool {
+    roles.contains("listbox") || roles.contains("tree")
 }
 
 fn grid_cell(plan: &Plan, site: usize, roles: &BTreeSet<String>) -> bool {
@@ -227,9 +241,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A fixed grid or vertical toolbar reserves Up and Down for the app's own keys.
     let mut vertical_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
-    // The toolbars and grids whose keys the app writes.
+    // The groups that keep their own arrow keys.
     let mut keyed = BTreeSet::new();
     let mut supplied = BTreeSet::new();
+    let mut invokers = BTreeSet::new();
     let mut seen_toolbars = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -286,9 +301,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         {
             automatic.insert(id as u32);
         }
-        if ROLE_KEYS.iter().any(|k| roles.contains(k.role)) {
+        if choices(&roles) || ROLE_KEYS.iter().any(|k| roles.contains(k.role)) {
             if handles_keys {
-                let own = if roles.contains("toolbar") || roles.contains("grid") {
+                let own = if choices(&roles) || roles.contains("toolbar") || roles.contains("grid")
+                {
                     &mut keyed
                 } else {
                     &mut authored
@@ -299,7 +315,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         } else {
             let stop = button && !own_arrows(plan, id, &node)
                 || crate::press_keys::widget(plan, &node)
-                || grid_cell(plan, id, &roles);
+                || grid_cell(plan, id, &roles)
+                || roles.contains("option")
+                || roles.contains("treeitem");
             if focusable || stop || handles_keys {
                 members.push(Member {
                     site: id,
@@ -312,7 +330,53 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    if !(lists.values()).any(|r| r.contains("toolbar") || r.contains("grid")) {
+    // A field keeps focus while it drives its popup. A virtual tree can omit ancestors.
+    let mut popups = false;
+    if lists.values().any(choices) {
+        let mut controlled = BTreeMap::<String, Vec<Option<ArmsId>>>::new();
+        let mut computed = false;
+        for (site, node) in plan.view_nodes() {
+            let (names, known) = possible(&guarded, site, PropId::AccessibilityControls);
+            computed |= !known;
+            for name in names.iter().flat_map(|list| list.split_ascii_whitespace()) {
+                controlled.entry(name.into()).or_default().push(node.arm);
+            }
+        }
+        let virtualized = |site| {
+            props::binding(plan, site, PropId::Virtualized)
+                .and_then(|b| expr::constant(plan, b.expr, &expr::Scope::default()))
+                .is_some_and(|value| value.as_bool() == Some(true))
+        };
+        for (&id, roles) in &lists {
+            if !choices(roles) {
+                continue;
+            }
+            let site = id as usize;
+            let (ids, known) = possible(&guarded, site, PropId::Id);
+            let fields: Vec<_> = (ids.iter().filter_map(|id| controlled.get(id)))
+                .flatten()
+                .collect();
+            // A field in an arm around the group is on the page whenever the group is. The page looks
+            // for any other, such as one of another route.
+            let mut around = plan.arm_path(plan.node(NodesId(id)).arm);
+            let beside = fields.iter().any(|arm| arm.is_none())
+                || around.any(|(arm, _)| fields.contains(&&Some(arm)));
+            if roles.contains("tree") && virtualized(site)
+                || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
+                || beside
+            {
+                keyed.insert(id);
+            } else {
+                popups |= !fields.is_empty()
+                    || if known {
+                        computed && !ids.is_empty()
+                    } else {
+                        computed || !controlled.is_empty()
+                    };
+            }
+        }
+    }
+    if !(lists.values()).any(|r| choices(r) || r.contains("toolbar") || r.contains("grid")) {
         members.retain(|member| member.focusable);
     }
     let controls_panel = |site| {
@@ -513,14 +577,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let groups = &lists[&parent.0];
             let changing = changing || owner.changing;
             let (toolbar, grid) = (groups.contains("toolbar"), groups.contains("grid"));
-            if handles_keys && (toolbar || grid) {
+            if (toolbar || grid)
+                && has(PropId::Commandfor)
+                && props::binding(plan, id, PropId::Command).is_some_and(|binding| {
+                    crate::plan::literal_string(plan, binding.expr)
+                        .is_none_or(|command| command.eq_ignore_ascii_case("show-modal"))
+                })
+            {
+                invokers.insert(parent.0);
+            }
+            if handles_keys && (toolbar || grid || choices(groups)) {
                 keyed.insert(parent.0);
             } else if member.stop
-                && (grid || toolbar && (owner.replaceable || !seen_toolbars.insert(parent.0)))
+                && (groups.contains("listbox") && roles.contains("option")
+                    || groups.contains("tree") && roles.contains("treeitem")
+                    || grid
+                    || toolbar && (owner.replaceable || !seen_toolbars.insert(parent.0)))
             {
                 supplied.insert(parent.0);
             }
-            fieldset |= owner.in_fieldset && (button || toolbar || grid);
+            fieldset |= owner.in_fieldset && (button || toolbar || grid || choices(groups));
             // The browser moves focus between the buttons and links of other groups.
             if !button {
                 continue;
@@ -544,10 +620,19 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let supplied = &supplied - &keyed;
     let widgets = !supplied.is_empty();
-    let grid = supplied.iter().any(|id| lists[id].contains("grid"));
+    let supplies = |role: &str| supplied.iter().any(|id| lists[id].contains(role));
+    let grid = supplies("grid");
+    let listbox = supplies("listbox");
+    let tree = supplies("tree");
     let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
-    let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
+    let dialogs =
+        crate::control::holds_dialog(&guarded, false, |id| lists.contains_key(&(id as u32)));
+    let returns = (grid || supplies("toolbar"))
+        && (!invokers.is_disjoint(&supplied)
+            || contract::binds_dialog(plan)
+            || crate::commands::reaches_command(plan, "showModal"))
+        && (dialogs || crate::control::holds_dialog(&guarded, true, |_| false));
     let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     // The editor also creates a menu for its block handles.
@@ -598,10 +683,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         fieldset,
         inert: Inert::for_plan(plan),
         dialogs,
+        returns,
         replace: !replacing.is_subset(&authored),
         menu_ends,
         widgets,
         grid,
+        listbox,
+        tree,
+        popups: popups && (listbox || tree),
         own_grid: keyed_grid
             && (widgets || !group_keys.is_empty() || own_groups && keys == Some(Keys::Menus)),
         own_groups,
@@ -683,11 +772,16 @@ pub(crate) fn emit(
     html.extend_from_slice(keys.as_bytes());
 }
 
-// The web projects only focusable button and link members. A toolbar with
-// authored keys identifies its roving buttons with an explicit index.
+// A toolbar with authored keys identifies its roving buttons with an explicit index.
 fn rules(script: Script) -> String {
     let panels = script.keys == Some(Keys::Panels);
     let mut rules = serde_json::json!({});
+    if script.listbox {
+        rules["listbox"] = serde_json::json!({"selector":"[role=option]", "entry":"aria-selected"});
+    }
+    if script.tree {
+        rules["tree"] = serde_json::json!({"selector":"[role=treeitem]", "entry":"aria-selected"});
+    }
     if script.own_grid {
         rules["grid"] = serde_json::json!({});
     }
@@ -771,9 +865,18 @@ fn install(script: Script, fragment: bool) -> String {
         // menu before its own focusin, and a window can return focus to the same button.
         // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
         // An opening that the app cancels puts back what it replaced.
+        // Firefox leaves a focused option that is partly in view where it is, so `navigate` also
+        // scrolls to it.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
+            ("local", script.own_groups),
+            ("tree", script.tree),
+            // Inside the next one.
+            ("claim", fragment || script.own_groups),
+            ("choices", script.tree || script.listbox),
+            ("returns", script.returns),
+            ("popups", script.popups),
             ("widgets", script.widgets),
             ("toolbar", toolbar),
             ("grid", script.grid),
@@ -809,9 +912,10 @@ fn install(script: Script, fragment: bool) -> String {
     for (part, selected) in [
         // These parts hold others in their second half.
         ("pages", script.menu_ends),
+        ("fragment", fragment),
+        ("choices", script.tree || script.listbox),
         ("widgets", script.widgets),
         ("grid", script.grid),
-        ("fragment", fragment),
         ("claim", fragment || script.own_groups),
         // This part is also inside the next one, so it is selected first.
         ("ends", script.menu_ends || script.widgets),
@@ -836,6 +940,39 @@ pub(crate) fn idempotent_inline_install(script: Script) -> String {
         "if(!r._exactTabs){{r._exactTabs=1;{}}}",
         install(script, false)
     )
+}
+
+const REL_ERROR: &str = r#"On a tab button, omit `rel`, leave it empty or use "search" with optional "action" in any order. Repeated words count once."#;
+
+pub(crate) fn live_relation(
+    plan: &Plan,
+    code: exact_plan::Code,
+    scope: &expr::Scope,
+    value: &str,
+) -> Result<String, String> {
+    if let Ok(rel) = serde_json::from_str::<String>(value) {
+        return relation(Some(&rel));
+    }
+    expr::finite(plan, code, scope, &mut |v| relation(v.as_str())).map_err(|_| REL_ERROR)?;
+    Ok(String::new())
+}
+
+/// HTML buttons have no link types. Only a button with role="tab" can carry `rel` in Contract.
+pub(crate) fn relation(rel: Option<&str>) -> Result<String, String> {
+    let rel = rel.ok_or(REL_ERROR)?;
+    let mut search = false;
+    for word in rel.split_ascii_whitespace() {
+        if word.eq_ignore_ascii_case("search") {
+            search = true;
+        } else if !word.eq_ignore_ascii_case("action") {
+            return Err(REL_ERROR.into());
+        }
+    }
+    if search || rel.trim_ascii().is_empty() {
+        Ok(String::new())
+    } else {
+        Err(REL_ERROR.into())
+    }
 }
 
 #[cfg(test)]

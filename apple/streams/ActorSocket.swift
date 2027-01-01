@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Security
 
-// A WebSocket of `dataActor`. The worker checked the address against the app's `net.websocket`
+// A WebSocket of `dataActor`. The worker checked every address against the app's `net.websocket`
 // grants. Each message waits for the actor's turn, so the engine and the main thread hear nothing.
 // Links.swift has an empty installer in an app that opens none.
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {
@@ -34,6 +34,35 @@ func installIbexSockets(_ worker: UnsafeMutableRawPointer) {
     })
 }
 
+/// Hold the WebSocket upgrade until the socket queue selects one connection.
+/// A losing connection never sends the upgrade or its Authorization header.
+private final class BeforeUpgrade: NWProtocolFramerImplementation {
+  static let label = "exact.actor.connect"
+  typealias Connected = (NWProtocolFramer.Instance) -> Void
+
+  required init(framer: NWProtocolFramer.Instance) {}
+
+  func start(framer: NWProtocolFramer.Instance) -> NWProtocolFramer.StartResult {
+    framer.passThroughInput()
+    framer.passThroughOutput()
+    if let connected = framer.options["connected"] as? Connected {
+      connected(framer)
+    } else {
+      framer.markFailed(error: .posix(.EINVAL))
+    }
+    return .willMarkReady
+  }
+
+  func handleInput(framer: NWProtocolFramer.Instance) -> Int { 0 }
+  func handleOutput(
+    framer: NWProtocolFramer.Instance, message: NWProtocolFramer.Message, messageLength: Int,
+    isComplete: Bool
+  ) {}
+  func wakeup(framer: NWProtocolFramer.Instance) {}
+  func stop(framer: NWProtocolFramer.Instance) -> Bool { true }
+  func cleanup(framer: NWProtocolFramer.Instance) {}
+}
+
 /// All commands and callbacks run on the same serial queue. A local close on a URLSession task
 /// completes even without a reply. Network delivers the peer's close frame as a message.
 /// https://developer.apple.com/documentation/network/nwprotocolwebsocket/metadata
@@ -44,6 +73,8 @@ private final class ActorSocket: @unchecked Sendable {
   private let out: UnsafeRawPointer?
   private let event: Event
   private var connection: NWConnection?
+  private var attempts: [Int: NWConnection] = [:]
+  private var next: (after: Int, dial: () -> Void)?
   private var bearer: Data?
   private enum State { case connecting, open, closing, ended }
   private var state = State.connecting
@@ -62,6 +93,7 @@ private final class ActorSocket: @unchecked Sendable {
     }
     if kind >= 4 {
       state = .ended
+      stopAttempts()
       connection?.cancel()
       connection = nil
     }
@@ -74,19 +106,28 @@ private final class ActorSocket: @unchecked Sendable {
     tell(5, 0, Data(why.utf8))
   }
 
+  private func stopAttempts() {
+    next = nil
+    for attempt in attempts.values { attempt.cancel() }
+    attempts = [:]
+  }
+
   func open(_ head: [String], authorization: String?) {
     guard head.count >= 2, let original = URLComponents(string: head[0]),
       let host = original.url?.host, let scheme = original.scheme?.lowercased(),
-      scheme == "ws" || scheme == "wss",
-      var target = URLComponents(string: "\(scheme)://\(head[1])")
+      scheme == "ws" || scheme == "wss"
     else { return fail("The address is not a URL") }
-
-    // The URL endpoint supplies the path and query to Network. Give it only the
-    // numeric peer, and keep the granted name for both TLS and the HTTP upgrade.
-    target.percentEncodedPath = original.percentEncodedPath
-    target.percentEncodedQuery = original.percentEncodedQuery
-    guard let url = target.url else { return fail("The address is not a URL") }
     let protocols = Array(head.dropFirst(2))
+    // Only numeric endpoints reach Network. The upgrade and TLS keep the original name.
+    var urls: [URL] = []
+    for peer in head[1].components(separatedBy: ",") {
+      guard var target = URLComponents(string: "\(scheme)://\(peer)")
+      else { return fail("The address is not a URL") }
+      target.percentEncodedPath = original.percentEncodedPath
+      target.percentEncodedQuery = original.percentEncodedQuery
+      guard let url = target.url else { return fail("The address is not a URL") }
+      urls.append(url)
+    }
     let options = NWProtocolWebSocket.Options()
     options.autoReplyPing = true
     options.maximumMessageSize = 1 << 20
@@ -108,9 +149,65 @@ private final class ActorSocket: @unchecked Sendable {
       parameters = .tcp
     }
     parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
-    let socket = NWConnection(to: .url(url), using: parameters)
-    connection = socket
-    socket.stateUpdateHandler = { [self] status in
+    dial(urls[...], parameters, protocols)
+    queue.asyncAfter(deadline: .now() + 30) { [weak self] in
+      if self?.state == .connecting { self?.fail("The server did not answer") }
+    }
+  }
+
+  // A refusal can bring the next attempt forward. The old timer then finds
+  // a different index, or no more addresses.
+  private func schedule(after index: Int, delay: Int) {
+    queue.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
+      guard let self, let next = self.next, next.after == index else { return }
+      self.next = nil
+      next.dial()
+    }
+  }
+
+  private func dial(_ urls: ArraySlice<URL>, _ base: NWParameters, _ protocols: [String]) {
+    let index = urls.startIndex
+    let racing = index > 0 || urls.count > 1
+    let parameters = racing ? base.copy() : base
+    if racing {
+      let gate = NWProtocolFramer.Options(definition: .init(implementation: BeforeUpgrade.self))
+      let connected: BeforeUpgrade.Connected = { [weak self] framer in
+        self?.queue.async { [weak self] in
+          guard let self, let winner = self.attempts.removeValue(forKey: index) else { return }
+          self.connection = winner
+          self.stopAttempts()
+          framer.async { framer.markReady() }
+        }
+      }
+      gate["connected"] = connected
+      parameters.defaultProtocolStack.applicationProtocols.insert(gate, at: 1)
+    }
+    let socket = NWConnection(to: .url(urls[index]), using: parameters)
+    if racing {
+      attempts[index] = socket
+    } else {
+      connection = socket
+    }
+    if urls.count > 1 {
+      next = (index, { [weak self] in self?.dial(urls.dropFirst(), base, protocols) })
+      schedule(after: index, delay: 250)
+    }
+    socket.stateUpdateHandler = { [self, weak socket] status in
+      guard let socket else { return }
+      if connection !== socket {
+        guard attempts[index] != nil else { return }
+        switch status {
+        case .failed(let error), .waiting(let error):
+          attempts.removeValue(forKey: index)?.cancel()
+          if let next {
+            schedule(after: next.after, delay: 10)
+          } else if attempts.isEmpty {
+            fail(error.localizedDescription)
+          }
+        default: break
+        }
+        return
+      }
       switch status {
       case .ready:
         guard state == .connecting else { return }
@@ -131,9 +228,6 @@ private final class ActorSocket: @unchecked Sendable {
       }
     }
     socket.start(queue: queue)
-    queue.asyncAfter(deadline: .now() + 30) { [weak self] in
-      if self?.state == .connecting { self?.fail("The server did not answer") }
-    }
   }
 
   func send(_ opcode: NWProtocolWebSocket.Opcode, _ data: Data, code: UInt16 = 0) {

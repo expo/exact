@@ -18,14 +18,14 @@ struct Lines(Shaped, Option<LabelBreaks>);
 /// begins at 0, the height of the box around the first `most` of them, and the text with the
 /// places where its words may be divided, if they are.
 fn lines_in(
-    Lines(shaper, breaks): &Lines,
+    Lines(own, breaks): &Lines,
     text: &str,
     font: MeasureFont<'_>,
     align: TextAlign,
     width: i32,
     most: usize,
 ) -> Result<(Vec<Line>, LayoutUnit, Option<Vec<String>>), CoreFault> {
-    let mut shaper = shaper.borrow_mut();
+    let mut shaper = own.borrow_mut();
     let rows = font.typography.copied().unwrap_or_default();
     let base = TextStyle {
         // The numbers of a terminal, which a style's are not.
@@ -71,8 +71,10 @@ fn lines_in(
         ..Settings::default()
     };
     let refused = |_| CoreFault::MalformedStyle;
-    let prepared = Prepared::new(&items, &styles, settings, &mut *shaper).map_err(refused)?;
-    let mut lines = prepared.layout(&mut *shaper, None);
+    drop(shaper);
+    let mut shaper = LateShaper(Rc::new(RefCell::new(Some(own.clone()))));
+    let prepared = Prepared::new(&items, &styles, settings, &mut shaper).map_err(refused)?;
+    let mut lines = prepared.layout(&mut shaper, None);
     let trim = styles[0].properties.as_ref().map(|it| it.trim);
     let [over, under] = trim.unwrap_or_default();
     let top = over.zip(lines.first());

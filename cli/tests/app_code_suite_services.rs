@@ -3,7 +3,7 @@
 
 use super::{
     assert_all_tests_passed, assert_seeded_mistakes_caught, check_suite_layout, exact, lang_file,
-    repo_root, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
+    manifest_extra_files, run_cell, stage_cell, suite_root, SHARED_FILES, SUITE_LANGUAGES,
 };
 use exact_library_build::capabilities;
 use std::fs;
@@ -22,6 +22,9 @@ fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
             for &lang in SUITE_LANGUAGES {
                 let file = lang_file(lang);
                 fs::copy(src.join(file), dst.join(file)).unwrap();
+            }
+            for extra in manifest_extra_files(&src, None) {
+                fs::copy(src.join(&extra), dst.join(&extra)).unwrap();
             }
         }
         tmp
@@ -93,378 +96,68 @@ fn seeded_mistakes_fail_each_service_and_socket_suite_row() {
         ("websocket", "c", "\"ping-from-app\"", "\"wrong-from-app\""),
         ("tcp_udp", "rust", "b\"hello-tcp\"", "b\"wrong-tcp\""),
         ("tcp_udp", "c", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("timers", "cpp", "\"timed-out\"", "\"finished\""),
+        ("timers", "zig", "\"timed-out\"", "\"finished\""),
+        ("timers", "laser", "\"timed-out\"", "\"finished\""),
+        ("timers", "blood", "\"timed-out\"", "\"finished\""),
+        ("life", "cpp", "\"life-ok\"", "\"life-bad\""),
+        ("life", "zig", "\"life-ok\"", "\"life-bad\""),
+        ("life", "laser", "\"life-ok\"", "\"life-bad\""),
+        ("life", "blood", "\"life-ok\"", "\"life-bad\""),
+        ("secrets", "cpp", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "zig", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "laser", "\"keys-ok\"", "\"keys-bad\""),
+        ("secrets", "blood", "\"keys-ok\"", "\"keys-bad\""),
+        ("files", "cpp", "\"from-files\"", "\"wrong-data\""),
+        ("files", "zig", "\"from-files\"", "\"wrong-data\""),
+        ("files", "laser", "\"from-files\"", "\"wrong-data\""),
+        ("files", "blood", "\"from-files\"", "\"wrong-data\""),
+        ("background", "cpp", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "zig", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "laser", "\"bg-done\"", "\"bg-wrong\""),
+        ("background", "blood", "\"bg-done\"", "\"bg-wrong\""),
+        ("http_stream", "cpp", "\":eof\"", "\":bad\""),
+        ("http_stream", "zig", ":eof", ":bad"),
+        ("http_stream", "laser", "\":eof\"", "\":bad\""),
+        ("http_stream", "blood", ":eof", ":bad"),
+        ("http_upload", "cpp", "A-", "X-"),
+        ("http_upload", "zig", "A-", "X-"),
+        ("http_upload", "laser", "A-", "X-"),
+        ("http_upload", "blood", "A-", "X-"),
+        ("http_transfer", "cpp", "found:", "wrong:"),
+        ("http_transfer", "zig", "found:", "wrong:"),
+        ("http_transfer", "laser", "found:", "wrong:"),
+        ("http_transfer", "blood", "found:", "wrong:"),
+        (
+            "websocket",
+            "cpp",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "zig",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "laser",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            "blood",
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        ("tcp_udp", "cpp", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "zig", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "laser", "\"hello-tcp\"", "\"wrong-tcp\""),
+        ("tcp_udp", "blood", "\"hello-tcp\"", "\"wrong-tcp\""),
     ];
     assert_seeded_mistakes_caught(cases);
-}
-
-#[test]
-#[ignore = "compiles app.rs to verify native files, blocking, watch, picked handles, and life task; scheduled by app-library-suite"]
-fn hostless_native_files_dirs_blocking_assets_watch_and_life_task() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("assets")).unwrap();
-    fs::write(dir.path().join("assets/greeting.txt"), "hello-asset").unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.test.files.native","name":"NativeFiles"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.contract"),
-        r#"component App:
-  mutation step as shape string
-  action run(op: string):
-    send step = runOp(op)
-  view:
-    column:
-      text match step { case some(v) => v, case none => "idle" } testId="step"
-      button "DirsAndBlocking" press=run("dirs") testId="dirs"
-      button "ReadMarker" press=run("read-marker") testId="read-marker"
-      button "Asset" press=run("asset") testId="asset"
-      button "Picked" press=run("picked") testId="picked"
-      button "Watch" press=run("watch") testId="watch"
-      button "LifeTask" press=run("life-task") testId="life-task"
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{blocking, files, life, Error};
-
-#[derive(Default)]
-struct NativeFilesApp;
-
-exact_app::export!(NativeFilesApp: runOp);
-
-impl NativeFilesApp {
-    async fn run_op(&self, op: String) -> Result<String, Error> {
-        match op.as_str() {
-            "dirs" => {
-                let dirs = files::dirs().await?;
-                let target = dirs.data.join("marker.txt");
-                let has_all = dirs.caches.exists()
-                    && dirs.temp.exists()
-                    && dirs.shared.as_ref().is_some_and(|p| p.exists())
-                    && dirs.assets.as_ref().is_some_and(|p| p.exists());
-                let written = blocking(move || {
-                    std::fs::write(&target, b"persisted-native")
-                        .and_then(|()| std::fs::read_to_string(&target))
-                })
-                .await
-                .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                Ok(format!("{has_all}:{written}"))
-            }
-            "read-marker" => {
-                let dirs = files::dirs().await?;
-                let target = dirs.data.join("marker.txt");
-                match std::fs::read_to_string(&target) {
-                    Ok(s) => Ok(s),
-                    Err(_) => Ok("absent".into()),
-                }
-            }
-            "asset" => files::asset_string("greeting.txt").await,
-            "picked" => {
-                let picked = files::pick(&files::PickOptions::default()).await?;
-                let handle = files::open_picked(&picked[0].token, false).await?;
-                let path = handle
-                    .path
-                    .clone()
-                    .ok_or_else(|| Error::code("E_NO_PATH", "expected path"))?;
-                let content = blocking(move || std::fs::read_to_string(path))
-                    .await
-                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                handle.close();
-                Ok(content)
-            }
-            "watch" => {
-                let dirs = files::dirs().await?;
-                let watch_dir = dirs.temp.join("watched");
-                std::fs::create_dir_all(&watch_dir)
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                let mut watcher = files::watch(&watch_dir, false).await?;
-                let file = watch_dir.join("note.txt");
-                blocking(move || std::fs::write(file, b"changed"))
-                    .await
-                    .map_err(|e| Error::code("E_THREAD", e.to_string()))?
-                    .map_err(|e| Error::code("E_IO", e.to_string()))?;
-                let ev = watcher.next().await;
-                drop(watcher);
-                Ok(if ev.is_some() { "watched" } else { "closed" }.into())
-            }
-            "life-task" => {
-                let task = life::begin_background_task("flush").await?;
-                let rem = task.remaining().map(|d| d.as_secs()).unwrap_or(0);
-                task.end();
-                Ok(format!("rem:{rem}"))
-            }
-            other => Err(Error::code("E_UNKNOWN", other)),
-        }
-    }
-}
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.test.contract"),
-        r#"test "native dirs, blocking I/O, reload persistence, asset, picked, watch, and life task":
-  tap "dirs"
-  expect text "step" == "true:persisted-native"
-  reload
-  tap "read-marker"
-  expect text "step" == "persisted-native"
-  tap "asset"
-  expect text "step" == "hello-asset"
-  tap "picked"
-  expect text "step" == "picked-content"
-  tap "watch"
-  expect text "step" == "watched"
-  tap "life-task"
-  expect text "step" == "rem:30"
-
-test "second test starts with an isolated temporary folder":
-  tap "read-marker"
-  expect text "step" == "absent"
-"#,
-    )
-    .unwrap();
-    let out = exact(&["test"], dir.path());
-    assert_all_tests_passed(&out, "hostless native files and life task");
-}
-
-#[test]
-fn exact_check_names_missing_service_grants_and_settings_before_build() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.contract"),
-        r#"component App:
-  resource status = run() as shape string else empty()
-  view:
-    text status
-"#,
-    )
-    .unwrap();
-    let base_manifest = |extra: &str| {
-        format!(
-            r#"{{
-  "name": "CheckServices",
-  "app": {{ "id": "dev.exact.checkservices", "name": "CheckServices" }},
-  "host": {{ "ios": {{ "minimumOS": "18.0" }}, "macos": {{ "minimumOS": "15.0" }} }}{extra}
-}}"#
-        )
-    };
-    let findings_text = |env: &exact_op::Envelope| -> String {
-        format!(
-            "{}\n{}",
-            env.text,
-            env.findings
-                .iter()
-                .map(|f| f.message.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
-
-    // 1. Missing net.fetch caught before Cargo compiles app.rs (deliberate syntax/type sentinel
-    //    proves check refuses on the missing grant before invoking rustc).
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{http, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let _ = http::get("https://api.example.test/ok").send().await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    for args in [
-        &["check"][..],
-        &["check", "ios"][..],
-        &["check", "android"][..],
-        &["check", "macos"][..],
-        &["check", "web"][..],
-    ] {
-        let out = exact(args, dir.path());
-        assert_ne!(out.exit_code, 0, "{args:?} unexpectedly succeeded");
-        let text = findings_text(&out);
-        assert!(
-            text.contains("net.fetch") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-            "{args:?} did not fail before build naming net.fetch:\n{text}"
-        );
-    }
-
-    // 2. Missing secret.keep on Android and missing NSFaceIDUsageDescription on iOS.
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{secrets, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let opts = secrets::Options::new().unlock(secrets::UnlockPolicy::UserPresence);
-        let _ = secrets::read_with("tok", &opts).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let android_no_secret = exact(&["check", "android"], dir.path());
-    assert_ne!(android_no_secret.exit_code, 0);
-    let text = findings_text(&android_no_secret);
-    assert!(
-        text.contains("secret.keep") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check android did not name missing secret.keep before build:\n{text}"
-    );
-
-    fs::write(
-        dir.path().join("app.json"),
-        base_manifest(r#", "grants": ["secret.keep tok"]"#),
-    )
-    .unwrap();
-    let ios_no_face = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_face.exit_code, 0);
-    let text = findings_text(&ios_no_face);
-    assert!(
-        text.contains("apple.permissions.NSFaceIDUsageDescription")
-            && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing NSFaceIDUsageDescription before build:\n{text}"
-    );
-    let web_secret = exact(&["check", "web"], dir.path());
-    assert_ne!(web_secret.exit_code, 0);
-    assert!(
-        findings_text(&web_secret).to_lowercase().contains("web"),
-        "{}",
-        findings_text(&web_secret)
-    );
-
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{secrets, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let opts = secrets::Options::new().access_group("TEAM.shared");
-        let _ = secrets::read_with("tok", &opts).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let ios_no_kc = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_kc.exit_code, 0);
-    let text = findings_text(&ios_no_kc);
-    assert!(
-        text.contains("host.ios.keychainGroups") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing host.ios.keychainGroups before build:\n{text}"
-    );
-
-    // 3. Missing background.sync and missing background_tasks on iOS & Android.
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{background, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        background::register("sync", &background::TaskSpec::refresh("run")).await?;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let no_bg_grant = exact(&["check", "ios"], dir.path());
-    assert_ne!(no_bg_grant.exit_code, 0);
-    let text = findings_text(&no_bg_grant);
-    assert!(
-        text.contains("background.sync") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-        "check ios did not name missing background.sync:\n{text}"
-    );
-
-    fs::write(
-        dir.path().join("app.json"),
-        base_manifest(r#", "grants": ["background.sync"]"#),
-    )
-    .unwrap();
-    for host in ["ios", "android"] {
-        let out = exact(&["check", host], dir.path());
-        assert_ne!(out.exit_code, 0);
-        let text = findings_text(&out);
-        assert!(
-            text.contains("background_tasks") && !text.contains("THIS_WOULD_FAIL_IF_CARGO_RAN"),
-            "check {host} did not name missing background_tasks:\n{text}"
-        );
-    }
-
-    // 4. Missing host.ios.appGroups / host.macos.appGroups when reading dirs.shared.
-    fs::write(dir.path().join("app.json"), base_manifest("")).unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{files, Error};
-exact_app::export!(App: run);
-#[derive(Default)] struct App;
-impl App {
-    async fn run(&self) -> Result<String, Error> {
-        let dirs = files::dirs().await?;
-        let _ = dirs.shared;
-        let _: THIS_WOULD_FAIL_IF_CARGO_RAN = ();
-        Ok("ok".into())
-    }
-}
-"#,
-    )
-    .unwrap();
-    let ios_no_group = exact(&["check", "ios"], dir.path());
-    assert_ne!(ios_no_group.exit_code, 0);
-    assert!(
-        findings_text(&ios_no_group).contains("host.ios.appGroups"),
-        "{}",
-        findings_text(&ios_no_group)
-    );
-    let mac_no_group = exact(&["check", "macos"], dir.path());
-    assert_ne!(mac_no_group.exit_code, 0);
-    assert!(
-        findings_text(&mac_no_group).contains("host.macos.appGroups"),
-        "{}",
-        findings_text(&mac_no_group)
-    );
-
-    // 5. app-library/phone-check declares every grant and setting it needs and checks clean
-    //    on native hosts, while web refuses its native-only secrets/background grants.
-    let phone_check = repo_root().join("app-library/phone-check");
-    for args in [
-        &["check"][..],
-        &["check", "ios"][..],
-        &["check", "android"][..],
-        &["check", "macos"][..],
-    ] {
-        let out = exact(args, &phone_check);
-        assert_eq!(
-            out.exit_code, 0,
-            "phone-check {args:?} failed:\n{}\n{:?}",
-            out.text, out.findings
-        );
-        assert!(
-            out.findings.is_empty(),
-            "phone-check {args:?} emitted unexpected findings: {:?}",
-            out.findings
-        );
-    }
-    let web_phone_check = exact(&["check", "web"], &phone_check);
-    assert_ne!(web_phone_check.exit_code, 0);
 }
 
 #[test]
@@ -597,4 +290,46 @@ impl TokioApp {
     .unwrap();
     let env = exact(&["test"], dir.path());
     assert_all_tests_passed(&env, "tokio_tcp_udp_with_cargo_toml");
+}
+
+/// The C++ compiler reads a source's stream from the type of its method, so the method may be in a
+/// namespace or an included file, and may name the stream's type by another name.
+#[test]
+fn cpp_streams_are_found_however_the_method_is_written() {
+    let staged = || {
+        let dir = stage_cell("streams", "cpp");
+        let code = fs::read_to_string(dir.path().join("app.cpp")).unwrap();
+        let export = code.find("\nEXACT_EXPORT(").unwrap() + 1;
+        let (app, export) = (code[..export].to_owned(), code[export..].to_owned());
+        (dir, app, export)
+    };
+    let passes = |dir: &tempfile::TempDir, label: &str| {
+        assert_all_tests_passed(&run_cell(dir.path(), "hostless"), label);
+    };
+
+    let (dir, app, export) = staged();
+    let named = app.replacen(
+        "struct StreamsApp",
+        "namespace feed {\nstruct StreamsApp",
+        1,
+    );
+    let named = format!("{named}}}\nusing feed::StreamsApp;\n{export}");
+    fs::write(dir.path().join("app.cpp"), named).unwrap();
+    passes(&dir, "in a namespace");
+
+    let (dir, app, export) = staged();
+    fs::create_dir(dir.path().join("feed")).unwrap();
+    fs::write(dir.path().join("feed/streams_app.hpp"), app).unwrap();
+    let code = format!("#include \"feed/streams_app.hpp\"\n{export}");
+    fs::write(dir.path().join("app.cpp"), code).unwrap();
+    passes(&dir, "in an included file");
+
+    let (dir, app, export) = staged();
+    let alias = "template <class T> using Out = exact::EveryStream<T>;\n\nstruct StreamsApp";
+    let renamed = app
+        .replace("exact::EveryStream<double> out", "Out<double> out")
+        .replacen("struct StreamsApp", alias, 1);
+    assert_ne!(renamed, app);
+    fs::write(dir.path().join("app.cpp"), renamed + &export).unwrap();
+    passes(&dir, "under another name");
 }

@@ -58,6 +58,12 @@ fn only_the_apk_and_the_store_choose_a_release() {
     let open = r#"windows.open { files, start -> open(files.open("app.plan")"#;
     assert!(activity.contains("openRelease { plan, start ->") && delivery.contains(open));
     assert!(!activity.contains("app.plan"));
+
+    let uniform = read("uniform/Uniform.kt");
+    assert!(
+        uniform.contains(r#"releaseFiles().open("vectors.bin")"#),
+        "the uniform renderer must draw the icons of the selected release"
+    );
 }
 
 /// What the host must do once, and in this order.
@@ -129,7 +135,7 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
 allow_cleartext=0; has_app_code=0; has_open_url=0; has_live_updates=0; drawn=; back_to_first_tab=0; has_fonts=0; has_tier2=0
-printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
+printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nhas_data_actor=0\nmodule_streams=1\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
 host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
     let asked = r#". "$2"
@@ -352,6 +358,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     };
 
     let mut java = walk(&hybrid.join("../shell/java"), "java");
+    java.extend(walk(&hybrid.join("../shell/models"), "java"));
     java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
     javac(&[&android], &shell, &java);
     // The host with updates.
@@ -364,13 +371,16 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| {
         !path.ends_with("appcode/AppCodeDev.kt")
             && !path.ends_with("appcode/AppCodeKotlinDev.kt")
+            && !path.ends_with("appcode/LibraryTransfersUnused.kt")
             && !path.ends_with("RustSources.kt")
             && !path.ends_with("QueryFolders.kt")
             && !path.ends_with("world/SurfaceKeyboard.kt")
             && !path.ends_with("atoms/MarkdownLabels.kt")
             && !path.ends_with("world/ExactSurfaceHost.kt")
             && !path.ends_with("world/SurfaceNative.kt")
+            && !path.ends_with("world/WorldModels.kt")
     });
+    kt.push(Path::new(HOST).join("world/WorldModelsStub.kt"));
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
@@ -555,4 +565,129 @@ test "$has_audio $sound_session $material_sp" = '1 ambient 12,16'
         assert_eq!(out.status.success(), last == "0", "{last:?}: {out:?}");
     }
     std::fs::remove_dir_all(stage).unwrap();
+}
+
+#[test]
+#[ignore = "compiles delivery's app binding and refusal on the JVM"]
+fn a_refused_update_releases_kept_storage_before_recovery() {
+    let jdk = tools::Jdk::resolve(&["java"]);
+    let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let source = read("delivery/ExactDelivery.kt");
+    let drop = source
+        .split_once("    @Synchronized\n    private fun drop(")
+        .unwrap()
+        .1;
+    let drop = &drop[..drop.find("\n    private external fun bindRelease").unwrap()];
+    let bind = source
+        .split_once("    @Synchronized\n    fun appHandle(")
+        .unwrap()
+        .1;
+    let bind = &bind[..bind.find("\n    /**").unwrap()];
+    let stage = tempfile::tempdir().unwrap();
+    let mut compile = kotlinc();
+    compile
+        .args([
+            "-jvm-target",
+            "17",
+            "-no-stdlib",
+            "-no-reflect",
+            "-nowarn",
+            "-cp",
+        ])
+        .arg(&stdlib);
+    for seed in [false, true] {
+        let drop = if seed {
+            drop.replace(
+                "if (KEPT_MUTATIONS && appHandle != 0L) releaseKeptMutations(appHandle)",
+                "",
+            )
+        } else {
+            drop.to_owned()
+        };
+        let code = format!(
+            r#"package case{seed}
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+const val KEPT_MUTATIONS = true
+const val ROOT_SETTINGS = false
+object Context {{ const val MODE_PRIVATE = 0 }}
+object Log {{ fun w(tag: String, text: String) {{}} }}
+class JSONObject(value: String) {{ fun getLong(key: String) = 0L }}
+object Native {{
+    var next = 0L
+    fun ensureLoaded() {{}}
+    fun appCreate(plan: ByteArray) = ++next
+}}
+object KeptMutationsNative {{
+    var holder = 0L
+    var delivered = 0
+    fun bind(handle: Long) {{
+        if (holder == 0L) {{ holder = handle; if (handle != 1L) delivered++ }}
+    }}
+    fun release(handle: Long) {{ check(holder == handle); holder = 0L }}
+}}
+fun releaseKeptMutations(handle: Long) = KeptMutationsNative.release(handle)
+class App {{
+    fun bindKeptMutations(handle: Long) = KeptMutationsNative.bind(handle)
+    fun getSharedPreferences(name: String, mode: Int) = Unit
+}}
+object DeliveryNative {{
+    fun refuse(session: Long) {{}}
+    fun status(session: Long) = byteArrayOf()
+}}
+class Files {{ var update = CompletableFuture.completedFuture<Map<String, ByteArray?>?>(mapOf("app.plan" to byteArrayOf())) as java.util.concurrent.Future<Map<String, ByteArray?>?> }}
+class Delivery {{
+    val app = App()
+    val work = ScheduledThreadPoolExecutor(1)
+    val files = Files()
+    var appHandle = 0L
+    val session = 1L
+    val TAG = "test"
+    fun selected(): Map<String, ByteArray?>? = null
+    fun embedded(failure: Throwable): Map<String, ByteArray?>? = null
+    fun createApp(plan: ByteArray, prefs: Unit) = Native.appCreate(plan)
+    fun bindRelease(handle: Long, sequence: Long) {{}}
+    fun publishRefusal(session: Long, app: () -> Long) {{}}
+    @Synchronized private fun drop({drop}
+    @Synchronized fun appHandle({bind}
+    fun run() {{
+        try {{
+            check(appHandle(byteArrayOf()) == 1L)
+            check(KeptMutationsNative.holder == 1L)
+            drop(IllegalStateException("cannot open the update"))
+            files.update.get()
+            check(appHandle(byteArrayOf()) == 2L)
+            check(KeptMutationsNative.delivered == 1) {{ "refused update keeps store locked" }}
+        }} finally {{ work.shutdownNow() }}
+    }}
+}}
+fun main() = Delivery().run()
+"#
+        );
+        let path = stage.path().join(format!("Case{seed}.kt"));
+        std::fs::write(&path, code).unwrap();
+        compile.arg(path);
+    }
+    let jar = stage.path().join("delivery.jar");
+    assert!(run(compile.arg("-d").arg(&jar), "compile refusal boundary")
+        .status
+        .success());
+    for seed in [false, true] {
+        let output = run(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(std::env::join_paths([&jar, &stdlib]).unwrap())
+                .arg(format!("case{seed}.Case{seed}Kt")),
+            "refused update",
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), !seed, "{stderr}");
+        if seed {
+            assert!(
+                stderr.contains("refused update keeps store locked"),
+                "{stderr}"
+            );
+        }
+    }
 }

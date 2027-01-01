@@ -102,6 +102,7 @@ pub(crate) fn view(
             },
         )?;
     }
+    census.view_functions.by_content = census.dev_split && census.data_regions;
     let mut body = nested(plan, parent, arm, census, &scope, split)?;
     debug_assert!(
         census.preemitted_arms.is_empty(),
@@ -200,6 +201,6 @@ fn nodes(
     }
     Ok(scope
         .flat
-        .then(|| crate::list_window::lazy_parent(plan, parent, !outlet.is_empty()))
+        .then(|| crate::list_window::lazy_parent(plan, parent, arm, !outlet.is_empty()))
         .flatten())
 }

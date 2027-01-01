@@ -31,14 +31,11 @@ fn resolve_old<'a>(
     (fid, f)
 }
 
-fn insert(f: &Fragment, placement: Placement) -> ReceiptOp {
-    let record = SceneRecord {
-        geometry: Geometry::from(f),
-        placement,
-    };
+fn insert(f: (FragmentId, &Fragment), placement: Placement) -> ReceiptOp {
     ReceiptOp::Insert {
-        key: key(f),
-        record,
+        key: key(f.1),
+        shown: ShownBox::from(f),
+        placement,
     }
 }
 
@@ -46,7 +43,7 @@ fn place(parent: SceneKey, child: &PlacedChild, ordinal: usize) -> Placement {
     Placement {
         parent: Some(parent),
         offset: child.offset,
-        ordinal,
+        ordinal: ordinal as u32,
     }
 }
 
@@ -62,13 +59,14 @@ fn emit_fresh_tree(
     let mut ops = Vec::with_capacity(store.fragments.len());
     let mut stack = Vec::with_capacity(16);
     let mut at = (frag(store, root), 0);
-    ops.push(insert(at.0, Placement::default()));
+    ops.push(insert((root, at.0), Placement::default()));
     loop {
         let (parent, ordinal) = at;
         if let Some(child) = parent.children.get(ordinal) {
             at.1 += 1;
             let f = frag(store, child.fragment);
-            ops.push(insert(f, place(key(parent), child, ordinal)));
+            let place = place(key(parent), child, ordinal);
+            ops.push(insert((child.fragment, f), place));
             if !f.children.is_empty() {
                 stack.push(core::mem::replace(&mut at, (f, 0)));
             }
@@ -124,7 +122,33 @@ impl From<&Fragment> for Geometry {
 pub struct Placement {
     pub parent: Option<SceneKey>,
     pub offset: LayoutPoint,
-    pub ordinal: usize,
+    pub ordinal: u32,
+}
+/// What a receipt says of a box. A page's first layout has one of these for each box, so it holds
+/// only what a host reads of all of them. `layout` has the rest. The next flush of the turn can
+/// free it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShownBox {
+    pub layout: FragmentId,
+    pub size: LayoutSize,
+    /// Its bottom edge, where the box has none.
+    pub first_baseline: LayoutUnit,
+    /// Whether it has padding or a border.
+    pub has_edges: bool,
+    pub scrolls_or_has_lines: bool,
+}
+impl From<(FragmentId, &Fragment)> for ShownBox {
+    #[inline]
+    fn from((layout, f): (FragmentId, &Fragment)) -> Self {
+        let sides = |s: LayoutSides| s.top.raw() | s.right.raw() | s.bottom.raw() | s.left.raw();
+        Self {
+            layout,
+            size: f.size,
+            first_baseline: f.baselines.first.unwrap_or(f.size.height),
+            has_edges: sides(f.padding) | sides(f.border) != 0,
+            scrolls_or_has_lines: f.scroll.is_some() || f.lines.is_some(),
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneRecord {
@@ -135,11 +159,12 @@ pub struct SceneRecord {
 pub enum ReceiptOp {
     Insert {
         key: SceneKey,
-        record: SceneRecord,
+        shown: ShownBox,
+        placement: Placement,
     },
     Update {
         key: SceneKey,
-        geometry: Geometry,
+        shown: ShownBox,
     },
     /// Re-place a box relative to its parent's border box.
     Replace {
@@ -152,7 +177,7 @@ pub enum ReceiptOp {
     },
     Reorder {
         key: SceneKey,
-        ordinal: usize,
+        ordinal: u32,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,9 +186,9 @@ pub struct LayoutReceipt {
     pub new_root: FragmentId,
     pub ops: Vec<ReceiptOp>,
 }
-/// The receipts of one revalidation. A layout can make a receipt for each box or a receipt
-/// with an operation for each box, so a long list goes to the arena, which frees it in
-/// parts: when its holder has applied it, and when a revalidation is abandoned.
+/// The receipts of one revalidation. A layout can make a receipt for each box, so a long list
+/// goes to the arena, which frees one receipt a step: when its holder has applied it, and when a
+/// revalidation is abandoned.
 #[derive(Default)]
 pub struct Receipts {
     list: Vec<(NodeKey, bool, LayoutReceipt)>,
@@ -171,9 +196,6 @@ pub struct Receipts {
     arena: Option<FragmentArena>,
 }
 impl Receipts {
-    /// The operations one release step frees.
-    const PART: usize = 32;
-
     /// Adds a receipt with `queued` boxes still to revalidate. Each of those yields at
     /// most one receipt, so the list takes its room with its first receipt and no later
     /// one moves those before it.
@@ -203,18 +225,8 @@ impl core::fmt::Debug for Receipts {
 }
 impl Drop for Receipts {
     fn drop(&mut self) {
-        let short = |(_, _, receipt): &(_, _, LayoutReceipt)| receipt.ops.len() <= Self::PART;
-        if self.list.len() <= 8 && self.list.iter().all(short) {
-            return;
-        }
         if let Some(arena) = &self.arena {
-            let list = core::mem::take(&mut self.list).into_iter();
-            arena.retire_values(list.flat_map(|(_, _, receipt)| {
-                let mut ops = receipt.ops;
-                let parts = ops.len().div_ceil(Self::PART).max(1);
-                // Dropped in place: an operation is long to move.
-                (0..parts).map(move |_| ops.truncate(ops.len().saturating_sub(Self::PART)))
-            }));
+            arena.retire_list(core::mem::take(&mut self.list));
         }
     }
 }
@@ -501,7 +513,7 @@ fn compare_box(
     if !geometry_eq(old.1, new.1) {
         ops.push(ReceiptOp::Update {
             key: key(new.1),
-            geometry: Geometry::from(new.1),
+            shown: ShownBox::from(new),
         });
     }
     !old.1.children.is_empty() || !new.1.children.is_empty()
@@ -820,7 +832,7 @@ impl ReceiptDiffJob {
             }
             [None, Some(b)] => {
                 let f = frag(store, b.id);
-                self.ops.push(insert(f, b.place));
+                self.ops.push(insert((b.id, f), b.place));
                 !f.children.is_empty()
             }
             [Some(a), None] => {
@@ -1003,6 +1015,7 @@ pub struct SceneModel {
 pub struct SnapshotRequired;
 pub fn apply_receipt(
     scene: &mut SceneModel,
+    arena: &FragmentArena,
     receipt: &LayoutReceipt,
 ) -> Result<(), SnapshotRequired> {
     if scene.root != receipt.base_root {
@@ -1014,13 +1027,22 @@ pub fn apply_receipt(
             scene.records.remove(key);
         }
     }
+    let geometry = |shown: &ShownBox| arena.with(shown.layout, |f| Geometry::from(f));
     for op in &receipt.ops {
         match op {
-            ReceiptOp::Insert { key, record } => {
-                scene.records.insert(*key, record.clone());
+            ReceiptOp::Insert {
+                key,
+                shown,
+                placement,
+            } => {
+                let record = SceneRecord {
+                    geometry: geometry(shown),
+                    placement: *placement,
+                };
+                scene.records.insert(*key, record);
             }
-            ReceiptOp::Update { key, geometry } => {
-                scene.records.get_mut(key).unwrap().geometry = geometry.clone()
+            ReceiptOp::Update { key, shown } => {
+                scene.records.get_mut(key).unwrap().geometry = geometry(shown)
             }
             ReceiptOp::Replace {
                 key,
@@ -1058,7 +1080,7 @@ pub fn fresh_walk(arena: &FragmentArena, root: FragmentId) -> SceneModel {
                     Placement {
                         parent: Some(key(f)),
                         offset: c.offset,
-                        ordinal,
+                        ordinal: ordinal as u32,
                     },
                 ))
             }

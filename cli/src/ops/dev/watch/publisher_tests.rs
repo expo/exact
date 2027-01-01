@@ -34,7 +34,7 @@ fn published_files_follow_edits_refusals_and_removed_edges() {
     fs::write(&manifest, json(".items.json")).unwrap();
     fs::write(&snapshot, "[]").unwrap();
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let mut run = |manual| rebuild(&mut watch, &mut server, manual);
     assert_eq!(
         run(true),
@@ -144,7 +144,7 @@ fn web_preview_tracks_hidden_typescript_imports_through_repair_and_removal() {
     let helper = app.join(".shared/label.ts");
     fs::create_dir(app.join(".shared")).unwrap();
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app, Some(0), false).unwrap();
+    let mut server = DevServer::bind(app, Some(0), false, false).unwrap();
     let mut run = |manual| rebuild(&mut watch, &mut server, manual);
     assert_eq!(run(true), [false, false]);
     fs::write(&helper, "export function label() { return 'Ready'; }").unwrap();
@@ -167,7 +167,7 @@ fn reached_drawer_reports_its_missing_authored_path() {
     )
     .unwrap();
     fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.drawer","name":"Drawer"},"web_drawers":{"paint":{"wasm":".paint.wasm","memory_pages":1}}}"#).unwrap();
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let out = server.rebuild();
     assert!(!out.passed);
     assert!(out.source_paths.contains(&app.join(".paint.wasm")));
@@ -208,7 +208,7 @@ fn provider_entry_and_declaration_recover_and_retire() {
     let first = provider.join("live.mjs");
     let next = provider.join("next.mjs");
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app, Some(0), false).unwrap();
+    let mut server = DevServer::bind(app, Some(0), false, false).unwrap();
     let port = server.port();
     let mut run = |manual| rebuild(&mut watch, &mut server, manual);
     assert_eq!(run(true), [false, false]);
@@ -261,7 +261,7 @@ fn package_design_watches_default_and_required_files() {
     )
     .unwrap();
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app, Some(0), false).unwrap();
+    let mut server = DevServer::bind(app, Some(0), false, false).unwrap();
     let mut run = |manual| rebuild(&mut watch, &mut server, manual);
     assert_eq!(run(true), [true, true]);
     let implicit = pkg.join("cards.forma");
@@ -295,7 +295,7 @@ fn surface_admission_rebuilds_on_creation_repair_and_removal() {
     )
     .unwrap();
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let mut run = |manual| rebuild(&mut watch, &mut server, manual);
     assert_eq!(run(true), [true], "first success publishes once");
     let shells = app.join(".shells");
@@ -344,7 +344,7 @@ fn follows_an_edit(address: &str, file: &str) {
         fs::write(path, text).unwrap();
     }
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     assert_eq!(rebuild(&mut watch, &mut server, true), [true]);
     let model = app.join(file);
     fs::write(&model, "two").unwrap();
@@ -389,7 +389,7 @@ fn the_crates_of_a_surface_are_watched_from_a_first_build_that_failed() {
         fs::write(path, text).unwrap();
     }
     let mut watch = InputWatch::new(&app);
-    let mut server = DevServer::bind(app, Some(0), false).unwrap();
+    let mut server = DevServer::bind(app, Some(0), false, false).unwrap();
     rebuild(&mut watch, &mut server, true);
     assert!(rebuild(&mut watch, &mut server, false).is_empty());
     for (file, builds) in [

@@ -8,6 +8,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 mod product;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     println!(
@@ -18,6 +19,7 @@ fn main() {
     product::fixed_boxes();
     product::marked("exact_safe_alignment", product::code_links::SAFE_ALIGNMENT);
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
+    product::marked("exact_text_transform", product::code_links::TEXT_TRANSFORM);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);
     product::marked("exact_list_refresh", product::code_links::LIST_REFRESH);
     product::marked("exact_moved_rows", product::code_links::MOVED_ROWS);

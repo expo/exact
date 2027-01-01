@@ -271,7 +271,7 @@ internal inline fun ExactTransforms.unmap(
 }
 
 private inline val SceneNode.hitPolicy: Int
-    get() = if (LAYOUT_PANS && !isDisabled) motion?.policy ?: 0 else motion?.closed ?: 0
+    get() = if (LAYOUT_PANS && (!isDisabled || stopsPan(motion?.policy ?: 0))) motion?.policy ?: 0 else motion?.closed ?: 0
 
 private fun hitTestNode(
     scene: SceneState,

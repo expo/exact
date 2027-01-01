@@ -367,8 +367,10 @@ fn shared_plan_type_dag_builds_each_type_row_once_and_shares_subshapes() {
                     collect_unique(inner, records, wrappers);
                 }
             }
-            Shape::Default(inner, _) => collect_unique(inner, records, wrappers),
-            Shape::Number | Shape::Bool | Shape::String | Shape::Unit => {}
+            Shape::Default(inner, _) | Shape::Skip(inner, _) | Shape::AtMost(inner, _) => {
+                collect_unique(inner, records, wrappers)
+            }
+            Shape::Number | Shape::Bool | Shape::String | Shape::Unit | Shape::OneOf(_) => {}
         }
     }
     let mut records = HashSet::new();

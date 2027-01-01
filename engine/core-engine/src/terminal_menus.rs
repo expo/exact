@@ -6,18 +6,25 @@ use std::collections::HashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
     pub manual: bool,
-    pub anchored: bool,
     pub default_surface: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popover {
-    /// A panel drawn with the page's controls, in a window with system menus.
+    /// A popover that is neither a menu nor a hint.
     pub panel: Option<Panel>,
     pub system_menu: bool,
+    /// It has a `position-anchor`, even while no box has that name.
+    pub anchored: bool,
     pub site: u32,
     pub target: Option<String>,
     pub hide: bool,
+    /// The button leaves its popover open.
+    #[cfg(feature = "popover-show")]
+    pub show: bool,
+    /// The button says `toggle`, and does not only leave its command out.
+    #[cfg(feature = "popover-show")]
+    pub toggle: bool,
     pub area: exact_schema::PositionArea,
     /// The box that `position-anchor` names.
     pub anchor: Option<u32>,
@@ -52,6 +59,18 @@ pub struct Binding {
     site: u32,
     pub parent: Option<u32>,
     label: String,
+    /// An action opened it, not a button.
+    pub command: Option<Command>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Command {
+    /// The node and the generation of what had the focus before.
+    pub before: Option<(u32, u32)>,
+    /// The node and the generation of what was pressed to run the action.
+    pub by: Option<(u32, u32)>,
+    /// [`Menus::serial`] as it opened.
+    pub serial: u64,
 }
 
 #[derive(Default)]
@@ -119,6 +138,37 @@ impl TerminalCompanion {
     /// The box that the `position-anchor` of this menu names.
     pub fn anchor(&self, menu: u32) -> Option<u32> {
         self.nodes.get(&menu)?.popover.as_ref()?.anchor
+    }
+
+    /// Whether this button only opens its popover.
+    #[cfg(feature = "popover-show")]
+    pub fn only_shows(&self, button: u32) -> bool {
+        let popover = self.node(button).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.show)
+    }
+
+    /// Whether this button toggles the popover `open` that it names, whatever opened that. A
+    /// button that names no command moves a popover that another button opened.
+    #[cfg(feature = "popover-show")]
+    pub fn toggles(&self, button: u32, open: &Binding) -> bool {
+        let popover = self.node(button).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.target.is_some() && (p.toggle || open.command.is_some()))
+    }
+
+    /// Whether an action can open this popover: a panel or a menu. Only `interestfor` opens a
+    /// hint, and a `dialog` opens as a popover from buttons only.
+    #[cfg(feature = "popover-show")]
+    pub fn opens_from_action(&self, root: u32) -> bool {
+        self.node(root).is_some_and(|meta| {
+            meta.semantic_tag.as_deref() != Some("dialog")
+                && (self.panel(root).is_some() || meta.auto_menu)
+        })
+    }
+
+    /// Whether this popover has a `position-anchor`.
+    pub fn anchored(&self, node: u32) -> bool {
+        let popover = self.node(node).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.anchored)
     }
 
     pub fn system_menu(&self, node: u32) -> bool {
@@ -246,6 +296,7 @@ impl TerminalCompanion {
             site: hint.site,
             parent: None,
             label: String::new(),
+            command: None,
         })
     }
 
@@ -299,7 +350,46 @@ impl TerminalCompanion {
             site: p.site,
             parent,
             label: scene.name(node).unwrap_or_default(),
+            command: None,
         })
+    }
+
+    /// The popover `root` that an action opens beside `source`. Without a source, its opener is
+    /// the popover itself.
+    pub fn command_binding(
+        &self,
+        scene: &Snapshot,
+        root: u32,
+        source: Option<u32>,
+        open: &[Binding],
+        covered: impl Fn(u32) -> bool,
+    ) -> Option<Binding> {
+        let from = source.unwrap_or(root);
+        if !self.menu_root(root) || covered(root) || covered(from) {
+            return None;
+        }
+        let around = |node| ancestors(scene, node).find(|n| open.iter().any(|b| b.root.node == *n));
+        Some(Binding {
+            opener: self.mounted(scene, from)?,
+            root: self.mounted(scene, root)?,
+            area: self.nodes[&root].popover.as_ref()?.area,
+            rtl: self.rtl(scene, root),
+            hide: false,
+            anchor: None,
+            name: String::new(),
+            site: 0,
+            parent: [source, scene.parent(root)]
+                .into_iter()
+                .flatten()
+                .find_map(around),
+            label: String::new(),
+            command: Some(Command::default()),
+        })
+    }
+
+    /// Whether this popover stands beside nothing, so that it goes to the middle of the window.
+    pub fn centred(&self, menu: &Binding) -> bool {
+        menu.opener == menu.root && !self.anchored(menu.root.node)
     }
 
     /// The menu that `contextPopover` names on `node`, asked for at `anchor`.
@@ -318,6 +408,9 @@ impl TerminalCompanion {
         let opener = self.mounted(scene, node)?;
         let root = self.resolve_id(scene, opener, name, |to| self.window_menu(to), covered)?;
         let menu = self.nodes.get(&root.node)?;
+        // The menu of a panel's content leaves the panel open.
+        let parent = ancestors(scene, node).find(|&n| self.menu_root(n));
+        let parent = parent.filter(|&n| self.panel(n).is_some());
         (menu.auto_menu && self.menu_root(root.node)).then(|| Binding {
             opener,
             root,
@@ -327,8 +420,9 @@ impl TerminalCompanion {
             anchor: Some(anchor),
             name: name.clone(),
             site: 0,
-            parent: None,
+            parent,
             label: String::new(),
+            command: None,
         })
     }
 
@@ -341,6 +435,16 @@ impl TerminalCompanion {
         covered: impl Fn(u32) -> bool,
     ) -> Option<Binding> {
         let opener = was.opener.node;
+        if was.command.is_some() {
+            let root = was.root.node;
+            let source = (opener != root).then_some(opener);
+            let now = self.command_binding(scene, root, source, open, covered)?;
+            return Some(Binding {
+                parent: was.parent,
+                command: was.command,
+                ..now
+            });
+        }
         match was.anchor {
             #[cfg(feature = "shortcut-menu")]
             Some(at) => self.context_binding(scene, opener, at, covered),
@@ -363,7 +467,7 @@ impl TerminalCompanion {
                 .find(|n| self.nodes.get(n).is_some_and(|m| wants(m)))
         };
         (
-            near(|m| m.has_context),
+            near(|m| m.pointer.menu),
             near(|m| m.context_popover.is_some()),
         )
     }
@@ -385,8 +489,10 @@ impl TerminalCompanion {
 /// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
     let mut turned = false;
-    for (old, new) in shown.iter_mut().zip(next) {
-        turned |= old.follow(new);
+    for old in shown {
+        if let Some(new) = next.iter().find(|new| new.same_menu(old)) {
+            turned |= old.follow(new);
+        }
     }
     turned
 }
@@ -458,6 +564,48 @@ impl Menus {
         self.serial += 1;
     }
 
+    /// The open panel that a button's command for one closes. Unlike a menu, a panel also closes
+    /// from a button outside it.
+    pub fn closes(&self, command: &Binding) -> Option<usize> {
+        self.stack
+            .iter()
+            .position(|b| b.root == command.root && (command.hide || b.opener == command.opener))
+    }
+
+    /// Close what a new context menu replaces, so that it opens again at its new place.
+    pub fn replace_context(&mut self, next: &Binding) {
+        let replaced = |b: &Binding| b.anchor.is_some() || b.root == next.root;
+        if let Some(depth) = self.stack.iter().position(replaced) {
+            self.dismiss_branch(depth);
+        }
+    }
+
+    /// Open the popover of an action, or move it to another source, and report whether the menu
+    /// stack changed. `before` had the focus.
+    pub fn show(
+        &mut self,
+        mut binding: Binding,
+        mut before: Option<(u32, u32)>,
+        manual: impl Fn(u32) -> bool,
+    ) -> bool {
+        if let Some(i) = self.stack.iter().position(|b| b.root == binding.root) {
+            let open = &self.stack[i];
+            // A popover cannot stand beside a part of itself or of one that it opened.
+            let within = binding.parent.is_some_and(|p| self.in_branch(i, p));
+            if within || [open.opener, open.root].contains(&binding.opener) {
+                return false;
+            }
+            before = open.returns();
+            self.dismiss_branch(i);
+        }
+        binding.command = Some(Command {
+            before,
+            by: None,
+            serial: self.serial + 1,
+        });
+        self.activate_with(binding, manual)
+    }
+
     /// Apply a button's command and report whether the menu stack changed.
     pub fn activate(&mut self, binding: Binding) -> bool {
         self.activate_with(binding, |_| false)
@@ -489,8 +637,10 @@ impl Menus {
                 }
             }
             if !manual(binding.root.node) {
-                for i in (depth..self.stack.len()).rev() {
-                    if !manual(self.stack[i].root.node) {
+                let parent = binding.parent;
+                for i in (0..self.stack.len()).rev() {
+                    let leads = parent.is_some_and(|parent| self.in_branch(i, parent));
+                    if !leads && !manual(self.stack[i].root.node) {
                         self.dismiss_branch(i);
                     }
                 }
@@ -506,6 +656,14 @@ impl Binding {
     /// Whether the same live opener names the same menu. What the opener is called does not count.
     pub fn same_menu(&self, other: &Self) -> bool {
         (self.opener, self.root) == (other.opener, other.root)
+    }
+
+    /// The node and the generation that take the focus back when this popover closes with it.
+    pub fn returns(&self) -> Option<(u32, u32)> {
+        match self.command {
+            Some(command) => command.before,
+            None => Some((self.opener.node, self.opener.generation)),
+        }
     }
 
     /// Without what its opener is called, which a press can change before the next one arrives.

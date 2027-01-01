@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [features]
+pull-refresh = []
 picture-cache = ["exact-linux-api/picture-cache"]
 default = ["preview"]
 preview = ["dep:exact-grants"]
@@ -14,6 +15,10 @@ script = ["dep:exact-js-ibex", "preview"]
 app-code = ["exact-linux-api/app-code"]
 script-app-code = ["script", "app-code"]
 surfaces = []
+# Accept declared sounds and pack their files (LLP 1096 D13).
+sounds = ["exact-core-plan/window-sounds"]
+# Accept `share`. The ready-made programs link no share panel (LLP 1069.003).
+share = ["preview", "exact-core-plan/share-panel"]
 video = ["exact-core-plan/desktop-audio", "dep:exact-grants"]
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
 modules = ["exact-linux-api/photos"]
@@ -29,6 +34,7 @@ exact-kernel-style = { path = "../../../kernel/style" }
 exact-linux-api = { path = "../../linux/api" }
 exact-motion = { path = "../../../motion" }
 exact-plan = { path = "../../../plan" }
+exact-plan-analysis = { path = "../../../plan/analysis" }
 exact-schema = { path = "../../../kernel/schema" }
 exact-vector = { path = "../../../vector" }
 serde = { version = "1", features = ["derive"] }

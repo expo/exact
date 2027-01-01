@@ -380,6 +380,13 @@ var answers = [(sequence: UInt32, run: UInt32, offset: Double, cancelled: Bool)]
 }
 exercise()
 
+final class PositionAction: NSObject, CAAction {
+  var runs = 0
+  func run(forKey event: String, object: Any, arguments: [AnyHashable: Any]?) {
+    runs += 1
+  }
+}
+
 @MainActor func shrink(duringDrag: Bool, recycle: Bool = false) {
   let view = SessionView()
   let scroll = view.views[7] as! UIScrollView
@@ -411,10 +418,17 @@ exercise()
   snapshot.row = ExactSceneScrollPlacement(
     sequence: 2, kind: 1, input_epoch: 1, run: 1, total: -200)
   noteListPlacementsHook(view, Revision())
+  let action = PositionAction()
+  row.layer.actions = ["position": action]
   row.layer.position.y = 270
+  check(action.runs == 1, "a direct position change must run the layer's action")
+  action.runs = 0
   scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  if recycle { CATransaction.setDisableActions(true) }
   stageListPlacementsHook(view)
   check(row.layer.position.y == 470, "the frame before acknowledgement lost the reading row")
+  check(action.runs == 0, "shifting the row ran a position action")
+  check(CATransaction.disableActions() == recycle, "shifting changed the caller's action policy")
   applyListPlacementsHook(view)
   if duringDrag {
     check(scroll.contentOffset.y == 450, "the replacement interrupted a drag")
@@ -427,6 +441,8 @@ exercise()
       snapshot.row = nil
       noteListPlacementsHook(view, Revision())
       check(row.layer.position.y == 270, "a new mount inherited displaced rows")
+      check(CATransaction.disableActions(), "recycling enabled the caller's layer actions")
+      CATransaction.setDisableActions(false)
       return
     }
     noteListPlacementsHook(view, Revision())
@@ -442,6 +458,8 @@ exercise()
   check(
     scroll.contentOffset.y == 280, "a shorter list lost its reader at \(scroll.contentOffset.y)")
   check(row.layer.position.y == 270, "the drag left rows displaced")
+  check(action.runs == 0, "restoring the row ran a position action")
+  check(!CATransaction.disableActions(), "placement left layer actions disabled")
   check(scroll.contentSize == snapshot.size, "the old end remained reachable")
   check(answers.last?.offset == 280 && answers.last?.cancelled == false, "the anchor was cancelled")
 }
@@ -629,8 +647,28 @@ shorten()
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: 350, y: 7), "strip lost the visible card")
   view.leftward = true
+  let resize = ExactSceneScrollPlacement(sequence: 3, kind: 1, input_epoch: 0, run: 2)
+  captureListPlacementsHook(view, Revision(scroll_placements: [resize]))
+  snapshot.row = resize
+  snapshot.wrappers[10]!.x -= 50
+  snapshot.wrappers[10]!.width += 50
+  noteListPlacementsHook(view, Revision())
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.x == 350, "the right edge of the card did not move")
+
+  scroll.contentOffset.x = 812
+  snapshot.wrappers[10] = .init(x: 900, width: 100)
+  let insert = ExactSceneScrollPlacement(sequence: 4, kind: 1, input_epoch: 0, run: 3, total: 0)
+  captureListPlacementsHook(view, Revision(scroll_placements: [insert]))
+  snapshot.row = insert
+  scroll.contentSize.width += 100
+  scroll.contentOffset.x += 100
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.x == 912, "lost the right edge on insertion at the start")
   scroll.adjustedContentInset.left = 10
-  snapshot.row = ExactSceneScrollPlacement(sequence: 3, kind: 0, input_epoch: 0, run: 0)
+  snapshot.row = ExactSceneScrollPlacement(sequence: 5, kind: 0, input_epoch: 0, run: 0)
   noteListPlacementsHook(view, Revision())
   applyListPlacementsHook(view)
   check(scroll.contentOffset == CGPoint(x: -10, y: 7), "the last clip is at the left edge")

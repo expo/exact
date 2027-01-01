@@ -7,6 +7,32 @@ use std::{collections::BTreeSet, path::Path};
 
 pub mod rendition;
 
+/// Times in a file are rounded. Half a millisecond keeps the frame before a part, and the one at
+/// its end, out of it.
+pub const ROUNDING: f64 = 0.0005;
+
+/// The parts of `list`, which has the form `1:5,7:10`, if they are in order and in the file.
+pub fn cuts<T>(
+    list: &str,
+    length: f64,
+    mut range: impl FnMut(f64, f64) -> Option<T>,
+) -> Option<Vec<T>> {
+    let mut last = 0.;
+    let cut = |pair: &str| {
+        let (start, end) = pair.split_once(':')?;
+        let (start, end): (f64, f64) = (start.parse().ok()?, end.parse().ok()?);
+        let ordered = start >= last && end.is_finite() && end > start;
+        let fits = ordered && start < length && end <= length + ROUNDING;
+        last = end;
+        if fits {
+            range(start, end.min(length))
+        } else {
+            None
+        }
+    };
+    list.split(',').map(cut).collect()
+}
+
 /// Ends the protocol of a presenter that links the video player.
 pub const PART: &str = "+video";
 pub const REPAIR: &str =
@@ -19,6 +45,7 @@ const START: &str = "Remove `-exact-video-start` from the video. On Linux it cho
 /// What the admission calls a video that asks for the system's controls.
 pub const CONTROLS: &str = "value.prop.controls";
 pub const CONTROLS_REPAIR: &str = "Linux draws no playback controls. Remove `controls` from the video, or set it to the literal `false`, and put the actions on buttons.";
+const CUTS: &str = "Use a local video file with `-exact-video-cuts`. Linux joins the cuts of a file of the app, and not of an address or of data.";
 const EVENT: &str = "Put this handler on a `video`.";
 
 fn node(plan: &Plan, node: &NodesRow) -> bool {
@@ -143,8 +170,12 @@ fn check(plan: &Plan, window: Result<(), &str>) -> Result<(), Refusals> {
         if node(plan, &row) {
             let plays = window.and_then(|()| {
                 let sources = sources(plan, &row)?;
-                let mut bindings = row.bindings.iter().map(|id| plan.binding(id));
-                let best = bindings.any(|b| b.is_prop(PropId::VideoStart));
+                let bound = |prop| row.bindings.iter().any(|id| plan.binding(id).is_prop(prop));
+                let (best, cuts) = (bound(PropId::VideoStart), bound(PropId::VideoCuts));
+                let local = |all: &BTreeSet<String>| !all.iter().any(|source| read_url(source));
+                if cuts && !sources.as_ref().is_some_and(local) {
+                    return Err(CUTS);
+                }
                 let streams = sources.is_none_or(|all| all.iter().any(|source| stream(source)));
                 match best && !streams {
                     true => Err(START),
@@ -190,6 +221,7 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
         EndTime,
         Playsinline,
         VideoStart,
+        VideoCuts,
         Controls,
         Poster,
         PlaybackRate,
@@ -197,7 +229,8 @@ pub(super) fn takes(plan: &Plan, row: &NodesRow, binding: &BindingsRow) -> bool 
     node(plan, row) && read.iter().any(|&prop| binding.is_prop(prop))
 }
 
-fn window(app: &App) -> bool {
+/// Whether the window of `app` links players.
+pub(super) fn window(app: &App) -> bool {
     use super::Payload;
     let own = match &app.payload {
         None | Some(Payload::Device(_)) => true,

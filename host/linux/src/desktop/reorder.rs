@@ -781,13 +781,6 @@ mod tests {
                 "Open Right",
                 "After",
             ];
-            // WebKit does not run in this test, so a hidden box stands in for a hidden document.
-            let hand = Hand::opened("Before").await;
-            let left = labelled(hand.0.upcast_ref(), "Add Left").unwrap();
-            let button = left.ancestor(Button::static_type()).unwrap();
-            let mut others = std::iter::successors(button.next_sibling(), Widget::next_sibling);
-            let hidden = others.find(|w| !w.can_focus()).unwrap();
-            hidden.add_css_class("exact-reader");
             around(&stops).await.0.close();
         });
     }

@@ -37,6 +37,7 @@ MEMORY = {
                              "Increased Memory Limit"),
 }
 MAIL_CLIENT = "com.apple.developer.mail-client"
+AGE_RANGE = "com.apple.developer.declared-age-range"
 PRIVATE_CLOUD = "com.apple.developer.private-cloud-compute"
 HEALTH = "com.apple.developer.healthkit"
 HEALTH_BACKGROUND = HEALTH + ".background-delivery"
@@ -507,6 +508,33 @@ def android_minimum(value, world):
     return value
 
 
+def android_television(manifest, app, declared):
+    banner = app.get(ANDROID + "banner")
+    leanback = "android.intent.category.LEANBACK_LAUNCHER"
+    if not declared:
+        check(banner is None and not any(c.get(ANDROID + "name") == leanback
+                                         for c in app.iter("category")),
+              "Remove the TV banner and launcher or declare host.android.television.")
+        return
+
+    check(banner == "@drawable/exact_tv_banner",
+          "Package the host.android.television banner in the Play base module.")
+    for name in ("android.hardware.touchscreen", "android.software.leanback"):
+        required = [f.get(ANDROID + "required") for f in manifest.findall("uses-feature")
+                    if f.get(ANDROID + "name") == name]
+        check(required == ["false"], f"Make {name} optional for host.android.television.")
+    for activity in app:
+        if activity.tag not in ("activity", "activity-alias") or activity.get(ANDROID + "exported") != "true":
+            continue
+        for intent in activity.findall("intent-filter"):
+            actions = {a.get(ANDROID + "name") for a in intent.findall("action")}
+            categories = {c.get(ANDROID + "name") for c in intent.findall("category")}
+            if ("android.intent.action.MAIN" in actions
+                    and {"android.intent.category.LAUNCHER", leanback} <= categories):
+                return
+    raise ValueError("Include LEANBACK_LAUNCHER on the main launcher for host.android.television.")
+
+
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
@@ -525,6 +553,7 @@ def android_manifest(xml, meta):
               for k in ("debuggable", "testOnly", "usesCleartextTraffic")) and
           (meta["rehearsal"] or app.get(ANDROID + "icon")),
           "unexpected release manifest")
+    android_television(manifest, app, meta.get("television", False))
     if drawn:
         check(any(
             feature.get(ANDROID + "name") == "android.hardware.vulkan.version"
@@ -781,6 +810,7 @@ def profile_grants(profile, meta):
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
     for field, key, name in (("private_cloud_compute", PRIVATE_CLOUD, "Private Cloud Compute"),
+                             ("declared_age_range", AGE_RANGE, "Declared Age Range"),
                              ("healthkit", HEALTH, "HealthKit"),
                              ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
         if meta.get(field):
@@ -890,7 +920,7 @@ def distribution(app, meta):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
-        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD):
+        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD, AGE_RANGE):
             check(ent.get(key) is allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
@@ -1153,7 +1183,7 @@ def approve(app, root, approval, platform, version, build):
             for abi in declared_abis:
                 fields.add(abi_key(abi, "widgets"))
         has_app_code_file = any((app / f).is_file()
-                                for f in ("app.rs", "app.c", "app.cpp", "app.zig", "app.lsr", "app.kt"))
+                                for f in ("app.rs", "app.c", "app.cpp", "app.zig", "app.lsr", "app.kt", "app.aln"))
         if has_app_code_file and any(abi_key(abi, "app_code") in meta for abi in declared_abis):
             for abi in declared_abis:
                 fields.add(abi_key(abi, "app_code"))
@@ -1168,6 +1198,8 @@ def approve(app, root, approval, platform, version, build):
         if "updates" in meta:
             meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
+        if "television" in android:
+            meta["television"] = True
         if "targetSdkVersion" in android:
             target = android["targetSdkVersion"]
             check(type(target) is int and target in (36, 37),
@@ -1237,6 +1269,7 @@ def approve(app, root, approval, platform, version, build):
                 meta["push"] = True
             for name, flag in (("signin.apple", "apple_sign_in"),
                                ("device.private-cloud-compute", "private_cloud_compute"),
+                               ("device.age-range", "declared_age_range"),
                                ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit"),
                                ("device.health-background", "healthkit_background")):

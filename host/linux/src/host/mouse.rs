@@ -42,7 +42,7 @@ impl Button {
         }
     }
 
-    fn dragged(self) -> bool {
+    pub(super) fn dragged(self) -> bool {
         matches!(self, Self::Dragged | Self::Chord { dragged: true, .. })
     }
 }
@@ -52,6 +52,7 @@ pub(super) struct Mouse {
     tracking: Tracking,
     /// Where the last move was. Windows repeats a move when a window under the pointer changes.
     last: Option<(f32, f32)>,
+    pub(super) pan: Option<Box<super::pan::Pan>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -118,6 +119,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         keys: Held,
     ) -> Result<(), String> {
         self.end_hold(None)?;
+        self.end_pan(None)?;
         let bar = self.bar_at(x, y).is_some();
         self.pointer_down(x, y)?;
         // Windows gives the mouse to the field that has the focus, and this press moves it there.
@@ -127,11 +129,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
+        // The action of `pointerdown` can move the page. The press was on what it showed before.
+        let pan = self.pointer_target(x, y, |p| p.pan).map(|(node, _)| node);
         if let Some((node, corner)) = self
-            .pointer_target(x, y, PointerHandlers::any)
+            .pointer_target(x, y, PointerHandlers::listens)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node))
         {
             self.hold(node, corner, at, keys)?;
+        }
+        if slider.is_none() {
+            self.begin_pan(pan, at);
         }
         self.offer_slider()?;
         self.end_lost()
@@ -153,7 +160,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             generation,
             corner,
             at,
-            modifiers: keys.bits(),
+            modifiers: keys.pointer_bits(),
             drag: Drag::None,
         });
         self.point_at(
@@ -161,7 +168,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             corner,
             EventKind::Pointerdown,
             at,
-            keys.bits(),
+            keys.pointer_bits(),
             true,
             Motion::default(),
         )
@@ -179,11 +186,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.move_over(
             (x, y),
             exact_engine_api::Crossing {
-                at: keys.release([at.0, at.1], None, 1),
+                at: exact_engine_api::MouseRelease {
+                    modifiers: keys.pointer_bits(),
+                    ..keys.release([at.0, at.1], None, 1)
+                },
                 buttons: button.buttons(),
             },
         )?;
         self.tell_move((x, y), at, keys, button)?;
+        self.move_pan(at, button.dragged())?;
         self.offer_slider()?;
         self.end_lost()
     }
@@ -257,7 +268,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             corner,
             EventKind::Pointermove,
             at,
-            keys.bits(),
+            keys.pointer_bits(),
             false,
             motion,
         )
@@ -269,7 +280,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if dragged {
             self.pointer_leave();
         }
-        Ok(())
+        self.end_pan(Some(at))
     }
 
     /// The primary button came up over a page that moved since the press, or from a slider.
@@ -284,13 +295,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.offer_slider()?;
         self.end_lost()?;
         self.end_hold(Some((at, keys)))?;
+        self.end_pan(Some(at))?;
         self.end_slider()
     }
 
     /// The window lost the pointer. The element hears the end of its press at the last place.
     pub fn pointer_cancel(&mut self) -> Result<(), String> {
         self.pointer_leave();
-        self.end_hold(None).map(|_| ())
+        self.end_hold(None)?;
+        self.end_pan(None)
     }
 
     /// End the press once, by a release or, without `end`, by an interruption. Say whether it
@@ -324,7 +337,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             Some(f.corner(Target::Pointer(at), target.rect))
         });
         c.corner = painted.unwrap_or(c.corner);
-        (c.at, c.modifiers) = (at, keys.bits());
+        (c.at, c.modifiers) = (at, keys.pointer_bits());
     }
 
     fn lives(&self, c: &Hold) -> bool {
@@ -335,7 +348,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// Cursor and hover regions alone cannot change the destination of a queued press.
     #[cfg(feature = "windows-cursor")]
     pub fn takes_pointer(&self, node: u32) -> bool {
-        self.handlers(node).any()
+        let hears = self.handlers(node);
+        hears.any() || hears.menu
     }
 
     pub(super) fn handlers(&self, node: u32) -> PointerHandlers {

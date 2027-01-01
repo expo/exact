@@ -137,9 +137,12 @@ What to know:
   and Linux, 65,536 UTF-16 code units on the web by default, or 16 KiB of UTF-8 JSON when
   declared in `web_settings.slots`. `persist` on a declared `enum` type is refused, also
   inside a record (`type-persist-type`). Keep the case as a string.
-- **A changed record type.** A record is kept with its field names and types. After an
-  update that adds, removes, renames, moves or retypes a field, the state starts from its
-  declared value. Keep data that people cannot lose in a source.
+- **A changed record type.** Fields read by name, also inside lists and options.
+  New fields take their default, `none` or `[]`; removed fields are ignored.
+  An unreadable field starts the whole state from its declared value. `exact push`
+  checks changed saved states for the update and its rollback on iOS, Android, the Mac
+  and signed Linux packages. The web has no such check. The first field default needs
+  a new build on iOS and the Mac.
 - **Reset.** `forget units` in an action removes the kept value and
   gives the state its declared one, also in the app's other tabs and windows. A later
   version that declares another value then starts from that one.

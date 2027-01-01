@@ -9,14 +9,29 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.control_events = reloadable || selection::control_events(plan);
+        self.choice_keys = reloadable || selection::choice_keys(plan);
+        self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
-            self.control_focus && (reloadable || selection::may_have_role(plan, &["grid"]));
+            self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
+        self.tab_lists = reloadable || selection::may_have_role(plan, &["tablist"]);
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);
         self.press_caps = reads("MouseEvent", caps);
+    }
+
+    pub(in crate::build) fn link_focus_pairs(
+        &self,
+        files: &mut Vec<std::path::PathBuf>,
+        key_surface: bool,
+    ) {
+        // UIKit can announce a field's gain before the old control's loss.
+        let mixed = self.control_events && self.field;
+        let pairs = self.focus_pairs && (self.field || self.control_events && key_surface);
+        files.swift(mixed || pairs, "focus/FocusPairs");
     }
 
     pub(in crate::build) fn link_control_focus(
@@ -31,7 +46,51 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
-        files.swift(self.grid_keys, "keyboard/GridKeys");
+        files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
+        files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
+        if self.toolbar_keys && self.visual_effects {
+            files.swift(true, "keyboard/ToolbarGates");
+        } else if self.grid_keys || self.toolbar_keys {
+            swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
+        }
+        swift.push_str("extension Snapshot { func hasControlDestination(_ id: UInt32) -> Bool {\n");
+        if self.hrefs {
+            swift.push_str("  if let _: ExactSceneHref = row(id, .href) { return true }\n");
+        }
+        if self.alerts {
+            swift.push_str("  if let binding: ExactSceneInvocation = row(id, .invocation), binding.command != 0 { return true }\n");
+        }
+        if self.scan_text {
+            swift.push_str("  if editorAction(id) == .scan { return true }\n");
+        }
+        swift.push_str("  return false\n} }\n");
+        if !self.grid_keys && !self.toolbar_keys {
+            swift.push_str("extension SessionView { func keysForControl(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand] { activationKeys(scene, stop) } }\n");
+        } else if !self.toolbar_keys {
+            swift.push_str(
+                r#"extension SceneRole { var pageToolbar: Bool { false } }
+extension FocusGroup {
+  func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
+}
+"#,
+            );
+        }
+        if self.choice_keys {
+            if self.image_companion {
+                *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
+                for suffix in ["key", "controlled", "references_changed"] {
+                    writeln!(
+                        swift,
+                        "let exact_apple_choice_{suffix} = exact_images_apple_choice_{suffix}"
+                    )
+                    .unwrap();
+                }
+            } else {
+                *header += selection::CHOICE_HEADER;
+            }
+            files.swift(true, "scene/ChoiceKeys");
+            files.swift(true, "keyboard/ChoiceCommands");
+        }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
         }
@@ -50,13 +109,25 @@ impl SwiftHooks {
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     preferredControl ?? super.preferredFocusEnvironments
   }
+  override var keyCommands: [UIKeyCommand]? { host?.controlCommands ?? super.keyCommands }
+  @objc func activateControl(_ key: UIKeyCommand) { host?.activateControl(key) }
 }
 "#,
             );
-            if self.grid_keys {
+            if self.choice_keys {
                 swift.push_str(
                     r#"extension SceneContent {
-  override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = host?.choicePresses(presses) ?? presses
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+}
+"#,
+                );
+            }
+            if self.grid_keys || self.toolbar_keys {
+                swift.push_str(
+                    r#"extension SceneContent {
   @objc func moveGrid(_ key: UIKeyCommand) { host?.moveGrid(key) }
 }
 "#,
@@ -78,6 +149,38 @@ impl SwiftHooks {
         }
     }
 
+    fn checks_plan(&self) -> bool {
+        self.delivery == DeliveryHooks::View && !self.resident
+    }
+
+    pub(in crate::build) fn link_update_check(
+        &self,
+        plan: &exact_plan::Plan,
+        own: &crate::build::core_product::Selected,
+        header: &mut String,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        if !self.checks_plan() {
+            return Ok(());
+        }
+        // Staging runs off main. Even a deferred session can measure UIKit controls.
+        header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+        let mut kinds = Vec::new();
+        // A dynamic core links every reader. Its placeholder plan cannot select them.
+        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
+            kinds = exact_core_link::kinds(plan)?;
+            kinds.extend(crate::selection::registry_kinds(plan));
+        }
+        writeln!(
+            registry,
+            "private let deliveryKinds = {:?}",
+            kinds.join(" ")
+        )
+        .unwrap();
+        registry.push_str(include_str!("../../../delivery/swift/PlanCheck.swift"));
+        Ok(())
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,
@@ -88,6 +191,15 @@ impl SwiftHooks {
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
+        if self.platform_paint {
+            crate::build::emit_platform_paint(
+                false,
+                self.backdrop_colour,
+                self.colour_scopes,
+                self.uniform,
+                out,
+            );
+        }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
             let _ = writeln!(out, "let sendsPressCaps = {}", self.press_caps);
@@ -108,9 +220,6 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
-        // A fullscreen route takes the host out of the window. These still work above it.
-        let covered = self.window_host
-            && (self.menu_commands || self.find_button || self.undo_button || self.pad_buttons);
         let collection = self.local_collection || self.account_view;
         let quick_actions = self.icon_rows || self.icon_items;
         swift_sources! { out;
@@ -135,6 +244,7 @@ impl SwiftHooks {
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
+                swift(self.shortcut_only, include_str!("../../../keyboard/ShortcutOnly.swift"), ""),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.find_button, include_str!("../../../keyboard/FindButton.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
@@ -149,11 +259,17 @@ impl SwiftHooks {
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
-                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
+                match (self.shortcut_only, self.selection_actions) {
+                    (true, true) => "scene.isShortcutOnly(id) || scene.isMenuOnly(id)",
+                    (true, false) => "scene.isShortcutOnly(id)",
+                    (false, true) => "scene.isMenuOnly(id)",
+                    (false, false) => "false",
+                },
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
+                // A full-screen route detaches the presenter. Keep the window ID used to register the chord.
+                swift(self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(covered,
+                swift(self.field, swift(self.window_host,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
@@ -207,6 +323,7 @@ impl SwiftHooks {
         }
         if self.test_identifiers {
             view_test! { "isSceneContentPublisher", "{}"; self.scene_content => "view is SceneContent" }
+            view_test! { "givesTestList", "{}"; self.scroll => "(view as? SceneScroll)?.givesList == true" }
             let scroll_only = self.scroll_only_automation_seed;
             swift_sources! { out;
                 scroll_only => ["@available(iOS 17.0, *) extension UIView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n@available(iOS 17.0, *) @MainActor @inline(__always) func containerAutomationList(_ view: UIView, _ elements: [Any]) -> [Any] { isSceneContentPublisher(view) ? view.automationList(elements) : elements }\n"]
@@ -234,6 +351,7 @@ impl SwiftHooks {
         let record = swift(keeps, "exact_session_keep_turns(session)", "");
         writeln!(out, "@inline(__always) func keepTurnRecords(_ session: UnsafeMutableRawPointer) {{ {record} }}").unwrap();
         out.when(self.typography, "@MainActor @inline(__always) func clearAttributedForTypography(_ view: SessionView, _ label: UILabel) { view.clearAttributedWithoutKernScan(label) }\n");
+        out.when(self.typography && self.button, "@inline(__always) func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 { style.whitespace }\n");
         out.when(self.typography && self.row_recycle, "@MainActor @inline(__always) func resetRecycledLabel(_ view: SessionView, _ child: UIView) { view.resetRecycledTypography(child) }\n");
         if self.typography && (self.button || self.field || self.select_control) {
             // A native control draws its own title; a label it holds draws nothing.
@@ -441,15 +559,22 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
         swift_sources! { out;
-            delivery_view && !self.resident => [swift(
-                self.canvas || self.worker_engine,
-                include_str!("../../../delivery/swift/PlanCheck.swift"),
-                include_str!("../../../delivery/swift/SessionCheck.swift"),
-            )];
+            self.checks_plan() => [
+                include_str!("../../../delivery/swift/StageCheck.swift"),
+                swift(
+                    self.canvas || self.worker_engine,
+                    "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
+                    include_str!("../../../delivery/swift/SessionCheck.swift"),
+                )
+            ];
             self.checks_script() =>
                 [include_str!("../../../delivery/swift/ScriptCheck.swift")];
+            self.development && delivery_view => [
+                "@MainActor func runsDeliveredPlan(_ view: SessionView) -> Bool { DeliveryHost.attached(to: view)?.runsStaged == true }\n"
+            ];
             self.delivery != DeliveryHooks::None && !shared_delivery => [DELIVERY_HOOKS];
-            self.delivery == DeliveryHooks::Origin => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
+            self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
             self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
         }
@@ -475,6 +600,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
+        let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
         out.when(
@@ -492,6 +618,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,
+        );
+        out.when(
+            worker && !library_streams,
+            crate::build::LIBRARY_STREAMS_STUB,
         );
         out.when(
             library_services && self.background_tasks.is_empty(),
@@ -645,6 +775,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.background_calls,
             ibex_http,
             library_http,
+            library_sockets,
             self.app_code_loaded,
             delivery_plan,
             library_services,
@@ -676,6 +807,28 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                     );
                 }
                 out.push_str("  return .unspecified\n}\n");
+                if self.backdrop_colour {
+                    crate::build::emit_backdrop_colours(false, out);
+                    out.push_str(include_str!("../../../backdrop/BackdropColour.swift"));
+                    out.push_str("@MainActor private func dialogTint(_ snapshot: Snapshot, _ dialog: UInt32, _ host: SessionView) -> UIColor? {\n");
+                    if self.colour_scopes {
+                        out.push_str(
+                        "  var at = Int64(dialog)
+  while let node = UInt32(exactly: at) {
+    if let scope: ExactSceneColourScope = snapshot.row(node, .colourscope) {
+      if scope.accent == SceneScopeAccent.rgba.rawValue { return host.dynamicColor(scope.light, scope.dark) }
+      if scope.accent == SceneScopeAccent.auto.rawValue { break }
+    }
+    at = snapshot.parent(node)
+  }
+",
+                    );
+                    }
+                    out.push_str("  return nil\n}\n");
+                } else {
+                    out.push_str("private typealias DialogMaterial = UIVisualEffectView\n\
+                        @inline(__always) private func paintBackdropColour(_: DialogMaterial, _: Snapshot, _: UInt32, _: SessionView) -> Bool { false }\n");
+                }
             }
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));
@@ -806,4 +959,70 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.field, "resetRecycledInput(_ id: UInt32, _ view: UIView)";
         }
     }
+}
+
+#[test]
+fn delivery_checks_the_plan_before_starting_each_standalone_session() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Today\"\n").unwrap();
+
+    let checks = |hooks: SwiftHooks| {
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let session = links.contains("func deliverySessionRefusal(");
+        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(
+            links.contains("func runsDeliveredPlan("),
+            hooks.development && hooks.delivery == DeliveryHooks::View
+        );
+        let mut header = String::new();
+        let mut registry = String::new();
+        hooks
+            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
+            .unwrap();
+        assert_eq!(header.contains("exact_apple_check_update("), session);
+        assert_eq!(registry.contains("exact_apple_check_update("), session);
+        assert_eq!(registry.contains("func deliveryStageRefusal("), session);
+        assert_eq!(registry.contains("node.Text"), session);
+        session
+    };
+    let view = || SwiftHooks {
+        delivery: DeliveryHooks::View,
+        ..SwiftHooks::default()
+    };
+    assert!(checks(view()));
+    assert!(checks(SwiftHooks {
+        development: true,
+        ..view()
+    }));
+    assert!(checks(SwiftHooks {
+        switch_control: true,
+        ..view()
+    }));
+    assert!(checks(SwiftHooks {
+        window_host: true,
+        in_app_abi: true,
+        ..view()
+    }));
+    assert!(!checks(SwiftHooks::default()));
+    for delivery in [
+        DeliveryHooks::Origin,
+        DeliveryHooks::Account { script: false },
+        DeliveryHooks::Account { script: true },
+    ] {
+        assert!(!checks(SwiftHooks {
+            delivery,
+            ..SwiftHooks::default()
+        }));
+    }
+    for canvas in [false, true] {
+        assert!(checks(SwiftHooks {
+            worker_engine: !canvas,
+            canvas,
+            ..view()
+        }));
+    }
+    assert!(!checks(SwiftHooks {
+        resident: true,
+        ..view()
+    }));
 }

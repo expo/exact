@@ -219,18 +219,15 @@ pub fn render_c_header_constants() -> String {
     out
 }
 
-/// Renders the delimited generated constants block for `app-library/web/carrier.mjs`.
-pub fn render_js_constants() -> String {
-    let mut out = String::new();
-    writeln!(out, "const VERSION = {ABI_VERSION};").unwrap();
-    writeln!(out, "const SESSION = {ABI_SESSION};").unwrap();
+/// Renders `app-library/web/abi.mjs`.
+pub fn render_js_abi() -> String {
+    let mut out = String::from(
+        "// Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n",
+    );
+    writeln!(out, "export const VERSION = {ABI_VERSION};").unwrap();
+    writeln!(out, "export const SESSION = {ABI_SESSION};").unwrap();
     for lim in ABI_WASM_LIMITS {
-        let prefix = if lim.js_name == "LIMIT_BYTES" {
-            "export const "
-        } else {
-            "const "
-        };
-        writeln!(out, "{prefix}{} = {};", lim.js_name, lim.value).unwrap();
+        writeln!(out, "export const {} = {};", lim.js_name, lim.value).unwrap();
     }
     out.push('\n');
     for (prefix, rows) in [
@@ -243,7 +240,7 @@ pub fn render_js_constants() -> String {
     .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
     {
         for c in rows {
-            writeln!(out, "const {prefix}_{} = {};", c.name, c.value).unwrap();
+            writeln!(out, "export const {prefix}_{} = {};", c.name, c.value).unwrap();
         }
         out.push('\n');
     }
@@ -281,6 +278,115 @@ pub fn render_kotlin_abi() -> String {
         }
     }
     out.push_str("}\n");
+    out
+}
+
+/// Renders `app-library/zig/exact_abi.zig` from `capabilities.toml` (P15).
+pub fn render_zig_abi() -> String {
+    let mut out = String::from(
+        "//! Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n\n",
+    );
+    writeln!(out, "pub const LIBRARY_VERSION: u32 = {ABI_VERSION};").unwrap();
+    writeln!(out, "pub const SESSION: u64 = {ABI_SESSION};").unwrap();
+    for lim in ABI_WASM_LIMITS {
+        writeln!(
+            out,
+            "pub const WASM_LIMIT_{}: usize = {};",
+            lim.name, lim.value
+        )
+        .unwrap();
+    }
+    for (prefix, rows) in [
+        ("EXPORT", ABI_EXPORTS),
+        ("EVENT", ABI_EVENTS),
+        ("WORK", ABI_WORK),
+        ("TAG", ABI_VALUE_TAGS),
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
+        out.push('\n');
+        for c in rows {
+            writeln!(out, "pub const {prefix}_{}: u8 = {};", c.name, c.value).unwrap();
+        }
+    }
+    out
+}
+
+/// Renders the delimited generated constants block for `app-library/laser/exact_app.lsr` (P15).
+pub fn render_laser_abi_constants() -> String {
+    let mut out = String::new();
+    writeln!(out, "const EXACT_LIBRARY_VERSION: u32 = {ABI_VERSION}").unwrap();
+    writeln!(out, "const EXACT_SESSION: u64 = {ABI_SESSION}").unwrap();
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
+        for c in rows {
+            writeln!(out, "const {}: u8 = {}", c.c_name, c.value).unwrap();
+        }
+    }
+    out
+}
+
+/// Renders the delimited generated constants block for `app-library/blood/exact_app.blood` (P15).
+pub fn render_blood_abi_constants() -> String {
+    let mut out = String::new();
+    writeln!(out, "pub const EXACT_LIBRARY_VERSION: u32 = {ABI_VERSION}").unwrap();
+    writeln!(out, "pub const EXACT_SESSION: u64 = {ABI_SESSION}").unwrap();
+    for rows in [ABI_EXPORTS, ABI_EVENTS, ABI_WORK, ABI_VALUE_TAGS]
+        .into_iter()
+        .chain(ABI_SUB_ENUMS.iter().map(|g| g.items))
+    {
+        for c in rows {
+            writeln!(out, "pub const {}: u8 = {}", c.c_name, c.value).unwrap();
+        }
+    }
+    out
+}
+
+/// Renders `app-library/alien/exact_abi.aln`.
+pub fn render_alien_abi() -> String {
+    let mut exports = vec!["ABI_VERSION".to_owned(), "ABI_SESSION".to_owned()];
+    let mut defs = String::new();
+    writeln!(defs, "  (def ABI_VERSION () -> i64 {ABI_VERSION})").unwrap();
+    writeln!(defs, "  (def ABI_SESSION () -> i64 {ABI_SESSION})").unwrap();
+    for lim in ABI_WASM_LIMITS {
+        let name = format!("WASM_LIMIT_{}", lim.name);
+        exports.push(name.clone());
+        writeln!(defs, "  (def {name} () -> i64 {})", lim.value).unwrap();
+    }
+    for (prefix, rows) in [
+        ("EXPORT", ABI_EXPORTS),
+        ("EVENT", ABI_EVENTS),
+        ("WORK", ABI_WORK),
+        ("TAG", ABI_VALUE_TAGS),
+    ]
+    .into_iter()
+    .chain(ABI_SUB_ENUMS.iter().map(|g| (g.js_prefix, g.items)))
+    {
+        defs.push('\n');
+        for c in rows {
+            let name = format!("{prefix}_{}", c.name);
+            exports.push(name.clone());
+            writeln!(defs, "  (def {name} () -> i64 {})", c.value).unwrap();
+        }
+    }
+    let mut out = String::from(
+        ";; Generated from app-library/tables/capabilities.toml (P15). Edit the table, never this file.\n\
+         (module exact_abi\n  (export",
+    );
+    for (i, name) in exports.iter().enumerate() {
+        if i % 5 == 0 {
+            out.push_str("\n    ");
+        } else {
+            out.push(' ');
+        }
+        out.push_str(name);
+    }
+    out.push_str(")\n\n");
+    out.push_str(&defs);
+    out.push_str(")\n");
     out
 }
 

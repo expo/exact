@@ -3,8 +3,10 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*resize-pitch{*/let/*}else{*/const/*}resize-pitch*/ {rail,pitch,queue,port,node}=state;
   let rows=[],width,invalid=false,anchor;
   /*window-kept{*/let visit,heights;
-  function useVisit(){
-    visit=routeTop()[0];
+  /*presented{*/// The page below a modal is not the top visit.
+  const owner=()=>(node.closest('[data-route-presenter]')?.inert&&nav.stack.at(-2)||routeTop())[0];
+  /*}else{*//*}presented*/function useVisit(){
+    visit=/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/;
     const key=JSON.stringify([visit,node.dataset.k]);
     state.heights=heights=windowHeights.get(key)??new Map();
     windowHeights.delete(key);
@@ -15,7 +17,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*}else{*/const heights=new Map();/*}window-kept*/
   const tree=new Map(),pending=new Map(),dirty=new Set();/*fresh{*/const fresh=new Set();/*}else{*//*}fresh*/
   state.markKeys=positions=>{/*section-gaps{*/rerendered=true;/*}else{*//*}section-gaps*//*measured-end{*/if(positions.length){state.a=null;state.y=port.scrollTop;}/*}else{*//*}measured-end*/for(const i of positions)dirty.add(i);};
-  const reset=()=>{invalid=true;pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
+  const reset=()=>{invalid=true;/*window-kept{*/state.savedPixel=undefined;/*}else{*//*}window-kept*/pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
   state.resize=entries=>{/*shares{*/
     let reflow=false;/*}else{*//*}shares*/
     for(const {target:slot,contentRect:{width:next,height}} of entries){
@@ -194,7 +196,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
     const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
-    if(rows!==next&&visit!==routeTop()[0]){
+    if(rows!==next&&visit!==/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/){
       useVisit();reuse=!invalid&&heights.width===width;
       rows=next;pending.clear();dirty.clear();invalid=true;
     }/*}else{*//*}window-kept*/

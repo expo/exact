@@ -49,6 +49,10 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         }
         return values;
     }
+    if name == "openURL" {
+        let positional = args.iter().filter(|a| !matches!(a, Expr::NamedArg(..)));
+        return positional.map(Some).collect();
+    }
     if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
         if then == "then" {
             return vec![Some(id)];
@@ -340,8 +344,10 @@ fn emit(
             }
         }
         Expr::Binary(op, a, b, _) => compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion))?,
-        Expr::Ternary(c, a, b, _) => {
-            compile_ternary(l, asm, e, c, a, b, ValueScope(scope, locals, motion))?
+        Expr::Ternary(_, a, _, _) => {
+            let paths = (matches!(a.as_ref(), Expr::Call(name, ..) if name == "path")
+                && !l.fns.contains_key("path")).then(|| l.path_choice(e, scope));
+            compile_ternary(l, asm, e, paths.as_ref(), ValueScope(scope, locals, motion))?
         }
         Expr::ParseId {
             entity,
@@ -451,6 +457,12 @@ fn compile_member(
         };
         asm.load_local(local as u16);
         return Ok(Ty::String);
+    }
+    if field == "name" {
+        if let Some(id) = l.components.tab_name_prop(obj, scope) {
+            asm.load_derive(id);
+            return Ok(Ty::String);
+        }
     }
     let t = compile(l, asm, obj, scope, locals)?;
     if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
@@ -772,13 +784,23 @@ fn compile_call(
         return Ok(Ty::Bool);
     }
     if name == "path" && !l.fns.contains_key(name) {
-        return l.compile_path(asm, args, span, scope, locals);
+        let path = l.path_parts(args, span, scope)?;
+        return l.emit_path(asm, &path, scope, locals, span);
     }
     if contract_types::strings::is_text_call(name, span, scope, &l.types.shapes) {
         return l.text_call(asm, args, span, scope, locals);
     }
     if let Some(ty) = l.origin_status(asm, name, args, scope) {
         return Ok(ty);
+    }
+    if let (Some(Expr::Ident(target, _)), "pending" | "failed" | "failure" | "current") =
+        (args.first(), name)
+    {
+        if let Some((Ref::Resource(i), _)) = scope.lookup(target) {
+            // Typed already: one name, and the visit on a route's screen.
+            let visit = args.get(1).and_then(contract_syntax::ast::visit_id);
+            return l.resource_read(asm, name, i as usize, visit, scope, locals);
+        }
     }
     if name == "failed" || name == "failure" {
         let [Expr::Ident(target, _)] = args else {
@@ -789,14 +811,6 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => {
-                let r = l.resources[i as usize];
-                if name == "failed" {
-                    asm.failed_resource(r);
-                } else {
-                    asm.failure_resource(r);
-                }
-            }
             Some((Ref::Mutation(i), _)) => {
                 let m = l.mutations[i as usize];
                 if name == "failed" {
@@ -833,19 +847,7 @@ fn compile_call(
         });
     }
     if name == "current" {
-        // Typed already: one name, a resource (LLP 1161.001 D2).
-        let [Expr::Ident(target, _)] = args else {
-            return err("lower-current", "`current(x)` names one resource", span);
-        };
-        let Some((Ref::Resource(i), _)) = scope.lookup(target) else {
-            return err(
-                "lower-current",
-                format!("`{target}` is not a resource"),
-                span,
-            );
-        };
-        asm.current_resource(l.resources[i as usize]);
-        return Ok(Ty::Bool);
+        return err("lower-current", "`current(x)` names one resource", span);
     }
     if name == "pending" {
         let Some(Expr::Ident(target, _)) = args.first() else {
@@ -856,7 +858,6 @@ fn compile_call(
             );
         };
         match scope.lookup(target) {
-            Some((Ref::Resource(i), _)) => asm.pending_resource(l.resources[i as usize]),
             Some((Ref::Mutation(i), _)) => {
                 let mutation = l.mutations[i as usize];
                 if let Some(key) = args.get(1) {
@@ -1161,11 +1162,15 @@ fn compile_ternary(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
     e: &Expr,
-    c: &Expr,
-    a: &Expr,
-    b: &Expr,
+    paths: Option<&crate::routes::PathChoice<'_>>,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    let Expr::Ternary(c, a, b, _) = e else {
+        unreachable!()
+    };
+    if let Some(choice) = paths.filter(|p| p.starts_at(c)) {
+        return l.emit_path(asm, choice, scope, locals, e.span());
+    }
     compile(l, asm, c, scope, locals)?;
     let key = e as *const Expr;
     let is_outer = !l.fn_budget.ternary_types.contains_key(&key);
@@ -1200,7 +1205,14 @@ fn compile_ternary(
     }
     asm.jump(end);
     asm.place(otherwise);
-    let tb_res = compile_value(l, asm, b, scope, locals, motion);
+    let tb_res = if paths.is_some() && matches!(b.as_ref(), Expr::Ternary(..)) {
+        prepare_value(l, asm, b, scope).and_then(|ty| match ty {
+            Some(ty) => Ok(ty),
+            None => compile_ternary(l, asm, b, paths, ValueScope(scope, locals, motion)),
+        })
+    } else {
+        compile_value(l, asm, b, scope, locals, motion)
+    };
     let tb = match tb_res {
         Ok(tb) => tb,
         Err(err) => {

@@ -269,6 +269,8 @@ enum HostText {
 /// Host measurements shared by the session's layout leaves.
 #[derive(Default, Clone)]
 pub struct TextSource {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -375,6 +377,8 @@ pub type ShaperAttachHook =
 
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
+    #[cfg(exact_native_measure)]
+    pub native_measure: Option<NativeMeasure>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
@@ -417,6 +421,8 @@ impl From<u64> for SessionInputs {
             layout_env: None,
             viewport_preferences: 0,
             measure: None,
+            #[cfg(exact_native_measure)]
+            native_measure: None,
             #[cfg(exact_button_metrics)]
             buttons: None,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -470,6 +476,8 @@ impl SessionInputs {
         };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
+            #[cfg(exact_native_measure)]
+            native_measure: self.native_measure,
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(all(target_os = "ios", exact_button_subtitles))]
@@ -635,24 +643,6 @@ impl CoreSession {
             })
             .unwrap_or(0);
         driver.glyph_lines_styled(id, deco)
-    }
-    /// Where the elements that `paints` picks stand on the lines of a paragraph, an outer element
-    /// before the ones in it. The list is empty without such an element, or where the host breaks
-    /// the lines.
-    pub fn run_fragments(
-        &self,
-        paragraph: SlotId,
-        paints: &dyn Fn(SlotId) -> bool,
-    ) -> Result<super::driver::PlacedRuns, CoreFault> {
-        let mut runs = alloc::vec::Vec::new();
-        let (layout, driver) = (&self.layout, self.layout_links.driver.as_deref());
-        layout.find_runs(paragraph, paints, &mut None, &mut runs)?;
-        let Some(driver) = driver.filter(|_| !runs.is_empty()) else {
-            return Ok(Default::default());
-        };
-        runs.clear();
-        layout.find_runs(paragraph, paints, &mut Some(0), &mut runs)?;
-        Ok(driver.run_fragments(paragraph, &runs).unwrap_or_default())
     }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold
     /// Text / locale / registered fonts) and immediately re-shape & flush settled

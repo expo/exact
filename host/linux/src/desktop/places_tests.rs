@@ -1,5 +1,5 @@
 use super::*;
-use layers::tests::{in_app, Hand};
+use layers::tests::{in_app, labelled, Hand};
 use std::time::Duration;
 
 fn shown(name: &str, source: &str, hand: impl std::future::Future<Output = ()> + 'static) {
@@ -99,6 +99,45 @@ fn tab_finishes_a_column_before_the_next_on_gtk() {
         hand.click("1", "Four").await;
         hand.focused("Right 2").await;
         press(&hand, &[("Tab", "Shown last")]).await;
+        hand.0.close();
+    });
+}
+
+/// A button with `aria-actions` holds the button that has the focus. GTK itself would go from the card
+/// to the control beside it.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn tab_leaves_a_card_with_actions_for_the_next_in_its_column_on_gtk() {
+    const CARDS: &str = r##"component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
+  view:
+    row gap=8:
+      column width=140:
+        button "First"
+        button press=play aria-actions="share":
+          box width=20 height=20 background-color="#0a62d6"
+          text "Card"
+        button "Below"
+      column width=140:
+        button "Share" id="share" press=play
+        button "Beside" height=80
+"##;
+    let name = "places::tests::tab_leaves_a_card_with_actions_for_the_next_in_its_column_on_gtk";
+    shown(name, CARDS, async {
+        let hand = Hand::opened("First").await;
+        hand.click("1", "First").await;
+        hand.focused("First").await;
+        for (key, next) in [("Tab", "Below"), ("shift+Tab", "First")] {
+            hand.key(key).await;
+            hand.eventually(|window| {
+                let focus = GtkWindowExt::focus(window);
+                focus.is_some_and(|w| w.is::<Button>() && labelled(&w, "Card").is_some())
+            })
+            .await;
+            press(&hand, &[(key, next)]).await;
+        }
         hand.0.close();
     });
 }
@@ -287,6 +326,59 @@ fn seeded_a_scroller_that_lost_its_last_control_is_the_next_stop_on_gtk() {
             .await;
             press(&hand, &[(key, next)]).await;
         }
+        hand.0.close();
+    });
+}
+
+/// Each dialog hides the button that opened it, before it closes or as it closes.
+const HIDDEN_OPENER: &str = r#"component App:
+  state off: string[4] = []
+  state asked = ""
+  action ask(name: string):
+    asked = name
+    showModal("card")
+  action hide:
+    off = off.concat([asked])
+  action finish:
+    off = off.concat([asked])
+    close("card")
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        button "Bold" press=ask("Bold") visibility=(off.includes("Bold") ? "hidden" : "visible")
+        button "Italic" press=ask("Italic") visibility=(off.includes("Italic") ? "hidden" : "visible")
+        button "Code"
+      button "Alone" press=ask("Alone") visibility=(off.includes("Alone") ? "hidden" : "visible")
+      button "After"
+      text `${off.length} hidden`
+      dialog id="card" aria-label="Hide?" width=200:
+        button "Hide" press=hide
+        button "Finish" press=finish
+"#;
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_opener_that_hides_behind_its_dialog_passes_the_focus_on_on_gtk() {
+    let name =
+        "places::tests::seeded_an_opener_that_hides_behind_its_dialog_passes_the_focus_on_on_gtk";
+    shown(name, HIDDEN_OPENER, async {
+        let hand = Hand::opened("Bold").await;
+        hand.click("1", "Italic").await;
+        hand.focused("Hide").await;
+        hand.key("space").await;
+        hand.shows("1 hidden").await;
+        press(&hand, &[("Escape", "Code"), ("Left", "Bold")]).await;
+        hand.key("space").await;
+        hand.focused("Hide").await;
+        press(&hand, &[("Tab", "Finish"), ("space", "Code")]).await;
+        // Outside a toolbar no control takes the focus, and Tab goes on from the place.
+        hand.click("1", "Alone").await;
+        hand.focused("Hide").await;
+        hand.key("space").await;
+        hand.shows("3 hidden").await;
+        hand.key("Escape").await;
+        unfocused(&hand).await;
+        press(&hand, &[("Tab", "After")]).await;
         hand.0.close();
     });
 }
