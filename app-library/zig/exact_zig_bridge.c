@@ -149,23 +149,15 @@ exact_table_ref_ exact_zig_table_from_view(exact_runtime *rt, exact_view view) {
     return exact_table_ref_from_view_(rt, view);
 }
 
-exact_table_ref_ exact_zig_table_from_bytes(
-    const uint8_t *data, size_t len, uint64_t schema_id, size_t stride, bool has_null_mask
-) {
-    exact_table_ref_ empty = { NULL, NULL };
-    exact_slab_header hdr;
-    if (!exact_slab_header_open(data, len, len, schema_id, stride, has_null_mask, &hdr)) {
+/* A table whose bytes the caller writes before anyone else sees it. */
+exact_table_ref_ exact_zig_table_alloc(size_t total, const exact_slab_header *header, uint8_t **bytes) {
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(total);
+    if (!buf) {
+        exact_table_ref_ empty = { NULL, NULL };
         return empty;
     }
-    exact_slab_buf_ *buf = (exact_slab_buf_ *)calloc(1, sizeof(exact_slab_buf_));
-    if (!buf) abort();
-    buf->refs = 1u;
-    buf->length = len;
-    if (len > 0u) {
-        buf->bytes = (uint8_t *)malloc(len);
-        if (!buf->bytes) abort();
-        memcpy(buf->bytes, data, len);
-    }
+    buf->header = *header;
+    *bytes = buf->bytes;
     return exact_table_ref_from_owned_(buf);
 }
 

@@ -4,6 +4,15 @@ use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::StyleId;
 
+pub fn menu_picture_swift(selected: bool) -> &'static str {
+    if selected {
+        include_str!("../../../scene/MenuPicture.swift")
+    } else {
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
+    }
+}
+
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
     image_readers(data, cache_only, false)
@@ -375,6 +384,9 @@ fn image_api_from(
     backdrop: bool,
     platform: bool,
 ) -> Result<(String, String)> {
+    // Only the shared snapshot and revision exports are declared in Session.h.
+    let shared =
+        |name: &str| name.starts_with("exact_snapshot_") || name.starts_with("exact_revision_");
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -383,9 +395,16 @@ fn image_api_from(
         for line in implementation.lines() {
             if let Some(declaration) = line.strip_prefix("pub unsafe extern \"C\" fn ") {
                 let name = declaration.split('(').next().unwrap();
-                let count = source.matches(&format!("{name}(")).count();
+                if !shared(name) {
+                    continue;
+                }
+                // `host_hooks` adds the optional choice declarations.
+                let count = [source, selection::CHOICE_HEADER]
+                    .iter()
+                    .map(|header| header.matches(&format!("{name}(")).count())
+                    .sum::<usize>();
                 reject_if!(count != 1 =>
-                    "image export {name} has {count} declarations; restore exactly one in Session.h");
+                    "image export {name} has {count} declarations; restore exactly one in Session.h or CHOICE_HEADER");
             }
         }
     }
@@ -409,7 +428,7 @@ fn image_api_from(
             .ok_or("C image export has no parameters; restore its declaration")?
             + start;
         let name = &line[start..end];
-        if !name.starts_with("exact_snapshot_") && !name.starts_with("exact_revision_") {
+        if !shared(name) {
             continue;
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>

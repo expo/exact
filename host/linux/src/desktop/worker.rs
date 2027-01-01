@@ -17,8 +17,9 @@ pub(super) use crate::host::motion_ends::Ended;
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
+pub(super) use input::End;
+use input::Visits;
 pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
-use input::{End, Visits};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -134,7 +135,7 @@ pub(super) struct Control {
 #[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
     pub parts: inline::Parts,
-    /// Set when the box clips what it contains.
+    /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
     pub text: [f32; 4],
@@ -283,7 +284,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
         #[cfg(feature = "sounds")]
-        let mut player = sound::Player::new(speaker.clone(), origin);
+        let mut player = sound::player(speaker.clone(), origin);
         #[cfg(feature = "videos")]
         let mut seeks = Vec::new();
         #[cfg(feature = "videos")]
@@ -404,7 +405,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // Ends what plays. The next screen numbers its voices from one again.
                     #[cfg(feature = "sounds")]
                     {
-                        player = sound::Player::new(speaker.clone(), origin);
+                        player = sound::player(speaker.clone(), origin);
                     }
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
@@ -1373,7 +1374,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) | Action::Click(t, ..)
-                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                    if input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;

@@ -15,6 +15,21 @@ fn unreadable_caltrain_fixture_is_internal() {
 }
 
 #[test]
+fn canvas_choice_keys_need_a_control_or_a_reloadable_host() {
+    for (item, keys) in [("text", false), ("button", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column role=\"listbox\":\n      {item} \"Tea\" role=\"option\"\n"
+        )).unwrap();
+        for resident in [false, true] {
+            assert_eq!(
+                Configuration::for_plan(&plan, resident).choice_keys,
+                keys || resident
+            );
+        }
+    }
+}
+
+#[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
@@ -729,33 +744,42 @@ fn popover_side_matches_the_resident_and_canvas_archive() {
 
 #[test]
 fn canvas_focus_listener_selects_shown_input() {
-    let plan = contract::compile(
-        r#"component App:
+    for (listener, cfg) in [
+        ("accessibilityfocuschange=visit", "exact_access_focus"),
+        ("focusin=enter", "exact_control_events"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
   state active = false
   action visit(within: bool):
     active = within
+  action enter:
+    active = true
   view:
-    column accessibilityfocuschange=visit:
+    column {listener}:
+      button "Open" press=enter
       text (active ? "On" : "Off")
-"#,
-    )
-    .unwrap();
-    let config = Configuration::for_plan(&plan, false);
-    let flags = config.rust_flags(
-        Host::Standalone {
-            declares_activities: false,
-            ibex_carrier: false,
-            app_code: false,
-            app_direct: false,
-            app_http: false,
-            app_upload: false,
-            app_download: false,
-            app_secrets: false,
-        },
-        false,
-    );
-    assert!(flags.contains("exact_access_focus"));
-    assert!(config.field_events);
+"#
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan, false);
+        let flags = config.rust_flags(
+            Host::Standalone {
+                declares_activities: false,
+                ibex_carrier: false,
+                app_code: false,
+                app_direct: false,
+                app_http: false,
+                app_upload: false,
+                app_download: false,
+                app_secrets: false,
+            },
+            false,
+        );
+        assert!(flags.contains(cfg), "{listener}");
+        assert!(!flags.contains("exact_key_routes"));
+        assert!(config.field_events);
+    }
 }
 
 #[test]

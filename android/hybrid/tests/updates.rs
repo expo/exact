@@ -58,6 +58,12 @@ fn only_the_apk_and_the_store_choose_a_release() {
     let open = r#"windows.open { files, start -> open(files.open("app.plan")"#;
     assert!(activity.contains("openRelease { plan, start ->") && delivery.contains(open));
     assert!(!activity.contains("app.plan"));
+
+    let uniform = read("uniform/Uniform.kt");
+    assert!(
+        uniform.contains(r#"releaseFiles().open("vectors.bin")"#),
+        "the uniform renderer must draw the icons of the selected release"
+    );
 }
 
 /// What the host must do once, and in this order.
@@ -352,6 +358,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     };
 
     let mut java = walk(&hybrid.join("../shell/java"), "java");
+    java.extend(walk(&hybrid.join("../shell/models"), "java"));
     java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
     javac(&[&android], &shell, &java);
     // The host with updates.
@@ -364,6 +371,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| {
         !path.ends_with("appcode/AppCodeDev.kt")
             && !path.ends_with("appcode/AppCodeKotlinDev.kt")
+            && !path.ends_with("appcode/LibraryTransfersUnused.kt")
             && !path.ends_with("RustSources.kt")
             && !path.ends_with("QueryFolders.kt")
             && !path.ends_with("world/SurfaceKeyboard.kt")

@@ -5,6 +5,15 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Whether a field's input handler takes a record after its bound arguments and value.
+pub fn takes_input_record(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.iter().any(|id| {
+        let handler = plan.handler(id);
+        handler.event == EventKind::Input
+            && plan.takes_record(core::iter::once(handler), 1, |_| true)
+    })
+}
+
 /// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
 pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
     plan.resources
@@ -449,32 +458,8 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
-
-pub fn placeholder_size(data: &str) -> Option<u8> {
-    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
-        .parse()
-        .ok()
-}
-
-#[cfg(not(exact_core_no_std))]
-pub fn hint_size(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == HINT_SIZE_KEY)
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, HINT_SIZE_KEY)
-        })
-}
-
-/// A reserved dataset key selects the field reader even on a plain textarea.
-#[cfg(not(exact_core_no_std))]
-pub fn editor_find(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == "exact-find")
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
-        })
-}
+mod field_keys;
+pub use field_keys::*;
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
@@ -486,7 +471,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan) || hint_choices(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]
@@ -699,6 +684,7 @@ native_readers! {
         "share-panel" => [share_panel],
         "kept-window" => [kept_window],
         "full-screen" => [full_screen],
+        "popover-commands" => [popover_commands],
         "pointer-events" => [pointer_events],
         "intersections" => [intersections],
         "frame-moves" => [frame_moves],
@@ -769,6 +755,11 @@ impl NativeTables {
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "full-screen")]
             "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
+            #[cfg(feature = "popover-commands")]
+            "command.showPopover"
+            | "command.hidePopover"
+            | "command.togglePopover"
+            | "handlers.event.toggle" => self.popover_commands,
             #[cfg(feature = "pointer-events")]
             "handlers.event.pointerdown"
             | "handlers.event.pointermove"
@@ -909,6 +900,13 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose actions open and close popovers.
+    #[cfg(feature = "popover-commands")]
+    pub const fn with_popover_commands(mut self) -> Self {
+        self.popover_commands = true;
         self
     }
 

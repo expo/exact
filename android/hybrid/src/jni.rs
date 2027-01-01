@@ -104,6 +104,14 @@ mod kept_secrets;
 mod layout;
 #[cfg(all(exact_native, exact_markdown_field))]
 mod markdown;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+mod models;
 #[cfg(exact_orientationlock)]
 mod orientation;
 #[cfg(exact_page)]
@@ -123,6 +131,14 @@ mod refusal;
 mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(
+    exact_android_world,
+    any(
+        exact_world_models,
+        all(exact_android_open_url, not(target_os = "android"))
+    )
+))]
+pub(crate) use models::ModelRequests;
 #[cfg(all(exact_native, exact_android_surfaces))]
 mod surfaces;
 #[cfg(exact_wakelock)]
@@ -151,9 +167,9 @@ pub mod source_jni {
 }
 
 pub type JBoolean = u8;
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 pub type JWindowPreferences = JInt;
-#[cfg(not(exact_screen_turn))]
+#[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
 pub type JWindowPreferences = JBoolean;
 type JByte = i8;
 type JInt = i32;
@@ -224,6 +240,8 @@ const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 #[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
+#[cfg(any(exact_exit_motion, not(exact_no_gestures)))]
+const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
@@ -647,11 +665,11 @@ impl WindowArgs {
         #[cfg(not(exact_material_type))]
         let font = self.font;
         let inputs = crate::BootInputs {
-            #[cfg(not(exact_screen_turn))]
+            #[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
             dark: self.preferences != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             dark: self.preferences & 1 != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             screen_turn: self.preferences as u32 >> 1,
             #[cfg(exact_wall_clock)]
             wall_clock: self.wall_clock,
@@ -668,7 +686,12 @@ impl WindowArgs {
             height: self.height,
             font,
         };
-        Some((inputs, viewport, JniMeasure::new(env, self.measurer)?))
+        let measure = JniMeasure::new(env, self.measurer)?;
+        #[cfg(all(target_os = "android", feature = "ibex-carrier"))]
+        if ibc.is_some() {
+            exact_js_ibex::bind_locale_vm(measure.vm.cast_mut().cast());
+        }
+        Some((inputs, viewport, measure))
     }
 }
 
@@ -987,7 +1010,7 @@ session_jni!(Java_exact_android_CornerNative_set(
     session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 session_jni!(Java_exact_android_ScreenTurnNative_set(
     _env, session: &mut Session,
     turn: JInt,

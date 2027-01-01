@@ -6,6 +6,13 @@
 use exact_library_build::{find_blood, find_laser, find_zig, Language};
 use std::{fs, path::Path, process::Command};
 
+/// Apple's compiler has no leak detector.
+const ASAN_OPTIONS: &str = if cfg!(target_os = "linux") {
+    "detect_leaks=1:abort_on_error=1"
+} else {
+    "detect_leaks=0:abort_on_error=1"
+};
+
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -37,7 +44,7 @@ fn inject_zig_sanitize_address(ir: &str) -> String {
 
 fn run_asan_bin(bin: &Path, label: &str) {
     let out = Command::new(bin)
-        .env("ASAN_OPTIONS", "detect_leaks=0:abort_on_error=1")
+        .env("ASAN_OPTIONS", ASAN_OPTIONS)
         .output()
         .unwrap();
     assert!(

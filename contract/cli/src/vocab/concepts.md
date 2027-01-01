@@ -1322,10 +1322,11 @@ component App
 - A row's second `text`, under the first (a block `button`, or `flex-direction="column"`), is
   its grey subtitle on iOS and macOS 14.4 or later. For example, write `text "Name"` then
   `text "A to Z"`. Side by side or on older macOS versions they stay one title.
-- On iOS and macOS, put a symbol before the text. Give it an alternative such as
-  `image "symbol:sf/folder" alt="Folder"` when it distinguishes the destination. The menu
+- On iOS and macOS, put a symbol or a bundled picture before the text, as in
+  `image "symbol:sf/folder" alt="Folder"` or `image "assets/work.png" alt="Work"`.
+  Choose from fixed paths under `assets/`. Native menu rows cannot fetch pictures. The menu
   includes the alternative in the accessible name unless the button has its own label.
-  From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
+  From version 27 both systems also get a request to keep that image visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
 - On the web and Android, a menu and its rows without styles of their own get the look of a
   menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
@@ -1558,7 +1559,9 @@ children sends both events. In the window, declare one
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
 without row focus events, select the pane explicitly with `press`. On iOS,
-Android and Linux a listener on a group that contains both fields and
+the same pane listeners hear text fields and controls that take keyboard
+focus. Tapping a button sends no button focus event. On Android and Linux
+a listener on a group that contains both fields and
 buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
@@ -1858,7 +1861,8 @@ Without a colour, the platform chooses one.
 
 On the web, size the hint independently with `font-size=16`, a length token
 with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
-Omit the size on other hosts to use the field's font.
+On iOS, macOS, Linux and Android, write a whole number from 1 to 127.
+Omit the size to use the field's font. Windows and the terminal refuse it.
 
 ```contract
 style Field

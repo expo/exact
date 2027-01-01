@@ -661,6 +661,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     *through = at;
                     halted = true;
                 }
+                // So is the end of an awaited motion that a timer starts.
+                #[cfg(all(exact_engine_development, exact_motion_results))]
+                if seek.is_some() && engine.next_motion_end().is_some_and(|end| end < *through) {
+                    *through = at;
+                    halted = true;
+                }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
                     let input = Detail {
@@ -986,7 +992,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .map_or_else(String::new, |failure| {
                             (failure.http_reason)(&self.plan, row, &body)
                         });
-                    let message = format!("{source}: HTTP {status} from {origin}");
+                    let named = exact_plan::authored_source(source);
+                    let message = format!("{named}: HTTP {status} from {origin}");
                     let code = if matches!(target, WorkTarget::Mutation { .. })
                         && matches!(status, 502 | 504)
                         && reason.is_empty()

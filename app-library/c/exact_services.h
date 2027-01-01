@@ -938,15 +938,10 @@ static inline void exact_stream_emit_table(exact_call *call, exact_table_ref_ re
 
 static inline void exact_stream_emit_bytes(exact_call *call, const uint8_t *data, size_t len) {
     if (!call || call->answered) return;
-    exact_slab_buf_ *buf = (exact_slab_buf_ *)calloc(1, sizeof(exact_slab_buf_));
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(len);
     if (!buf) abort();
-    buf->refs = 1u;
-    buf->length = len;
-    if (len > 0) {
-        buf->bytes = (uint8_t *)malloc(len);
-        if (!buf->bytes) abort();
-        if (data) memcpy(buf->bytes, data, len);
-    }
+    if (data) memcpy(buf->bytes, data, len);
+    else memset(buf->bytes, 0, len);
     exact_work_item_ *item = (exact_work_item_ *)calloc(1, sizeof(exact_work_item_));
     if (!item) abort();
     item->call_id = call->id;

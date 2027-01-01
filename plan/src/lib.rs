@@ -184,6 +184,9 @@ pub const PERMISSION_SEND: &str = "@requestPermission";
 pub const LOAD_MODEL_SEND: &str = "@loadModel";
 /// The source of `send shown = unloadModel("world", "stage")`, which empties the place.
 pub const UNLOAD_MODEL_SEND: &str = "@unloadModel";
+/// The built-in record that either send answers a mutation of this shape with: whether a model is
+/// shown, and its animations.
+pub const LOADED_MODEL: &str = "LoadedModel";
 
 /// The sends that a mounted game answers.
 pub const GAME_SENDS: [&str; 3] = [PERMISSION_SEND, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND];
@@ -1117,8 +1120,8 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 }
 
 pub use sources::{
-    account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
+    account_field, account_source, authored_source, host_owned_source, is_account_source,
+    runner_owned_source, ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {
