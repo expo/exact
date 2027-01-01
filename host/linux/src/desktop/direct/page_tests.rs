@@ -1466,3 +1466,35 @@ fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
     window.key("Tab");
     assert_eq!(window.host.focused, window.find("Inside"));
 }
+
+#[test]
+fn a_box_with_a_press_is_a_control_that_holds_its_own() {
+    let mut window = Window::open(
+        r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  action inner:
+    n = n + 100
+  view:
+    column width=300 height=200:
+      row role="switch" aria-checked=(n == 1) press=press width=300 height=40:
+        text "Wi-Fi" width=100
+        button "Details" press=inner width=100 height=40
+      text `${n} presses`
+"#,
+        1,
+    );
+    let shows = |window: &Window, words: &str| {
+        let mut controls = window.host.frame.controls.iter();
+        controls.any(|c| c.title == words)
+    };
+    window.click(10., 10.);
+    assert!(shows(&window, "1 presses"));
+    window.click(150., 20.);
+    assert!(shows(&window, "101 presses"));
+    for name in ["Wi-Fi Details", "Details"] {
+        window.key("Tab");
+        assert_eq!(window.host.focused, window.find(name));
+    }
+}

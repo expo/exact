@@ -196,7 +196,7 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 
 impl Control {
     pub(super) fn interactive(&self) -> bool {
-        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
+        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable) || self.pressed_box()
     }
 }
 
