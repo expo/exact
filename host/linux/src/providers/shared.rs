@@ -45,7 +45,13 @@ impl Owner {
     /// Show what is due while any window is open, whichever of them set it.
     fn start_clock(self: &Arc<Self>, from: &Context) {
         #[cfg(feature = "reminder-clicks")]
-        self.windows.lock().unwrap().extend(from.opener.clone());
+        if let Some(window) = &from.opener {
+            // A worker ticks again after each call.
+            let mut windows = self.windows.lock().unwrap();
+            if !windows.iter().any(|known| known.0.ptr_eq(&window.0)) {
+                windows.push(window.clone());
+            }
+        }
         let mut started = self.changed.lock().unwrap();
         if let Some(changed) = &*started {
             let _ = changed.send(());
@@ -73,7 +79,7 @@ fn tick(owner: &Weak<Owner>, mut context: Context, changes: &mpsc::Receiver<()>)
         let Some(owner) = owner.upgrade() else {
             return;
         };
-        // A click on what shows now brings back a window that is still open.
+        // For a reminder whose own window has closed, or that an earlier run set.
         #[cfg(feature = "reminder-clicks")]
         {
             let mut windows = owner.windows.lock().unwrap();

@@ -892,6 +892,8 @@ impl Targets {
             #[cfg(all(windows, feature = "forms"))]
             releases: (_program.app.plan().handlers.iter())
                 .any(|h| h.event == exact_plan::EventKind::Keyup),
+            #[cfg(all(feature = "app-windows", any(windows, test)))]
+            apart: app_windows::uses(_program.app.plan()),
             ..Self::default()
         };
         #[cfg(feature = "drops")]
@@ -941,6 +943,9 @@ pub struct Targets {
     /// The app has a `keyup` action. The window wakes it for no other release.
     #[cfg(all(windows, feature = "forms"))]
     releases: bool,
+    /// The app opens other windows. The window takes a middle press in no other app.
+    #[cfg(all(feature = "app-windows", any(windows, test)))]
+    apart: bool,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]

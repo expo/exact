@@ -8,7 +8,9 @@ pub(crate) struct Middle(std::cell::Cell<Option<Message>>);
 #[cfg(all(feature = "app-windows", any(windows, test)))]
 impl Middle {
     pub fn down(&self, targets: &Targets, at: (i32, i32)) {
-        self.0.set(Some(targets.capture(Input::Middle(at, at))));
+        if targets.apart {
+            self.0.set(Some(targets.capture(Input::Middle(at, at))));
+        }
     }
 
     /// The click that ends at this point. None if its press was not here or was cancelled.
@@ -316,10 +318,28 @@ pub(super) fn admit_drag<C: Sources>(plan: &Plan, writer: bool) -> Result<(), St
 mod middle_tests {
     use super::*;
 
+    fn page(target: &str) -> Display {
+        let page = format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      link "Home" href=path("home"){target}
+"#
+        );
+        let program = Program::admit(contract::compile(&page).unwrap(), "/").unwrap();
+        let targets = Targets::for_program::<()>(&program);
+        Display::start(&program, (), (100, 100), 96, targets, || {}).unwrap()
+    }
+
     #[test]
     fn a_middle_click_belongs_to_the_frame_of_its_press() {
-        let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
-        let mut page = Display::boot(plan, (100, 100), 96).unwrap();
+        let mut page = page(" target=\"_blank\"");
         page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
         let (targets, middle) = (page.targets(), Middle::default());
         let mut click = |moved: bool| {
@@ -334,9 +354,16 @@ mod middle_tests {
 
     #[test]
     fn a_cancelled_middle_press_is_no_click() {
-        let (targets, middle) = (Targets::default(), Middle::default());
+        let (targets, middle) = (page(" window=\"new\"").targets(), Middle::default());
         middle.down(&targets, (5, 5));
         middle.cancel();
+        assert!(middle.up((5, 5)).is_none());
+    }
+
+    #[test]
+    fn an_app_with_one_window_takes_no_middle_press() {
+        let (targets, middle) = (page("").targets(), Middle::default());
+        middle.down(&targets, (5, 5));
         assert!(middle.up((5, 5)).is_none());
     }
 }

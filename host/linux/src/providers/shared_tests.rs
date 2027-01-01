@@ -164,3 +164,50 @@ fn a_click_on_what_the_clock_showed_goes_to_a_window_that_is_open() {
     drop(first);
     heard(&second);
 }
+
+#[cfg(feature = "reminder-clicks")]
+#[test]
+fn a_click_on_a_timed_reminder_goes_to_the_window_that_set_it() {
+    use crate::answer::Mailbox;
+    struct Clicked(mpsc::Sender<()>);
+    impl Service for Clicked {
+        fn invoke(&mut self, ctx: &Context, operation: &str, _: &Fields) -> Result<Json, String> {
+            if operation == local::SCHEDULE {
+                ctx.opener()?.open(None);
+                let _ = self.0.send(());
+            }
+            Ok(Json::Null)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Clock(Arc::new(1_000.into()));
+    let (log, shown) = mpsc::channel();
+    let schema = serde_json::to_vec(&exact_pkg_notifications::schema()).unwrap();
+    let package = Package::linked(&schema, move || Box::new(Clicked(log)));
+    let shared = package.unwrap().with_times((), clock.clone()).shared();
+    let [first, second] = [(); 2].map(|()| Arc::<Mailbox>::default());
+    let [(_one, _), (mut two, ctx)] = [&first, &second].map(|window| {
+        let mut ctx = context(dir.path());
+        ctx.opener = Some(Opener::to(window));
+        let mut service = (shared.package().open)();
+        // The worker ticks again after each call.
+        for _ in 0..3 {
+            service.tick(&ctx);
+        }
+        (service, ctx)
+    });
+    assert_eq!(shared.owner.windows.lock().unwrap().len(), 2);
+    for (id, at) in [("tea", 2_000), ("walk", 3_000)] {
+        let args = reminder(id, Some(at));
+        two.invoke(&ctx, local::SCHEDULE, &args).unwrap();
+    }
+    let clicked = || [&first, &second].map(|window| window.take(true).len());
+    clock.0.store(2_500, Ordering::Release);
+    shown.recv_timeout(LIMIT).unwrap();
+    assert_eq!(clicked(), [0, 1]);
+    // Its window has closed, so the click goes to one that is open.
+    drop(second);
+    clock.0.store(3_500, Ordering::Release);
+    shown.recv_timeout(LIMIT).unwrap();
+    assert_eq!(first.take(true).len(), 1);
+}
