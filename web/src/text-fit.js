@@ -56,10 +56,16 @@ function fit(text){
   // A minimum in lh depends on the lines themselves. The word copy needs only
   // its width, so use a zero line height there to detect that dependency.
   copies[2].style.minHeight=text.style.minHeight;
+  // A hidden copy reports the cascaded height before layout turns auto into pixels.
+  copies[2].style.height=text.style.height;
+  copies[2].style.display='none';
   copies[2].style.lineHeight=0;
   text.after(...copies);
   const copied=copies.map(copy=>[copy,...copy.querySelectorAll('*')]);
   const [shown,all,word]=copies.map(copy=>getComputedStyle(copy));
+  const automatic=word.height==='auto';
+  copies[2].style.display='block';
+  copies[2].style.height='auto';
   const over=(length,room)=>parseFloat(length)>parseFloat(room)+.02;
   const fits=(size,height)=>{
     for(const nodes of copied)nodes.forEach((node,i)=>node.style.fontSize=points[i]*pixels(size)/points[0]+'px');
@@ -81,7 +87,6 @@ function fit(text){
   };
   // Size an automatic box from the lines that fit its minimum. A fixed or stretched
   // box can have more room once the parent has laid it out.
-  const automatic=!text.style.height||text.style.height==='auto';
   const target=automatic&&style.minHeight.endsWith('px')&&word.minHeight===style.minHeight&&parseFloat(style.minHeight);
   const wide=largest(most,'Infinity');
   const initial=draw(target?largest(wide,target):wide);
