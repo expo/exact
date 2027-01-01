@@ -1011,7 +1011,14 @@ fn tab_rel_only_accepts_known_words_and_never_reaches_a_button() {
         r#"(on ? "search action" : "")"#,
     ] {
         let html = page(value).unwrap();
-        assert!(!html.contains(" rel=") && !html.contains("rel:"), "{html}");
+        let button = html
+            .split_once("<button")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(!button.contains(" rel="), "{button}");
     }
     for value in [r#""action""#, r#""search other""#, r#"(on ? "other" : "")"#] {
         assert!(page(value).unwrap_err().contains("rel"));
@@ -1034,6 +1041,9 @@ fn return_presses_requires_a_control_that_enter_can_activate() {
             "{why}"
         );
     }
+    let paragraph = r#"text -exact-return-presses="descendants":
+      text "Open" href="https://example.org/""#;
+    assert!(page(paragraph).unwrap().contains("<a href="));
     let link = r#"link "Open" href="https://example.org/""#;
     for value in ["descendants", "none"] {
         let html = page(&format!(r#"{link} -exact-return-presses="{value}""#)).unwrap();

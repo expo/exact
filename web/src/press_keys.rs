@@ -27,6 +27,7 @@ pub(crate) fn return_targets(plan: &Plan) -> BTreeSet<usize> {
         .view_nodes()
         .filter_map(|(site, node)| {
             let native = node.node_type == NodeType::Pressable as u8
+                || props::has_prop(plan, site, PropId::Href) && crate::mode::run(plan, &node)
                 || node.node_type == NodeType::Control as u8
                     && nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button");
             let custom = || {

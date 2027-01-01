@@ -110,7 +110,7 @@ On iOS, a `textarea` can take the attribute itself. The web accepts it there too
 
 `keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
 
-On macOS, put `-exact-return-presses="descendants"` on a container to let Return press the focused button. A nested container can reset this with `-exact-return-presses="none"`. On the web both settings leave keyboard handling alone. Return already activates a focused button, link, disclosure summary or focusable box with a `press` action. Use the setting on one of these controls or its container. A text field keeps Return for editing or submission.
+On macOS, put `-exact-return-presses="descendants"` on a container to let Return press the focused button. A nested container can reset this with `-exact-return-presses="none"`. On the web both settings leave keyboard handling alone. Return already activates a focused button, link, disclosure summary or focusable box with a `press` action. For a button, put the setting on its container. A text field keeps Return for editing or submission.
 
 On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
 

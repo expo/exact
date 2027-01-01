@@ -347,7 +347,6 @@ test('a late wake grant cannot outlive its request or release the next one', () 
   expect(await log()).toEqual(['screen4']);
 }, display, 'wake'));
 
-
 test('a page without the wake API still handles presses', () => open(async ({ page, press }) => {
   await press('toggle');
   expect(await page.getByText('Clip').isVisible()).toBe(false);

@@ -1276,9 +1276,9 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
         focus();
       };
     });
-    for (const name of ['Home', 'Find', 'Again']) {
+    for (const [role, name] of [['tab', 'Home'], ['tab', 'Find'], ['button', 'Again']]) {
       expect(await page.locator('button[rel],[returnpresses],[-exact-return-presses]').count()).toBe(0);
-      await page.getByText(name, {exact:true}).press('Enter');
+      await page.getByRole(role, {name, exact:true}).press('Enter');
     }
     expect(await page.evaluate(() => asked)).toEqual(['1', '2', '3']);
   }, [], {}, engine);
