@@ -3,6 +3,45 @@
 use super::*;
 use crate::diagnostic;
 
+#[derive(Clone, Debug)]
+pub struct Build {
+    pub app: PathBuf,
+    pub out: PathBuf,
+    pub development: bool,
+    /// The id of an existing mount element. The fragment never emits that id.
+    pub fragment: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Prepared {
+    pub(crate) server: Option<Box<request::Server>>,
+    pub(crate) regions: Option<serde_json::Value>,
+    pub(crate) head_policies: Option<serde_json::Value>,
+    pub(crate) previews: Option<Box<preview::Deployment>>,
+    pub(crate) permissions_policy: Option<String>,
+    pub(crate) local_workers: bool,
+    pub(crate) reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
+    /// Authored statuses of a publication without a route table, which would carry them.
+    pub(crate) statuses: BTreeMap<String, u16>,
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    /// The encoded plan that `files` were emitted from.
+    pub(crate) plan: Vec<u8>,
+    pub(crate) assets: assets::Cache,
+    pub(crate) inputs_sha256: String,
+    pub(crate) app_data_wasm_sha256: Option<String>,
+    pub(crate) app_source_maps: Option<app_data::esm::PrivateMaps>,
+    pub(crate) closure: serde_json::Value,
+    pub(crate) control_needs: BTreeMap<String, control::Needs>,
+    pub(crate) static_route_reasons: BTreeMap<String, native_route::Reason>,
+    pub(crate) route_loading: Option<route_loading::Loading>,
+    pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
+    pub(crate) warnings: Vec<Diagnostic>,
+    pub(crate) layout_warnings: Vec<String>,
+    pub(crate) receipt: Option<build_record::Receipt>,
+    pub(crate) enumerated_urls: Vec<String>,
+    pub(crate) lowering_witness: Option<witness::LoweringWitness>,
+}
+
 /// Publication choices for comparing the deferred and full session paths.
 #[derive(Clone, Copy)]
 pub enum ColdEntries {
@@ -280,7 +319,7 @@ pub(crate) fn prepare_for(
                     let auth = contract::web_auth(&manifest.json).ok().flatten();
                     let streams = map.event_streams().into_iter().flatten();
                     let streams = streams.map(|(name, _)| name.to_string()).collect();
-                    (Box::new(plan), auth, streams)
+                    (Box::new(plan), auth, streams, map.module_aliases().to_vec())
                 });
             }
             Ok(prepared)
