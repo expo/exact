@@ -113,9 +113,16 @@ pub fn part_of_source(
     visible: Rect,
 ) -> Option<Rect> {
     let [x, y, w, h] = command.part?;
-    let part = Rect::snap(source.x as f32 + x, source.y as f32 + y, w, h).intersect(visible);
+    let (x, y) = (source.x as f32 + x, source.y as f32 + y);
+    let (left, top) = (x.floor(), y.floor());
+    // Rounding to the nearest edges can leave nothing of a small part.
+    let parts = [
+        Rect::snap(x, y, w, h),
+        Rect::snap(left, top, (x + w).ceil() - left, (y + h).ceil() - top),
+    ];
+    let mut parts = parts.into_iter().map(|part| part.intersect(visible));
     let last = || command.shown.map(|[x, y, w, h]| Rect::new(x, y, w, h));
-    (!part.is_empty()).then_some(part).or_else(last)
+    parts.find(|part| !part.is_empty()).or_else(last)
 }
 
 impl Painted {

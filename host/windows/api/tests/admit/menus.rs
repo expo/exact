@@ -255,12 +255,16 @@ fn a_modal_dialog_with_popover_can_report_its_toggle() {
     column:
       button "Show" press=show
       dialog id="info" aria-label="Info" popover="auto" toggle=told:
-        text shown
+        button shown press=show
 "#;
-    assert_eq!(
-        admit(&plan(page), &App::default()).unwrap(),
-        Runner::Standard
-    );
+    for role in ["", " role=\"menu\""] {
+        let page = page.replace("popover=\"auto\"", &format!("popover=\"auto\"{role}"));
+        let runner = admit(&plan(&page), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{role}");
+    }
+    // Without an `id`, nothing opens it.
+    let message = refused(&plan(&page.replace(" id=\"info\"", "")));
+    assert!(message.contains("give a panel an `id`"), "{message}");
 }
 
 /// An action opens a panel or a menu beside a named element of the page.

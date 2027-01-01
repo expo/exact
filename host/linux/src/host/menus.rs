@@ -1,5 +1,7 @@
 //! Open menus and hints, and how a menu or a dialog closes.
 use super::*;
+#[cfg(feature = "popover-actions")]
+use exact_core_engine::terminal_menus::Command;
 use exact_core_engine::terminal_menus::{Binding, Panel};
 
 /// What `root` is as a panel. A GTK window without context menus admits none.
@@ -171,29 +173,70 @@ impl<
         }
     }
 
-    /// Keep the order in which an action opens and closes popovers and dialogs.
+    /// Keep the order in which an action opens, closes and toggles popovers and dialogs.
     #[cfg(feature = "popover-actions")]
     pub(super) fn note_moved(&mut self, name: &str, arguments: &[Value]) {
-        let target = match name {
-            "showModal" | "close" | "hidePopover" => 0,
-            "showPopover" | "togglePopover" => arguments.len().saturating_sub(2),
+        let last = arguments.len().saturating_sub(2);
+        let (target, opens) = match name {
+            "showModal" => (0, Some(true)),
+            "close" | "hidePopover" => (0, Some(false)),
+            "showPopover" => (last, Some(true)),
+            "togglePopover" => (last, None),
             _ => return,
         };
         let id = arguments.get(target).and_then(Value::as_str);
-        self.moved.extend(id.map(str::to_owned));
+        self.moved.extend(id.map(|id| (id.to_owned(), opens)));
     }
 
-    /// The rectangle of a `DOMRect` if some of it lies in `source`.
+    /// The rectangle of a `DOMRect` if some of it shows in `source`, by the painter's rounding.
     #[cfg(feature = "popover-actions")]
     fn area(&self, source: u32, area: &[Value]) -> Option<[f32; 4]> {
-        let source = self.snapshot.item(source)?.node;
         let mut part = [0.; 4];
         for (side, value) in part.iter_mut().zip(area) {
             *side = value.as_number()? as f32;
         }
-        let [x, y, w, h] = part;
-        let inside = x < source.width && y < source.height && x + w > 0. && y + h > 0.;
-        (inside && w > 0. && h > 0. && part.iter().all(|side| side.is_finite())).then_some(part)
+        let [_, _, w, h] = part;
+        if !(w > 0. && h > 0. && part.iter().all(|side| side.is_finite())) {
+            return None;
+        }
+        let (mut x, mut y) = (0., 0.);
+        let mut clip = crate::Rect::new(0, 0, self.size.0 as i32, self.size.1 as i32);
+        let path = std::iter::successors(Some(source), |&id| self.snapshot.parent(id));
+        for id in path.collect::<Vec<_>>().into_iter().rev() {
+            let node = &self.snapshot.item(id)?.node;
+            (x, y) = (x + node.x, y + node.y);
+            // Only the next frame knows where these show. What they clip themselves is known.
+            let elsewhere = self.companion.node(id).is_some_and(|meta| {
+                meta.sticky
+                    || meta.motion.is_some()
+                    || meta.popover.is_some()
+                    || meta.semantic_tag.as_deref() == Some("dialog")
+            });
+            if elsewhere || self.navigation.fixed.iter().any(|f| f.node == id) {
+                clip = crate::Rect::new(i32::MIN / 2, i32::MIN / 2, i32::MAX, i32::MAX);
+            }
+            if id == source {
+                let source = crate::Rect::snap(x, y, node.width, node.height);
+                let command = Command {
+                    part: Some(part),
+                    ..Command::default()
+                };
+                let shown = crate::paint::part_of_source(&command, source, source.intersect(clip));
+                return shown.map(|_| part);
+            }
+            if let Some((port, _)) = self.snapshot.row::<ClipRect>(id) {
+                let port = crate::Rect::snap(x + port.x, y + port.y, port.width, port.height);
+                clip = clip.intersect(port);
+            }
+            if node.flags & flag::SCROLLS != 0 {
+                #[cfg(feature = "pointing")]
+                {
+                    x -= self.offset_across(id).round();
+                }
+                y -= self.offset(id).round();
+            }
+        }
+        None
     }
 
     /// Keep what was pressed with each popover that its action opened since `serial`.
@@ -245,9 +288,17 @@ impl<
             .map(|p| (*p, false))
             .chain(opened.map(|p| (*p, true)));
         let mut changes: Vec<_> = changes.collect();
-        changes.sort_by_key(|((node, _), _)| {
-            let id = self.companion.node(*node).and_then(|m| m.id.as_ref());
-            id.and_then(|id| moved.iter().rposition(|moved| moved == id))
+        changes.sort_by_key(|&((node, _), open)| {
+            let id = self.companion.node(node)?.id.as_ref()?;
+            // The last command that changed it. One that found it so already does not count.
+            let (mut shown, mut by) = (!open, None);
+            for (i, (_, opens)) in moved.iter().enumerate().filter(|(_, m)| m.0 == *id) {
+                let opens = opens.unwrap_or(!shown);
+                if opens != shown {
+                    (shown, by) = (opens, Some(i));
+                }
+            }
+            by
         });
         for (popover, open) in changes {
             self.engine.terminal_popover_event(popover, open)?;

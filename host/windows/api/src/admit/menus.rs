@@ -219,19 +219,15 @@ impl Report<'_> {
             let panel = !menu(plan, node)
                 && text(PropId::AccessibilityRole) != Some("tooltip")
                 && matches!(text(PropId::Popover), Some("auto" | "manual"));
+            // `showModal` can be all that opens a dialog, by its `id`.
+            let opens = menus.opens(plan, node)
+                || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
                 _ if tip && !menus.opens(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
-                _ if system && menus.opens(plan, node) => None,
-                _ if panel
-                    && !submenu
-                    && !menus.icon(plan, node)
-                    // `showModal` can be all that opens a dialog.
-                    && (menus.opens(plan, node) || text(PropId::SemanticTag) == Some("dialog")) =>
-                {
-                    None
-                }
+                _ if system && opens => None,
+                _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
             }
         } else if has(PropId::PositionAnchor) {
