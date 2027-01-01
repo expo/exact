@@ -97,7 +97,7 @@ pub use kotlin_native::{
     REQUIRED_KOTLIN_NATIVE_VERSION,
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{check_service_grants, services_need, ServicesNeed};
+pub use services::{check_service_grants, services_need, stream_sources, ServicesNeed};
 pub use swift::swift_types_source;
 pub use swift_sdk::{
     check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
@@ -275,15 +275,19 @@ impl Language {
     /// The exported source names declared in the text of this language's app file. The export
     /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
+        Ok(self.exports_in(text)?.sources)
+    }
+
+    fn exports_in(self, text: &str) -> Result<direct::ExportDecl, String> {
         match self {
-            Self::Rust => Ok(direct::parse_export_header(text)?.sources),
-            Self::C => Ok(direct_c::parse_c_export_header(text)?.sources),
-            Self::Cpp => Ok(direct_cpp::parse_cpp_export_header(text)?.sources),
-            Self::Zig => Ok(direct_zig::parse_zig_export_header(text)?.sources),
-            Self::Laser => Ok(direct_laser::parse_laser_export_header(text)?.sources),
-            Self::Blood => Ok(direct_blood::parse_blood_export_header(text)?.sources),
-            Self::Swift => Ok(direct_swift::parse_swift_export_header(text)?.sources),
-            Self::Kotlin => Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources),
+            Self::Rust => direct::parse_export_header(text),
+            Self::C => direct_c::parse_c_export_header(text),
+            Self::Cpp => direct_cpp::parse_cpp_export_header(text),
+            Self::Zig => direct_zig::parse_zig_export_header(text),
+            Self::Laser => direct_laser::parse_laser_export_header(text),
+            Self::Blood => direct_blood::parse_blood_export_header(text),
+            Self::Swift => direct_swift::parse_swift_export_header(text),
+            Self::Kotlin => direct_kotlin::parse_kotlin_export_header(text),
         }
     }
 }

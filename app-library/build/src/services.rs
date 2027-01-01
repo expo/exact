@@ -578,6 +578,40 @@ fn uses_platform_code(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+/// Sources that can open streams. A callback API can open a stream at run time
+/// from any exported handler, so the unit of detection there is one library.
+pub fn stream_sources(app: &Path) -> Result<BTreeSet<String>, String> {
+    let code = compiled_code(app);
+    let mut names = BTreeSet::new();
+    for (lang, path) in crate::detect_all(app)? {
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut export = lang.exports_in(&text)?;
+        let library = code.iter().find(|c| c.language == lang);
+        let combined = library.map_or(text.as_str(), |c| c.text.as_str());
+        match lang {
+            Language::Rust => {}
+            Language::Swift => {
+                export.stream_sources = crate::direct_swift::detect_swift_stream_sources(
+                    combined,
+                    export.app_type.as_deref(),
+                    &export.sources,
+                );
+            }
+            Language::Kotlin => {
+                crate::direct_kotlin::detect_kotlin_stream_sources(combined, &mut export)
+            }
+            _ => {
+                if library.is_some_and(|c| uses_streams_code(std::slice::from_ref(c))) {
+                    names.extend(export.sources);
+                }
+            }
+        }
+        names.extend(export.stream_sources.into_keys());
+    }
+    Ok(names)
+}
+
 fn uses_streams_code(code: &[CodeText]) -> bool {
     Names {
         any: &[

@@ -8,8 +8,8 @@ use exact_library_build::{
 };
 pub use exact_library_build::{
     capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
-    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
-    KotlinNativeDevCompiler, Language,
+    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources,
+    stream_sources, Host, KotlinNativeDevCompiler, Language,
 };
 use std::{process::Command, result::Result};
 

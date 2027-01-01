@@ -446,6 +446,10 @@ final class App {
     )
     .unwrap();
     assert_eq!(
+        stream_sources(sw.path()).unwrap(),
+        BTreeSet::from(["run".into()])
+    );
+    assert_eq!(
         services_need(sw.path(), &empty),
         ServicesNeed {
             sockets: true,
@@ -489,6 +493,10 @@ class App {
 "#,
     )
     .unwrap();
+    assert_eq!(
+        stream_sources(kt.path()).unwrap(),
+        BTreeSet::from(["run".into()])
+    );
     assert_eq!(
         services_need(kt.path(), &empty),
         ServicesNeed {

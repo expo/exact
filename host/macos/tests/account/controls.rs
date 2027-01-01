@@ -359,6 +359,16 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
 
 #[test]
 fn account_collection_refuses_compiled_streams_in_check_and_build() {
+    check_account_export("transcript", "Stream<String>");
+    check_account_export("transcript", "Stream <String>");
+}
+
+#[test]
+fn account_collection_accepts_an_unused_compiled_stream() {
+    check_account_export("title", "Stream<String>");
+}
+
+fn check_account_export(call: &str, stream_type: &str) {
     let app = account_app("controls");
     let dir = app.path();
     let entry = dir.join("app.contract");
@@ -366,7 +376,7 @@ fn account_collection_refuses_compiled_streams_in_check_and_build() {
         .unwrap()
         .replace(
             "  resource wall",
-            "  resource label = transcript() as shape string else empty()\n  resource wall",
+            &format!("  resource label = {call}() as shape string else empty()\n  resource wall"),
         )
         .replace(r#"text "Alerts""#, "text label");
     fs::write(entry, source).unwrap();
@@ -374,13 +384,17 @@ fn account_collection_refuses_compiled_streams_in_check_and_build() {
         dir.join("app.rs"),
         r#"#[derive(Default)]
 struct App;
-exact_app::export!(App: transcript);
+exact_app::export!(App: transcript, title);
 impl App {
-    async fn transcript(&self, out: exact_app::Stream<String>) -> Result<(), exact_app::Error> {
+    async fn title(&self) -> Result<String, exact_app::Error> {
+        Ok("Room".into())
+    }
+    async fn transcript(&self, out: exact_app::Stream <String>) -> Result<(), exact_app::Error> {
         out.send("general".into()).await
     }
 }
-"#,
+"#
+        .replace("Stream <String>", stream_type),
     )
     .unwrap();
     let contract::PortCompiled::Collection(compiled) =
@@ -388,6 +402,16 @@ impl App {
     else {
         panic!("expected collection")
     };
+    if call == "title" {
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(dir, None, true).unwrap();
+        let mut config = MacosAppConfig::load(dir).unwrap();
+        let manifest = contract::Manifest::read(dir).unwrap();
+        let selected = select_session(&presented, &mut config, true, dir, &manifest.json);
+        assert!(selected.archive_plan.app_code);
+        assert!(!selected.archive_plan.app_services.streams);
+        return;
+    }
     let message = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(
         message.contains("compiled streams") && message.contains("single value"),

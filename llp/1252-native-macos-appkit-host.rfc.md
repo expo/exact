@@ -2578,8 +2578,11 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-Refuse compiled streams in this product until the door can check every
-sample and the account host can pace it on a display frame.
+Refuse calls to compiled streams until the door can check every sample
+and the account host can pace it on a display frame. Match the plan's
+calls to the stream parameters of Rust, Swift and Kotlin exports.
+For callback APIs that can open a stream at run time, check each
+library the plan calls.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

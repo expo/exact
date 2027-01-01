@@ -746,12 +746,19 @@ fn local_collection_delivers_both_stream_modes() {
     .unwrap();
     fs::write(
         app.join("app.contract"),
-        r#"type Room = { id: string }
+        r#"type Room = { id: string, label: string }
 collection rooms: Room key id origin:
   order (id)
 component App:
   resource caption = transcript("general") as shape string else empty()
   resource count = updates() as shape number else empty()
+  task record when count > 0 key=count:
+    change(save)
+  action save:
+    if count == 1:
+      write rooms.put(Room(id="general", label="draft"))
+    if count == 2:
+      write rooms.set("general", label="published")
   view:
     column:
       text caption testId=`caption-${caption}`
@@ -759,7 +766,7 @@ component App:
       list virtualized=true height=160 estimated-item-height=40:
         for room in rooms:
           row height=40:
-            text room.id
+            text room.label testId=room.label
 "#,
     )
     .unwrap();
@@ -815,7 +822,7 @@ let exactApp = exactExport(Counts.self, "updates")
     let probe = run_probe(
         &product.executable,
         &out.path().join("rooms.json"),
-        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000"),
         &[
             "--exact-origin-dir",
             out.path().join("store").to_str().unwrap(),
@@ -823,7 +830,9 @@ let exactApp = exactExport(Counts.self, "updates")
     );
     let texts = probe_texts(&probe);
     assert!(
-        texts.contains(&"general-done".into()) && texts.contains(&"2".into()),
+        texts.contains(&"general-done".into())
+            && texts.contains(&"2".into())
+            && texts.contains(&"published".into()),
         "{probe}"
     );
 }

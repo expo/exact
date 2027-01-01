@@ -618,10 +618,14 @@ fn select_session(
     dir: &Path,
     manifest: &serde_json::Value,
 ) -> SelectedPlan {
-    let services = config
+    let mut services = config
         .app_code
         .then(|| app_code::services_need(dir, manifest))
         .unwrap_or_default();
+    // Account admission has ruled out calls to streaming exports.
+    if app.account.is_some() {
+        services.streams = false;
+    }
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
     if services.streams || services.refresh {
