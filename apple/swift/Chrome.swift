@@ -893,7 +893,11 @@ extension SessionView {
         barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
-        let image = symbolImage(symbol, points: 22)
+        let points = symbol.isEmpty ? nil : s.firstChild(id, only: true).flatMap { s.font($0) }
+        var image = symbolImage(symbol, points: points.map { CGFloat($0) } ?? 22)
+        if let points, image?.isSymbolImage == true {
+          image = image?.applyingSymbolConfiguration(.init(pointSize: CGFloat(points)))
+        }
         let role = barRole(item.flags)
         // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
         let spinner = barSpinner(symbol)

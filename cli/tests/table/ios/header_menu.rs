@@ -4,7 +4,7 @@ use super::run;
 /// names that button once, also when it is not the one that opens the menu.
 #[test]
 fn a_header_menu_refusal_names_the_button_whose_style_draws_a_box() {
-    let check = |done: &str, more: &str, header: &str| {
+    let check = |done: &str, more: &str, header: &str, label: &str| {
         let app = format!(
             r##"routes nav:
   home "/"
@@ -19,7 +19,7 @@ component App:
           header{header}:
             h1 "Letter"
             button "Done" press=set("d"){done}
-            button popovertarget="m" aria-label="More":
+            button popovertarget="m"{label}:
               image "symbol:more"{more}
           column id="m" popover="auto" role="menu":
             button "A" press=set("a") popovertarget="m" popovertargetaction="hide"
@@ -33,6 +33,14 @@ component App:
             .map(|f| (f.range.unwrap().line, f.message, f.related.len()))
             .collect::<Vec<_>>()
     };
+    let unnamed = check("", " aria-hidden=true", "", "");
+    assert!(
+        unnamed
+            .iter()
+            .any(|(_, message, _)| message.contains("aria-label")),
+        "{unnamed:?}"
+    );
+    let check = |done, more, header| check(done, more, header, r#" aria-label="More""#);
     for (done, more, line, related, named) in [
         (
             " background-color=\"#fff\"",
@@ -42,7 +50,16 @@ component App:
             "its `background-color`",
         ),
         (" appearance=\"none\"", "", 13, 0, "its `appearance`"),
-        ("", " width=22 height=22", 14, 0, "not `width`"),
+        ("", " width=22 height=24", 14, 0, "not `width`"),
+        ("", " height=24", 14, 0, "`height`"),
+        (
+            "",
+            " aria-hidden=false alt=\"Menu\"",
+            14,
+            0,
+            "`aria-hidden`",
+        ),
+        ("", " width=0 height=0", 14, 0, "`width`"),
         ("", " color=\"red\"", 14, 0, "not `color`"),
         (
             " background-color=\"#fff\"",
@@ -64,5 +81,13 @@ component App:
             "{done}{more} in a header of its own: {own:?}"
         );
     }
-    assert!(check("", "", "").is_empty());
+    for more in [
+        "",
+        " width=24 height=24",
+        " aria-hidden=true",
+        " width=24 height=24 aria-hidden=true",
+    ] {
+        let found = check("", more, "");
+        assert!(found.is_empty(), "{more}: {found:?}");
+    }
 }

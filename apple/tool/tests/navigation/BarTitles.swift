@@ -1401,3 +1401,10 @@ extension ChromeBarItemsMain {
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 }
+
+extension Snapshot {
+  func firstChild(_ id: UInt32, only: Bool) -> UInt32? {
+    let kids = children(id)
+    return only && kids.count != 1 ? nil : kids.first
+  }
+}

@@ -292,3 +292,54 @@ component App:
         visible.native_reasons
     );
 }
+
+#[test]
+fn a_named_header_symbol_opens_a_menu() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggle:
+    favorite = !favorite
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            button press=toggle aria-label="Favorite":
+              image "symbol:star" width=16 height=16 aria-hidden=true
+            h2 "Event"
+            button popovertarget="actions" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+          column id="actions" popover="auto" role="menu":
+            button "Favorite" role="menuitem" press=toggle popovertarget="actions" popovertargetaction="hide"
+"#;
+    for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+        let inspect = inspect_app(sdk);
+        let result = inspect(source);
+        assert!(result.stampable, "{:?}", result.native_reasons);
+        for (from, to, token) in [
+            ("height=24", "height=20", "width"),
+            ("width=24 height=24", "color=\"red\"", "color"),
+            (
+                "height=24 aria-hidden=true",
+                "height=24 aria-hidden=false alt=\"Menu\"",
+                "aria-hidden",
+            ),
+            ("press=toggle popovertarget", "popovertarget", "press"),
+            ("action=\"show\"", "action=\"hide\"", "popovertargetaction"),
+            ("action=\"show\"", "action=\"show\" press=toggle", "press"),
+        ] {
+            let result = inspect(&source.replace(from, to));
+            assert!(
+                !result.stampable
+                    && result
+                        .native_reasons
+                        .iter()
+                        .any(|r| r.detail.contains(&format!("`{token}`"))),
+                "{to}: {:?}",
+                result.native_reasons
+            );
+        }
+    }
+}

@@ -82,6 +82,7 @@ func macSidebarDivider(_ owner: MacToolbarHost, _ id: NSToolbarItem.Identifier) 
       let title = "a b"
       let display = "Choice"
       let symbol = ""
+      let points: Float? = nil
       let enabled = true
       let scopes = row.flags & 1024 != 0
       // Project the selector.

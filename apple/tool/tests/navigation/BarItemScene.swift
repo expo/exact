@@ -179,6 +179,7 @@ final class Snapshot {
   var generations: [UInt32: UInt32] = [:]
 
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
+  func font(_ id: UInt32) -> Float? { id == 91 ? 24 : nil }
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func node(_ id: UInt32) -> ExactSceneNode? {
@@ -830,9 +831,11 @@ struct ChromeBarItemsMain {
     snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 24] =
       "0:9:gearshape8:Settings"
 
+    snap.kids[24] = [91]
     snap.colours[24] = ExactSceneTextColour(light: 0xff00_00ff, dark: 0x0000_ffff)
     snap.faces[24] = ButtonFaceOverride(style: borderedProminentStyle)
     session.applyNavigationChrome(changed: true, coverage: [21])
+    check(session.symbolPoints == 24, "lost the bar symbol point size")
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
 

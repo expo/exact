@@ -591,6 +591,13 @@ pub(super) fn name_bar_buttons(
     let popover = Some("host.ios.unpresented-popover");
     let menu = refusals.iter_mut().find(|r| r.key.as_deref() == popover);
     let Some(menu) = menu else { return };
+    if let Some((id, rule)) = exact_apple_stamp::classify::menu_button_error(ctx.plan, &menu.nodes)
+    {
+        menu.message = rule;
+        menu.guidance = None;
+        menu.nodes = vec![id];
+        return;
+    }
     let boxed = ctx.map.boxed_bar_buttons(ctx.plan, &menu.nodes);
     let Some((_, style)) = boxed.first() else {
         return;

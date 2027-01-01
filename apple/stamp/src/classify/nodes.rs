@@ -309,3 +309,72 @@ fn row_default(mounts: &Mounts, node: &NodesRow, b: &BindingsRow, glyph_conflict
         _ => false,
     }
 }
+
+pub(crate) fn other_action(plan: &Plan, node: &NodesRow) -> Option<exact_schema::PropId> {
+    use exact_schema::PropId::*;
+    let actions = [Commandfor, Command, ContextPopover, Popover, Href];
+    node_props(plan, node).find_map(|b| actions.into_iter().find(|&key| key as u16 == b.id))
+}
+
+/// Point to the cause when a bad menu action also disqualifies its opener.
+pub fn menu_button_error(plan: &Plan, refused: &[NodesId]) -> Option<(NodesId, String)> {
+    use crate::popovers::{last_prop, single_constant_word};
+    use exact_core_plan::native_tables::{is_popover_hide_action, is_popover_show_action};
+    use exact_schema::PropId::*;
+    let prop = |id, key| last_prop(plan, &plan.node(id), key);
+    let word = |id, key| single_constant_word(plan, &prop(id, key)?);
+    for &id in refused {
+        let node = plan.node(id);
+        if prop(id, Popovertarget).is_none() {
+            continue;
+        }
+        let action = word(id, Popovertargetaction);
+        let parent = node
+            .parent
+            .filter(|&p| word(p, AccessibilityRole).as_deref() == Some("menu"));
+        if let Some(menu) = parent {
+            if word(menu, Id)
+                .zip(word(id, Popovertarget))
+                .is_some_and(|(name, target)| name != target)
+            {
+                return Some((
+                    id,
+                    "Set `popovertarget` on this menu action to its menu's `id`.".into(),
+                ));
+            }
+            if !action.as_deref().is_some_and(is_popover_hide_action) {
+                return Some((id, r#"A menu action cannot show its own menu. Use `popovertargetaction="hide"` on the action and "show" on the button that opens the menu."#.into()));
+            }
+            if !node
+                .handlers
+                .iter()
+                .any(|h| plan.handler(h).event == exact_plan::EventKind::Press)
+            {
+                return Some((id, "Give this menu action a `press` handler.".into()));
+            }
+        } else if ancestor_nodes(plan, node.parent, node.arm)
+            .into_iter()
+            .any(|p| word(p, SemanticTag).as_deref() == Some("header"))
+        {
+            if prop(id, Popovertargetaction).is_some()
+                && !action.as_deref().is_some_and(is_popover_show_action)
+            {
+                return Some((
+                    id,
+                    r#"Set `popovertargetaction` on the header button to "show"."#.into(),
+                ));
+            }
+            if let Some(h) = node.handlers.iter().next() {
+                let event = plan.handler(h).event.name();
+                return Some((
+                    id,
+                    format!("Remove `{event}` from the header button so a tap opens its menu."),
+                ));
+            }
+            if let Some(key) = other_action(plan, &node) {
+                return Some((id, format!("Remove `{}` from the header button that opens the menu with `popovertarget`.", key.name())));
+            }
+        }
+    }
+    None
+}
