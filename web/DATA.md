@@ -626,7 +626,17 @@ If the text or its faces change in the page, set `"web_live_markdown": true` as 
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. A prefix token becomes a pill when it starts a word, ends in whitespace and has a matching face. The field keeps the original text, including any Markdown punctuation.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.`, the period stays outside the pill. A face for the whole token wins, so you can also name a file such as `@src/lib.rs`.
+
+```contract
+atom mention prefix="@" role="none"
+
+component Message:
+  view:
+    text "Hi @ada" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+```
+
+A plain field keeps the original text, including any Markdown punctuation. You can supply a face when the person edits the field.
 
 ```contract
 atom mention prefix="@" role="none"
@@ -643,7 +653,7 @@ component Recipients:
       text draft
 ```
 
-Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
+Here the first edit draws a person symbol beside “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. When you select the pill, Copy, Cut and drag give other apps `Ada` as plain text and HTML. Another field with `atoms` gets `@ada` when the browser keeps the source, and `Ada` when it keeps only plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
 For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message).
 

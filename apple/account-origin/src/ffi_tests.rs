@@ -309,6 +309,12 @@ fn a_start_time_in_the_opening_account_view() {
 }
 
 #[cfg(feature = "account-modules")]
+fn take(host: &mut support::Host) -> Vec<exact_apple_session::app_modules::Notice> {
+    let mount = host.origin.mount();
+    crate::modules::Modules::take(&mut host.origin, mount, &[])
+}
+
+#[cfg(feature = "account-modules")]
 #[test]
 fn call_events_follow_the_committed_login() {
     use crate::modules::{Modules, Operation};
@@ -354,7 +360,7 @@ fn call_events_follow_the_committed_login() {
     world.app = compiled;
     let mut host = world.begin();
     host.settle();
-    assert!(host.origin.registration() == Err(Unheld::Moved) && host.origin.take().is_empty());
+    assert!(host.origin.registration() == Err(Unheld::Moved) && take(&mut host).is_empty());
     host.sign_in("acct-a");
     let first = host.origin.registration().unwrap();
     world.keychain.fail("copy", -50);
@@ -366,7 +372,7 @@ fn call_events_follow_the_committed_login() {
     let mut host = world.begin();
     host.settle();
     assert_eq!(host.origin.registration(), Err(Unheld::Unreadable));
-    assert!(host.origin.take().is_empty());
+    assert!(take(&mut host).is_empty());
     assert_eq!(host.account().0, "locked");
     world.keychain.locked.store(false, SeqCst);
     host.origin.protected_data_available();
@@ -388,13 +394,13 @@ fn call_events_follow_the_committed_login() {
         "no retry for a busy mount"
     );
     assert!(
-        host.origin.take().is_empty(),
+        take(&mut host).is_empty(),
         "reader dispatched before binding"
     );
     drop(lease);
     host.settle();
     assert_eq!(host.origin.registration(), Ok(first.clone()));
-    let calls = host.origin.take();
+    let calls = take(&mut host);
     let [Notice::Start {
         id, stream: true, ..
     }] = calls.as_slice()
@@ -407,7 +413,7 @@ fn call_events_follow_the_committed_login() {
     drop(lease);
     host.settle();
     assert!(host.origin.perform(*id, Operation::Live));
-    assert!(host.origin.take().is_empty());
+    assert!(take(&mut host).is_empty());
     let sample = |kind: &str| {
         let (id, token) = if kind == "token" {
             ("", "ff")
@@ -433,14 +439,14 @@ fn call_events_follow_the_committed_login() {
         .origin
         .perform(*id, Operation::Sample(&sample("incoming"))));
     assert!(host.origin.perform(*id, Operation::Live));
-    assert!(host.origin.take().is_empty());
+    assert!(take(&mut host).is_empty());
     drop(lease);
     // The lease is free, but no pump has delivered Incoming yet.
     assert!(host
         .origin
         .perform(*id, Operation::Sample(&sample("answer"))));
     host.settle();
-    let sent = host.origin.take();
+    let sent = take(&mut host);
     let [Notice::Start {
         id: signal, args, ..
     }, Notice::Start { args: answer, .. }] = sent.as_slice()
@@ -461,10 +467,10 @@ fn call_events_follow_the_committed_login() {
     let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
     assert!(!host.origin.perform(*signal, Operation::Live));
     assert!(!host.origin.perform(*signal, Operation::Live));
-    assert!(host.origin.take().is_empty());
+    assert!(take(&mut host).is_empty());
     drop(lease);
     host.settle();
-    assert!(matches!(host.origin.take().as_slice(), [Notice::Start { id, .. }] if id == signal));
+    assert!(matches!(take(&mut host).as_slice(), [Notice::Start { id, .. }] if id == signal));
     assert!(host.origin.perform(*signal, Operation::Live));
     world.sign_out_elsewhere();
     assert!(host.origin.perform(*id, Operation::Live));

@@ -1117,3 +1117,37 @@ fn a_platform_colour_of_a_design_links() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn platform_paint_keeps_names_apart_even_when_the_fallbacks_match() {
+    let source = r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, macos systemTealColor, #ff00ff)"
+  line="-exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, #ff00ff)"
+component Board:
+  state swap = false
+  view:
+    column color=(swap ? "dot" : "line"):
+      text "Inherited"
+      text "Direct" color="-exact-platform-color(ios tintColor, macos controlAccentColor, #ff00ff)"
+      box height=20 background-color=(swap ? "line" : "dot")
+      box height=20 background-color="-exact-platform-color(ios systemTealColor, macos systemTealColor, #ff00ff)"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for links in [
+        exact_core_link::emit_uikit(&plan, false, false, true, true),
+        exact_core_link::emit_appkit(&plan, false, false, true, true),
+    ] {
+        let links = links.unwrap();
+        for reader in ["PlatformColor(", "platform_background("] {
+            let ids: std::collections::BTreeSet<_> = links
+                .split(reader)
+                .skip(1)
+                .map(|tail| tail.split_once(',').unwrap().0)
+                .collect();
+            assert!(ids.len() >= 2, "{reader} {ids:?}");
+        }
+    }
+    let android = exact_core_link::emit_android(&plan).unwrap();
+    assert!(!android.contains("PlatformColor("));
+    assert!(!android.contains("platform_background("));
+}

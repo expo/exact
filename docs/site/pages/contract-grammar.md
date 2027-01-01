@@ -381,12 +381,12 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
-  On the web, iOS, macOS and Android, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
-  For a lesson chime in a music app, keep `"audio_session": "playback"` in `app.json` and call `playSound("assets/chime.wav", session="ambient")` after declaring the file. On iOS the chime follows the silent switch and mixes with other apps. iOS skips the chime if an instrument, audio or video holds playback when the chime is due. An instrument that starts at the same time wins. Starting one during a chime ends that chime and leaves later chimes scheduled. On Android, macOS and the web the option leaves playback unchanged. `playSounds(hits)` uses the app’s policy.
+  On the web, iOS, macOS, Android and Linux, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  For a lesson chime in a music app, keep `"audio_session": "playback"` in `app.json` and call `playSound("assets/chime.wav", session="ambient")` after declaring the file. On iOS the chime follows the silent switch and mixes with other apps. iOS skips the chime if an instrument, audio or video holds playback when the chime is due. An instrument that starts at the same time wins. Starting one during a chime ends that chime and leaves later chimes scheduled. On Android, macOS, Linux and the web the option leaves playback unchanged. `playSounds(hits)` uses the app’s policy.
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
   `playSound("assets/rain.wav", group="rain", loop=true)` repeats the clip without a gap. It ends on `stopSounds(group="rain")`, on a new hit in its group, or when the person leaves the page that started it. A sheet that opens over the page does not end it.
-  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
-  Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`. On iOS, a `canvas` drawer also rules out sounds.
+  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android and Linux). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
+  Linux plays them in a [window whose presenter has the `sounds` feature](platforms/linux.md#play-short-sounds). Windows refuses `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`. On iOS, a `canvas` drawer also rules out sounds.
   The prebuilt hosts that `exact build ios` stamps lack a sound player. `exact dev ios` plays sounds. An app that also uses a Swift or Rust provider needs a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). On a Mac with Xcode, that CLI [links the whole app](platforms/ios.md#build-the-app) with its sounds. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`.
   Installed Android toolchains refuse sounds too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`.
@@ -509,7 +509,7 @@ A link with a declared scheme is a pill even without a face, so `atomFaces=[]` i
 
 The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. All three hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. On iOS, macOS and Android a selection takes a pill whole.
 
 In a `textarea` on iOS, macOS and Android the value stays the source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
@@ -519,12 +519,18 @@ For a field in which only the tokens are special, such as a list of recipients, 
 atom mention prefix="@"
 
 component Recipients:
-  state to = "@ada and *you* "
+  state to = "Hi @ada"
   action edit(v: string):
     to = v
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
+
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. In `Hi @ada.` the period stays outside the pill. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 
@@ -602,6 +608,7 @@ component Edit(id: number):
 - The `routes` header takes optional `back="back"` (back action name), `shell=Component` and `pending=Component` (default guard pending component).
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or a unit enum (one without payload fields): `/item/:id: uint`.
 - A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
+- For an enum parameter such as `:lang: Locale`, `path("help", Locale.Ja)` takes a value of that enum or the name of a variant as text. `exact check` refuses a literal that names no variant (`route-param-value`). The router checks other text when the app navigates.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
 - `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names. The `: type` is optional (defaults to `string`), and `identity` marks a parameter that identifies the screen visit.
 - The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
@@ -766,6 +773,39 @@ component Choice(label: string, chosen: action(string)):
 - In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
+
+A web build can share a button body when its background reads the button’s state. Put the button’s `id` on the button and draw `children` beside the `svg`. Each call keeps its own corner radius. A string prop can supply the fill when the compiler can trace it through the calls to literal colors.
+
+```contract
+component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column gap=8:
+      ActionButton(id="save", paint="#2563eb", press=inc):
+        text "Save"
+      ActionButton(id="send", paint="#475569", press=inc):
+        text "Send"
+      text `${count}`
+
+component ActionButton(id: string, paint: string, press: action()):
+  slot
+  state down = false
+  action onDown:
+    down = true
+  action onUp:
+    down = false
+  derive radius = down ? 8 : 20
+  view:
+    button id=id press=press pointerdown=onDown pointerup=onUp appearance="none" position="relative" min-height=40 color="white":
+      svg position="absolute" left=0 top=0 width="100%" height="100%" aria-hidden=true:
+        rect x=0 y=0 width="100%" height="100%" rx=radius ry=radius fill=paint transition="rx 200ms ease, ry 200ms ease"
+      row position="relative" pointer-events="none":
+        children
+```
+
+Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Look for `remaining_inline_uses` of zero on `ActionButton`. If you put `children` inside the drawing, each call needs a copy so the compiler can lower the supplied shapes inside their `svg`.
 
 ### State and derived values
 
@@ -1547,6 +1587,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
+On all six platforms, `-exact-video-cuts="1:5,7:10"` plays two parts of one local file. The times are seconds in the file. Each end is exclusive. See [Play video and audio](../../@main/modules/BUILTINS.md#play-video-and-audio) for the file requirements and how to change the list.
+
 On Android, Linux and Windows and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
 ```text
@@ -2043,7 +2085,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
-| `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All six. [What the record says](interactions.md#open-a-menu-at-the-pointer). Windows refuses it on a text field and on a `text` inside another `text`. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
 | `longpress` | Any element | | | All five. The web, iOS, macOS and Android need a matching `gesture`. macOS sends it from a button, a box, a text or an image. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"` on a container. |
 | `swipeleft`, `swiperight` | Any element | | | All five, with a matching `gesture`. |
@@ -2355,7 +2397,40 @@ Omit `-exact-navigation` to hear only about presses. The web host refuses the at
 
 #### Decide where a web page goes
 
-On Android, Windows and Linux, an app can decide which addresses an HTTPS page opens in its `iframe`. Put `preventDefault()` in the `navigate=` action before any branch. The frame then refuses each step to another page before it sends a request, and the action gets the address. To allow it, load it with `navigate`.
+An app can decide which addresses an HTTPS page opens in its `iframe`. The `navigate=` action gets the address of each step to another page before the page sends its request.
+
+On Windows, Linux, macOS and iOS, call `preventDefault()` only for the steps that you refuse. The page waits for the action. A step that you allow goes on with the page’s own request, so a form arrives at its server once, with its method and the fields that it posts. Here a checkout page can post to its own site and to nothing else:
+
+```contract
+component App
+  state refused = ""
+  action went(e: FrameNavigation)
+    if !e.destination.startsWith("https://shop.example.com/")
+      preventDefault()
+      refused = e.destination
+  view
+    column
+      iframe id="checkout" src="https://shop.example.com/cart" sandbox="allow-scripts" navigate=went height=400
+      if refused != ""
+        text `Stayed here instead of opening ${refused}`
+```
+
+On Linux, a page needs `sandbox="allow-scripts allow-forms"` to send forms.
+
+Some steps cannot wait. The frame refuses them first, and if the action allows one, the frame opens its address with a new GET request, without what a form posts:
+
+| Host | Steps that start again as a GET |
+| --- | --- |
+| Windows, Linux | A link or form that asks for a new window. |
+| Windows | A link or script on a page with [speculation rules](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API), since the browser may have loaded the next page already. Forms that post still wait. |
+| Linux | A step that a script or a refresh starts, unless `sandbox` has `allow-same-origin`. A link on a page without `allow-scripts`. A step that a frame in the page starts for the whole page. |
+| Android | Every step. `exact check android` refuses a `preventDefault()` in a branch, so use the form below. |
+
+On Windows, speculation rules can make the browser fetch a page before anyone presses its link. The action does not hear of that request and cannot stop it. The page still opens only if the action allows it.
+
+On Windows, a page that waits for the action also loads without its [service worker](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API), which could answer a step without a request.
+
+On Android, Windows and Linux, you can also refuse every step at once. Put `preventDefault()` before any branch, and load what you allow with `navigate`. This also lets the app answer later, for example after it has asked the person.
 
 ```contract
 component App
@@ -2380,7 +2455,8 @@ component App
 
 - The page that is there stays until the app loads another one. An answer does nothing once the `iframe` is gone.
 - The first `src` and the app’s own commands load without asking. On Windows and Linux, so do a place in the page, a reload and a step through the history.
-- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields.
+- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields. To let a form post, call `preventDefault()` in a branch as above.
+- `reload`, `navigate`, `traverseHistory` or `stopLoading` on the frame, another `src` and removing the `iframe` each cancel a step that waits. On Windows and Linux, a later step of the page does too.
 - On Windows and Linux, `openURL` in the action opens a pressed link or form, and does nothing for an `"automatic"` step or a `"redirect"`.
 - A frame inside the page goes where it likes and asks for nothing.
 - A link that asks for a new window reports its address like any other, and no window opens. On Linux it needs `allow-popups` in `sandbox`, and a form needs `allow-forms`.
@@ -2746,12 +2822,12 @@ Three records have more fields. An app that reads none of them sends no more tha
 | `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
-| `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On Windows, all presses come from the host, including keyboard and assistive activations, so this is always true. | Web, Windows |
+| `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On the other hosts every press comes from the system, so this is always true, also for a key, an assistive tool or a test driver. The host cannot tell these from each other. An empty `pointerType` says that no pointer made the press. | Web, macOS, iOS, Android, Linux, Windows |
 | `getModifierState("ScrollLock"): bool` | `PointerEvent` | Whether Scroll Lock was on when the pointer event occurred. | Web, Android, Windows |
 | `pointerType: string` | `MouseEvent` | `"mouse"`, `"touch"` or `"pen"`, and `""` for a key or an assistive tool. | Web, macOS, iOS, Android, Linux, Windows |
 | `width: number`, `height: number` | `PointerEvent` | The size of the contact in CSS pixels. A mouse has 1. Android reports a finger’s minor and major contact diameters in dp as width and height. A pen or a missing measurement gives 1. On iOS both dimensions are twice the radius UIKit reports for the touch, or 1 if it supplies no size. On Linux it is always 1 by 1, because GTK does not report the size of a finger or a pen. | Web, macOS, iOS, Android, Linux, Windows |
 | `samples: PointerSample[]` | `PointerEvent` | [Points in time order](interactions.md#track-one-hold), each with `offsetX: number`, `offsetY: number` and `timeStamp: number` in milliseconds. All belong to the event's `pointerId`. | Web, iOS |
-| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On Android a move or lift measures from the preceding point of that contact. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux and Windows, a press and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Android, Linux, Windows |
+| `movementX: number`, `movementY: number` | `PointerEvent` | The change in position in CSS pixels. On Android a move or lift measures from the preceding point of that contact. On iOS each move and lift measures from the last point sent, starting at the press even without a `pointerdown` action. A press and a context menu give zero. On macOS, `pointerdown`, `contextmenu` and the first move over an element with no button down give zero on both axes. A drag starts at the press point even without a `pointerdown` action. Each later move and release measures from the last point delivered. A native slider measures from its last drag action even without a `pointermove` handler. With no button down, an element gets no `pointermove` after the pointer leaves it. On Linux and Windows, a press, a context menu and the first move over an element give zero, and each later event measures from the last one. | Web, macOS, iOS, Android, Linux, Windows |
 
 On the web, iOS, macOS, Android, Linux and Windows, write `action over(inside: bool, e: PointerEvent)` for
 `hover=over` to read the pointer on entry and exit. For example, `e.shiftKey`
@@ -2820,7 +2896,7 @@ For the element's size, take a `HoverEvent` instead. The width and height of a
 
 `e.getModifierState("CapsLock")` and `e.getModifierState("NumLock")` tell whether a lock key is on. Both work on `KeyboardEvent`, `MouseEvent` and `PointerEvent` on the web, macOS, iOS, Android, Linux and Windows. On the web, Android and Windows, a `PointerEvent` also answers `e.getModifierState("ScrollLock")`. On macOS and iOS, `NumLock` is always false. A key on the numeric keypad does not turn a lock on. Write the name of the key as a literal. `"Shift"`, `"Control"`, `"Alt"` and `"Meta"` read `shiftKey`, `ctrlKey`, `altKey` and `metaKey` on every host.
 
-`exact check` refuses a field on a host that does not send it, and names what works there. On Linux, a `contextmenu` action gets no `PointerEvent`.
+`exact check` refuses a field on a host that does not send it, and names what works there.
 
 Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list. Such a control needs an action on it or around it. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 
@@ -3154,8 +3230,8 @@ On Android, only a file input opens while it has `display="none"`.
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS, Android and Linux, [with limits](#theme-font-sound-and-other-resources) |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS, Android and Linux, [with limits](#theme-font-sound-and-other-resources) |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. For notes and control changes from a keyboard, [install the MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard). | None yet |
 
 ### The app and its updates
@@ -3165,6 +3241,6 @@ On Android, only a file input opens while it has `display="none"`.
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
 | `relaunch()` | Quits the app and opens it again. | None yet |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
-| `deliveryCheck()` | Looks for an update. | iOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web, macOS and Android. |
+| `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
 | `startTrace_EXPERIMENTAL()`, `stopTrace_EXPERIMENTAL([maxBytes])` | Records how frames are drawn, and copies the result. | None yet |

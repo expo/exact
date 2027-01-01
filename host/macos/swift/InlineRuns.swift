@@ -64,7 +64,9 @@ struct MacInlineRuns: Hashable {
       let row: ExactSceneTextStyle? = snapshot.row(styled, .textstyle)
       let style = row.map(snapshotTextStyleExtra)
       let own: ExactSceneTextColour? = snapshot.row(child, .textcolour)
-      let ink = own.map { ($0.light, $0.dark) } ?? (link == nil ? nil : snapshot.textInk(child))
+      let ink =
+        platformPair(host, snapshot, child, true) ?? own.map { ($0.light, $0.dark) }
+        ?? (link == nil ? nil : snapshot.textInk(child))
       let spacing = style?.spacing ?? 0
       let markdown = standalone ? direct : macMarkdownRuns(host, snapshot, child, source, &fonts)
       let lineInk = symbol ? TextLineInk() : TextLineInk(snapshot, child)

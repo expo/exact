@@ -325,10 +325,7 @@ fn serve<const MOTION: bool, D: Store>(
         session,
         input: channels.input.clone(),
         size,
-        view: Display {
-            media: (!catalogue.is_empty() || !images.empty()).then(Box::default),
-            ..Default::default()
-        },
+        view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
     // The engine refuses a write until its first read is answered, so no control shows before.
@@ -408,6 +405,8 @@ pub(super) struct Display {
     /// Where the turns up to the scene's revision moved videos with `fastSeek`.
     #[cfg(feature = "videos")]
     pub(super) seeks: Vec<(u32, f64)>,
+    #[cfg(feature = "sounds")]
+    pub(super) sounds: Box<crate::sounds::Sounds>,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -468,6 +467,10 @@ impl<D: Store> Backend for Device<D> {
     #[cfg(feature = "videos")]
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         std::mem::take(&mut self.view.seeks)
+    }
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.view.sounds
     }
     fn take_screen(&mut self) -> Option<bool> {
         self.view.fill.take()
@@ -698,6 +701,14 @@ fn keyed(name: &str, args: &[Value]) -> bool {
 }
 
 impl Display {
+    /// A view with no scene yet, of an app that shows `pictures` or of one that shows none.
+    pub(super) fn showing(pictures: bool) -> Self {
+        Self {
+            media: pictures.then(Box::default),
+            ..Default::default()
+        }
+    }
+
     #[cfg(feature = "tray")]
     pub(super) fn statuses(&self) -> &[crate::host::status::Status] {
         self.placed.as_ref().map_or(&[], |placed| placed.status())
@@ -860,6 +871,12 @@ impl Display {
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        #[cfg(feature = "sounds")]
+        {
+            let now = engine.engine().now_ms();
+            let ops = engine.take_sounds(self.sounds.voices(now));
+            self.sounds.add(engine.engine().plan(), now, ops);
+        }
         let commands = engine.take_host_commands(None);
         self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();
@@ -998,9 +1015,17 @@ impl Display {
                 });
                 if let Some(menu) = next {
                     if menu.anchor.is_some() {
-                        self.menus.dismiss(0);
+                        self.menus.replace_context(&menu);
                     }
-                    self.dirty |= self.menus.activate(menu);
+                    let panel = self.companion.panel(menu.root.node);
+                    if let Some(depth) = panel.and_then(|_| self.menus.closes(&menu)) {
+                        self.menus.dismiss_branch(depth);
+                        self.dirty = true;
+                    } else {
+                        let panel = |id| self.companion.panel(id);
+                        let manual = |id| panel(id).is_some_and(|p| p.manual);
+                        self.dirty |= self.menus.activate_with(menu, manual);
+                    }
                 }
             }
             #[cfg(feature = "commands")]
@@ -1225,18 +1250,18 @@ impl Display {
             Action::Truncation(t) => return self.field(engine, t, FieldAction::Truncation),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
-                self.menus.dismiss(depth);
+                self.menus.dismiss_branch(depth);
                 self.dirty = true;
                 return Ok(());
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor, text) => {
+            Action::Context(t, ask, text) => {
                 let (action, owner) = self.companion.context_owners(&self.scene, t.node);
                 let _ = engine.take_prevented();
                 let menu = owner.and_then(|node| {
                     let covered = |n| self.nav.covered(&self.scene, n);
                     self.companion
-                        .context_binding(&self.scene, node, anchor, covered)
+                        .context_binding(&self.scene, node, ask.anchor, covered)
                 });
                 self.asked = Some(Asked {
                     menu,
@@ -1246,7 +1271,7 @@ impl Display {
                 let Some(node) = action else { return Ok(()) };
                 let generation = self.scene.item(node).ok_or("Missing element")?;
                 let generation = generation.node.generation;
-                let action = FieldAction::ContextMenu;
+                let action = FieldAction::ContextMenu(Box::new(ask.of(node)));
                 return self.shown(engine, generation, Event::Field { node, action });
             }
             #[cfg(feature = "context-menus")]

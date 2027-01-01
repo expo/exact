@@ -49,6 +49,18 @@ pub fn ios_header(collection: bool) -> String {
     header
 }
 
+/// Bind the names that the host calls to the entries of a collection's archive.
+pub fn mac_collection(header: &mut String, swift: &mut String) {
+    header.push_str(&session_calls!().replace("exact_app_modules_", "exact_origin_modules_"));
+    for op in ["take", "live", "issuer", "publish", "reply"] {
+        writeln!(
+            swift,
+            "let exact_app_modules_{op} = exact_origin_modules_{op}"
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn collection_bridge_declares_only_the_six_session_operations() {
     let header = ios_header(true);
@@ -346,8 +358,7 @@ pub(super) fn adapter_for(
       guard await publish(sample) else {{ throw CancellationError() }}
       last = sample
     }}
-    guard let last else {{ throw ModuleCallError.declaredRefusal(reason: "empty stream") }}
-    return last"#
+    return last ?? Data()"#
         )
         .unwrap();
     }
@@ -792,6 +803,7 @@ pub(super) struct Operation {
     pub(super) name: String,
     pub(super) grants: String,
     pub(super) reads_picks: bool,
+    pub(super) stream: bool,
 }
 
 // This file belongs to the host. Only the session owner may acquire a live instance
@@ -807,11 +819,21 @@ import struct ExactModules.CallContext
 }
 "#;
 
+pub(super) fn host(script_streams: bool) -> String {
+    if script_streams {
+        HOST.replace("invokeAppModule(", "invokeStreamingModule(")
+            .replace("(Data) -> Bool", "(Data) async -> Bool")
+    } else {
+        HOST.into()
+    }
+}
+
 pub(super) fn registry(
     entries: &[Operation],
     commands: &str,
     start: &str,
     separate: bool,
+    script_streams: bool,
     out: &mut String,
 ) {
     if entries.iter().any(|op| op.reads_picks) {
@@ -824,6 +846,7 @@ pub(super) fn registry(
         name,
         grants,
         reads_picks,
+        stream,
     } in entries
     {
         writeln!(operations, "  case {key:?}:").unwrap();
@@ -849,12 +872,25 @@ pub(super) fn registry(
                 );
             }
         }
-        writeln!(
-            operations,
-            r#"      return try await {module}Invoke(provider, {name:?}, context, bytes, publish)
-    }}"#
-        )
-        .unwrap();
+        let callback = if script_streams && !stream {
+            ""
+        } else {
+            ", publish"
+        };
+        let call =
+            format!("try await {module}Invoke(provider, {name:?}, context, bytes{callback})");
+        if *stream && !script_streams {
+            writeln!(
+                operations,
+                r#"      let value = {call}
+      guard !value.isEmpty else {{ throw ModuleCallError.declaredRefusal(reason: "empty stream") }}
+      return value"#
+            )
+            .unwrap();
+        } else {
+            writeln!(operations, "      return {call}").unwrap();
+        }
+        operations.push_str("    }\n");
     }
     let (imports, access, entry, default) = if separate {
         ("import ExactModules", "@inline(never) public ",
@@ -863,10 +899,15 @@ pub(super) fn registry(
         (
             "import struct ExactModules.CallContext\nimport enum ExactModules.ModuleCallError",
             "",
-            "invokeAppModule(_ host: AppModuleHost",
+            if script_streams {
+                "invokeStreamingModule(_ host: AppModuleHost"
+            } else {
+                "invokeAppModule(_ host: AppModuleHost"
+            },
             " = { _ in false }",
         )
     };
+    let suspend = if script_streams { "async " } else { "" };
     writeln!(out,r#"
 import Foundation
 {imports}
@@ -880,7 +921,7 @@ import Foundation
 @MainActor {access}func startAppModules(_ start: @MainActor (ExactModule.Type) -> Void) {{
 {start}}}
 
-@MainActor {access}func {entry}, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool{default}) async throws -> Data {{
+@MainActor {access}func {entry}, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) {suspend}-> Bool{default}) async throws -> Data {{
   switch target {{
 {operations}
   default: break

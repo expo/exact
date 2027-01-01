@@ -1,7 +1,7 @@
 # LLP 1105: The status bar's style, declared from state
 
 **Type:** RFC
-**Status:** Implemented for linked UIKit apps and status icon contrast on Android 11 and later
+**Status:** Implemented for linked UIKit apps and system bar icon contrast on Android
 **Related:** LLP 1172.023.000, LLP 1242
 **Governs:** `apple/system-bars/SystemBars.swift`, `apple/tool/tests/navigation/system_bars.contract`, `android/hybrid/app/src/main/java/exact/android/window/StatusBar.kt`
 
@@ -101,12 +101,19 @@ at every observation. The last sample must reach the settled guide. Run
 `cargo test -p exact-apple-tool --test navigation_phase status_bar_samples`
 to reject a missing sample, a stale endpoint or a control that moves late.
 
-## 4. Android status icons
+## 4. Android system bar icons
 
-On Android 11 and later the last declaration in canvas paint order that
-intersects the status bar chooses its icons. Use the first content pixel
-when the window reserves the top inset. Apply the displayed transform,
-height, scroll position and ancestor clips before testing the intersection.
+A page may have a pale header and a dark footer. Resolve `status-bar-style`
+and `-exact-navigation-bar-style` independently. Each takes `light-content`,
+`dark-content` or `auto`. Only Android accepts the navigation preference.
+
+For each bar the last declaration in canvas paint order that intersects
+the bar chooses its icons. When the window reserves an inset, use the
+adjacent content pixel. Navigation can be at the bottom or on either side.
+Measure the canvas in window coordinates. If a native tab bar separates
+the canvas from the navigation inset, the buttons follow the system theme.
+Apply the displayed transform, height, scroll position and ancestor clips
+before testing the intersection.
 A covered page, closed dialog or transparent branch cannot win.
 A branch fading in or out can win at half the visible endpoint's opacity
 or above. Include gesture opacity in the sample. Reversing the fade keeps
@@ -114,16 +121,22 @@ the same threshold. A transition between two visible opacities keeps the
 icons. If a fade to zero interrupts it, measure from the last drawn opacity.
 `thePageChoosesTheStatusIconsAndTheThemeTheButtons` and `stylePlayback`
 check the threshold and the interruption.
-A dialog with its own canvas uses its root declaration in its own window.
-The page keeps its choice while the dialog is open.
+A dialog with its own canvas uses its root status declaration in its
+own window. A sheet chooses its navigation icons from the surface under
+the buttons. The page keeps its choices while the dialog is open.
 
 `auto` follows the local colour scheme. Without a visible declaration
-the system theme chooses both sets of icons. Navigation icons always
-follow that theme. Set both bars from the theme before the first frame.
+for a bar, the system theme chooses its icons. Seed both bars from the
+theme before the first frame.
 Keep the last choice throughout predictive Back, even without a preview.
 Sample the settled scene on completion, cancellation or callback removal.
-Android 10 keeps its theme defaults. Android does not animate or hide
-the bars on request.
+Use the decor view flags on Android 10 and the window insets controller
+on later versions. Android does not animate or hide the bars on request.
+
+`checkStatusBars` in the canvas probe checks both bars during predictive
+Back, opposite styles on a full page and the theme after a preference is
+removed. It checks reserved insets and gaps on all three navigation
+edges and a parent offset at the bottom.
 
 In the Android canvas probe, moving the badge out of a rounded corner
 must change the winning declaration. Scrolling it past the top edge must
