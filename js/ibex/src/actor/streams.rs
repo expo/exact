@@ -30,7 +30,9 @@ impl Turn<'_> {
     /// The call of this turn has run up to its first wait.
     pub(super) fn waits(&mut self) {
         if let Some((host, last)) = &mut self.own {
-            **last = host.borrow().last_request();
+            let mut host = host.borrow_mut();
+            host.entering = false;
+            **last = host.last_request();
         }
     }
 }

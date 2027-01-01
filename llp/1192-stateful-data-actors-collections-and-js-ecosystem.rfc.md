@@ -58,13 +58,17 @@ Operations that require a press to present a screen belong in Contract.
 The compiler refuses their TypeScript imports by name.
 
 The APK links actor module tickets, cancellations and ownership checks only
-when Kotlin providers are staged and the TypeScript bundle exports
-`__exactLocalPump`. A call from Contract alone needs only the providers.
+when Kotlin providers are staged and the actor can call one. The TypeScript build
+bundles the exports of `dataActor.sources` alone and records in `actor_modules`
+whether a module binding is left. That bundle keeps module initialization, which the
+actor runs too. Calls from Contract and from other sources need only the providers.
 
-Ibex records the request counter after module initialization and its microtasks,
-just before it invokes the source, and again when the source first waits or
-returns. Only requests issued between those points carry the press that started
-the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+Ibex marks the requests that a source makes from its invocation until it first
+waits or returns (`LocalRequest::before_wait`). On Android, Linux and Windows only
+these carry the press that started the mutation, in the actor and in every other
+source. Module initialization runs before that interval. Time spent in a blocking
+request of `exact:http` comes after it. iOS and macOS give no press to a request of
+TypeScript. The build refuses module streams in the actor’s TypeScript bundle.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

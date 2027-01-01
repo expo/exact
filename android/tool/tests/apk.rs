@@ -1242,7 +1242,7 @@ echo "$all_features $rustflags $cargo_feature_flags"
 }
 
 #[test]
-fn standalone_actor_module_calls_need_the_binding_and_the_provider() {
+fn standalone_actor_module_calls_need_a_calling_source_and_the_provider() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     fs::write(app.join("app.json"), r#"{"app":{"id":"test.actor","name":"Reader"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#).unwrap();
@@ -1262,15 +1262,12 @@ stage=. drawn= installed=0 rustflags=
 echo "$rustflags"
 "#
     );
-    for (binding, exports) in [
-        (false, vec!["notes"]),
-        (true, vec!["notes", "__exactLocalPump"]),
-    ] {
-        fs::write(
-            app.join("app.bundle.json"),
-            serde_json::json!({ "exports": exports }).to_string(),
-        )
-        .unwrap();
+    // The bundle exports the reply pump in both apps. In the first only another source calls.
+    for calls in [false, true] {
+        let bundle = serde_json::json!({
+            "exports": ["notes", "ask", "__exactLocalPump"], "actor_modules": calls
+        });
+        fs::write(app.join("app.bundle.json"), bundle.to_string()).unwrap();
         let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
             .current_dir(app)
             .args(["stage-native-views", "app.plan", ".", "providers"])
@@ -1295,7 +1292,7 @@ echo "$rustflags"
             assert_eq!(flags.contains("exact_no_module_calls"), !kotlin, "{flags}");
             assert_eq!(
                 flags.contains("exact_no_actor_modules"),
-                !(binding && kotlin),
+                !(calls && kotlin),
                 "{flags}"
             );
         }

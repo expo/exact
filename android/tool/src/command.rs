@@ -19,18 +19,21 @@ pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-/// Only a native binding retained in the TypeScript bundle exports the reply pump.
-/// A call from Contract alone can also generate Kotlin providers.
+/// The bundle of an app keeps the calls of every source, and the bundler tells those of the actor
+/// apart. Kotlin providers alone say nothing, because Contract can call them too.
 fn actor_calls_modules(plan: &Path) -> Result<bool> {
     #[derive(serde::Deserialize)]
     struct Bundle {
-        exports: Vec<String>,
+        actor_modules: Option<bool>,
     }
     let path = plan.with_file_name("app.bundle.json");
     let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let bundle: Bundle =
         serde_json::from_slice(&bytes).map_err(|e| format!("read {}: {e}", path.display()))?;
-    Ok(bundle.exports.iter().any(|name| name == "__exactLocalPump"))
+    bundle.actor_modules.ok_or_else(|| {
+        let path = path.display();
+        format!("Build {path} again. It does not say whether dataActor calls modules.")
+    })
 }
 
 fn command(args: Vec<OsString>) -> Result<()> {

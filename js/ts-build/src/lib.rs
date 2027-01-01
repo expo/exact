@@ -289,6 +289,9 @@ pub struct BundleManifest {
     pub defined_env: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runtime_keys: BTreeMap<String, usize>,
+    /// Whether a source of the session actor can call a module, if the caller named them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_modules: Option<bool>,
     pub bundle_sha256: String,
     pub tools: ToolDigests,
 }
@@ -1162,6 +1165,18 @@ fn bundle(
     let limit = exact_js_ibex_compile::max_bundle_source_bytes();
     let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
+    // An actor evaluates the whole module, so its own exports also keep what initialization calls.
+    let actor_modules = match publication {
+        native::Publication::Actor(sources) if !sources.is_empty() => Some(
+            local
+                && (req.expected_sources.iter().all(|s| sources.contains(s)) || {
+                    reexport(sources)?;
+                    let (_, own) = run(NATIVE_ENTRY)?;
+                    own.inputs.keys().any(|p| local::binding(p))
+                }),
+        ),
+        _ => None,
+    };
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
     let admitted = admit::admit_and_format(
         &raw,
@@ -1224,6 +1239,7 @@ fn bundle(
             .map(String::from)
             .collect(),
         runtime_keys: bundle_mjs.runtime_keys.clone(),
+        actor_modules,
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: tools.bundler_digest(checker.as_ref(), cache, output)?,
