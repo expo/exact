@@ -220,7 +220,7 @@ test "Closing the preview leaves the notes reader running":
   expect sent frames times == 2
 ```
 
-On macOS, you can add these two resources to a page with a device collection and run the same test with `exact test --target macos`. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open. To simulate the readers alongside an account partition, run `exact test` without a target.
+On macOS, you can add these two resources to a page with a device collection. Run `exact test` without a target while writing the module. Once the module has a Mac provider, run `exact test --target macos` to check the collection and the import together. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open. To simulate the readers alongside an account partition, run `exact test` without a target.
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
