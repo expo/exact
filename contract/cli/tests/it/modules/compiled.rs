@@ -113,3 +113,30 @@ fn a_provider_keeps_the_declared_stream_capacity() {
         "{why}"
     );
 }
+
+#[test]
+fn a_module_must_answer_its_own_operations() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.cards","name":"Cards"},"packages":["local/deck","local/score"]}"#,
+    );
+    for (name, operation, wrong) in [("deck", "deal", "points"), ("score", "points", "deal")] {
+        app.write(
+            &format!("modules/{name}/module.contract"),
+            &format!("module:\n  read {operation}() -> number\n"),
+        );
+        app.write(
+            &format!("modules/{name}/app.rs"),
+            &format!("exact_app::export!(Provider: {wrong});\n"),
+        );
+    }
+    app.write(
+        "app.contract",
+        "use deal from \"local/deck\"\ncomponent App:\n  resource card = deal() as shape number\n  view:\n    text card\n",
+    );
+    let why = contract::app_code_plans(&app.0, None, None)
+        .err()
+        .expect("providers exchanged");
+    assert!(why.contains("local/deck") && why.contains("deal"), "{why}");
+}

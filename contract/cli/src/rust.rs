@@ -762,6 +762,23 @@ pub fn app_code_plans(
         }
     }
 
+    // An export in another library must not satisfy this package's declaration.
+    for (package, root) in exact_library_build::provider_roots(&app_root) {
+        let exports = exact_library_build::sources(&root)?;
+        for member in file.modules.iter().filter(|m| m.package == package) {
+            if whole
+                .app_sources()
+                .any(|row| whole.str(row.name) == member.name)
+                && !exports.contains(&member.name)
+            {
+                return Err(format!(
+                    "The provider for `{package}` must export `{}` beside its module.contract.",
+                    member.name
+                ));
+            }
+        }
+    }
+
     Ok(exact_library_build::ContractPlans {
         whole,
         host,

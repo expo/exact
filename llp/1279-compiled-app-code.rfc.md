@@ -388,8 +388,9 @@ This list covers both documents. Each step lands by itself, and its new pieces f
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8). A module in native code can do what the app's own native code can.
 
 A provider puts its compiled entry beside `module.contract`. The declaration
-supplies the source signatures. The app and its selected modules each have
-their own library and session state. The host and the build enumerate them
+supplies the source signatures. Each module answers its own operations.
+A matching export in a different library cannot satisfy the declaration.
+The app and its selected modules each have their own library and session state. The host and the build enumerate them
 in manifest order. The web publisher emits one artifact per library
 (LLP 1172.008.003 D3). LLP 1229 D1 governs loading at process start.
 
