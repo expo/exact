@@ -71,6 +71,24 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
+On the web, put `autofocus=true` on the field you want someone to type in when it appears. Here, choosing Custom moves focus from the list to the new field.
+
+```contract
+component App:
+  state kind = "none"
+  action pick(value: string):
+    kind = value
+  view:
+    column:
+      select value=kind change=pick aria-label="Kind":
+        option "None" value="none"
+        option "Custom" value="custom"
+      if kind == "custom":
+        input autofocus=true aria-label="Custom name"
+```
+
+If the same action shows a field and calls `showModal("editor")`, the field with `autofocus=true` in that dialog gets focus even when a button comes first. To focus the dialog itself, put `autofocus=true` on the `dialog` instead.
+
 - The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
 - On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
@@ -1898,7 +1916,7 @@ component App:
     column width=390:
       button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
           view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
@@ -1906,7 +1924,9 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
+
+For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
 
 In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
 
