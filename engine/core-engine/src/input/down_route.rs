@@ -117,9 +117,19 @@ mod early {
                 let is = |kind: Kind| item.node.kind == kind as u32;
                 item.node.flags & exact_scene::flag::EDITABLE != 0
                     || is(Kind::Range)
-                    // GTK shows each of these as a field of its own.
+                    // GTK gives each of these its press and its end.
                     || cfg!(feature = "contact-input")
-                        && [Kind::Date, Kind::Time, Kind::File, Kind::Color].into_iter().any(is)
+                        && [
+                            Kind::Checkbox,
+                            Kind::Switch,
+                            Kind::Select,
+                            Kind::Date,
+                            Kind::Time,
+                            Kind::File,
+                            Kind::Color,
+                        ]
+                        .into_iter()
+                        .any(is)
             })
         }
 

@@ -1406,3 +1406,50 @@ fn seeded_what_is_over_the_page_hears_a_press_where_it_shows() {
         assert_eq!(log, "card beta 10,40; ");
     }
 }
+
+#[test]
+fn seeded_a_capture_listener_runs_before_the_press_moves_the_focus() {
+    let source = r##"component App:
+  state log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  action ask:
+    showModal("card")
+  view:
+    column width=300 height=400:
+      column width=300 height=80 pointerdowncapture=say("around") pointerdown=say("down"):
+        input id="name" aria-label="Name" value="" focus=say("focus") blur=say("blur") width=150 height=40
+        box width=300 height=40
+      box width=300 height=40 pointerdowncapture=ask
+      button "Panel" popovertarget="early" width=150 height=30
+      text log testId="log"
+      column id="early" popover="auto" width=80 height=40 toggle=say("toggle"):
+        text "Early"
+      dialog id="card" aria-label="Card" width=200 height=100:
+        button "Close" testId="close" commandfor="card" command="close"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 400), 96), Expose]);
+    let mut before = String::new();
+    for (y, log) in [
+        (20, "around; focus; "),
+        (60, "around; down; blur; "),
+        (135, "toggle; "),
+        (60, "around; down; toggle; "),
+    ] {
+        send(
+            &mut display,
+            [MouseDown(100, y, NONE), MouseUp(100, y, NONE)],
+        );
+        support::show(&mut display);
+        let after = display.host.text("log").unwrap();
+        assert_eq!(after.strip_prefix(&before), Some(log), "{y}");
+        before = after;
+    }
+    // The press of a listener that opens a dialog leaves the focus in the dialog.
+    let press = [MouseDown(20, 100, NONE), MouseUp(20, 100, NONE)];
+    send(&mut display, press);
+    support::show(&mut display);
+    let close = display.host.find("close");
+    assert!(close.is_some() && display.host.focus() == close);
+}

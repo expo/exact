@@ -120,24 +120,29 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     ) -> Result<(), String> {
         self.end_hold(None)?;
         self.end_pan(None)?;
-        let bar = self.bar_at(x, y).is_some();
-        self.pointer_down(x, y)?;
-        if bar {
-            return Ok(());
+        if self.bar_at(x, y).is_some() {
+            return self.pointer_down(x, y);
+        }
+        self.pointer_leave();
+        let dialogs = self.companion.open_modals.len();
+        // Before the press moves the focus and closes a popover.
+        let heard = self.hear_early((x, y), at, keys)?;
+        // The focus stays in a dialog that a listener opened.
+        if self.companion.open_modals.len() <= dialogs {
+            self.pointer_down(x, y)?;
         }
         // Windows gives the mouse to the field that has the focus, and this press moves it there.
         let field = self.pressed.is_some_and(|node| self.editable(node));
         if field {
-            return self.hear_early((x, y), at, keys).map(drop);
+            return Ok(());
         }
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
-        // The action of `pointerdown` can move the page. The press was on what it showed before.
+        // An action can have moved the page. The press is on the frame that the window shows.
         let pan = self.pointer_target(x, y, |p| p.pan).map(|(node, _)| node);
         let holder = self
             .pointer_target(x, y, PointerHandlers::listens)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node));
-        let heard = self.hear_early((x, y), at, keys)?;
         // An element that heard the down also hears the end, unless one inside it holds the press.
         let down = heard.flatten().filter(|down| {
             let holds = |(node, _)| node == *down || self.inside(node, *down);
