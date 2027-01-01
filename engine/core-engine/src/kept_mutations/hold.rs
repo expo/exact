@@ -1,4 +1,4 @@
-//! The sends that wait until the app has read its records.
+//! Sends waiting for the store and failures waiting for earlier sends.
 use super::{CoreEngine, Effect, Intent, Key, Outcome, Queued, Runtime, WorkFailure};
 
 impl Queued {
@@ -8,20 +8,66 @@ impl Queued {
     }
 }
 impl Runtime {
-    pub(super) fn reject(&mut self, window: u64, id: String, key: Key, cause: WorkFailure) {
+    pub(super) fn reject(
+        &mut self,
+        window: u64,
+        id: String,
+        key: Key,
+        cause: WorkFailure,
+        queue: bool,
+    ) {
         #[cfg(exact_engine_development)]
         self.observe_send(&id, &key.0, &key.1);
-        self.rejected.insert(id.clone(), key.0.clone());
-        self.tells.insert(id.clone(), key);
-        self.events.entry(window).or_default().push(Effect::Tell {
-            id,
+        let effect = Effect::Tell {
+            id: id.clone(),
             outcome: Outcome::Failed(exact_kept::Failure {
                 code: cause.code().unwrap_or("error").into(),
                 message: cause.message().unwrap_or_default().into(),
                 reason: String::new(),
             }),
-        });
+        };
         self.revision += 1;
+        if queue {
+            #[cfg(exact_servers)]
+            if let Some(place) = self.machines.get(&key).and_then(|machine| {
+                machine
+                    .operations()
+                    .filter(|(r, _)| !r.seen)
+                    .map(|(r, _)| r.place)
+                    .last()
+            }) {
+                self.rejections.push((key, place, effect));
+                return;
+            }
+        }
+        self.tells.insert(id, key);
+        self.events.entry(window).or_default().push(effect);
+    }
+
+    /// A refused send has no durable record. Its failure follows the replies
+    /// already in this owner's queue, even if a later send joins it.
+    #[cfg(exact_servers)]
+    pub(super) fn release_rejections(
+        &mut self,
+        key: &Key,
+        mut effects: Vec<Effect>,
+        forget: bool,
+    ) -> Vec<Effect> {
+        if self.rejections.is_empty() || !self.present.contains(key) {
+            return effects;
+        }
+        let first = self.machines[key]
+            .operations()
+            .find(|(r, _)| !r.seen)
+            .map(|(r, _)| r.place);
+        for (_, _, effect) in self.rejections.extract_if(.., |(owner, after, _)| {
+            owner == key && (forget || first.is_none_or(|place| place > *after))
+        }) {
+            if !forget {
+                effects.push(effect);
+            }
+        }
+        effects
     }
 
     /// An app without a store has no read to wait for, so each send is refused at once.

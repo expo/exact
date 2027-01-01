@@ -331,7 +331,7 @@ class Keeper {
   }
   submit(input) {
     if (input.owner !== this.owner) return;
-    /*servers{*/if (input.failure) {
+    /*servers{*/if (input.failure && (!input.queue || this.readFailed)) {
       this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
       return;
     }/*}else{*//*}servers*/
@@ -342,7 +342,7 @@ class Keeper {
     if (input.type === 'Forget') {
       input.at ??= Date.now();
       input.ids ??= [...this.page.operations.map(o=>o.record.id), ...this.inputs.flatMap(i=>i.record?[i.record.id]:[])];
-      this.inputs = this.inputs.filter(i=>i.record?.phase !== 'Send');
+      this.inputs = this.inputs.filter(i=>/*servers{*/!i.failure && /*}else{*//*}servers*/i.record?.phase !== 'Send');
     }
     this.inputs.push(input);
     if (this.ready) this.batch();
@@ -352,6 +352,11 @@ class Keeper {
   settle() {
     if (!this.ready) return;
     this.inputs = this.inputs.filter(input => {
+      /*servers{*/if (input.failure) {
+        if (this.machine.ops.some(o => !o.record.seen && !o.removing && o.record.place <= input.after)) return true;
+        this.page.deliver(this, input.record, {type:'Failed', failure:input.failure}, false);
+        return false;
+      }/*}else{*//*}servers*/
       if (input.type === 'Send') {
         const op = this.machine.ops.find(o => o.record.id === input.record.id);
         if (op && op.record.phase !== 'Send') input.record = {...op.record};
@@ -368,6 +373,11 @@ class Keeper {
     for (const input of this.inputs) {
       if (input.epoch === this.epoch) continue;
       input.epoch = this.epoch;
+      /*servers{*/if (input.failure) {
+        // Wait for the sends ahead of this one without giving it a record on disk.
+        input.after ??= this.machine.ops.at(-1)?.record.place ?? 0;
+        continue;
+      }/*}else{*//*}servers*/
       if (input.type === 'Forget' && this.machine.ops.some(o => o.record.since >= input.at && !input.ids.includes(o.record.id))) continue;
       step(input);
     }

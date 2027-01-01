@@ -847,6 +847,11 @@ component App:
 "#
         ))
     };
+    let why = uses("https://one.example", "{server/item").unwrap_err();
+    assert!(
+        why.to_string().contains("has no static HTTP origin"),
+        "{why}"
+    );
     let why = uses("https://one.example", "{server}/item").unwrap_err();
     assert_eq!(why.id, "analyze-undeclared-capability", "{why}");
     assert!(why.to_string().contains("add `http(\"https:\")`"), "{why}");

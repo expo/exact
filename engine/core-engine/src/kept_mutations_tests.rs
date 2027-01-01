@@ -831,6 +831,54 @@ fn a_send_waits_until_the_records_are_read() {
     assert!(!pending(&window) && window.engine.released_http().is_empty());
 }
 #[test]
+fn an_invalid_server_keeps_the_last_answer_and_waits_its_turn_in_a_queue() {
+    use exact_plan::Value;
+    let source = APP
+        .replace("https://shop.example", "{item}")
+        .replace("as shape Order", "as shape Order queue")
+        .replace(
+            "  action buy:",
+            "  action valid:\n    send bought = shop.buy(\"https://one.example\")\n  action buy:",
+        );
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&source, &memory), 1, clock);
+    for (id, during) in [("first", false), ("second", true)] {
+        window.action("valid");
+        let work = window.work();
+        if during {
+            window.action("buy");
+            let session = window.engine.session.as_ref().unwrap();
+            assert_eq!(
+                session.mutation_snapshot("bought"),
+                Some((Value::Bool(true), Value::NONE))
+            );
+        }
+        let answer = reply(&format!(r#"{{"id":"{id}"}}"#));
+        window.engine.deliver_reply(&work.capability, answer);
+        if !during {
+            window.until(|e| result(e) == "done" && seen(&memory));
+            window.action("buy");
+        }
+        window.until(|e| {
+            let session = e.session.as_ref().unwrap();
+            session.mutation_snapshot("bought").unwrap().1 != Value::NONE
+        });
+        assert_eq!(result(&window.engine), "error");
+        let session = window.engine.session.as_ref().unwrap();
+        assert_eq!(
+            session.slot_by_name("bought"),
+            Some(&Value::some(Value::Record([Value::str(id)].into())))
+        );
+        assert_eq!(
+            session.mutation_snapshot("bought").unwrap().0,
+            Value::Bool(false)
+        );
+        assert!(window.engine.released_http().is_empty());
+    }
+}
+
+#[test]
 fn an_invalid_server_fails_only_the_kept_write() {
     let source = APP.replace("https://shop.example", "{item}").replace(
         "  action buy:",

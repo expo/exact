@@ -35,7 +35,8 @@ pub(crate) struct Runtime {
     windows: Vec<u64>,
     window_owners: BTreeMap<u64, BTreeMap<String, String>>,
     carriers: BTreeMap<String, u64>,
-    rejected: BTreeMap<String, String>,
+    #[cfg(exact_servers)]
+    rejections: Vec<(Key, u32, Effect)>,
     removing: BTreeSet<String>,
     tells: BTreeMap<String, Key>,
     pub(super) events: BTreeMap<u64, Vec<Effect>>,
@@ -76,7 +77,8 @@ impl Runtime {
             windows: Vec::new(),
             window_owners: BTreeMap::new(),
             carriers: BTreeMap::new(),
-            rejected: BTreeMap::new(),
+            #[cfg(exact_servers)]
+            rejections: Vec::new(),
             removing: BTreeSet::new(),
             tells: BTreeMap::new(),
             events: BTreeMap::new(),
@@ -240,15 +242,6 @@ impl Runtime {
                 .filter(|_| *succeeded),
             _ => None,
         };
-        let rejected = match &input {
-            Input::Send { record, .. }
-                if record.request.len() + record.closing.as_ref().map_or(0, String::len)
-                    > exact_kept::LIMIT =>
-            {
-                Some(record.id.clone())
-            }
-            _ => None,
-        };
         let random = (self.random() >> 11) as f64 / (1u64 << 53) as f64;
         if matches!(input, Input::Time(_)) {
             self.wakes.remove(key);
@@ -262,15 +255,11 @@ impl Runtime {
         let Some(machine) = self.machines.get_mut(key) else {
             return;
         };
+        #[cfg(exact_servers)]
+        let forget = matches!(input, Input::Forget { .. });
         let effects = machine.step(input, random);
-        if let Some(id) = rejected {
-            if effects
-                .iter()
-                .any(|e| matches!(e,Effect::Tell{id:shown,..} if *shown==id))
-            {
-                self.rejected.insert(id, key.0.clone());
-            }
-        }
+        #[cfg(exact_servers)]
+        let effects = self.release_rejections(key, effects, forget);
         let after: Vec<_> = self
             .operations()
             .map(|(r, s)| (r.id.clone(), s, r.attempts))
@@ -834,7 +823,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 })
                                 .collect();
                             self.apply_kept_intents(runtime, queued, window, now);
-                            runtime.rejected.remove(&id);
                             runtime.tells.remove(&id);
                             runtime.step(Input::Told { id, now });
                             let owners = self
@@ -985,9 +973,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .find(|r| r.mutation.0 as usize == index)
                         .unwrap();
                     let name = self.plan.str(self.plan.mutations[index].name);
-                    if self.plan.mutations[index].mode != exact_plan::MutationMode::Queue
-                        && self.kept_mutations.pending.get(&key) == Some(&true)
-                    {
+                    let queue = self.plan.mutations[index].mode == exact_plan::MutationMode::Queue;
+                    if !queue && self.kept_mutations.pending.get(&key) == Some(&true) {
                         continue;
                     }
                     let id = runtime.id(since);
@@ -1004,7 +991,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let request = match request {
                         Ok(request) => request.saved(&id, name, &owner),
                         Err(cause) => {
-                            runtime.reject(window, id, key, cause);
+                            runtime.reject(window, id, key, cause, queue);
                             continue;
                         }
                     };
@@ -1037,13 +1024,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             .collect(),
                     );
                     runtime.carriers.insert(id.clone(), window);
-                    runtime.step(Input::Send {
-                        record,
-                        queue: self.plan.mutations[index].mode == exact_plan::MutationMode::Queue,
-                        now,
-                    });
+                    runtime.step(Input::Send { record, queue, now });
                     if !runtime.operations().any(|(r, _)| r.id == id)
-                        && !runtime.rejected.contains_key(&id)
+                        && !runtime.tells.contains_key(&id)
                     {
                         runtime.carriers.remove(&id);
                     } else {
