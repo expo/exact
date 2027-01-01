@@ -25,7 +25,6 @@ import exact.android.images.ImageStore
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val UNIFORM = true
@@ -35,6 +34,8 @@ private const val LACKS_MS = 500L
 
 /** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
 private const val PIXELS_MS = 250L
+/** The most device pixels that the picture of a control that moves has, as that is drawn and copied for each refresh. */
+private const val LARGE = 1 shl 18
 
 internal object DecoderNative {
     /** Whether the renderer's library is here, which has these. */
@@ -69,7 +70,7 @@ internal object UniformNative {
     @JvmStatic external fun looks(view: Long, looks: IntArray)
     @JvmStatic external fun fields(view: Long, nodes: IntArray)
     @JvmStatic external fun lacks(view: Long, node: Int): Boolean
-    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap)
+    @JvmStatic external fun field(view: Long, node: Int, bitmap: Bitmap, moves: Boolean)
     @JvmStatic external fun controls(view: Long): IntArray
     @JvmStatic external fun face(view: Long, revision: Long): String?
     @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
@@ -94,6 +95,7 @@ internal object UniformNative {
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int): Boolean
+    @JvmStatic external fun keep(view: Long, node: Int): Boolean
     @JvmStatic external fun shown(view: Long, node: Int, into: IntArray): Int
     @JvmStatic external fun gone(view: Long): IntArray
     @JvmStatic external fun tile(view: Long, texture: Int): HardwareBuffer?
@@ -248,10 +250,12 @@ internal class UniformPage {
     /** Whether words are black or white. */
     private var contrasts = false
     private val controls = ControlPictures()
+    /** A page that whole frames show after it has left the scene, or 0. */
+    private var left = 0
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
-    /** Whether the canvas has the pixels of the screen, for what is painted now. */
-    private var onPixels = false
+    /** Whether what is painted now can show aslant. */
+    private var turned = false
     /** The canvas of the page or dialog that is drawn now. Any other is recorded, and shown elsewhere. */
     private var direct: Canvas? = null
     private val main = Handler(Looper.getMainLooper())
@@ -476,14 +480,15 @@ internal class UniformPage {
         val top = host.renderRootOverride
         if (begun.add(top)) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
-        val moves = moves(host)
+        val isWhole = screen?.takes(canvas) == true
+        val moves = moves(host, isWhole)
         if (HOVER_LOOK) giveLooks(host, top)
-        controls.renew(host, view, ids)
+        controls.renew(host, view, ids, isWhole && ids.size == still.size + slid)
         if (BOUND_DASHES) {
             val still = MOTION_TRANSACTION && scene.still || !ValueAnimator.areAnimatorsEnabled()
             UniformNative.course(view, SystemClock.uptimeMillis(), still)
         }
-        whole(host, canvas, ground, density, moves)?.let { return it }
+        if (isWhole) whole(host, canvas, ground, density, moves)?.let { return it }
         val news = withControls(host) {
             UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)
         }
@@ -498,6 +503,30 @@ internal class UniformPage {
         if (EXIT_MOTION) scene.exits.drawOver(host, canvas)
         direct = null
         return true
+    }
+
+    /**
+     * Has whole frames show a page after it has left the scene. False if they do not show it now, or something that
+     * goes on will end them.
+     */
+    fun keeps(host: ExactCanvasView, page: Int): Boolean {
+        val keeps = shows(host) && screen?.isPlain() == true && UniformNative.keep(view, page)
+        left = if (keeps) page else 0
+        return keeps
+    }
+
+    /**
+     * Where both pages are if each only slides and fades while the other does not show, and whole frames have both. A
+     * page that has left the scene is in a recording of the host's unless they [keeps] it.
+     */
+    fun slide(host: ExactCanvasView): ExactPredictiveBack.StackFrame? {
+        val back = host.predictiveBack
+        return when {
+            back == null || back.slidesOver -> null
+            back.sliding -> if (back.outgoingNodeId == 0 && left == 0) null else host.currentPredictiveBackFrame()?.takeIf { !it.plays }
+            back.holdsStill -> ExactPredictiveBack.STILL
+            else -> null
+        }
     }
 
     /** Takes the canvas of the page, and puts the view that shows whole frames beneath it, unless a game is there. */
@@ -526,7 +555,7 @@ internal class UniformPage {
 
     /** Shows the page as a whole frame. False if the host draws this one, and null if the page is to be in parts. */
     private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean? {
-        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return null
+        val screen = screen ?: return null
         // While the splash screen goes, the window has a background of its own, which this is beneath.
         val colour = if (ground == 0) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
@@ -534,7 +563,8 @@ internal class UniformPage {
         screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
-        val news = if (ids.size > still.size + slid) -1 else withControls(host) {
+        val isSlid = ids.size == still.size + slid
+        val news = if (!isSlid) -1 else withControls(host) {
             UniformNative.whole(
                 view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
                 pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0, screen.by, screen.refresh,
@@ -542,7 +572,7 @@ internal class UniformPage {
         }
         if (news < 0) {
             val drew = screen.shows
-            screen.leave()
+            if (isSlid) screen.refused() else screen.leave()
             // The window draws the page then.
             return if (drew) true else null
         }
@@ -612,7 +642,8 @@ internal class UniformPage {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
         // The host draws an app's canvas, and this what is [inside] it.
         if (APP_SURFACES && node.kind == KIND_SURFACE) return false
-        if (node.isHosts) return false
+        // While whole frames show the page there are no tiles to record.
+        if (node.isHosts || host.recordsPage && shows(host)) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
         val shares = canvas.isSharePicture
         // The host refuses such a picture.
@@ -676,8 +707,8 @@ internal class UniformPage {
                 shown.ports.groupBy { port -> all.lastOrNull { holds(host, shown.items[it], port.mover) } }
             else -> emptyMap()
         }
-        val before = onPixels
-        onPixels = onPixels(canvas)
+        val before = turned
+        turned = isTurned(host, canvas)
         // The host stretches a scroller that is pulled past its end, until it has gone back.
         val pulled = if (host.edges.active) shown.ports.find { it.node == host.activeScrollId } else null
         val held = if (pulled == null) emptyList() else all.filter { holds(host, shown.items[it], pulled.mover) }
@@ -695,15 +726,15 @@ internal class UniformPage {
                 canvas.restoreToCount(save)
             }
             stretch(host, canvas, shown, pulled) {
-                onPixels = onPixels(it)
+                turned = isTurned(host, it)
                 items(host, it, shown, span, ends, pulled.node)
             }
-            onPixels = onPixels(canvas)
+            turned = isTurned(host, canvas)
             items(host, canvas, shown, span.last + 1..all.last, ends)
         }
         // A scroller can have nothing but fields.
         ends[null]?.forEach { over(host, canvas, shown, it) }
-        onPixels = before
+        turned = before
     }
 
     /** Whether [item] is in the layers that move with a scroller, or in those of what does not scroll, for 0. */
@@ -781,9 +812,11 @@ internal class UniformPage {
         if (cuts) shown.cut(canvas, round) else shown.skipCut()
         canvas.translate(x, y)
         val count = shown.int()
-        // Off the pixels, the edges of two tiles share a pixel, and only their sum covers it.
-        val adds = count > 1 && !onPixels
+        // Aslant, the edges of two tiles share pixels, and only their sum covers those. It takes a picture of the screen.
+        val adds = count > 1 && turned
         if (adds) canvas.saveLayer(null, null)
+        // Without this the edge of two tiles goes to one of them, wherever it is in a pixel.
+        paint.isAntiAlias = count == 1 || turned
         paint.blendMode = if (adds) BlendMode.PLUS else null
         repeat(count) {
             val left = shown.int()
@@ -809,17 +842,19 @@ internal class UniformPage {
             }
         }
         paint.blendMode = null
+        paint.isAntiAlias = true
         canvas.restoreToCount(save)
     }
 
-    /** Whether a canvas is drawn as it is and only moved, by whole pixels. */
-    private fun onPixels(canvas: Canvas): Boolean {
-        if (canvas !== direct) return false
+    /**
+     * Whether a canvas is turned, or is one that is recorded and can be shown so. That of a page that slides away is not
+     * shown so, unless its author gave it keyframes.
+     */
+    private fun isTurned(host: ExactCanvasView, canvas: Canvas): Boolean {
+        if (canvas !== direct && (PAGE_KEYFRAMES || !host.recordsPage)) return true
         @Suppress("DEPRECATION") canvas.getMatrix(matrix)
         matrix.getValues(numbers)
-        val (x, y) = numbers[Matrix.MTRANS_X] to numbers[Matrix.MTRANS_Y]
-        matrix.postTranslate(-x, -y)
-        return matrix.isIdentity && abs(pastPixel(x)) < 0.01f && abs(pastPixel(y)) < 0.01f
+        return numbers[Matrix.MSKEW_X] != 0f || numbers[Matrix.MSKEW_Y] != 0f
     }
 
     /** Has the host draw the box that moves which `within` names at `at`. */
@@ -853,9 +888,10 @@ internal class UniformPage {
 
     /**
      * The boxes that move now, whose place the host leaves empty because it draws them over the page, or whose picture
-     * it may take at any time: for each its node, how far it is moved and its colour, which a press can change.
+     * it may take at any time: for each its node, how far it is moved, its colour, which a press can change, and of 255
+     * how opaque it is, which is less only for a page that slides in whole frames.
      */
-    internal fun moves(host: ExactCanvasView): IntArray {
+    internal fun moves(host: ExactCanvasView, isWhole: Boolean = false): IntArray {
         val scene = host.scene
         ids.clear()
         still.clear()
@@ -865,50 +901,66 @@ internal class UniformPage {
         if (SHARED_ELEMENTS) scene.shared.forEachHidden(scene) { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (TEXT_SELECTION) scene.forEachSelected(host) { ids.add(it.id) }
-        // A control that moves by itself, or with a finger, is drawn by the host for each refresh.
+        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
+        controls.moving.clear()
+        val density = host.primitives.density
+        val turns = { node: SceneNode ->
+            controls.moving.add(node.id)
+            if (node.shownWidth * node.shownHeight * density * density <= LARGE) slides(node.id) else ids.add(node.id)
+        }
+        // The host draws a control that moves by itself, or with a finger, for each refresh: all of it, or its picture.
         if (PROGRESS && ValueAnimator.areAnimatorsEnabled()) {
-            val density = host.primitives.density
-            scene.forEachRing(host.width / density, host.height / density, host.renderRootOverride) { ids.add(it.id) }
+            scene.forEachRing(host.width / density, host.height / density, host.renderRootOverride) { turns(it) }
         }
         if (IMAGE_FADES) {
-            val density = host.primitives.density
             scene.forEachStandIn(host.width / density, host.height / density, host.renderRootOverride, known::shows) { ids.add(it.id) }
         }
-        if (TOGGLES) scene.forEachTurn { ids.add(it.id) }
-        if (SLIDERS) scene.slides?.let { ids.add(it.id) }
+        if (TOGGLES) scene.forEachTurn { turns(it) }
+        if (SLIDERS) scene.slides?.let { turns(it) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
         if (MATERIAL_BACKDROPS) {
             blurred.clear()
             host.primitives.addBlurred(host, blurred)
             ids.addAll(blurred)
         }
-        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
         scene.transforms.forEachSticky(slides)
         // The renderer gives a box with an animation a surface also while that rests.
         if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
         if (EXIT_MOTION) scene.exits.forEachReturning(slides)
         host.gestures.forEachMoved(slides)
+        val back = host.predictiveBack?.takeIf { ExactPredictiveBack.ENABLED && host.renderRootOverride == 0 && it.isActive }
+        val slide = if (isWhole && back != null) slide(host) else null
+        // A page that opens now, or goes back with a finger, is over the one that was beneath the page that left.
+        if (slide == null || back?.outgoingNodeId != 0) left = 0
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
-            val back = host.predictiveBack?.takeIf { it.isActive }
-            for (entry in scene.entries) {
-                val page = scene.nodes[entry.nodeId]?.takeIf { !it.isCovered } ?: continue
-                if (ids.add(page.id) && back == null && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
+            val add = { page: SceneNode ->
+                if (ids.add(page.id) && (back == null || slide != null) && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
                     !(SHARED_ELEMENTS && scene.shared.hides(page)) && !(EXIT_MOTION && scene.exits.holds(page.id))
-                ) still.add(page.id)
+                ) if (back?.moves(page.id) == true) slid++ else still.add(page.id)
             }
-            back?.incomingNodeIds?.forEach { ids.add(it) }
+            for (entry in scene.entries) scene.nodes[entry.nodeId]?.takeIf { !it.isCovered }?.let(add)
+            back?.incomingNodeIds?.forEach { scene.nodes[it]?.let(add) }
         }
         if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
-        val density = host.resources.displayMetrics.density
-        val moves = IntArray(ids.size * 4)
+        val moves = IntArray((ids.size + if (left == 0) 0 else 1) * 5)
         var at = 0
         for (id in ids) {
             val node = scene.nodes.getValue(id)
             val moved = host.gestureTransform(id)
+            val page = slide?.takeIf { back?.moves(id) == true }
+            val beneath = back?.isIncomingNode(id) == true
+            val slid = if (page == null) 0f else if (beneath) page.incomingTxPx else page.outgoingTxPx
+            val shown = if (page == null) 1f else if (beneath) page.incomingAlpha else page.outgoingAlpha
             moves[at++] = id
-            moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
+            moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density + slid).roundToInt()
             moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
             moves[at++] = if (MATERIAL_BACKDROPS && id in blurred) 0 else node.bgColor
+            moves[at++] = (shown * 255f).roundToInt()
+        }
+        if (left != 0 && slide != null) {
+            moves[at++] = left
+            moves[at++] = slide.outgoingTxPx.roundToInt()
+            moves[at + 2] = (slide.outgoingAlpha * 255f).roundToInt()
         }
         return moves
     }
@@ -917,7 +969,8 @@ internal class UniformPage {
     private fun slides(host: ExactCanvasView, id: Int): Boolean {
         val node = host.scene.nodes[id] ?: return false
         val moved = host.gestureTransform(id)
-        return !node.isHosts && moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
+        if (node.isHosts && !node.isDrawnControl || LAYOUT_MOTION && node.animatingLayout) return false
+        return moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
             (moved == null || moved.heightOverride.isNaN() && !moved.unfaded().hasNonIdentity())
     }
 

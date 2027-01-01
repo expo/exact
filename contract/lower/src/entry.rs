@@ -377,14 +377,13 @@ fn lower_for_port_tier(
     } else {
         program
     };
-    let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let none = Default::default();
     let mut program = rewritten(program)?;
     let full = lower_expanded(
         &mut program,
-        assets,
+        (asset_root, manifest),
         args,
         warned,
         origin,
@@ -412,7 +411,7 @@ fn lower_for_port_tier(
             let reuse = Some(reuse);
             lower_expanded(
                 &mut program,
-                assets,
+                (asset_root, manifest),
                 args,
                 None,
                 None,
@@ -782,10 +781,9 @@ fn lower_expanded<'a>(
         options.in_box.append(&mut cx.in_box);
         cx.apart.extend(apart.iter().cloned());
         let args = (capture, profile, tier);
-        let assets = (asset_root, manifest);
         return lower_expanded(
             program,
-            assets,
+            (asset_root, manifest),
             args,
             warned,
             None,
