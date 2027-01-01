@@ -1,4 +1,5 @@
-use exact_android::data_actor::ActorNetwork;
+use exact_android::app_http::HttpClient;
+use exact_android::data_actor::ActorSockets;
 use exact_android::{BootInputs, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::sync::{mpsc, Arc};
@@ -46,9 +47,9 @@ export function notes() {
     }
     for now in [2, 5] {
         receive();
-        session.wake_data_actor(now);
+        session.wake_window(now);
         receive();
-        session.wake_data_actor(now + 1);
+        session.wake_window(now + 1);
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(mirror.texts_under(mirror.roots[0])[0], "row1");
         receive();
@@ -73,48 +74,83 @@ fn open(
     sources: &[&str],
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let code = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
-    let network = ActorNetwork {
-        http: Arc::new(|_, _, _| None),
+    open_bytes(plan, code.bytes, sources, Arc::new(|_, _, _| None))
+}
+
+fn open_bytes(
+    plan: &exact_plan::Plan,
+    code: Vec<u8>,
+    sources: &[&str],
+    http: HttpClient,
+) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
+    let sockets = ActorSockets {
         resolve: Arc::new(|_| Err("no names here".into())),
-        sockets: Arc::new(|_| Err("no sockets here".into())),
+        open: Arc::new(|_| Err("no sockets here".into())),
         silence: Duration::from_secs(60),
     };
-    boot(plan, code.bytes, sources, network, || {})
+    boot(plan, code, sources, http, sockets, || {})
 }
 
 fn boot(
     plan: &exact_plan::Plan,
     code: Vec<u8>,
     sources: &[&str],
-    network: ActorNetwork,
+    http: HttpClient,
+    sockets: ActorSockets,
     woken: impl Fn() + Send + Sync + 'static,
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
-    let mut session = Session::boot_with_inputs(
-        &plan.encode(),
-        1,
-        Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        },
-        SafeAreaInsets::default(),
-        FixedMeasure,
-        BootInputs {
-            ibc: Some(code),
-            data_actor: Some(sources.iter().map(|s| s.to_string()).collect()),
-            ..Default::default()
-        },
-    )
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let wake = move || {
+        let _ = tx.send(());
+        woken();
+    };
+    // An APK takes the names from its build and the wake from its window.
+    let bound = option_env!("EXACT_ANDROID_ACTOR").is_some() && sources == ["notes"];
+    let mut session = if bound {
+        let app = exact_android::window::AndroidApp::from_bytes(&plan.encode()).unwrap();
+        Session::new_in_app_with_kept_and_ibc(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            None,
+            Some(code),
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            wake,
+        )
+    } else {
+        let sources = sources.iter().map(|s| s.to_string()).collect();
+        Session::boot_with_inputs(
+            &plan.encode(),
+            1,
+            viewport,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            BootInputs {
+                ibc: Some(code),
+                data_actor: Some((sources, Arc::new(wake))),
+                ..Default::default()
+            },
+        )
+    }
     .unwrap();
+    // A development host holds every call until it knows the compiled code of the app.
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
     // The page is up before the host has a network.
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let wake = Arc::new(move || {
-        let _ = tx.send(());
-        woken();
-    });
-    session.install_data_actor(network, wake, 0);
+    session.install_actor_sockets(sockets);
+    session.install_app_http(http, Arc::new(|| {}));
     (session, mirror, rx)
 }
 
@@ -166,7 +202,7 @@ export function plain() { return user; }
         assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, now));
         if matches!(button, "in" | "read") {
             rx.recv_timeout(Duration::from_secs(10)).unwrap();
-            session.wake_data_actor(now);
+            session.wake_window(now);
         }
         if let Some(delta) = session.take_and_acknowledge_delta() {
             mirror.apply(&delta);
@@ -226,7 +262,7 @@ export function change() {
     rx.recv_timeout(Duration::from_secs(10)).unwrap();
     press(&mut session, &mut mirror, "reset", 2);
     rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    session.wake_data_actor(3);
+    session.wake_window(3);
     if let Some(delta) = session.take_and_acknowledge_delta() {
         mirror.apply(&delta);
     }
@@ -308,16 +344,16 @@ export function status() { return "closed " + closed; }
     let receive = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
     receive();
     if opened {
-        session.wake_data_actor(1);
+        session.wake_window(1);
         receive();
     }
     press(&mut session, &mut mirror, button, 2);
     receive();
     if retained {
-        session.wake_data_actor(3);
+        session.wake_window(3);
         receive();
     }
-    session.wake_data_actor(4);
+    session.wake_window(4);
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.texts_under(mirror.roots[0])[0], "closed 1");
 }
@@ -343,7 +379,7 @@ export function stage() {
 "#;
     let (mut session, mut mirror, rx) = open(&plan, source, &["stage"]);
     rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    session.wake_data_actor(1);
+    session.wake_window(1);
     if let Some(delta) = session.take_and_acknowledge_delta() {
         mirror.apply(&delta);
     }
@@ -355,4 +391,157 @@ fn with_timers(source: &str) -> String {
         .rsplit_once("export {")
         .unwrap();
     format!("{names}{source}")
+}
+
+#[test]
+fn retained_http_reads_obey_grants_and_reset() {
+    retained_http("reset", false);
+}
+
+#[test]
+fn retained_fetch_reads_a_chunk_and_cancels() {
+    retained_http("reset", true);
+}
+
+#[test]
+fn actor_timeout_closes_outstanding_reads() {
+    retained_http("timeout", false);
+}
+
+fn retained_http(end: &str, stream: bool) {
+    use exact_android::{app_http::Step, encode_http_headers};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  mutation result as shape string
+  action hang:
+    send result = notes("spin")
+  resource first = notes("https://127.0.0.1/a") as shape string else empty()
+  resource second = notes("https://127.0.0.1/b") as shape string else empty()
+  resource denied = notes("https://127.0.0.1:444/c") as shape string else empty()
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text first
+      text second
+      text denied
+      button("Hang", press=hang, testId="timeout")
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap();
+    let fetch = if stream {
+        include_str!("../../../js/ts-build/src/exact-fetch.mjs").replace("export async", "async")
+    } else {
+        r#"import {fetch} from "exact:http";"#.to_owned()
+    };
+    let source = fetch
+        + r#"
+let count = 0;
+async function notes(url) {
+  if (url === "spin") { while (true) {} }
+  try {
+    const reply = await fetch(url, {method:"GET"});
+    if (reply.body && reply.body.getReader) {
+      const reader = reply.body.getReader();
+      const part = await reader.read();
+      await reader.cancel();
+      if (part.done || part.value[0] !== 42) return "missing chunk";
+    }
+    return reply.status + ":" + ++count;
+  } catch (e) { return "denied"; }
+}
+export {notes};"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let bindings = [("notes".into(), "notes".into())];
+    let input = BundleInput::admit(&source, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let code = compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://127.0.0.1".into()])
+        .confined_actor();
+    let (send, started) = mpsc::channel();
+    let (close, closed) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let client: HttpClient = Arc::new(move |step, id, _| {
+        if matches!((step, stream), (Step::Head, false) | (Step::Read, true)) {
+            send.send(id).unwrap();
+            if id <= 2 {
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            }
+        }
+        match step {
+            Step::Head => {
+                let status = if id <= 2 { "201" } else { "200" };
+                Some(encode_http_headers(&[(":status".into(), status.into())]).unwrap())
+            }
+            Step::Read if stream => Some(vec![42]),
+            Step::Read => Some(vec![]),
+            Step::Close => {
+                let _ = close.send(id);
+                None
+            }
+            _ => None,
+        }
+    });
+    let (mut session, mut mirror, rx) = open_bytes(&plan, code.bytes, &["notes"], client);
+    for _ in 0..2 {
+        started
+            .recv_timeout(Duration::from_secs(10))
+            .expect("actor must dispatch both reads");
+    }
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(session.wake_window(1));
+    if let Some(delta) = session.take_and_acknowledge_delta() {
+        mirror.apply(&delta);
+    }
+    if end == "reset" {
+        assert!(!session.wake_window(1));
+    }
+    press(&mut session, &mut mirror, end, 2);
+    if end == "timeout" {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    let mut cancelled = closed.try_iter().collect::<Vec<_>>();
+    cancelled.sort_unstable();
+    assert_eq!(cancelled, [1, 2]);
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    if end == "timeout" {
+        return;
+    }
+    for now in 3..13 {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        session.wake_window(now);
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let labels = mirror.texts_under(mirror.roots[0]);
+        assert!(!labels.iter().any(|s| s.starts_with("201")), "{labels:?}");
+        if ["200:1", "200:2", "denied"]
+            .iter()
+            .all(|s| labels.iter().any(|v| v == *s))
+        {
+            assert_eq!(started.try_iter().count(), 2);
+            if stream {
+                let mut ids = [0; 2];
+                for id in &mut ids {
+                    *id = closed.recv_timeout(Duration::from_secs(10)).unwrap();
+                }
+                ids.sort_unstable();
+                assert_eq!(ids, [3, 4]);
+            }
+            return;
+        }
+    }
+    panic!("missing actor replies");
 }

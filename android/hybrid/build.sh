@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
 
-# Build a release ARM Android APK for any Exact Contract app using the hybrid HWUI host.
 # Usage: ./android/hybrid/build.sh <app-dir> [--abis <list>] [--out <apk>] [--pkg <package>] [--name <label>] [--profile <web|release|host-dev>] [--core] [--tier2] [--back-to-first-tab] [--offline] [--allow-cleartext] [--origin <from>=<to>] [--steps] [--all-features]
 # `--offline` omits both network permissions and refuses features that require them.
 # `--all-features` builds a development host that later edits reuse. Do not share its APK.
@@ -279,24 +278,11 @@ if [ ! -f "$r8_jar" ] && [ -f "$sdk/cmdline-tools/latest/lib/r8.jar" ]; then
 fi
 android_jar="$platform/android.jar"
 
-# The sources that share one module of app.ts, which only a development build keeps (LLP 1192 D1).
-data_actor=$(host_tool exact-android-tool data-actor "$app_dir" "$profile")
-has_data_actor=0 contract_dev=""
-if [ -n "$data_actor" ]; then
-    if [ "$installed" = 1 ]; then
-        echo "An installed Android host has no worker for dataActor. Build the app from an Exact checkout, or remove dataActor from app.json." >&2
-        exit 1
-    fi
-    has_data_actor=1 contract_dev=--dev
-    export EXACT_DATA_ACTOR="$data_actor"
-fi
-
 echo "[1/6] Compiling Contract plan from $app_dir/app.contract..." >&3
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
-# shellcheck disable=SC2086
 if ! host_tool contract \
-    build "$app_dir/app.contract" --target android $contract_dev -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
+    build "$app_dir/app.contract" --target android -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
 fi
@@ -432,6 +418,7 @@ if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
         esac
     done
 fi
+has_screen_sample=$((has_screen_turn | has_large_text))
 . "$root/android/hybrid/sounds.sh"
 languages_source=clock/PreferredLanguagesStub.kt
 if [ "$has_catalogs" = 1 ]; then
@@ -457,17 +444,19 @@ has_app_upload=0
 has_app_download=0
 has_app_secrets=0
 has_app_direct=0
+has_actor_sockets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" "$profile" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
     has_app_direct=$(provider_flag app_direct)
+    has_actor_sockets=$(provider_flag actor_sockets)
 else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
@@ -602,6 +591,7 @@ for option in \
     "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
+    "$has_large_text:--cfg exact_android_large_text" \
     "$has_screen_turn:--cfg exact_screen_turn" \
     "$has_pointers:--cfg exact_pointers" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -767,7 +757,7 @@ if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
 # Requests of `app.ts` share the queue of the calls to app-owned modules.
-if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
+if [ "$has_local_calls" = 1 ] || [ "${has_data_actor:-0}" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
 fi
@@ -791,7 +781,7 @@ fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
 fi
-if [ "${has_data_actor:-0}" = 1 ]; then
+if [ "${has_actor_sockets:-0}" = 1 ]; then
     rustflags="--cfg exact_app_sockets $rustflags"
 fi
 if [ "$has_app_upload" = 1 ]; then
@@ -825,8 +815,8 @@ if [ "$has_tier2" = "1" ]; then
 fi
 for option in \
     "$has_paragraphs:inline-text" \
+    "$has_data_actor:data-actor" \
     "$has_ibc:ibex-carrier" \
-    "${has_data_actor:-0}:data-actor" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
     "$has_clipboard_png:clipboard-png" \
@@ -866,7 +856,7 @@ has_library_http=0
 [ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
-[ "${has_data_actor:-0}" = 0 ] || has_library_sockets=1
+[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
 has_library_services=0
 if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}${app_code_packages:-0}${app_code_platform:-0}${app_code_streams:-0}${app_code_refresh:-0}" != 000000000 ]; then
     has_library_services=1
@@ -891,7 +881,7 @@ for option in \
     "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
-    "${has_data_actor:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
+    "${has_actor_sockets:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
     "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
@@ -918,7 +908,7 @@ for option in \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
-    "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
+    "$has_screen_sample:turn:Java_exact_android_ScreenTurnNative_set;" \
     "$has_pointers:pointers:Java_exact_android_PointersNative_set;" \
     "$((has_dialogs * has_point_reads)):layers:Java_exact_android_LayerNative_show;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
@@ -1071,7 +1061,7 @@ if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sy
 # All packages build and copy the same Cargo cdylib.
 android_lock="$root/target/android/android-target.lock"
 # Cargo compiles the host again for flags it has not seen.
-compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" | cksum | tr ' ' -)"
+compiled="$storage/compiled-$(printf '%s\n' "${CARGO_TARGET_DIR:-}" "$profile" "$rustflags" "$cargo_feature_flags" ${EXACT_ANDROID_ACTOR:+"$EXACT_ANDROID_ACTOR"} | cksum | tr ' ' -)"
 # A flag can carry another name than the property or element that asks for it, so both are listed.
 # shellcheck disable=SC2086
 {
@@ -1222,7 +1212,7 @@ has_library_http=0
 [ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
-[ "${has_data_actor:-0}" = 0 ] || has_library_sockets=1
+[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
@@ -1478,7 +1468,7 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "${has_data_actor:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
+        for option in "$has_ibc:ibex" "${has_actor_sockets:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi

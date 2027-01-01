@@ -1,7 +1,7 @@
 //! A module of `dataActor` whose requests and WebSockets end in a server of the test.
 use super::{boot, press, wire::Mirror};
 use exact_android::app_http::Step;
-use exact_android::data_actor::{ActorNetwork, ActorRoute};
+use exact_android::data_actor::{ActorRoute, ActorSockets};
 use exact_android::{encode_http_headers, Session};
 use exact_js_ibex_compile::{compile_bundle, BundleInput};
 use exact_service_sockets::*;
@@ -223,8 +223,8 @@ impl Page {
         let answers: VecDeque<Vec<IpAddr>> = answers.iter().map(parse).collect();
         let answers = Mutex::new(answers);
         let (http, sockets) = (server.clone(), server.clone());
-        let network = ActorNetwork {
-            http: Arc::new(move |step, id, _: &[u8]| http.step(step, id)),
+        let http = Arc::new(move |step, id, _: &[u8]| http.step(step, id));
+        let sockets = ActorSockets {
             resolve: Arc::new(move |host| match host.parse() {
                 Ok(ip) => Ok(vec![ip]),
                 Err(_) => Ok(answers
@@ -233,12 +233,13 @@ impl Page {
                     .pop_front()
                     .expect("one more lookup")),
             }),
-            sockets: Arc::new(move |route| Ok(Arc::new(Client(sockets.clone(), route)))),
+            open: Arc::new(move |route| Ok(Arc::new(Client(sockets.clone(), route)))),
             silence,
         };
         let gate = server.gate.clone();
         let held = move || drop(gate.lock());
-        let (session, mirror, woken) = boot(&plan, module(script, grants), &NAMES, network, held);
+        let code = module(script, grants);
+        let (session, mirror, woken) = boot(&plan, code, &NAMES, http, sockets, held);
         Self {
             session,
             mirror,
@@ -270,7 +271,7 @@ impl Page {
 
     fn take(&mut self) {
         self.now += 1;
-        self.session.wake_data_actor(self.now);
+        self.session.wake_window(self.now);
         if let Some(delta) = self.session.take_and_acknowledge_delta() {
             self.mirror.apply(&delta);
         }

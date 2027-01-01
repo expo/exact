@@ -1,22 +1,13 @@
-//! The network of `dataActor` is Kotlin (LLP 1192 D1).
-use super::app_http::step;
+//! The WebSockets of `dataActor` are Kotlin (LLP 1192 D1).
 use super::app_library_sockets::{routed_sockets, WsPoolState};
 use super::raw::{new_byte_array, throw_refusal};
-use super::window::{owner_wake, JniCallback};
-use super::{try_read_jstring, JBoolean, JByteArray, JClass, JLong, JNIEnv, JObject, JString};
-use crate::app_http::Step;
-use crate::data_actor::ActorNetwork;
+use super::{try_read_jstring, JByteArray, JClass, JLong, JNIEnv, JObject, JString};
+use crate::data_actor::ActorSockets;
 use crate::Session;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
-
-/// The sources that `app.json` lists, which `build.sh` gives to this build of the host.
-pub(super) fn sources() -> Option<Vec<String>> {
-    let names = option_env!("EXACT_DATA_ACTOR")?;
-    Some(names.split(',').map(str::to_owned).collect())
-}
 
 fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
@@ -25,35 +16,20 @@ fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
 }
 
 session_jni!(Java_exact_android_DataActorNative_install(
-    env, session: &mut Session, http: JObject, sockets: JObject, waker: JObject, now_ms: JLong,
+    env, session: &mut Session, sockets: JObject,
 ) -> (), fallback(()) {
-    let Some(client) = JniCallback::new(env, http, b"step\0", b"(IJLjava/nio/ByteBuffer;)[B\0") else {
-        return throw_refusal(env, "provide an Android HTTP client");
-    };
-    let http = move |kind: Step, id: u64, data: &[u8]| step(&client, kind, id, data);
-    let Some(sockets) = routed_sockets(env, sockets) else {
-        return;
-    };
-    let Some(wake) = owner_wake(env, waker) else {
-        return;
-    };
-    let network = ActorNetwork {
-        http: Arc::new(http),
-        resolve: Arc::new(resolve),
-        sockets: Arc::new(sockets),
-        silence: Duration::from_secs(60),
-    };
-    session.install_data_actor(network, wake, now_ms.max(0) as u64);
-});
-
-session_jni!(Java_exact_android_DataActorNative_wake(
-    _env, session: &mut Session, now_ms: JLong,
-) -> JBoolean, fallback(0) {
-    u8::from(session.wake_data_actor(now_ms.max(0) as u64))
+    if let Some(open) = routed_sockets(env, sockets) {
+        session.install_actor_sockets(ActorSockets {
+            resolve: Arc::new(resolve),
+            open: Arc::new(open),
+            silence: Duration::from_secs(60),
+        });
+    }
 });
 
 /// The addresses that a WebSocket to `url` may dial. Each has its length before it and its port
-/// after it, both in network order. Throws the reason when there are none. The pool calls this on a thread of its own and holds `pool` meanwhile.
+/// after it, both in network order. Throws the reason when there are none. The pool calls this on
+/// a thread of its own and holds `pool` meanwhile.
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
     env: JNIEnv,
@@ -97,6 +73,7 @@ pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
 
 #[test]
 fn lookup_with_no_pool_preserves_the_pending_exception() {
+    use super::JBoolean;
     use std::ffi::c_void;
     extern "C" fn pending(_: JNIEnv) -> JBoolean {
         1

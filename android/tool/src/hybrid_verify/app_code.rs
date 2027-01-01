@@ -18,7 +18,7 @@ use std::path::Path;
 pub(super) fn check(
     options: &HybridVerifyOptions,
     // The WebSockets of `dataActor` use the client of a compiled library.
-    actor: bool,
+    actor_sockets: bool,
     plan: &Plan,
     entries: &HashMap<&str, &[u8]>,
     dex: &HashSet<String>,
@@ -40,7 +40,7 @@ pub(super) fn check(
             "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
             "DEX leaked compile-only exact.android.LibraryServicesStubKt");
-        reject_if!(!actor && dex.contains("exact.android.LibrarySocketsNative") =>
+        reject_if!(!actor_sockets && dex.contains("exact.android.LibrarySocketsNative") =>
             "APK without compiled app code leaked exact.android.LibrarySocketsNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibrarySocketsStubKt") =>
             "DEX leaked compile-only exact.android.LibrarySocketsStubKt");

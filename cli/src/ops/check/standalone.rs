@@ -59,6 +59,19 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    let products = match request.args.get("extension-product") {
+        Some(Some(exact_op::Arg::Strings(values))) => values.as_slice(),
+        _ => &[],
+    };
+    if !products.is_empty()
+        && (!standalone
+            || store_input
+            || !map
+                .admitted_manifest()
+                .is_some_and(|(m, _)| m.json.pointer("/host/ios/extensions").is_some()))
+    {
+        return Err("Declare host.ios.extensions and use --extension-product with a standalone iOS build from source.".into());
+    }
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
@@ -87,8 +100,14 @@ pub(super) fn check_standalone(
             let compiled = if has_products {
                 let id = plist::declared_bundle_id(manifest)
                     .ok_or("Set app.id before using host.ios.extensions.")?;
-                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator)
-                    .map_err(|e| e.to_string())?
+                extensions::check(
+                    root,
+                    manifest,
+                    id,
+                    sdk == SdkTarget::Simulator,
+                    (request.verb != "check").then_some(products),
+                )
+                .map_err(|e| e.to_string())?
             } else {
                 Vec::new()
             };
@@ -231,19 +250,23 @@ pub(super) fn check_standalone(
             return Err(format!("The watch app `{watch}` needs its own provisioning profile, and local signing covers only iOS bundles. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
         }
     }
-    match host {
-        "linux" => {}
-        "android" => {
-            let packed =
-                arg("host-pack").is_some() || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
-            manifest.admit_data_actor(!packed, !release)?;
-            exact_android_tool::data_actor::sources(root, !release)?;
+    if host == "android" && !manifest.data_actor().is_empty() {
+        if cfg!(windows)
+            || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+            || arg("host-pack").is_some()
+            || flag("export-host-pack")
+            || profile.eq_ignore_ascii_case("play")
+        {
+            return Err("Android dataActor requires a standalone APK. Run `exact build android` from a source checkout on macOS or Linux without a host pack or the Play profile, or remove dataActor from app.json.".into());
         }
-        _ => {
-            let mac_release =
-                host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
-            manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
+        let module = exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+        if let Some(module) = module {
+            exact_android_tool::data_actor::admit(root, &module, !release)?;
         }
+    } else if host != "linux" {
+        let mac_release =
+            host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
+        manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)

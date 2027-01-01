@@ -44,26 +44,34 @@ The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
 starting the next call. A reset or the end of the session cancels the requests from
-the owner's thread and closes the sockets with code 1000.
+the owner's thread and closes the sockets with code 1000. Once the reset returns,
+nothing that the old turn still asks for reaches the network.
 
-Each of up to eight HTTP requests uses a thread and the client of `exact:http`.
+A standalone Android APK binds the source names at build time and wakes the window
+owner through the same callback as a login change. Each of up to eight HTTP requests
+uses a thread and the client of `exact:http`. One request may serve several callers.
 A reset revokes the request immediately. A thread inside a system name lookup
-can exit only once the lookup returns. Sockets use the WebSocket client of
-compiled libraries, which asks Rust for the addresses to dial. Rust resolves the
+can exit only once the lookup returns.
+
+Development APKs add WebSockets and `exact:secrets`. Release APKs refuse the
+`net.websocket` and `secret.keep` grants beside `dataActor` by name, until a run on a
+physical phone. Sockets use the WebSocket client of
+compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
 name and applies the address check of `exact:http` with the `net.websocket`
 grants, so the connection cannot follow a second lookup or a proxy elsewhere.
-At most one message of a socket waits for the worker. A socket that is silent
+The client counts the fragments of a message and closes with code 1009 past 1 MiB,
+before it copies them. At most one message of a socket waits for the worker. A socket that is silent
 for 60 seconds gets a ping, and ends when 60 more bring nothing. `exact:secrets`
 encrypts each saved secret with a key from Android Keystore. Rotation keeps
-the activity, so the session and its actor survive. If an actor calls an
-app-owned module, the failure names the operation. Release APKs and installed
-hosts refuse `dataActor`. Development builds refuse it alongside `auth`,
-collections, compiled app code, `rust.module` and signed updates for the
-selected variant.
+the activity, so the session and its actor survive.
+
+Installed hosts, host packs, the Play profile and apps with signed updates
+refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
+app code or `rust.module` cannot have WebSockets or secrets in the actor.
 
 Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
 through the Android session and inspect the deltas sent to the view with
-`RUSTFLAGS="--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library" cargo test -p exact-android --features data-actor --lib --test all data_actor::`.
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all data_actor::`.
 
 #### One Apple actor per session between navigation resets
 

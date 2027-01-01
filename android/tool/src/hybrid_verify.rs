@@ -1010,15 +1010,12 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let listed = expected
-            .manifest
-            .as_ref()
-            .map(|m| !m.data_actor().is_empty());
-        let actor =
-            crate::data_actor::check(listed, options.host_dev, &dex_classes, &android_exports)?;
+        let app = expected.manifest.as_ref().map(|m| (m, ibc_bytes));
+        let actor_sockets =
+            crate::data_actor::check(app, options.host_dev, &dex_classes, &android_exports)?;
         let app_code_sources = app_code::check(
             options,
-            actor,
+            actor_sockets,
             plan,
             &entries,
             &dex_classes,

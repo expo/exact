@@ -1,17 +1,12 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library' cargo test -p exact-android --features data-actor --lib --test all data_actor:: && env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_secrets --cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_app_sockets' cargo test -p exact-android --features data-actor --lib -- data_actor::tests::actor_keeps_only_granted_secrets jni::data_actor::"
-builds = "Links the Android session with the worker that keeps the module of `dataActor`."
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_secrets --cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_app_sockets' cargo test -p exact-android --features data-actor --lib -- data_actor:: jni::app_library_sockets::"
+builds = "Links the Android session with the secrets and the WebSocket client of `dataActor`."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-android"
 paths = [
     "android/hybrid/src",
-    "android/hybrid/tests/data_actor",
-    "android/hybrid/tests/data_actor.rs",
     "js/ibex",
-    "js/ts-build/src/exact-actor.mjs",
-    "js/ts-build/src/exact-fetch.mjs",
     "services/secrets",
-    "services/http",
     "services/sockets",
 ]
-reason = "The sources that `dataActor` names share one module in an Android session. A reset or the end of the session cancels its requests, closes its sockets and drops what arrives late, and a socket dials only an address that its grants admit (LLP 1192 D1)."
+reason = "The sources that `dataActor` names keep only the secrets that they are granted. Their WebSockets dial only an address and a port that Rust admits, and take a message of at most 1 MiB, while those of a compiled library take 64 MiB (LLP 1192 D1)."

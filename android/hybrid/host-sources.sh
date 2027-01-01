@@ -54,7 +54,7 @@ for f in "$host_dir"/*.kt; do
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
                     "$host_dir/uniform/KnownPictures.kt" "$host_dir/uniform/ControlPictures.kt" \
-                    "$host_dir/uniform/HostLetters.kt"
+                    "$host_dir/uniform/HostLetters.kt" "$host_dir/uniform/FirstPage.kt"
                 [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
@@ -78,7 +78,21 @@ for f in "$host_dir"/*.kt; do
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
         PointersStub.kt) [ "$has_pointers" = 0 ] || f="$host_dir/window/Pointers.kt" ;;
-        ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
+        ScreenTurnStub.kt)
+            if [ "$has_screen_sample" = 1 ]; then
+                f="$host_dir/window/ScreenTurn.kt"
+                reads="$host_dir/window/WindowReads.kt"
+                if [ "$has_screen_turn$has_large_text" != 11 ]; then
+                    reads="$stage/WindowReads.kt"
+                    cat > "$reads" <<EOF
+package exact.android
+internal const val READ_ROTATION = $has_screen_turn == 1
+internal const val READ_LARGE_TEXT = $has_large_text == 1
+EOF
+                fi
+                set -- "$@" "$reads"
+            fi
+            ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageFadeStub.kt) [ "$has_image_fade" = 0 ] || f="$host_dir/paint/ImageFade.kt" ;;
@@ -293,7 +307,7 @@ for f in "$host_dir"/*.kt; do
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_ibex_http:ibex/AppHttp.kt" \
-        "$has_data_actor:ibex/DataActor.kt" \
+        "${has_actor_sockets:-0}:ibex/DataActor.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \

@@ -1,41 +1,21 @@
 package exact.android
 
-import android.content.Context
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 
-internal const val DATA_ACTOR = true
+internal const val ACTOR_SOCKETS = true
 
-/** The worker that keeps one app.ts module for a session (LLP 1192 D1). */
+/** The WebSockets of the worker that keeps one app.ts module for a session (LLP 1192 D1). */
 internal object DataActorNative {
-    @JvmStatic external fun install(
-        handle: Long,
-        http: AppHttpClient,
-        sockets: LibrarySocketsFactory,
-        waker: AuthFenceWaker,
-        nowMs: Long,
-    )
-
-    /** Whether the session took something that the worker posted. */
-    @JvmStatic external fun wake(handle: Long, nowMs: Long): Boolean
+    @JvmStatic external fun install(handle: Long, sockets: LibrarySocketsFactory)
 
     /** What the grants let a WebSocket to [url] dial, as [decodeAddresses] reads it. */
     @JvmStatic external fun addresses(poolCtx: Long, url: String): ByteArray
 }
 
-internal fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {
-    var http = when {
-        APP_UPLOAD -> appUploadClient(context)
-        ROOT_SETTINGS -> AppHttpClient { context.flushSettings() }
-        else -> AppHttpClient()
-    }
-    if (APP_DOWNLOAD) http = appDownloadClient(context, http)
-    DataActorNative.install(handle, http, ActorSockets(), waker, nowMs)
-}
-
-internal fun wakeDataActor(handle: Long, nowMs: Long): Boolean = DataActorNative.wake(handle, nowMs)
+internal fun installActorSockets(handle: Long) = DataActorNative.install(handle, ActorSockets())
 
 /** A proxy would look the name up again, so these connections use none. */
 private class ActorSockets : LibrarySocketsFactory() {

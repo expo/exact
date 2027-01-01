@@ -293,9 +293,11 @@ open class ExactActivity : IconActivity() {
                 themeState.bootSession(h, bootPalette)
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
+                // The requests start the worker, which then needs its sockets.
+                if (ACTOR_SOCKETS) installActorSockets(h)
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
-                if (DATA_ACTOR) installDataActor(h, applicationContext, waker, nowMs()) else if (LIBRARY_SOCKETS) installLibrarySockets(h, applicationContext)
+                if (LIBRARY_SOCKETS && !ACTOR_SOCKETS) installLibrarySockets(h, applicationContext)
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }

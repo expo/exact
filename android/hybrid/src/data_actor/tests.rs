@@ -27,7 +27,7 @@ export function notes() {
     .bytes
 }
 
-fn waiting_session(code: Vec<u8>) -> (Session, ActorNetwork) {
+fn waiting_session(code: Vec<u8>, wake: OwnerWake) -> Session {
     use exact_engine_api::{SafeAreaInsets, Viewport};
     let plan = contract::compile(
         r#"
@@ -38,7 +38,7 @@ component App:
 "#,
     )
     .unwrap();
-    let session = Session::boot_with_inputs(
+    let mut session = Session::boot_with_inputs(
         &plan.encode(),
         1,
         Viewport {
@@ -50,43 +50,39 @@ component App:
         crate::FixedMeasure,
         crate::BootInputs {
             ibc: Some(code),
-            data_actor: Some(vec!["notes".into()]),
+            data_actor: Some((vec!["notes".into()], wake)),
             ..Default::default()
         },
     )
     .unwrap();
-    let network = ActorNetwork {
-        http: Arc::new(|_, _, _| None),
-        resolve: Arc::new(|_| Err("no names here".into())),
-        sockets: Arc::new(|_| Err("no sockets here".into())),
-        silence: Duration::from_secs(60),
-    };
-    (session, network)
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
+    session
+}
+
+fn running_session(code: Vec<u8>) -> Session {
+    let mut session = waiting_session(code, Arc::new(|| {}));
+    session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
+    session
 }
 
 #[test]
 fn failure_to_start_wakes_the_owner_of_a_boot_call() {
-    let (mut session, network) = waiting_session(reader());
-    #[cfg(exact_app_library)]
-    session.install_no_app_libraries(0);
-    let actor = session.data_actor.as_mut().unwrap();
     let (tx, rx) = mpsc::channel();
-    let host = actor.host.insert(Host {
-        network,
-        wake: Arc::new(move || tx.send(()).unwrap()),
-        posted: Arc::default(),
-    });
+    let mut session = waiting_session(reader(), Arc::new(move || tx.send(()).unwrap()));
+    let actor = session.data_actor.as_mut().unwrap();
     let worker = actor.worker.as_mut().unwrap();
     assert_eq!(worker.pending.len(), 1);
-    worker.start(host, |_, _| Err(std::io::ErrorKind::WouldBlock.into()));
+    worker.start(&actor.host, |_, _| {
+        Err(std::io::ErrorKind::WouldBlock.into())
+    });
     assert_eq!(rx.try_recv(), Ok(()));
-    assert!(session.wake_data_actor(1));
+    assert!(session.wake_window(1));
     assert!(session.data_actor.as_ref().unwrap().worker.is_none());
 }
 
 fn intercept(disconnect: bool) {
-    let (mut session, network) = waiting_session(reader());
-    session.install_data_actor(network, Arc::new(|| {}), 0);
+    let mut session = running_session(reader());
     let actor = session.data_actor.as_mut().unwrap();
     let worker = actor.worker.as_mut().unwrap();
     let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -150,8 +146,7 @@ export { notes };"#;
         .unwrap()
         .with_secret_grants(&["secret.keep notes.token".into()])
         .confined_actor();
-    let (mut session, network) = waiting_session(module.bytes);
-    session.install_data_actor(network, Arc::new(|| {}), 0);
+    let session = running_session(module.bytes);
     let worker = session
         .data_actor
         .as_ref()

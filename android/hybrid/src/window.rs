@@ -157,9 +157,23 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
-#[cfg(any(test, exact_screen_turn))]
+#[cfg(any(test, exact_screen_turn, exact_android_large_text))]
+pub(super) const SCREEN_SAMPLE: u32 =
+    exact_plan::orientation::SCREEN | exact_core_plan::viewport_data::ANDROID_LARGE_TEXT;
+
+#[cfg(any(test, exact_screen_turn, exact_android_large_text))]
 pub(super) fn screen_bits(turn: u32) -> u32 {
-    exact_plan::orientation::screen(turn, turn & 4 != 0)
+    // The low three bits report rotation and natural orientation. Bit 3 is font scale.
+    let large = if cfg!(any(test, exact_android_large_text)) && turn & 8 != 0 {
+        exact_core_plan::viewport_data::ANDROID_LARGE_TEXT
+    } else {
+        0
+    };
+    if cfg!(any(test, exact_screen_turn)) {
+        exact_plan::orientation::screen(turn, turn & 4 != 0) | large
+    } else {
+        large
+    }
 }
 
 impl Session {
@@ -195,9 +209,8 @@ impl Session {
         }
     }
 
-    /// Take the position of the screen for the next resize, so that one commit carries both.
-    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
-    #[cfg(any(test, exact_screen_turn))]
+    /// Commit the screen preferences with the window size that goes with them.
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     pub(crate) fn set_screen_turn(&mut self, turn: u32) {
         self.screen_turn = screen_bits(turn);
     }
@@ -255,9 +268,9 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
-        #[cfg(any(test, exact_screen_turn))]
+        #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
         {
-            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences &= !SCREEN_SAMPLE;
             sample.preferences |= self.screen_turn;
         }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
@@ -323,6 +336,17 @@ impl Session {
             >(ibc)
             .map_err(|error| format!("Cannot load the update's app.ts: {error}"))?;
         }
+        #[cfg(all(feature = "data-actor", exact_app_http, exact_local_calls))]
+        let wake = {
+            let callback = std::sync::Arc::new(wake);
+            if let Some(names) = option_env!("EXACT_ANDROID_ACTOR") {
+                inputs.data_actor = Some((
+                    names.split(',').map(String::from).collect(),
+                    callback.clone(),
+                ));
+            }
+            move || callback()
+        };
         let mut engine = crate::core_engine::boot_in_app(
             app,
             session_id,
@@ -478,6 +502,11 @@ impl Session {
         }
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
         if self.engine.take_answers() {
+            self.pump_loader(now_ms);
+            return true;
+        }
+        #[cfg(all(feature = "data-actor", exact_app_http, exact_local_calls))]
+        if self.data_actor.as_ref().is_some_and(|a| a.take_posted()) {
             self.pump_loader(now_ms);
             return true;
         }

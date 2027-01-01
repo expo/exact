@@ -149,11 +149,13 @@ pub(super) fn app_module(
                 .range(range),
         );
     }
-    // `check_standalone` already requires the compiler for a data actor on iOS.
+    // `check_standalone` already requires the compiler for a data actor.
     if !matches!(ctx.host, "ios" | "android")
         || request.verb != "check"
-        || ctx.host == "ios"
-            && (ctx.map.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty())
+        || ctx
+            .map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| !m.data_actor().is_empty())
     {
         return None;
     }

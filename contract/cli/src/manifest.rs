@@ -231,7 +231,7 @@ impl Manifest {
         supported_profile: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone && supported_profile) {
-            return Err("app.json/dataActor requires the web, Linux, standalone macOS or a standalone development build for Android or iOS. Omit host packs. For Android, run `exact build android` from an Exact checkout. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. Release builds for Android and iOS await testing on a physical phone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires the web, Linux, a standalone Android APK, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
     }

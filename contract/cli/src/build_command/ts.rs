@@ -131,7 +131,8 @@ pub(super) fn build(
         manifest
             .admit_data_actor(
                 true,
-                options.dev || matches!(options.target, Some("linux" | "macos" | "web")),
+                options.dev
+                    || matches!(options.target, Some("android" | "linux" | "macos" | "web")),
             )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }

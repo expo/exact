@@ -1,7 +1,7 @@
 //! The app.ts module that `dataActor` keeps for a session (LLP 1192 D1). It runs on a worker of its
 //! own, which also carries its timers, requests and WebSockets. A reset gives the worker a new
 //! [`Scope`] and a new channel for its answers, so nothing of the old one can arrive.
-use crate::app_http::{HttpClient, OwnerWake};
+use crate::app_http::{OwnerWake, Sender};
 use crate::{core_engine::CoreEngine, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
@@ -21,13 +21,12 @@ mod work;
 /// the name up again. A lookup can block.
 pub type ActorRoute = Arc<dyn Fn(&str) -> Result<Vec<SocketAddr>, String> + Send + Sync>;
 
-/// How the module reaches the network.
-pub struct ActorNetwork {
-    pub http: HttpClient,
+/// How the module opens WebSockets.
+pub struct ActorSockets {
     /// The addresses of a host name.
     pub resolve: Arc<dyn Fn(&str) -> Result<Vec<IpAddr>, String> + Send + Sync>,
     /// Opens the client that carries the WebSockets, for the first of them.
-    pub sockets: Arc<MakeSockets>,
+    pub open: Arc<MakeSockets>,
     /// A connection that is silent for this long is asked for a sign of life, and has as long
     /// again to give one.
     pub silence: Duration,
@@ -76,8 +75,12 @@ impl Scope {
 
     /// Cancel the requests, even while the worker is busy.
     fn end(&self) {
-        let mut requests = self.requests();
+        let requests = self.requests();
         self.over.store(true, Ordering::Release);
+        Self::cancel(requests);
+    }
+
+    fn cancel(mut requests: MutexGuard<'_, Vec<Weak<HttpCalls<()>>>>) {
         for request in requests.drain(..).filter_map(|r| r.upgrade()) {
             request.retain(|_| false);
         }
@@ -126,7 +129,7 @@ struct Worker {
 impl Worker {
     fn start(&mut self, host: &Host, spawn: impl FnOnce(&Self, Idle) -> std::io::Result<()>) {
         if let Some(idle) = self.idle.take() {
-            // Calls queued before network installation already sent their jobs.
+            // Calls queued before the host had a network already sent their jobs.
             // Wake their owner to see the disconnected reply channel.
             if spawn(self, idle).is_err() && !self.pending.is_empty() {
                 host.posted.store(true, Ordering::Release);
@@ -158,7 +161,9 @@ impl Drop for Worker {
 
 /// What every worker of the session shares.
 struct Host {
-    network: ActorNetwork,
+    /// The client of `exact:http`. The worker starts once there is one.
+    http: Option<Sender<()>>,
+    sockets: Option<Arc<ActorSockets>>,
     wake: OwnerWake,
     /// The worker posted something since the last wake.
     posted: Arc<AtomicBool>,
@@ -166,7 +171,7 @@ struct Host {
 
 pub(crate) struct Actor {
     sources: Vec<String>,
-    host: Option<Host>,
+    host: Host,
     worker: Option<Worker>,
 }
 
@@ -179,10 +184,17 @@ fn failed(message: &str) -> Reply {
 }
 
 impl Actor {
-    pub fn new(sources: Vec<String>) -> Box<Self> {
+    /// `wake` runs on the worker, and the host then calls [`Session::wake_window`] on the owner
+    /// thread.
+    pub fn new((sources, wake): (Vec<String>, OwnerWake)) -> Box<Self> {
         Box::new(Self {
             sources,
-            host: None,
+            host: Host {
+                http: None,
+                sockets: None,
+                wake,
+                posted: Arc::default(),
+            },
             worker: None,
         })
     }
@@ -197,6 +209,11 @@ impl Actor {
         app: &IbexAppCarrier,
         call: Call<Capability>,
     ) -> bool {
+        if call.capability.info().kind() != exact_engine_api::Kind::OneShot {
+            let why = "A source of dataActor answers only one-shot calls";
+            engine.deliver(&call.capability, failed(why));
+            return true;
+        }
         let progressed = self.reconcile(engine);
         if self.worker.is_none() {
             self.worker = Some(Worker::new(engine.navigation_epoch()));
@@ -222,12 +239,25 @@ impl Actor {
 
     /// Start the worker once a call waits and the host has a network.
     fn start(&mut self, app: &IbexAppCarrier) {
-        let (Some(host), Some(worker)) = (&self.host, &mut self.worker) else {
+        let host = &self.host;
+        let (Some(http), Some(worker)) = (&host.http, &mut self.worker) else {
             return;
         };
         worker.start(host, |worker, (asked, answers)| {
-            work::spawn(host, app, worker, asked, answers)
+            work::spawn(host, http, app, worker, asked, answers)
         });
+    }
+
+    pub fn install_http(&mut self, http: Sender<()>, app: Option<&IbexAppCarrier>) {
+        self.host.http = Some(http);
+        if let Some(app) = app {
+            self.start(app);
+        }
+    }
+
+    /// Whether the worker posted something since the last time.
+    pub fn take_posted(&self) -> bool {
+        self.host.posted.swap(false, Ordering::AcqRel)
     }
 
     fn close(&mut self, engine: &mut CoreEngine) {
@@ -376,35 +406,12 @@ impl Actor {
 }
 
 impl Session {
-    /// Give the module of `dataActor` its network. `wake` runs on its worker, and the host then
-    /// calls [`Session::wake_data_actor`] on the owner thread.
-    pub fn install_data_actor(&mut self, network: ActorNetwork, wake: OwnerWake, now_ms: u64) {
+    /// Give the module of `dataActor` its WebSockets. Call this before
+    /// [`Session::install_app_http`], which starts the worker.
+    pub fn install_actor_sockets(&mut self, sockets: ActorSockets) {
         if let Some(actor) = &mut self.data_actor {
-            actor.host = Some(Host {
-                network,
-                wake,
-                posted: Arc::default(),
-            });
-            if let Some(app) = &self.ibex {
-                actor.start(app);
-            }
+            actor.host.sockets = Some(Arc::new(sockets));
         }
-        // A development host holds every call until it knows the compiled code of the app, and
-        // the build admits none beside `dataActor`.
-        #[cfg(exact_app_library)]
-        self.install_no_app_libraries(now_ms);
-        #[cfg(not(exact_app_library))]
-        let _ = now_ms;
-    }
-
-    /// Take what the worker posted. When this is true, the host takes the next revision.
-    pub fn wake_data_actor(&mut self, now_ms: u64) -> bool {
-        let host = self.data_actor.as_ref().and_then(|a| a.host.as_ref());
-        let posted = host.is_some_and(|host| host.posted.swap(false, Ordering::AcqRel));
-        if posted {
-            self.pump_loader(now_ms);
-        }
-        posted
     }
 }
 

@@ -554,6 +554,7 @@ impl Host {
         }
         let number = hooks.field && selection::number_field(plan);
         let hint_size = hooks.field && exact_core_plan::native_tables::hint_size(plan);
+        let hint_choices = hooks.field && exact_core_plan::native_tables::hint_choices(plan);
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
@@ -622,10 +623,12 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.control_events, "exact_control_events"),
                 (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
                 (hint_size, "exact_apple_hint_size"),
+                (hint_choices, "exact_apple_hint_choices"),
                 (open_editor_find, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
@@ -754,7 +757,7 @@ impl Host {
             exact_core_plan::hover_looks(plan),
             selection::focus_look(plan),
             false,
-            hooks.scene_content,
+            hooks,
             files,
             header,
             swift,
@@ -833,6 +836,7 @@ impl Host {
         let native = hooks.hrefs
             || exact_core_plan::atom_press(plan)
             || hooks.press_detail
+            || hooks.control_events
             || hooks.paragraph_selection
             || receiver
             || keys
@@ -841,12 +845,13 @@ impl Host {
             || composition
             || answers
             || hooks.paste;
-        captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
-        files.swift(hooks.focus_pairs && hooks.field, "focus/FocusPairs");
+        captured_inputs::add_event_sources(files, plan, hooks.field, hooks.control_events, native);
+        hooks.link_focus_pairs(files, key_surface);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
             files.swift(hint_size, "controls/HintSize");
+            files.swift(hint_choices, "controls/HintChoices");
             if open_editor_find {
                 files.focus(true);
                 files.swift(true, "keyboard/OpenEditorFind");

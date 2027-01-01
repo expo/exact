@@ -51,8 +51,8 @@ pub struct Session {
     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
     leaving: Vec<crate::exit_motion::Leaving>,
     dark: bool,
-    /// The bits of the screen's position that the next resize carries.
-    #[cfg(any(test, exact_screen_turn))]
+    /// Screen orientation and text size preferences for the next resize.
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     screen_turn: u32,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
@@ -163,8 +163,10 @@ pub struct BootInputs<'a> {
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
     #[cfg(all(feature = "data-actor", exact_app_http, exact_local_calls))]
-    /// The sources of `dataActor`. Their calls wait for [`Session::install_data_actor`].
-    pub data_actor: Option<Vec<String>>,
+    /// The sources of `dataActor`, and the wake of their worker. Their calls wait for
+    /// [`Session::install_app_http`]. A wake can race session teardown: post through a weak owner
+    /// and ignore the wake if the session has ended.
+    pub data_actor: Option<(Vec<String>, std::sync::Arc<dyn Fn() + Send + Sync>)>,
     /// The rows of `event_streams`, as `Manifest::android_streams` gives them.
     #[cfg(exact_event_streams)]
     pub event_streams: &'a str,
@@ -176,7 +178,7 @@ pub struct BootInputs<'a> {
     pub source_provider: Option<(SourceWake, SourceFactory)>,
     #[cfg(any(test, exact_reduced_motion))]
     pub reduced_motion: bool,
-    #[cfg(any(test, exact_screen_turn))]
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     pub screen_turn: u32,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,

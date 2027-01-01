@@ -14,12 +14,7 @@ const FN_CALL_OBJECT_METHOD_A: usize = 36;
 
 /// Call `fun step(step: Int, id: Long, data: ByteBuffer): ByteArray?`. The buffer lends `data`, so
 /// a large body leaves no array for each of its parts to the collector.
-pub(super) unsafe fn step(
-    client: &JniCallback,
-    step: Step,
-    id: u64,
-    data: &[u8],
-) -> Option<Vec<u8>> {
+unsafe fn step(client: &JniCallback, step: Step, id: u64, data: &[u8]) -> Option<Vec<u8>> {
     let thread = ScopedEnv::attach(client.vm)?;
     let env = thread.raw();
     let call: extern "C" fn(JNIEnv, JObject, JMethodId, *const JValue) -> JObject =

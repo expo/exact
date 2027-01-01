@@ -1,11 +1,11 @@
 //! The worker of one session's `dataActor`.
 use super::{Event, Host, Job, Scope, Worker};
-use crate::app_http::{HttpClient, OwnerWake, Sender};
+use crate::app_http::{NoRequests, OwnerWake, Sender};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest, MESSAGE_LIMIT};
-use exact_js_ibex::actor::{http::Fetch, ActorRead};
+use exact_js_ibex::actor::{http::Fetch, ActorInstance, ActorRead};
 use exact_js_ibex::{socket_grants, IbexActorRuntime, IbexAppCarrier};
 use exact_service_http::SocketGrants;
 use exact_service_sockets::{
@@ -14,8 +14,8 @@ use exact_service_sockets::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
 use std::thread::Builder;
 use std::time::{Duration, Instant};
 
@@ -32,10 +32,10 @@ struct Socket {
 struct Work {
     app: IbexAppCarrier,
     vm: IbexActorRuntime,
+    /// The module of the last turn. A fault replaces it.
+    instance: ActorInstance,
     digest: [u8; 32],
-    http: HttpClient,
-    /// The number of the next request.
-    next: Arc<AtomicU64>,
+    http: Sender<()>,
     dial: Box<dyn Fn() -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send>,
     client: Option<Arc<dyn AsyncWebSocketClient>>,
     silence: Duration,
@@ -52,30 +52,25 @@ struct Work {
 
 pub(super) fn spawn(
     host: &Host,
+    http: &Sender<()>,
     app: &IbexAppCarrier,
     worker: &Worker,
     asked: mpsc::Receiver<Job>,
     answers: mpsc::Sender<Vec<Event>>,
 ) -> std::io::Result<()> {
     let (plan, code) = (app.plan().clone(), app.bytecode().to_vec());
-    let (http, wake) = (host.network.http.clone(), host.wake.clone());
-    let (resolve, make) = (host.network.resolve.clone(), host.network.sockets.clone());
+    let (http, wake) = (http.clone(), host.wake.clone());
+    let sockets = host.sockets.clone();
     let (jobs, scope) = (worker.jobs.clone(), worker.scope.clone());
-    let (posted, silence) = (host.posted.clone(), host.network.silence);
+    let posted = host.posted.clone();
     let (last_posted, last_wake) = (posted.clone(), wake.clone());
     let work = move || -> Result<(), String> {
-        let next = Arc::new(AtomicU64::new(1));
         let digest = Sha256::digest(&code).into();
         let grants = SocketGrants::parse(&socket_grants(&code).map_err(|e| e.to_string())?)?;
         let grants = Arc::new(grants);
         let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default())?;
-        // Each request gets an owner of its own when it leaves.
-        let sender = Sender::new(
-            Weak::<exact_service_http::HttpCalls<()>>::new(),
-            &http,
-            &next,
-        );
-        let app = app.with_http_transport(Arc::new(sender))?;
+        // A request goes out through [`Work::fetch`], never from inside a call.
+        let app = app.with_http_transport(Arc::new(NoRequests))?;
         #[cfg(exact_app_secrets)]
         let app = crate::kept_secrets::keep(app)?;
         let (config, mode) = (EngineConfig::default(), ExecutionMode::StatefulActor);
@@ -83,16 +78,20 @@ pub(super) fn spawn(
         vm.enable_http();
         Work {
             app: app.with_local_arrays(),
+            instance: vm.instance(),
             vm,
             digest,
             http,
-            next,
+            silence: sockets.as_ref().map_or(Duration::MAX, |s| s.silence),
             dial: Box::new(move || {
-                let (grants, resolve) = (grants.clone(), resolve.clone());
-                make(Arc::new(move |url| grants.addresses(url, &*resolve)))
+                let sockets = sockets.clone();
+                let sockets = sockets.ok_or("This app has no WebSocket client")?;
+                let (grants, open) = (grants.clone(), sockets.open.clone());
+                open(Arc::new(move |url| {
+                    grants.addresses(url, &*sockets.resolve)
+                }))
             }),
             client: None,
-            silence,
             wake,
             posted,
             jobs,
@@ -273,6 +272,11 @@ impl Work {
 
     /// Carry what the turn asked for, and post what it answered.
     fn settle(&mut self, mut batch: Vec<Event>) {
+        let instance = self.vm.instance();
+        if instance != self.instance {
+            Scope::cancel(self.scope.requests());
+            self.instance = instance;
+        }
         for (operation, request) in self.vm.take_requests() {
             let why = format!(
                 "dataActor cannot call `{}` of `{}` on Android. Call it from a source that dataActor does not name",
@@ -315,7 +319,7 @@ impl Work {
 
     fn fetch(&self, fetch: Fetch) -> Option<()> {
         let owner = self.scope.request()?;
-        let transport = Arc::new(Sender::new(Arc::downgrade(&owner), &self.http, &self.next));
+        let transport = Arc::new(self.http.owned_by(&owner));
         let jobs = self.jobs.clone();
         let send = move || {
             fetch.dispatch(transport, owner, |reply| {
