@@ -1,0 +1,5 @@
+{
+  "app": { "id": "dev.exact.combined", "name": "Combined" },
+  "packages": ["@exact/device"],
+  "dataActor": { "scope": "session-reset", "sources": ["nextScore"] }
+}
