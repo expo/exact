@@ -1,5 +1,6 @@
 //! The grouped list's refusals that name an edit (LLP 1116.014 D1, LLP 1116.018).
 
+use contract_syntax::Nodes;
 use super::{is, Stray};
 use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::HashSet;
@@ -292,7 +293,7 @@ pub(super) fn conditional_label(
             *children = std::mem::take(arm);
         }
         *arm = match conditional_label(&inner, spaces, declaration_arms) {
-            Some(chain) => vec![chain],
+            Some(chain) => vec![chain].into(),
             None => {
                 let label = fold_label(&inner, declaration_arms).or_else(|| {
                     let Node::Element { children, .. } = &mut inner else {
@@ -383,10 +384,11 @@ fn folded(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
             tag: arm.into(),
             positional: vec![words],
             attrs: text_attrs,
-            children: Vec::new(),
+            children: Nodes::new(),
             span: text_span,
             instance: *instance,
-        }],
+        }]
+        .into(),
         span: *span,
         instance: *instance,
     })

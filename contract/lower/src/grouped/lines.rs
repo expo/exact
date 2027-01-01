@@ -32,7 +32,7 @@ pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>) -> Node {
             tag,
             positional,
             attrs,
-            children: lines,
+            children: lines.into(),
             span,
             instance,
         },
@@ -70,7 +70,7 @@ pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: rows,
-        children: parts,
+        children: parts.into(),
         span: at,
         instance: *instance,
     }

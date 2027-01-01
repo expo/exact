@@ -122,7 +122,7 @@ pub(super) fn inline_each(
         index,
         list,
         key,
-        body,
+        body: body.into(),
         span: *span,
     };
     local_ids::bind_source(&mut each, source);

@@ -2,7 +2,7 @@
 
 use super::{err, infer, Ref, Scope, Ty, TypeError, Types};
 use crate::checks::can_unify;
-use contract_syntax::{Binding, File, Node};
+use contract_syntax::{Binding, File, Node, Nodes};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -611,7 +611,7 @@ fn check_inject_each<'a>(
 #[allow(clippy::too_many_arguments)]
 fn check_inject_match<'a>(
     subject: &contract_syntax::Expr,
-    some: &'a (String, Vec<Node>),
+    some: &'a (String, Nodes),
     none: &'a [Node],
     scope: &Scope,
     types: &Types,

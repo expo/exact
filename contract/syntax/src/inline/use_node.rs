@@ -2,6 +2,7 @@
 
 use super::derives::expr_mentions_free;
 use super::*;
+use crate::Nodes;
 use std::borrow::Cow;
 
 mod refusals;
@@ -275,8 +276,8 @@ pub(super) fn inline_use(
             body = vec![Node::When {
                 tag,
                 cond,
-                then: body,
-                otherwise: Vec::new(),
+                then: body.into(),
+                otherwise: Nodes::new(),
                 span: node.span(),
             }];
         }
@@ -405,7 +406,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
                     tag: 0,
                     cond: cond.clone(),
                     then: body.clone(),
-                    otherwise: Vec::new(),
+                    otherwise: Nodes::new(),
                     span: *span,
                 }),
                 None => fill.extend_from_slice(body),

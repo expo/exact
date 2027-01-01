@@ -16,6 +16,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfound};
 use crate::parser::SyntaxError;
+use crate::Nodes;
 use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -1103,7 +1104,7 @@ impl Ctx<'_> {
 #[inline(never)]
 fn inline_match(
     subject: &Expr,
-    some: &(String, Vec<Node>),
+    some: &(String, Nodes),
     none: &[Node],
     span: crate::Span,
     subst: &mut Subst<'_, Expr>,
@@ -1118,8 +1119,8 @@ fn inline_match(
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
-        some: (some.0.clone(), body),
-        none,
+        some: (some.0.clone(), body.into()),
+        none: none.into(),
         span,
     });
 }

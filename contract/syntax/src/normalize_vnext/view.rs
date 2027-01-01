@@ -7,6 +7,7 @@
 //! - Lower honest `list` `@section`s (`@header`, `@sticky`, `@grid`, `@rows`, `@empty`,
 //!   `@loading`, `@error`, `@footer`), refusing invalid `virtualized=true` combinations loudly.
 
+use crate::Nodes;
 use super::merge_attrs;
 use crate::ast::vnext::STYLE_LIST_ATTR;
 use crate::ast::{Attr, BinOp, Expr, Node, StyleDecl, TemplatePart};
@@ -281,7 +282,7 @@ fn normalize(
                 }
                 if tag == "list" && children.iter().any(|ch| matches!(ch, Node::Section { .. })) {
                     let children = std::mem::take(children);
-                    *node = lower_list_sections(expanded, children, *span, *instance, styles)?;
+                    *node = lower_list_sections(expanded, children.into(), *span, *instance, styles)?;
                 } else {
                     *attrs = expanded;
                     normalize(children, styles)?;
@@ -783,7 +784,7 @@ fn split_list_sections(
         };
         let group = match name.as_str() {
             "grid" => {
-                grid_section = Some((attrs, when, body, sec_span));
+                grid_section = Some((attrs, when, body.into(), sec_span));
                 continue;
             }
             "header" => HEADER,
@@ -799,9 +800,9 @@ fn split_list_sections(
                 tag: 0,
                 cond,
                 then: body,
-                otherwise: Vec::new(),
+                otherwise: Nodes::new(),
                 span: sec_span,
-            }];
+            }].into();
         }
         if group == EMPTY || bodies[group].is_empty() {
             spans[group] = sec_span;
@@ -938,8 +939,8 @@ fn join_list_sections(
             Box::new(Expr::Number(0.0, span)),
             span,
         ),
-        then: empty,
-        otherwise,
+        then: empty.into(),
+        otherwise: otherwise.into(),
         span,
     };
 
@@ -948,7 +949,7 @@ fn join_list_sections(
             tag: "list".into(),
             positional: Vec::new(),
             attrs: sections.attrs,
-            children: main,
+            children: main.into(),
             span,
             instance,
         };
@@ -964,7 +965,7 @@ fn join_list_sections(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: view_attrs,
-            children: main,
+            children: main.into(),
             span: grid_span,
             instance,
         };
@@ -976,8 +977,8 @@ fn join_list_sections(
             vec![Node::When {
                 tag: 0,
                 cond,
-                then: vec![grid_or_empty],
-                otherwise: Vec::new(),
+                then: vec![grid_or_empty].into(),
+                otherwise: Nodes::new(),
                 span: grid_span,
             }]
         } else {
@@ -1015,7 +1016,7 @@ fn join_list_sections(
                     written: false,
                 },
             ],
-            children: sticky,
+            children: sticky.into(),
             span: sspan,
             instance,
         });
@@ -1043,10 +1044,10 @@ fn join_list_sections(
             tag: "column".into(),
             positional: Vec::new(),
             attrs: Vec::new(),
-            children: scroll_children,
+            children: scroll_children.into(),
             span,
             instance,
-        }],
+        }].into(),
         span,
         instance,
     }

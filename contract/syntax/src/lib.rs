@@ -40,6 +40,7 @@ pub mod members;
 mod midi;
 pub mod migrate;
 mod module_decl;
+mod nodes;
 mod normalize_vnext;
 mod notfound;
 pub mod params;
@@ -73,6 +74,7 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
+pub use nodes::Nodes;
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
     normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,

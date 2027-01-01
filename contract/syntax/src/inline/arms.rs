@@ -261,8 +261,8 @@ fn push_when(
     out.push(Node::When {
         tag,
         cond,
-        then,
-        otherwise,
+        then: then.into(),
+        otherwise: otherwise.into(),
         span,
     });
 }

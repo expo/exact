@@ -4,6 +4,7 @@
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
+use crate::Nodes;
 use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
 
@@ -110,16 +111,16 @@ pub enum ScopedChildListsMut<'a> {
     /// Fixed 0..=2 mutable child lists.
     Fixed {
         /// First child list.
-        first: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        first: Option<(&'a mut Nodes, Binds<'a>)>,
         /// Second child list.
-        second: Option<(&'a mut Vec<Node>, Binds<'a>)>,
+        second: Option<(&'a mut Nodes, Binds<'a>)>,
     },
     /// Multi-arm match mutable child lists.
     Arms(std::slice::IterMut<'a, ViewMatchArm>),
 }
 
 impl<'a> Iterator for ScopedChildListsMut<'a> {
-    type Item = (&'a mut Vec<Node>, Binds<'a>);
+    type Item = (&'a mut Nodes, Binds<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
