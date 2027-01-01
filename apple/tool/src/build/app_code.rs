@@ -676,6 +676,8 @@ fn declared_framework_flags(
 ) -> Result<Vec<String>, String> {
     let pointer = if target.ends_with("-darwin") {
         "/host/macos/frameworks"
+    } else if target.contains("-apple-watchos") {
+        "/host/watchos/frameworks"
     } else {
         "/host/ios/frameworks"
     };

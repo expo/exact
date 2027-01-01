@@ -116,6 +116,8 @@ pub struct PlatformHandles {
     pub macos_window: *mut c_void,
     pub windows_hwnd: *mut c_void,
     pub linux_gtk_window: *mut c_void,
+    pub watchos_application: *mut c_void,
+    pub watchos_device: *mut c_void,
 }
 
 impl PlatformHandles {
@@ -133,6 +135,8 @@ impl PlatformHandles {
             macos_window: core::ptr::null_mut(),
             windows_hwnd: core::ptr::null_mut(),
             linux_gtk_window: core::ptr::null_mut(),
+            watchos_application: core::ptr::null_mut(),
+            watchos_device: core::ptr::null_mut(),
         }
     }
 }
