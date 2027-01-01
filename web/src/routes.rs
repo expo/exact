@@ -739,11 +739,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             return Ok(());
         }
         let end = "})();</script>";
-        if split::has_route_modal(&selected) {
-            if let Some(body) = script.strip_suffix(end) {
-                let escape = split::modal_escape_js(plan);
-                page.boot.extend_tail(escape.len());
-                script = format!("{body}{escape}{end}");
+        if let Some(body) = script.strip_suffix(end) {
+            let back = split::back_script(&selected);
+            if !back.is_empty() {
+                page.boot.extend_tail(back.len());
+                script = format!("{body}{back}{end}");
             }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
@@ -792,6 +792,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("tab-contexts", crate::native_route::page_contexts(plan)),
+        ("context-query", codec::declares_queries(plan)),
         ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),

@@ -44,6 +44,11 @@ contract check app.contract --json --progress 2> progress.txt
 [A build is slow or runs out of memory](../docs/site/pages/pitfalls.md#a-build-is-slow-or-runs-out-of-memory)
 explains the phases and their counts.
 
+For a call such as `Control(loading=false)`, the compiler still checks the loading
+branch for errors. When it can leave that branch out of the plan, look for `prune`
+in the progress records. Compare `peak_rss_mib` at the end of the first check and
+at the end of the build to see how much the later phases raised the peak.
+
 Before expansion, a `site_product` record identifies the nested slot calls with the largest
 product of outlet counts in each view. Look at `calls` for the wrappers and `sites` for the
 places where each draws the fill. Ten wrappers with two outlets each give 1,024 possible draws
@@ -56,8 +61,9 @@ The last line with `components` and `fills` names the components with the most i
 the lines whose content was drawn most often. Its `sites` counts places on the page, and `held`
 counts those with nodes of their own. The expansion in `check` keeps one copy of a fill for the
 places that read it alike, so there `held` grows with the source while `sites` can double with
-each wrapper. Past 8,192 sites, equal calls of a component share their nodes too. All of these
-counts are provisional. The census follows if the compile finishes.
+each wrapper. Past 8,192 sites, equal calls of a component share their nodes too, with the children
+that they pass if these are written at one place. All of these counts are provisional. The census
+follows if the compile finishes.
 
 A page that would copy one fill more than 4,096 times is refused with `syntax-inline-copies`. A
 large page gets this refusal once an expansion has 8,192 sites, before the copies are built. The

@@ -694,7 +694,8 @@ impl DeferredReplies {
 
 #[derive(Default)]
 pub(crate) struct Table {
-    pub time_zone: Option<Arc<tz::TimeZoneRef<'static>>>,
+    /// The date and zone that `app.ts` reads.
+    pub clock: Option<exact_js_ibex::TestClock>,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.
@@ -709,6 +710,8 @@ pub(crate) struct Table {
     pub servers: crate::scripts::sockets::Servers,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
+    /// A tool needs its replies before the driver can check the outcome.
+    pub calling_tool: bool,
     permission: Option<contract::test_permission::Permission>,
     call_shapes: HashMap<String, Option<(Shape, bool)>>,
     granted: Option<bool>,
@@ -797,7 +800,7 @@ impl Table {
         self.errors.push((self.active_step, why));
     }
 
-    fn missing_module(&mut self, source: &str) -> CallFailure {
+    pub(super) fn missing_module(&mut self, source: &str) -> CallFailure {
         let named = self
             .renamed
             .iter()
@@ -1258,7 +1261,7 @@ impl Table {
             let source = match release {
                 Release::Call(source) => source,
                 Release::Fetch(work) => {
-                    if self.active_answers > 0 {
+                    if self.calling_tool || self.active_answers > 0 {
                         self.missing_reply(work);
                     }
                     return false;

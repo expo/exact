@@ -3962,7 +3962,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start <= end <= text length. Equal offsets point at the caret on Windows, and iOS and macOS need start < end.
 ```
 
 ### `type-post-message`
@@ -10666,7 +10666,9 @@ Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support 
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
+Remove notificationshow from the macOS collection app or use a standalone app without collections.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -11625,7 +11627,8 @@ Read the full message for this ID in the compiler output for your program.
 ### `android-svg-image`
 
 ```text
-Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
+Android cannot draw `…` (…). Add a readable static SVG under assets/ or use a PNG.
+Android widgets and live activities cannot draw `…`. Use a PNG asset.
 ```
 
 ### `character-range-target`
