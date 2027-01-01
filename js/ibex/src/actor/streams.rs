@@ -3,56 +3,34 @@
 use super::*;
 
 impl IbexActorRuntime {
-    /// The calls that can have opened the stream of this request, as of the turn that made it. The
+    /// The calls that can have opened the stream of this request, which the last turn made. The
     /// stream ends with the last of them. Empty for another request, and for a stream that is
     /// closed or that no call waits for.
-    pub fn stream_callers(&self, operation: &ActorOperation) -> &[ActorTicket] {
-        let callers = self.streams.get(&operation.1);
-        callers.map_or(&[], Vec::as_slice)
-    }
-
-    /// An iterator's own turn opens streams for it. In any other turn each call that waits for
-    /// something else than its own stream can have gone on.
-    pub(super) fn claim_streams(&mut self, host: &Host) {
-        self.streams
-            .retain(|stream, _| host.reads(*stream).is_some());
-        let opened: Vec<_> = host
-            .streams()
-            .filter(|stream| !self.streams.contains_key(stream))
-            .collect();
-        if opened.is_empty() {
-            return;
-        }
-        let pending = &self.realm.as_ref().unwrap().pending;
-        let subject = pending.iter().find(|p| Some(p.ticket.id) == self.subject);
-        let callers: Vec<_> = match subject {
-            Some(call) if call.reader.is_some() => vec![call.ticket.clone()],
-            _ => pending
-                .iter()
-                .filter(|call| {
-                    let waits = call.reader.as_ref().is_none_or(|reader| reader.waiting);
-                    waits && !self.reads_stream(&call.ticket, host)
-                })
-                .map(|call| call.ticket.clone())
-                .collect(),
+    ///
+    /// Until a call first waits in its own turn, only it runs. Later in the turn, and in any
+    /// other turn, a promise can have let any call go on, also one that reads another stream.
+    pub fn stream_callers(&self, operation: &ActorOperation) -> Vec<ActorTicket> {
+        let request = operation.1;
+        let Some(realm) = self.realm.as_ref() else {
+            return Vec::new();
         };
-        let claimed = opened.into_iter().map(|stream| (stream, callers.clone()));
-        self.streams.extend(claimed);
+        let host = realm.local.as_ref();
+        if !host.is_some_and(|host| host.borrow().reads(request)) {
+            return Vec::new();
+        }
+        let (call, last) = self.own;
+        let calls = || realm.pending.iter().map(|p| &p.ticket);
+        let own = request <= last && calls().any(|ticket| ticket.id == call);
+        let calls = calls().filter(|ticket| !own || ticket.id == call);
+        calls.cloned().collect()
     }
+}
 
-    /// Whether this call waits for a value of a stream that is surely its own.
-    fn reads_stream(&self, call: &ActorTicket, host: &Host) -> bool {
-        let mut streams = self.streams.iter();
-        streams.any(|(stream, callers)| {
-            callers.as_slice() == [call.clone()] && host.reads(*stream) == Some(true)
-        })
-    }
-
-    /// The call whose turn starts with the reply to this request, if it is known.
-    pub(super) fn answered(&self, host: &Host, request: u64) -> Option<u64> {
-        match self.streams.get(&host.stream_of(request)?)?.as_slice() {
-            [call] => Some(call.id),
-            _ => None,
+impl Turn<'_> {
+    /// The call of this turn has run up to its first wait.
+    pub(super) fn waits(&mut self) {
+        if let Some((host, last)) = &mut self.own {
+            **last = host.borrow().last_request();
         }
     }
 }

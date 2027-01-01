@@ -115,7 +115,7 @@ impl Actor {
         turn.sockets = self.vm.take_sockets();
         for (op, request) in self.vm.take_requests() {
             if let Some(ask) = Ask::from_request(&request, streams) {
-                let calls = self.vm.stream_callers(&op).iter();
+                let calls = self.vm.stream_callers(&op).into_iter();
                 let keys = calls.filter_map(|call| self.calls.get(&call.id).copied());
                 let keys = keys.collect();
                 turn.asks.push((op, ask, keys));

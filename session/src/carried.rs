@@ -806,7 +806,7 @@ fn compile_ts_module(
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
     if matches!(map.tested(), None | Some("android" | "linux" | "windows")) {
-        map.declare_stream_reads(plan, &mut declarations.text);
+        map.declare_stream_reads(plan, &mut declarations.text, map.tested().is_none());
     }
     let mut sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));

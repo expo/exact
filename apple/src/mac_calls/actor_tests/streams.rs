@@ -45,17 +45,21 @@ routes nav:
   home "/"
 component App:
   state shown = true
+  state kept = true
   resource first = notes("first") when shown as shape number else empty()
-  resource second = notes("second") as shape number else empty()
+  resource second = notes("second") when kept as shape number else empty()
   mutation poked as shape number
   action hide:
     shown = false
+  action stop:
+    kept = false
   action touch:
     send poked = poke()
   view:
     column:
       text `${first} ${second} ${poked ?? 0} ${failed(first) || failed(second)}` testId="reading"
       button "Hide" press=hide testId="hide"
+      button "Stop" press=stop testId="stop"
       button "Poke" press=touch testId="poke"
 "#;
         let mut plan = PlanBuilder::from_plan(exact_plan::Plan::decode(&probed(page)).unwrap());
@@ -113,19 +117,6 @@ component App:
 
     /// The tickets of the readers of the next `n` subscriptions, and the subscriptions.
     fn started(&mut self, n: usize) -> Vec<(u64, u64)> {
-        let starts = |seen: &[Notice]| -> Vec<(u64, u64)> {
-            seen.iter()
-                .filter_map(|notice| match notice {
-                    Notice::Start {
-                        id,
-                        stamp,
-                        stream: true,
-                        ..
-                    } => Some((stamp.ticket, *id)),
-                    _ => None,
-                })
-                .collect()
-        };
         starts(&self.until(|_, seen| starts(seen).len() == n))
     }
 
@@ -164,6 +155,20 @@ component App:
                 .any(|n| matches!(n, Notice::Pull(p) if *p == id))
         });
     }
+}
+
+/// The ticket of the reader of each subscription, and its number.
+fn starts(seen: &[Notice]) -> Vec<(u64, u64)> {
+    let starts = seen.iter().filter_map(|notice| match notice {
+        Notice::Start {
+            id,
+            stamp,
+            stream: true,
+            ..
+        } => Some((stamp.ticket, *id)),
+        _ => None,
+    });
+    starts.collect()
 }
 
 fn cancelled(seen: &[Notice]) -> Vec<u64> {
@@ -241,8 +246,11 @@ fn an_actor_reader_subscribes_again_in_the_turn_of_a_timer() {
     let again = readers.started(1);
     assert_eq!(again[0].0, started[0].0, "the same reader subscribes again");
     assert_eq!(readers.publish(again[0].1, 7), Verdict::Accepted);
+    readers.pulled(again[0].1);
     readers.shows("7 0 1 false");
     readers.press("hide");
+    // Either call can own it, so the generator ends it at the next value.
+    assert_eq!(readers.publish(again[0].1, 8), Verdict::Accepted);
     let seen = readers.until(|_, seen| !cancelled(seen).is_empty());
     assert_eq!(cancelled(&seen), [again[0].1]);
 }
@@ -278,6 +286,72 @@ export async function* notes() {
     let seen = readers
         .until(|readers, seen| !cancelled(seen).is_empty() && readers.reading() == "0 5 1 false");
     assert_eq!(cancelled(&seen).len(), 1, "the closed reader left");
+}
+
+#[test]
+fn a_reader_of_one_stream_opens_another_in_the_turn_of_a_timer() {
+    // The other call waits for its own stream, or for an operation.
+    for other in [
+        "yield* frames()",
+        r#"await wait(host("local/probe#wait", "{}"))"#,
+    ] {
+        let mut readers = Readers::open(&format!(
+            r#"export async function* notes(name) {{
+  if (name === "first") return {other};
+  const own = frames().next(), timed = sleep().then(() => frames().next());
+  yield (await timed).value;
+  yield (await own).value;
+}}"#
+        ));
+        let mut seen = Vec::new();
+        readers.until(|_, all| {
+            seen = starts(all);
+            seen.len() == 2 + usize::from(other.contains("frames"))
+        });
+        let (own, timed) = (seen[seen.len() - 2].1, seen[seen.len() - 1].1);
+        readers.press("hide");
+        assert_eq!(readers.publish(timed, 5), Verdict::Accepted, "{other}");
+        readers.shows("0 5 0 false");
+        assert_eq!(readers.publish(own, 6), Verdict::Accepted, "{other}");
+        readers.shows("0 6 0 false");
+    }
+}
+
+#[test]
+fn a_call_without_an_iterator_owns_the_stream_of_its_own_turn() {
+    let mut readers = Readers::open(
+        r#"async function total() { for await (const n of frames()) return n; }
+export function notes(name) {
+  return name === "first" ? wait(host("local/probe#wait", "{}")) : total();
+}"#,
+    );
+    let started = readers.started(1);
+    readers.press("stop");
+    let seen = readers.until(|_, seen| !cancelled(seen).is_empty());
+    assert_eq!(cancelled(&seen), [started[0].1]);
+}
+
+#[test]
+fn a_timer_opens_a_stream_before_the_page_takes_a_value() {
+    let mut readers = Readers::open(
+        r#"export async function* notes(name) {
+  if (name === "first") return yield* frames();
+  const timed = sleep().then(() => frames().next());
+  yield 1;
+  yield (await timed).value;
+}"#,
+    );
+    readers.collect();
+    // The worker opens both iterators, then it runs them. The second time the timer is due
+    // before the host looks for the value.
+    for _ in 0..2 {
+        readers.wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        readers.worker.pump(&mut readers.session, false).unwrap();
+    }
+    let started = readers.started(2);
+    assert_eq!(readers.publish(started[1].1, 5), Verdict::Accepted);
+    readers.shows("0 5 0 false");
 }
 
 #[test]

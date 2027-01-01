@@ -277,6 +277,54 @@ test "each reader subscribes again after an error":
     passes(dir.path(), suite);
 }
 
+/// One call reads two streams at once, and a function outside `dataActor` shows each value too.
+#[test]
+fn a_shared_session_reads_two_streams_beside_an_ordinary_reader() {
+    let page = r#"component App:
+  resource both = pair() as shape number else empty()
+  resource alone = single() as shape number else empty()
+  view:
+    column:
+      text `${both} ${alone} ${failed(both) || failed(alone)}` testId="read"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+async function total(room: string): Promise<number> {
+  let bytes = 0;
+  for await (const { body } of packets({ room })) bytes += body.length;
+  return bytes;
+}
+
+export async function* pair() {
+  const notes = total("notes");
+  const tasks = new Promise<number>((resolve, reject) => {
+    setTimeout(() => total("tasks").then(resolve, reject), 10);
+  });
+  yield (await notes) + (await tasks);
+}
+
+export async function* single() {
+  for await (const { body } of packets({ room: "alone" })) yield body.length;
+}
+"#;
+    let dir = app(page, script, MODULE);
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"],
+            "dataActor":{"scope":"session-reset","sources":["pair"]}}"#,
+    )
+    .unwrap();
+    let suite = r#"test "a timer opens the second stream":
+  answer events "packets" with [at 0 {"room":"any","body":"AAEC"}] close at 20
+  expect text "read" == "0 3 false"
+  clock +30
+  expect text "read" == "6 3 false"
+  expect sent packets times == 3
+  expect no failures
+"#;
+    passes(dir.path(), suite);
+}
+
 #[test]
 fn the_guides_example_shows_three_packets() {
     let guide = include_str!("../../../modules/AUTHORING.md");

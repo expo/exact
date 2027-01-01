@@ -148,13 +148,17 @@ pub(crate) struct Owner {
     pub lease: Lease,
     /// The calls that can have opened the stream. Shared promises can outlive their callers, so
     /// another request names none.
+    #[cfg(feature = "script-streams")]
     readers: Vec<Ticket>,
 }
 
 impl Owner {
-    pub fn live(&self, engine: &crate::CoreEngine, stream: bool) -> bool {
-        let reads = || self.readers.iter().any(|cap| engine.accepts_reply(cap));
-        self.lease.live(engine.navigation_epoch()) && (!stream || reads())
+    pub fn live(&self, engine: &crate::CoreEngine, _stream: bool) -> bool {
+        #[cfg(feature = "script-streams")]
+        if _stream && !self.readers.iter().any(|cap| engine.accepts_reply(cap)) {
+            return false;
+        }
+        self.lease.live(engine.navigation_epoch())
     }
 }
 
@@ -357,17 +361,23 @@ impl Actor {
     ) -> (Answers, bool) {
         let mut dispatched = false;
         for (op, request) in self.vm.take_requests() {
-            let calls = self.vm.stream_callers(&op).iter();
-            let readers: Vec<_> = calls
+            #[cfg(feature = "script-streams")]
+            let readers: Vec<_> = (self.vm.stream_callers(&op).iter())
                 .filter_map(|call| Some(self.calls.get(&call.id)?.1.clone()))
                 .collect();
-            let capability = readers.first().unwrap_or(&cap).clone();
-            let lease = lease.clone();
+            #[cfg(feature = "script-streams")]
+            let cap = readers.first().unwrap_or(&cap);
+            let capability = cap.clone();
+            let owner = Owner {
+                lease: lease.clone(),
+                #[cfg(feature = "script-streams")]
+                readers,
+            };
             if dispatch
                 .send(Dispatch {
                     capability,
                     request,
-                    actor: Some((op, Owner { lease, readers })),
+                    actor: Some((op, owner)),
                 })
                 .is_err()
             {

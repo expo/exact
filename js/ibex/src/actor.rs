@@ -24,7 +24,7 @@ use exact_plan::Value as PlanValue;
 use ibex_vm::{HostRoot, Vm, VmError};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     rc::Rc,
     sync::Arc,
 };
@@ -68,8 +68,7 @@ pub struct ActorOperation(ActorInstance, u64);
 
 enum Input<'a> {
     Start(&'a str, &'a [u8], &'a CallSignature),
-    /// The reply to a request, and the call that waits for it if that is known.
-    Module(Option<u64>),
+    Module,
     Read(usize),
     Cancel(usize),
     Close,
@@ -123,10 +122,8 @@ pub struct IbexActorRuntime {
     /// The pulls that `replies` have waited for.
     pulls: usize,
     reads: Vec<(ActorTicket, ActorRead)>,
-    /// The calls that each open stream belongs to.
-    streams: BTreeMap<u64, Vec<ActorTicket>>,
-    /// The call whose turn ran last, if it is known.
-    subject: Option<u64>,
+    /// The call that the last turn ran for, and its last request before it first waited.
+    own: (u64, u64),
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
     timers: Rc<RefCell<Timers>>,
@@ -166,8 +163,7 @@ impl IbexActorRuntime {
             replies: Vec::new(),
             pulls: 0,
             reads: Vec::new(),
-            streams: BTreeMap::new(),
-            subject: None,
+            own: (0, 0),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
             timers: Rc::default(),
@@ -217,7 +213,6 @@ impl IbexActorRuntime {
     }
 
     fn discard_vm(&mut self) {
-        self.streams.clear();
         self.timers.borrow_mut().clear();
         self.sockets.borrow_mut().end();
         if let Some(engine) = &mut self.engine {
@@ -397,10 +392,8 @@ impl IbexActorRuntime {
         let Some(host) = self.realm.as_ref().and_then(|r| r.local.as_ref()) else {
             return Vec::new();
         };
-        let host = host.clone();
-        self.claim_streams(&host.borrow());
-        let mut host = host.borrow_mut();
-        host.requests
+        host.borrow_mut()
+            .requests
             .drain(..)
             .map(|r| (ActorOperation(self.instance(), r.id), r))
             .collect()
@@ -435,11 +428,10 @@ impl IbexActorRuntime {
             return;
         }
         let host = self.realm.as_ref().unwrap().local.as_ref().unwrap();
-        let call = self.answered(&host.borrow(), *id);
         if host.borrow_mut().complete(*id, result).is_err() {
             return;
         }
-        self.run_local(Input::Module(call));
+        self.run_local(Input::Module);
     }
 
     /// Keep the first 64 diagnostics within the console byte limit. Drop the
@@ -489,12 +481,12 @@ impl IbexActorRuntime {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
             let realm = a.realm.as_mut().unwrap();
-            a.subject = match input {
-                Input::Start(..) => Some(a.last_ticket),
-                Input::Read(i) => Some(realm.pending[i].ticket.id),
-                Input::Module(call) => call,
-                _ => None,
+            let call = match input {
+                Input::Start(..) => a.last_ticket,
+                Input::Read(i) => realm.pending[i].ticket.id,
+                _ => 0,
             };
+            a.own = (call, 0);
             let host = realm.local.as_ref().unwrap();
             let engine = a.engine.as_mut().unwrap();
             if !matches!(input, Input::Start(..)) {
@@ -506,6 +498,7 @@ impl IbexActorRuntime {
                 instance: &a.instance,
                 diagnostics: &mut a.diagnostics,
                 secrets: realm.secrets.as_deref(),
+                own: Some((host, &mut a.own.1)),
             };
             let base = realm.exports + 1;
             if let Input::Start(source, args, sig) = input {
@@ -701,6 +694,7 @@ impl IbexActorRuntime {
                     instance,
                     diagnostics: &mut a.diagnostics,
                     secrets: None,
+                    own: None,
                 };
                 let bytes = turn
                     .invoke(exports, export, ArgsInput::Values(args), signature)
@@ -762,6 +756,7 @@ struct Turn<'a> {
     instance: &'a ActorInstance,
     diagnostics: &'a mut Diagnostics,
     secrets: Option<&'a dyn Watch>,
+    own: Option<(&'a RefCell<Host>, &'a mut u64)>,
 }
 
 impl Turn<'_> {
@@ -809,6 +804,7 @@ impl Turn<'_> {
         }?;
         let saved = params.start;
         let value = Host::invoke(self.vm, self.config, exports, source, params);
+        self.waits();
         self.vm.pop_roots(saved);
         let root = value.map(|v| self.vm.push_root(v));
         self.drain(root).inspect_err(|_| self.vm.pop_roots(saved))

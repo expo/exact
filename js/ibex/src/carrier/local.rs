@@ -36,7 +36,6 @@ pub struct LocalRequest {
     pub args: Vec<u8>,
 }
 
-mod streams;
 mod values;
 
 /// The operation that asks for the next value of a stream.
@@ -120,6 +119,15 @@ impl Host {
             streams: BTreeMap::new(),
             actor: None,
         }
+    }
+
+    /// Whether the script has the stream that this request opened.
+    pub(crate) fn reads(&self, request: u64) -> bool {
+        self.streams.contains_key(&request)
+    }
+
+    pub(crate) fn last_request(&self) -> u64 {
+        self.next
     }
 
     /// Queue a request that the script waits for, and return its number.
