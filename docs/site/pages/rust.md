@@ -183,13 +183,23 @@ name, even if they use different [compiled languages](compiled-app-code.md).
 Import them with different aliases when you use both in one file.
 Put each module's compiler settings in `module.json` beside the declaration.
 Approve grants in the app's `app.json`. A web build includes the WebAssembly
-library automatically.
+library automatically. Choose one implementation per host. For example,
+a module with a root `app.rs` cannot also have a `web/index.ts` provider.
+A module with separate `linux/app.rs` and `windows/app.rs` can implement
+the same operation on both.
+
+Import direct functions from the module's own specifier in `app.ts`.
+
+```ts
+import { score as deckScore } from "exact:app/local/deck"
+import { score as handScore } from "exact:app/local/hand"
+```
 
 Use the same services as in the app's own `app.rs`. For example,
 `exact_app::files::dirs().await?.module_dir("local/item-code")?` gives the
 native path under the app's data folder. Use the full package name so
-`@exact/item-code` and `local/item-code` have separate folders. Create the folder before the
-first write. On the web use [private files](#read-and-write-files).
+`@exact/item-code` and `local/item-code` have separate folders. Create the
+folder before the first write. On the web use [private files](#read-and-write-files).
 
 The web publisher runs a library that uses `blocking` in a worker of its
 own. The page continues to draw and handles requests for host services.

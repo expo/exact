@@ -3851,6 +3851,18 @@ declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
 imports. Exact assigns each module its own Kotlin package, so two modules
 can both call their class `Hand`.
 
+Choose one implementation per host. A root compiled entry and a host
+adapter such as `web/index.ts` would compete for the same call. For a
+desktop module, `linux/app.rs` and `windows/app.rs` can implement the
+same declaration separately. In `app.ts`, import a module's synchronous
+functions by name from `exact:app/local/item-code`, substituting the
+module's full package name.
+
+When linking several static libraries with MSVC, make `llvm-nm` and
+`llvm-objcopy` available on the path or through the Swift toolchain.
+These tools keep each library’s helpers private. Blood 0.0.28 on Windows
+can emit only a DLL, so put the app's Blood code in one library.
+
 Put the module's compiler settings in `module.json` beside `module.contract`.
 For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
 `z` to this C provider. Resolve paths from the module directory. Declare
