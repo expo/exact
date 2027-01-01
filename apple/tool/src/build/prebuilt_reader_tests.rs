@@ -662,6 +662,7 @@ fn only_segmented_controls_link_repeat_taps() {
         let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
         for (file, selected) in [
             ("controls/RadioSegments", radio),
+            ("scene/SegmentReport", radio),
             ("title/TitleSegments", title),
             ("controls/RepeatTap", radio || title),
         ] {

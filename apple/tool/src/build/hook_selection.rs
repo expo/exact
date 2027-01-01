@@ -404,6 +404,8 @@ impl SwiftHooks {
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
             sources.swift(true, "accessibility/FlatAccessibility");
+            // `Checks` reads the report in an app without segments too.
+            sources.swift(!self.radio_segments, "scene/SegmentReport");
             sources.group(
                 "tool/tests/accessibility",
                 &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],

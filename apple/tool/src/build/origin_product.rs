@@ -162,6 +162,7 @@ pub(super) fn target_directory(
             plan.debug_info,
             plan.app_module_views,
             plan.account_windows,
+            plan.origin_requests,
         ];
         let set = format!("{flags:?}{choices:?}");
         let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
@@ -204,6 +205,9 @@ pub fn build_target_origin_archive_with_options(
         }
         if plan.app_modules {
             args.extend(strings(&["--features", "app-modules"]));
+        }
+        if plan.origin_requests {
+            args.extend(strings(&["--features", "requests"]));
         }
         if plan.app_module_views {
             args.extend(strings(&[

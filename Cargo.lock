@@ -1889,6 +1889,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-origin",
  "exact-image-api",
+ "exact-loader",
  "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",

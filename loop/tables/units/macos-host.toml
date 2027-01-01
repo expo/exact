@@ -58,6 +58,7 @@ paths = [
     "apple/scene/PasteOrder.swift",
     "apple/scene/PastePlain.swift",
     "apple/scene/PrivatePaste.swift",
+    "apple/scene/SegmentReport.swift",
     "contract/corpus/shared-elements.contract",
     "contract/reference/docs/recipes/combobox.md",
     "contract/tests/fixtures/tap-positions.contract",
