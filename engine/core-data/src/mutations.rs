@@ -613,12 +613,12 @@ impl<
         let mut handlers = Vec::new();
         let mut sends = Vec::new();
         for (index, row) in self.mutations.iter_mut().enumerate() {
-            if row.active.is_empty() && row.waiting.is_empty() {
-                continue;
-            }
             if row.follow {
                 let count = row.completions.0.first().map_or(0, VecDeque::len);
                 handlers.extend(core::iter::repeat_n(index, count.max(1)));
+            }
+            if row.active.is_empty() && row.waiting.is_empty() {
+                continue;
             }
             for (cap, id) in row.active.drain(..) {
                 let (_, target) = self.live.remove(&cap.ticket).expect("active send");
@@ -647,6 +647,10 @@ impl<
             .retain(|w| self.live.contains_key(&w.capability.ticket));
         self.issued
             .retain(|w| self.live.contains_key(&w.capability.ticket));
+        if sends.is_empty() {
+            // Nothing can overtake the armed handlers. They keep their own turns.
+            return Vec::new();
+        }
         sends.sort_unstable_by_key(|s| s.0);
         for (seq, target, sent) in sends {
             let Target::Mutation {

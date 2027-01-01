@@ -613,14 +613,15 @@ impl Engine for WorkerCore {
         self.apply_pending_fixtures();
         self.advance_loader_clock();
         #[cfg(exact_mac_calls)]
-        if const { CoreEngine::FENCED_SENDS || cfg!(any(exact_live_queries, exact_app_library)) } {
-            if CoreEngine::FENCED_SENDS {
-                self.loaded.engine.sync_auth_fence();
-            }
-            self.retire_calls();
+        if CoreEngine::FENCED_SENDS {
+            self.loaded.engine.sync_auth_fence();
         }
         #[cfg(all(exact_mac_calls, not(exact_mac_modules)))]
         self.publish_calls();
+        #[cfg(exact_mac_calls)]
+        if const { CoreEngine::FENCED_SENDS || cfg!(any(exact_live_queries, exact_app_library)) } {
+            self.retire_calls();
+        }
         let pending = self.loaded.take_work();
         // Every handover takes work, including batches behind an unread frame.
         self.refresh_meta();

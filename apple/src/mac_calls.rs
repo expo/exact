@@ -717,19 +717,6 @@ impl Worker {
         Ok(())
     }
 
-    #[cfg(exact_app_library)]
-    fn sync_library(&mut self, engine: &Interim, fenced: bool) {
-        if !self.libraries.has_plan() {
-            self.libraries.set_plan(engine.plan());
-            self.libraries
-                .init_account(engine.navigation_epoch(), engine.account_seal());
-        } else {
-            self.libraries
-                .sync_account(engine.navigation_epoch(), engine.account_seal(), fenced);
-        }
-        self.libraries.retain(|cap| engine.accepts_reply(cap));
-    }
-
     fn check_batch<T>(
         &mut self,
         state: &mut T,
@@ -1094,7 +1081,14 @@ pub unsafe fn exchange_origin_calls<T>(
     };
     let current = &*engine(state);
     #[cfg(exact_app_library)]
-    worker.sync_library(current, _fenced);
+    if Interim::FENCED_SENDS {
+        worker.sync_library(current, _fenced);
+    } else {
+        if !worker.libraries.has_plan() {
+            worker.libraries.set_plan(current.plan());
+        }
+        worker.libraries.retain(|cap| current.accepts_reply(cap));
+    }
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     worker.http.retain(|cap| current.accepts_reply(cap));
     let _ = (current, flush_latest);
@@ -1446,7 +1440,7 @@ impl Drop for Worker {
 }
 
 #[cfg(all(test, feature = "data-actor"))]
-mod actor_tests;
+pub(crate) mod actor_tests;
 
 #[cfg(exact_app_secrets)]
 mod secret_unlocks;
