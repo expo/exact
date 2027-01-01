@@ -1163,9 +1163,9 @@ fn check_with_sites(
         sink.push(refusal);
     }
     // Each owner has a copy of a store's members, which would repeat its errors.
-    if !stores::check(file, &mut types, &mut sink) {
+    let Some(stores) = stores::check(file, &mut types, &mut sink) else {
         return (Err(sink.errors), sink.holes);
-    }
+    };
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1256,7 +1256,7 @@ fn check_with_sites(
     enums::check_authored_root(&called, &expanded, &mut types, &mut sink);
     persist::check(file, &types, &expanded, &mut sink);
     enums::as_written(&mut types, |types| {
-        vnext::check_file(file, types, &expanded, &mut sink)
+        vnext::check_file(file, types, &stores, &expanded, &mut sink)
     });
     // What lowering lowers: each caller's names renamed apart from what its
     // callees read, after the checks spoke in the author's (LLP 1089 D7).

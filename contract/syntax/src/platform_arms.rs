@@ -267,6 +267,8 @@ fn started<'a>(component: &'a Component, outside: &[&'a str]) -> BTreeSet<&'a st
         &mut names,
     );
     named(component.bindings().map(|b| &b.expr), &mut names);
+    // A store is still provided whole, and its bindings name no action yet.
+    names.extend(crate::stores::provided_actions(component));
     names.extend(component.tasks.iter().map(|task| task.timer.1.as_str()));
     let sequences = component.sequences.iter().filter_map(|s| s.ended.as_ref());
     names.extend(sequences.map(|(action, _)| action.as_str()));
@@ -408,7 +410,8 @@ impl Platform<'_> {
     }
 
     /// What each component of `file` knows. A component injects a fact if every component that
-    /// provides the name provides that fact: then its place in the tree does not matter.
+    /// provides the name provides that fact: then its place in the tree does not matter. A store
+    /// that is provided gives what its owner knows of each member.
     fn facts(&self, all: &[(&File, &Component)]) -> Vec<Facts> {
         let mut injected = Facts::new();
         loop {
@@ -416,8 +419,20 @@ impl Platform<'_> {
                 .map(|&component| self.known_to(component, all, &injected))
                 .collect();
             let mut provided = BTreeMap::<&str, Option<Fact>>::new();
+            let mut stores = BTreeMap::<&str, Facts>::new();
             for ((_, component), facts) in all.iter().zip(&facts) {
                 for binding in component.provider_bindings() {
+                    if let Some((alias, _)) = crate::stores::whole(binding) {
+                        let known = facts.iter().filter_map(|(name, fact)| {
+                            let member = crate::stores::member_of(name, alias)?;
+                            let passed = !matches!(fact, Fact::Runtime(_));
+                            passed.then(|| (format!("{}.{member}", binding.name), *fact))
+                        });
+                        let known: Facts = known.collect();
+                        let all = stores.entry(&binding.name).or_insert_with(|| known.clone());
+                        all.retain(|name, fact| known.get(name) == Some(fact));
+                        continue;
+                    }
                     let fact = self.fact(&binding.expr, facts);
                     let all = provided.entry(&binding.name).or_insert(fact);
                     *all = all.filter(|all| Some(*all) == fact);
@@ -425,7 +440,7 @@ impl Platform<'_> {
             }
             let next = provided.into_iter();
             let next = next.filter_map(|(name, fact)| Some((name.to_owned(), fact?)));
-            let next: Facts = next.collect();
+            let next: Facts = next.chain(stores.into_values().flatten()).collect();
             if next == injected {
                 return facts;
             }
@@ -463,6 +478,11 @@ impl Platform<'_> {
             .filter(|name| settled(name))
             .filter_map(|name| Some((name.clone(), *injected.get(name)?)))
             .collect();
+        for store in &component.stores.injected {
+            let members = (injected.iter())
+                .filter(|(name, _)| crate::stores::member_of(name, &store.alias).is_some());
+            facts.extend(members.map(|(name, fact)| (name.clone(), *fact)));
+        }
         let pages = component.resources.iter();
         let pages = pages.filter(|r| r.source == PAGE && crate::inline::reads_device(r));
         facts.extend(pages.map(|r| (r.name.clone(), Fact::Page)));

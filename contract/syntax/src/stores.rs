@@ -141,9 +141,14 @@ impl Read {
         } else {
             (name, Of::Value)
         };
-        let member = name.strip_prefix(alias)?.strip_prefix('.')?.to_owned();
+        let member = member_of(name, alias)?.to_owned();
         Some(Read { member, of })
     }
+}
+
+/// The member that `name` is of the store `alias`.
+pub(crate) fn member_of<'a>(name: &'a str, alias: &str) -> Option<&'a str> {
+    name.strip_prefix(alias)?.strip_prefix('.')
 }
 
 /// Whether an inject or a provided binding is a store's own status, which no author wrote as a
@@ -510,7 +515,7 @@ fn check(c: &Component) -> Result<(), SyntaxError> {
     let name = c.declared_name();
     let member = |what: String, span| refuse("syntax-store-member", what, span);
     if let Some(t) = c.tasks.first() {
-        return member(format!("a store cannot have a `task`. Write `task {}` in the component that owns `{name}` and call the store's action from it", t.name), t.span);
+        return member(format!("a store cannot have a `task`. Write `task {}` in the component that owns `{name}`, and let it start an action of that component that calls the store's", t.name), t.span);
     }
     if let Some(q) = c.sequences.first() {
         return member(
@@ -590,6 +595,11 @@ fn arguments(
                 format!("`{}` needs a value for `{}`", store.declared_name(), p.name),
                 used.span,
             );
+        };
+        let defaulted = file.prop_default(&store.name, &p.name).is_some();
+        let value = match &p.ty {
+            Some(ty) => crate::inline::ascribe::ascribe_argument(value, ty, defaulted),
+            None => value,
         };
         out.insert(p.name.clone(), value);
     }
@@ -842,7 +852,7 @@ pub(crate) fn settle(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 /// The alias and the store of a binding that provides a whole store.
-fn whole(b: &Binding) -> Option<(&str, &str)> {
+pub(crate) fn whole(b: &Binding) -> Option<(&str, &str)> {
     match &b.expr {
         Expr::NamedArg(tag, value, _) if tag == PROVIDED => match &**value {
             Expr::Str(named, _) => named.split_once('.'),
@@ -850,6 +860,13 @@ fn whole(b: &Binding) -> Option<(&str, &str)> {
         },
         _ => None,
     }
+}
+
+/// The name of each action that `c` has of a store that it provides.
+pub(crate) fn provided_actions(c: &Component) -> impl Iterator<Item = &str> {
+    let stores: Vec<_> = c.provider_bindings().filter_map(whole).collect();
+    let names = c.actions.iter().map(|a| a.name.as_str());
+    names.filter(move |name| (stores.iter()).any(|(alias, _)| member_of(name, alias).is_some()))
 }
 
 fn provided_stores(c: &Component) -> Vec<(String, String)> {

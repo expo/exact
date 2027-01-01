@@ -1873,7 +1873,7 @@ component App:
 ```
 
 ```text
-5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter` and call the store's action from it
+5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
 ```
 
 ### `syntax-store-name`

@@ -87,8 +87,13 @@ pub fn type_injects(file: &mut File) {
     }
 }
 
-/// Check every member of every store, whether or not a component reads it.
-pub(crate) fn check(file: &File, types: &mut Types, sink: &mut Sink) -> bool {
+/// Check every member of every store, whether or not a component reads it, and return the types of
+/// `file.stores()`. [`crate::refinements`] checks each `where` with them.
+pub(crate) fn check(
+    file: &File,
+    types: &mut Types,
+    sink: &mut Sink,
+) -> Option<Vec<ComponentTypes>> {
     let before = sink.errors.len();
     let stores = check_members(file, types, sink);
     for (store, ct) in &stores {
@@ -99,7 +104,7 @@ pub(crate) fn check(file: &File, types: &mut Types, sink: &mut Sink) -> bool {
         }
     }
     if sink.errors.len() > before {
-        return false;
+        return None;
     }
     for c in &file.components {
         for injected in &c.stores.injected {
@@ -129,7 +134,7 @@ pub(crate) fn check(file: &File, types: &mut Types, sink: &mut Sink) -> bool {
             }
         }
     }
-    sink.errors.len() == before
+    (sink.errors.len() == before).then(|| stores.into_iter().map(|(_, ct)| ct).collect())
 }
 
 /// Check the arguments of `c`'s `store` lines against the parameters of each store.

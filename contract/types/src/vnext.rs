@@ -161,6 +161,7 @@ pub(crate) fn check_root(
 pub(crate) fn check_file(
     file: &File,
     types: &Types,
+    stores: &[crate::ComponentTypes],
     expanded: &contract_syntax::Expanded,
     sink: &mut Sink,
 ) {
@@ -181,7 +182,7 @@ pub(crate) fn check_file(
     // 2. Bounded scalar refinements (`where lo..hi`, `where !isEmpty`).
     if let Some(vn) = file.names.vnext() {
         if !vn.refinements.is_empty() {
-            crate::refinements::check(file, types, expanded, &vn.refinements, sink);
+            crate::refinements::check(file, types, stores, expanded, &vn.refinements, sink);
         }
 
         // 3. Compile-time `assert` typechecking (pure expressions & component scenarios).

@@ -23,6 +23,9 @@ struct Kind {
     /// The reader takes what its test needs of the request, where by hand it takes the answer.
     /// Its plans cannot be equal, so only what is refused is compared, except in the owner.
     alike: bool,
+    /// The call breaks the `where` of a parameter. An inject by hand has no `where`, so there only
+    /// the owner refuses the call. A reader of a store refuses it too.
+    bounded: bool,
 }
 
 const NOTHING: Kind = Kind {
@@ -34,6 +37,7 @@ const NOTHING: Kind = Kind {
     when: "true",
     call: "ran = true",
     alike: false,
+    bounded: false,
 };
 
 const KINDS: &[Kind] = &[
@@ -75,6 +79,26 @@ const KINDS: &[Kind] = &[
         injects: &[("count", "number", "count")],
         when: "§count > 0",
         call: "§put(11)",
+        bounded: true,
+        ..NOTHING
+    },
+    Kind {
+        name: "state that starts outside its where",
+        members: "  state count: number where 0..10 = 11\n",
+        owner: "      text `${§count}`\n",
+        reader: "      text `${§count}`\n",
+        injects: &[("count", "number", "count")],
+        when: "§count > 0",
+        ..NOTHING
+    },
+    Kind {
+        name: "where that its type does not admit",
+        members: "  state title: string where 0..10 = \"a\"\n  action put(to: string where 0..10):\n    title = to\n",
+        owner: "      text §title\n",
+        reader: "      text §title\n",
+        injects: &[("title", "string", "title")],
+        when: "§title != \"\"",
+        call: "§put(\"b\")",
         ..NOTHING
     },
     Kind {
@@ -131,6 +155,16 @@ const KINDS: &[Kind] = &[
         reader: "      Show(order=§order)\n",
         injects: &[("order", "Order", "order")],
         when: "§order.title != \"\"",
+        ..NOTHING
+    },
+    Kind {
+        name: "resource and derive that know the platform",
+        members: "  resource page = exactPage() as shape Page\n  derive phone = page.platform == \"ios\"\n  state held = false\n  action hold:\n    held = phone\n",
+        owner: "      if §page.platform == \"ios\":\n        text \"Hold\"\n      text (§held ? \"1\" : \"2\")\n",
+        reader: "      if §phone:\n        text \"Phone\"\n      if §page.platform == \"web\":\n        text \"Page\"\n",
+        injects: &[("phone", "bool", "phone"), ("page", "Page", "page")],
+        when: "§held",
+        call: "§hold()",
         ..NOTHING
     },
     Kind {
@@ -210,6 +244,16 @@ enum Use {
     Owner,
     /// A component below it reads the member through `inject:`.
     Inject,
+    /// That component also calls an action of the store, from its view and its own action.
+    ReaderCall,
+    /// It reads the member in the program for the web alone.
+    Web,
+    /// No component owns the store. By hand, no component shows the one with the members.
+    Unowned,
+    /// The same calls, where the owner reads the member and calls the action for iOS alone.
+    OwnerArm,
+    /// The same, where the component below it does so for iOS alone.
+    ReaderArm,
     /// The owner's own action calls the store's.
     Call,
     /// A task of the owner waits for the member and calls the store's action.
@@ -235,6 +279,11 @@ enum Use {
 const USES: &[Use] = &[
     Use::Owner,
     Use::Inject,
+    Use::ReaderCall,
+    Use::Web,
+    Use::Unowned,
+    Use::OwnerArm,
+    Use::ReaderArm,
     Use::Call,
     Use::Task,
     Use::Guard,
@@ -247,7 +296,8 @@ const USES: &[Use] = &[
     Use::Sizing,
 ];
 
-const DATA: &str = r#"type Order = { id: string, title: string }
+const DATA: &str = r#"type Page = { platform: string }
+type Order = { id: string, title: string }
 type Saved = { id: string }
 "#;
 
@@ -266,6 +316,26 @@ const MORE: &str = "members Screen\n  state more = \"m\"\n  derive moreLong = mo
 
 /// Reads the status of the request that it is given.
 const SHOW: &str = "component Show(order: Order):\n  view:\n    column:\n      text order.title\n      if pending(order):\n        text \"Wait\"\n";
+
+/// `lines` of a view for iOS alone.
+fn for_ios(lines: &str) -> String {
+    let lines = lines.lines().map(|line| format!("  {line}\n"));
+    format!(
+        "      if device.platform == \"ios\":\n{}",
+        lines.collect::<String>()
+    )
+}
+
+/// The action that `kind` calls, as a component by hand injects it.
+fn called(kind: &Kind) -> Option<(&'static str, &'static str)> {
+    let (name, args) = kind.call.strip_prefix('§')?.split_once('(')?;
+    let ty = match args.as_bytes()[0] {
+        b')' => "action()",
+        b'"' => "action(string)",
+        _ => "action(number)",
+    };
+    Some((name, ty))
+}
 
 fn form(text: &str, by_hand: bool) -> String {
     let mut out = String::new();
@@ -300,6 +370,13 @@ fn form(text: &str, by_hand: bool) -> String {
 
 /// The files of an app whose root or whose screen owns the members.
 fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str, String)> {
+    let arm = matches!(used, Use::OwnerArm | Use::ReaderArm);
+    let calls_below = arm || used == Use::ReaderCall;
+    let mut injects = kind.injects.to_vec();
+    if calls_below {
+        let missing = called(kind).filter(|(name, _)| injects.iter().all(|(n, ..)| n != name));
+        injects.extend(missing.map(|(name, ty)| (name, ty, name)));
+    }
     let more = matches!(used, Use::MembersBefore | Use::MembersAfter);
     let line = if more {
         "  members \"./more.contract\"\n"
@@ -314,13 +391,13 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         Use::MembersBefore => format!("{line}{members}"),
         _ => format!("{members}{line}"),
     };
-    let reads = !matches!(used, Use::Owner | Use::Guard | Use::Assert);
+    let reads = !matches!(used, Use::Owner | Use::Guard | Use::Assert | Use::Unowned);
     let provide = match (reads, by_hand) {
         (false, _) => String::new(),
         (true, false) => "  provide:\n    desk\n".into(),
-        (true, true) if kind.injects.is_empty() => String::new(),
+        (true, true) if injects.is_empty() => String::new(),
         (true, true) => {
-            let lines = kind.injects.iter().map(|(n, _, value)| match n == value {
+            let lines = injects.iter().map(|(n, _, value)| match n == value {
                 true => format!("    {n}\n"),
                 false => format!("    {n} = {value}\n"),
             });
@@ -335,6 +412,18 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         ),
         _ => String::new(),
     };
+    let press = match called(kind) {
+        Some(_) => format!("      button \"Call\" press={}\n", kind.call),
+        None => String::new(),
+    };
+    let shown_by_owner = match used {
+        Use::OwnerArm => for_ios(&format!("{}{press}", kind.owner)),
+        _ => kind.owner.to_owned(),
+    };
+    let page = match used {
+        Use::OwnerArm => "  resource device = exactPage() as shape Page\n",
+        _ => "",
+    };
     let pressed = match used {
         Use::Call | Use::Task => "      button `${ticks}` press=run\n",
         _ => "",
@@ -346,9 +435,16 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         _ => "      Reader()\n",
     };
     let owner = format!(
-        "component Screen:\n{members}{calls}{provide}  view:\n    column:\n{}{extra}{pressed}{reader_use}",
-        kind.owner
+        "component Screen:\n{members}{page}{calls}{provide}  view:\n    column:\n{shown_by_owner}{extra}{pressed}{reader_use}"
     );
+    let owner = match (used, by_hand) {
+        (Use::Unowned, true) => format!(
+            "component App:\n  view:\n    text \"x\"\n\n{}",
+            owner.replace("Screen", "Desk")
+        ),
+        (Use::Unowned, false) => "component App:\n  view:\n    text \"x\"\n".into(),
+        _ => owner,
+    };
     let owner = if screen {
         owner
     } else {
@@ -356,12 +452,9 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
     };
     let inject = match by_hand {
         false => "  inject:\n    desk: Desk\n".to_owned(),
-        true if kind.injects.is_empty() => String::new(),
+        true if injects.is_empty() => String::new(),
         true => {
-            let lines = kind
-                .injects
-                .iter()
-                .map(|(n, ty, _)| format!("    {n}: {ty}\n"));
+            let lines = (injects.iter()).map(|(n, ty, _)| format!("    {n}: {ty}\n"));
             format!("  inject:\n{}", lines.collect::<String>())
         }
     };
@@ -372,10 +465,25 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         ),
         _ => ("", "    column:\n"),
     };
-    let reader = format!(
-        "component Reader:\n{props}{inject}  view:\n{column}{}",
-        kind.reader
-    );
+    let below = match calls_below {
+        true => format!(
+            "  state ran = false\n  action run:\n    ran = true\n    {}\n",
+            kind.call
+        ),
+        false => String::new(),
+    };
+    let reader_view = match calls_below {
+        true => format!("{}{press}      button \"Run\" press=run\n", kind.reader),
+        false => kind.reader.to_owned(),
+    };
+    let (below, reader_view) = match used {
+        Use::ReaderArm => (
+            format!("  resource device = exactPage() as shape Page\n{below}"),
+            for_ios(&reader_view),
+        ),
+        _ => (below, reader_view),
+    };
+    let reader = format!("component Reader:\n{props}{inject}{below}  view:\n{column}{reader_view}");
     let reader = if reads { reader } else { String::new() };
     let show = kind.owner.contains("Show(");
     let reader = format!("{reader}\n{}", if show { SHOW } else { "" });
@@ -429,8 +537,8 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
     let mut files = match used {
         Use::Files => {
             let uses = match by_hand {
-                true => "use Order, Saved, Reader from \"./desk.contract\"\n",
-                false => "use Order, Saved, Reader, Desk from \"./desk.contract\"\n",
+                true => "use Order, Saved, Page, Reader from \"./desk.contract\"\n",
+                false => "use Order, Saved, Page, Reader, Desk from \"./desk.contract\"\n",
             };
             let uses = match show {
                 true => uses.replace("Reader", "Reader, Show"),
@@ -518,6 +626,15 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
             };
             Ok(plain(&format!("{plan:#?}")))
         }
+        Use::Web | Use::OwnerArm | Use::ReaderArm => {
+            let mut session = contract::CompileSession::for_target(None);
+            let built = session.compile_path_ported(&root);
+            let contract::PortCompiled::Ordinary(plan, _) = built.map_err(|e| refused(&e[0]))?
+            else {
+                panic!("an app without a collection")
+            };
+            Ok(plain(&format!("{plan:#?}")))
+        }
         _ => contract::compile_path(Path::new(&*root))
             .map(|plan| plain(&format!("{plan:#?}")))
             .map_err(|e| refused(&e)),
@@ -533,17 +650,29 @@ fn a_store_and_its_members_by_hand_are_one_program() {
     for kind in KINDS {
         for &used in USES {
             for screen in [false, true] {
-                // A guard reads the root alone.
-                if screen && used == Use::Guard {
+                // A guard reads the root alone, and what nobody owns stands in neither.
+                if screen && matches!(used, Use::Guard | Use::Unowned) {
                     continue;
                 }
                 cells += 1;
                 let place = if screen { "screen" } else { "root" };
                 let cell = format!("{}, {used:?}, {place}", kind.name);
-                let [store, hand] =
+                let [store, mut hand] =
                     [false, true].map(|by_hand| outcome(&app(kind, used, screen, by_hand), used));
+                // A store that nobody owns leaves nothing in the plan. A component that nobody
+                // shows leaves the name of its read of the page.
+                if used == Use::Unowned && hand.is_ok() {
+                    hand = outcome(&app(&NOTHING, used, screen, true), used);
+                }
                 if let Err(hand) = &hand {
                     refused.push(format!("{cell}: {hand}"));
+                }
+                if kind.bounded && matches!(used, Use::ReaderCall | Use::ReaderArm) {
+                    let refusal = "type-refinement-violated at `put(11)`".to_owned();
+                    if store != Err(refusal) {
+                        differ.push(format!("{cell}\n    store: {store:.200?}"));
+                    }
+                    continue;
                 }
                 let alike = kind.alike && used != Use::Owner && store.is_ok() && hand.is_ok();
                 if store == hand || alike {

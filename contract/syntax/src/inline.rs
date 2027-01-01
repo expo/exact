@@ -33,7 +33,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
-mod ascribe;
+pub(crate) mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;

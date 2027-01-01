@@ -367,7 +367,25 @@ fn a_store_refuses_by_name_what_it_cannot_hold() {
         ("id: string", "id: string, done: action", id, "a store takes values"),
         ("id: string", "id: string, @content: view", id, "a store cannot have `slot`"),
         ("edit(value", "toggle(value", id, "rename `toggle`"),
+        (DERIVE, "  collect:\n    dirty: bool = any\n  derive long", id, "a store cannot have `collect`"),
+        (DERIVE, "  report:\n    dirty = true\n  derive long", id, "a store cannot have `report`"),
+        (DERIVE, "  in-out note: string\n  derive long", id, "a store cannot have `in-out`"),
+        (DERIVE, "  out done: action\n  derive long", id, "a store cannot have `out`"),
+        (DERIVE, "  tool look reads \"Look\" = go\n  derive long", id, "a store cannot have `tool`"),
     ]);
+}
+
+/// A task and a tool name one action of their own component, so what the refusals say compiles.
+#[test]
+fn a_task_and_a_tool_of_the_owner_start_its_action_that_calls_the_stores() {
+    let calls = "  store desk = Desk(\"7\")\n  action write:\n    desk.edit(\"x\")\n";
+    for member in [
+        "  task tick when desk.long:\n    after(1s, write)\n",
+        "  tool write writes \"Write the draft\" = write\n",
+    ] {
+        let source = SMALL.replacen(OWN, &format!("{calls}{member}"), 1);
+        contract::compile(&source).unwrap_or_else(|e| panic!("{member}: {e}"));
+    }
 }
 
 #[test]
@@ -975,6 +993,94 @@ fn an_argument_stays_inside_the_where_of_its_parameter() {
     // where an argument has its name.
     let source = "store Desk(n: number where 0..10):\n  state count: number where 0..10 = 0\n  action put(size: number where 0..10):\n    count = size\n\ncomponent App:\n  state size: number where 0..10 = 3\n  store desk = Desk(size)\n  view:\n    button `${desk.count}` press=desk.put(size)\n";
     contract::compile(source).unwrap();
+}
+
+/// A reader proves and is held to what the store's declarations say, as a component is of its own.
+#[test]
+fn a_reader_is_held_to_the_where_of_the_store() {
+    let app = |view: &str, body: &str| {
+        contract::compile(&format!("fn half(n: number where 0..10) -> number = n / 2\n\nstore Desk():\n  state count: number where 0..10 = 0\n  state free = 0\n  derive more = free + 1\n  action put(to: number where 0..10):\n    count = to\n  action grow:\n    free = free + 100\n\ncomponent App:\n  store desk = Desk()\n  provide:\n    desk\n  view:\n    Reader()\n\ncomponent Reader:\n  inject:\n    desk: Desk\n  state at = 0\n  action go:\n{body}  view:\n    button `${{at}}` press={view}\n"))
+    };
+    let go = "    at = 1\n";
+    app("desk.put(desk.count)", "    at = half(desk.count)\n").unwrap();
+    app(
+        "go",
+        "    if desk.more >= 0 && desk.more <= 10:\n      desk.put(desk.more)\n",
+    )
+    .unwrap();
+    for (view, body, id, at) in [
+        ("desk.put(11)", go, "type-refinement-violated", 26),
+        ("desk.put(at)", go, "type-refinement-unproved", 26),
+        ("go", "    desk.put(11)\n", "type-refinement-violated", 24),
+        // An action of the store can change what an `if` knew of its members.
+        ("go", "    if desk.free >= 0 && desk.free <= 10:\n      desk.grow()\n      desk.put(desk.free)\n", "type-refinement-unproved", 26),
+        ("go", "    if desk.more >= 0 && desk.more <= 10:\n      desk.grow()\n      desk.put(desk.more)\n", "type-refinement-unproved", 26),
+    ] {
+        let error = app(view, body).unwrap_err();
+        assert_eq!((&*error.id, error.span.line), (id, at), "{view}, {body}: {error}");
+    }
+}
+
+/// A store that nobody owns is checked as a component that nobody shows is.
+#[test]
+fn the_bounds_of_a_store_without_an_owner_are_checked() {
+    let app = |store: &str| {
+        contract::compile(&format!("type Raw = {{ n: number }}\ntype Wire = {{ n: number where 0..10 }}\nsource load() -> Raw:\n  url \"https://api.example/wire\"\n\ncomponent App:\n  view:\n    text \"x\"\n\nstore Desk(n: number where 0..10):\n{store}"))
+    };
+    for (store, id) in [
+        ("  state count: number where 0..10 = 11\n", "type-refinement-violated"),
+        ("  state count: number where 0..10 = n + 1\n", "type-refinement-unproved"),
+        ("  state title: string where 0..10 = \"a\"\n", "type-refinement-type"),
+        ("  state count = 0\n  action put(to: string where 0..10):\n    count = 1\n", "type-refinement-type"),
+        ("  state count: number where 0..10 = 0\n  action put(to: number):\n    count = to\n", "type-refinement-unproved"),
+        ("  state count: number where 0..10 = 0\n  action put(to: number where 0..10):\n    count = to\n  action far:\n    put(11)\n", "type-refinement-violated"),
+        (
+            "  resource wire = load() as shape Wire else empty()\n",
+            "type-refinement-untrusted-ingress",
+        ),
+    ] {
+        assert_eq!(app(store).unwrap_err().id, id, "{store}");
+    }
+}
+
+/// `none` and `[]` take their type from the parameter, as an input of a component does.
+#[test]
+fn an_argument_without_a_type_takes_that_of_its_parameter() {
+    let app = |ty: &str, arg: &str, default: &str, show: &str| {
+        let arg = if default.is_empty() { arg } else { "" };
+        let store = format!("enum Mode = \"a\" | \"b\"\n\nstore Desk(initial: {ty}{default}):\n  state draft = initial\n  derive seen = initial\n  action put(to: {ty}):\n    draft = to\n\ncomponent App:\n  store desk = Desk({arg})\n  view:\n    text {show}\n");
+        contract::compile(&store)
+    };
+    for (ty, arg, show) in [
+        ("string?", "none", "(desk.draft ?? \"-\")"),
+        ("string[]", "[]", "`${desk.seen.length}`"),
+        ("Mode", "\"a\"", "(desk.draft == \"b\" ? \"1\" : \"2\")"),
+    ] {
+        app(ty, arg, "", show).unwrap_or_else(|e| panic!("{ty} = {arg}: {e}"));
+        let default = format!(" = {arg}");
+        app(ty, arg, &default, show).unwrap_or_else(|e| panic!("{ty}{default}: {e}"));
+    }
+}
+
+/// `inject` and `store` begin a section only where a line of the component's body begins.
+#[test]
+fn a_parameter_or_an_action_can_be_named_inject() {
+    for (params, member) in [
+        ("(inject: string)", ""),
+        ("", "  action inject:\n    done = true\n"),
+        ("", "  state inject = \"a\"\n"),
+    ] {
+        let app = format!("use Note from \"./note.contract\"\n\ncomponent App:\n  view:\n    Card({})\n\ncomponent Card{params}:\n  state done = false\n{member}  state note: Note = Note(text=\"a\")\n  action go:\n    note.text = \"b\"\n  view:\n    button note.text press=go\n", if params.is_empty() { "" } else { "inject=\"a\"" });
+        let root = Folder::app(&[
+            ("app.contract", &app),
+            ("note.contract", "type Note = { text: string }\n"),
+        ]);
+        let error = contract::compile_path(&root).unwrap_err();
+        assert!(
+            !error.message.contains("store"),
+            "{params}{member}: {error}"
+        );
+    }
 }
 
 /// A screen's store can wait until the visit is on screen, as the screen can. The root has no visit.

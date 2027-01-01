@@ -11,6 +11,17 @@ impl Parser<'_> {
         }
     }
 
+    /// Whether the token at `at` begins a line.
+    fn begins_line(&self, at: usize) -> bool {
+        let before = at.checked_sub(1).map(|at| &self.tokens[at].kind);
+        matches!(
+            before,
+            None | Some(
+                TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Punct(";")
+            )
+        )
+    }
+
     /// Find the types and the stores of the file, which can stand below the components.
     pub(super) fn scan_declared_types(&mut self) {
         let mut depth = 0usize;
@@ -34,7 +45,7 @@ impl Parser<'_> {
     /// Find the stores of the component that starts here. A call through a store can stand above
     /// the line that names the store.
     pub(super) fn scan_stores(&mut self) {
-        let mut inject = None;
+        let mut inject = false;
         let mut depth = 0usize;
         for at in self.pos..self.tokens.len() {
             let punct = |n: usize, p: &str| matches!(self.tokens.get(at + n).map(|t| &t.kind), Some(TokenKind::Punct(q)) if *q == p);
@@ -45,15 +56,17 @@ impl Parser<'_> {
                     if depth == 0 {
                         return;
                     }
-                    inject = inject.filter(|from| depth > *from);
                 }
-                TokenKind::Ident(w) if w == "inject" && !punct(1, "=") => inject = Some(depth),
-                TokenKind::Ident(w) if w == "store" && punct(2, "=") => {
-                    if let Some(alias) = self.word(at + 1).map(str::to_owned) {
-                        self.store_aliases.insert(alias, true);
+                // A section or a member of the component's body.
+                TokenKind::Ident(w) if depth == 1 && self.begins_line(at) => {
+                    inject = w == "inject";
+                    if w == "store" && punct(2, "=") {
+                        if let Some(alias) = self.word(at + 1).map(str::to_owned) {
+                            self.store_aliases.insert(alias, true);
+                        }
                     }
                 }
-                TokenKind::Ident(name) if inject.is_some() && punct(1, ":") => {
+                TokenKind::Ident(name) if inject && punct(1, ":") => {
                     let ty = (self.word(at + 2))
                         .filter(|ty| ty.starts_with(|c: char| c.is_ascii_uppercase()));
                     let Some(ty) = ty else { continue };
@@ -122,11 +135,16 @@ impl Parser<'_> {
             "props" | "in" | "params" => {
                 "Write its inputs in parentheses after its name, as in `store Order(id: string):`"
             }
-            "event" | "slot" | "bind" => "Write it in the component that reads the store",
+            "event" | "in-out" | "out" | "slot" | "bind" | "report" => {
+                "Write it in the component that reads the store"
+            }
             "inject" => "Pass the value as an argument where the store is made",
             "provide" => "Provide the store from the component that owns it",
             "store" => "Write both `store` lines in the component that owns them",
-            "tool" => "Write the tool in the root component and call the store's action",
+            "collect" => "Write it in the root component",
+            "tool" => {
+                "Write the tool in the root component, with an action there that calls the store's"
+            }
             "requires" | "always" | "after" | "never" => {
                 "Write the condition in the component that owns the store"
             }
