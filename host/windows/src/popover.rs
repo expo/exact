@@ -24,14 +24,22 @@ pub enum Edge {
 pub struct Shown {
     pub menu: Opened,
     pub icons: Icons,
-    /// The buttons on which the press that closes the menu would open it again.
-    pub buttons: Vec<Rect>,
+    /// The buttons on which the press that closes the menu would open it again, by node.
+    pub buttons: Vec<(u32, Rect)>,
     /// The box to leave uncovered, if the menu does not lie over it.
     pub beside: Option<Rect>,
     pub across: (i32, Edge),
     pub down: (i32, Edge),
     /// The menu is to the left or the right of its box.
     pub sideways: bool,
+}
+
+impl Shown {
+    /// The button at a point of the window on which a press would open the menu again.
+    pub fn reopens(&self, x: i32, y: i32) -> Option<u32> {
+        let mut buttons = self.buttons.iter().rev();
+        buttons.find(|b| b.1.contains(x, y)).map(|b| b.0)
+    }
 }
 
 pub type Icons = std::collections::BTreeMap<u32, display::Picture>;
@@ -83,7 +91,7 @@ impl<C: Sources> Display<C> {
         };
         let buttons = frame.controls.iter();
         let buttons = buttons.filter(|&c| shows(c) && host.reopens_menu(c.node));
-        let buttons = buttons.map(|b| grid.rect(b.rect.intersect(b.clip)));
+        let buttons = buttons.map(|b| (b.node, grid.rect(b.rect.intersect(b.clip))));
         let buttons = buttons.collect();
         let mut icons = Icons::new();
         let side = (16. * grid.scale().0).round().clamp(16., 256.) as u32;
@@ -144,7 +152,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
-fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<Rect>) -> Shown {
+fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect)>) -> Shown {
     // From 1, the top, the bottom, the left and the right.
     let [side, cross] = menu.binding.sides();
     let sideways = matches!(side, 3 | 4);

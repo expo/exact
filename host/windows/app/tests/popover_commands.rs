@@ -1246,6 +1246,11 @@ fn a_button_toggles_a_popover_that_another_opened() {
                 }
                 let said = said(&d);
                 assert_eq!(said, format!("Said{told}"), "{kind}: {presses}, {name}");
+                // The button keeps the focus. Only a closing from inside moves it.
+                if name != "Inner" {
+                    let button = d.host.find(name);
+                    assert_eq!(d.host.focus(), button, "{kind}: {presses}, {name}");
+                }
                 // Each button that can open it says whether it is open.
                 let open = told.ends_with("open");
                 for button in ["First", "Second", "Show"] {
@@ -1266,16 +1271,20 @@ fn a_button_toggles_a_popover_that_another_opened() {
     assert!(ran > 20, "{ran}");
 }
 
-/// Press a button of the page. A press outside an open system menu closes the menu, and the window
-/// drops that press where `buttons` says so.
+/// Press a button of the page. A press outside an open system menu closes the menu. Where
+/// `reopens` says so, the window drops that press and only gives the button the focus.
 fn press_past_menu(d: &mut Display<Standard>, name: &str) {
+    let (x, y) = middle(d, name);
     let menu = d.popover();
-    if let Some(menu) = &menu {
+    let button = menu.as_ref().and_then(|menu| menu.reopens(x, y));
+    if let Some(button) = button {
+        d.host.focus_by_press(button);
+    }
+    if let Some(menu) = menu {
         d.host.close_menu(menu.menu.serial, None).unwrap();
         show(d);
     }
-    let (x, y) = middle(d, name);
-    if !menu.is_some_and(|menu| menu.buttons.iter().any(|b| b.contains(x, y))) {
+    if button.is_none() {
         press(d, x, y);
     }
 }

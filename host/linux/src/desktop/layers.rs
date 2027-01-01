@@ -1070,13 +1070,15 @@ impl Display {
             });
         let (old, new) = (&previous.stack.bindings, &stack.bindings);
         let opened = new.iter().rposition(|b| !old.contains(b) && !moved(old, b));
+        let stays = |b: &Binding| new.contains(b) || moved(new, b);
         let focus = match opened {
             Some(i) if stack.panel(i).is_none() => layers[i].shown().next().map(|(w, _)| w.clone()),
             _ => {
-                let closed = old.iter().position(|b| !new.contains(b) && !moved(new, b));
+                let closed = old.iter().position(|b| !stays(b));
                 let focus = closed.and_then(|i| match (previous.panel(i), old[i].anchor) {
                     (Some(_), _) => previous.returns(&stack, widgets),
                     _ if previous.outside => None,
+                    _ if previous.held.is_some_and(|i| stays(&old[i])) => None,
                     (None, Some(_)) => back.as_ref()?.upgrade(),
                     (None, None) => previous.before(i, widgets).unwrap_or_else(|| {
                         let trigger = previous.stack.target(old[i].opener);
