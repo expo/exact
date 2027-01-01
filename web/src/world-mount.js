@@ -46,13 +46,13 @@ function gameStatus(name,pending,error){
   const controller=state.wait=new AbortController(), signal=controller.signal;
   let delay=250;
   while(true){
-    const response=await fetch(url,{signal,cache:'no-store',mode:'same-origin',redirect:'error'});
+    const response=await fetch(url,{signal,cache:'no-store',mode:/*beside{*/'cors'/*}else{*/'same-origin'/*}beside*/,redirect:'error'});
     if(!response.ok)throw Error('Game availability returned HTTP '+response.status);
     const address=await response.json();
     if(address!==null){
       if(typeof address!=='string'||!/^[a-f0-9]{64}$/.test(address))throw Error('Invalid game content address');
       signal.throwIfAborted();
-      return import(new URL('../'+address+'/embed.mjs',location.origin+url).href);
+      return import(new URL('../'+address+'/embed.mjs',response.url).href);
     }
     await new Promise((resolve,reject)=>{
       signal.throwIfAborted();
@@ -99,6 +99,11 @@ function gameOpen(id,name){
         ...JSON.parse(canvas.dataset.worldOptions||'{}'),
         /*scale{*/...(sentScale===undefined?{}:{renderScale:sentScale}),/*}else{*//*}scale*/
         keyTarget:wrapper,
+        /*beside{*/...(new URL(gameBundles.get(name),document.baseURI).origin===self.origin?{}:{startWorker(url){
+          const start=URL.createObjectURL(new Blob(['import '+JSON.stringify(url)],{type:'text/javascript'}));
+          (state.starts??=[]).push(start);
+          return new Worker(start,{type:'module'});
+        }}),/*}else{*//*}beside*/
         onRecord(record,sequence){
           if(!current()||sequence<=state.sequence)return;
           let problem;
@@ -188,6 +193,7 @@ function gameClose(id){
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/
   state.handle?.close();
+  /*beside{*/state.starts?.forEach(address=>URL.revokeObjectURL(address));/*}else{*//*}beside*/
   /*ask{*/state.leave?.('the canvas left the page');/*}else{*//*}ask*/
   /*models{*/state.models?.forEach(turn=>turn.abort());/*}else{*//*}models*/
   queueMicrotask(()=>{
