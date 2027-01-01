@@ -444,8 +444,8 @@ game's record goes to `exactSurface`. A game gets pointer, wheel, key and focus 
 canvas suspends it. At rest it draws nothing until an input. It has no places for models and cannot
 capture the pointer.
 
-The library links ALSA only if one of its games depends on `exact-game-audio-player`, so a silent game
-asks nothing more of the machine. A game is heard while its canvas is shown. The window names a folder in
+The library links ALSA only if one of its games depends on `exact-game-audio-player`, and the Debian
+package then depends on it. A silent game asks nothing more of the machine. A game is heard while its canvas is shown. The window names a folder in
 the data of the app, where the library keeps one save for each name of a canvas by the rules of LLP 1187.000
 A14, with the store of the Apple hosts. It saves when the canvas loses the focus, hides or leaves. The window
 waits up to five seconds for that at its close, and a new canvas of a name waits for the former one of that
