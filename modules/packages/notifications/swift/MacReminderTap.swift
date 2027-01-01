@@ -2,6 +2,10 @@ import AppKit
 import ExactNotifications
 import UserNotifications
 
+@MainActor func receiveMacClicks(_ app: ExactMacAppDelegate) {
+  UNUserNotificationCenter.current().delegate = app
+}
+
 private func reminderClick(_: some NSObject) -> (@MainActor @Sendable (NSObject, Bool) -> Void)? {
   nil
 }
@@ -17,12 +21,15 @@ extension ExactMacAppDelegate: UNUserNotificationCenterDelegate {
       defer { completion() }
       if let click {
         click(self, false)
+        if let hidden = keptWindow.window { showMacWindow(hidden) }
       } else if let path {
-        openMacProtocol(self, path)
-      } else {
-        return
+        if !started {
+          startIfNeeded(at: path)
+        } else {
+          openMacProtocol(self, path)
+          if !macosHasMultiWindow, let hidden = keptWindow.window { showMacWindow(hidden) }
+        }
       }
-      if let hidden = keptWindow.window { showMacWindow(hidden) }
     }
   }
 }

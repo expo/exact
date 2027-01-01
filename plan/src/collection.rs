@@ -86,6 +86,7 @@ const BODY_TABLES: u128 = table_id::BASE_MASK
     | table_id::TIMEOUT_MASK
     | table_id::DEFAULT_MASK
     | (1 << table_id::ROUTE_SPLITS)
+    | (1 << table_id::ROUTE_WINDOWS)
     | (1 << table_id::ROUTE_GUARDS);
 
 struct OriginOrder {

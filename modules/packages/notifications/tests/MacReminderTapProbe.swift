@@ -4,10 +4,16 @@ import AppKit
 import ExactModules
 import UserNotifications
 
+let macosHasMultiWindow = false
 @MainActor struct KeptWindow { var window: NSWindow? }
 @MainActor final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   var keptWindow = KeptWindow()
+  var started = true
   var opened: [String] = []
+  func startIfNeeded(at route: String) {
+    started = true
+    opened.append(route)
+  }
 }
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
   app.opened.append(route)
@@ -36,7 +42,9 @@ import UserNotifications
       sessionId: 7, generation: 1, allowedSchemes: ["https"], allowedHosts: [], onTap: { _ in })
     await deliver("/timers/1", action: UNNotificationDismissActionIdentifier, to: center)
     precondition(app.opened.isEmpty, "a dismissal opened a page")
+    app.started = false
     await deliver("/timers/1", action: UNNotificationDefaultActionIdentifier, to: center)
+    precondition(app.started, "the tap did not launch the app")
     precondition(app.opened == ["/timers/1"], "the tap opened no page")
 
     // The test starts this program with `--exact-background`.

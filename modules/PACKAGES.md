@@ -3549,8 +3549,11 @@ an action. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal` and `cancelLocal`, and Android
+The web supports local reminders and Web Push. On macOS, use `scheduleLocal`
+and `cancelLocal` with or without a local collection. For a collection row,
+pass `tapUrl=path("room", room.id)` to open its route. Leave out the root
+events `notificationclick` and `notificationshow` in an app with a collection.
+Standalone Android apps without collections support both calls and
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. A Linux app without either can use
 [live Rust queries](../docs/site/pages/rust-data.md#live-queries) through

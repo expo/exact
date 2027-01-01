@@ -1044,8 +1044,14 @@ fn macos_checker<'a>(
                 }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
-                if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
-                    return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
+                if account {
+                    use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+                    if contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
+                        return Err(general("Remove app.spotlight from the macOS account app or use a local collection.".into()));
+                    }
+                    if let Some(call) = plan.modules.iter().find(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS) {
+                        return Err(general(format!("Remove {} from the macOS account app or use a local collection. A reminder can outlive the signed-in account.", plan.str(call.declared))));
+                    }
                 }
                 let packages = local::check_macos(plan, app_dir, map).map_err(|errors| {
                     errors
