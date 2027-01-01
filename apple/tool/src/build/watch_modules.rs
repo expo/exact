@@ -49,12 +49,8 @@ impl Modules {
             }
             let provider = native_views::local::apple_provider(app, Target::Ios, plan, id)
                 .map_err(|e| format!("{package} on watchOS: {}", e.message))?;
-            if !provider.schema.views.is_empty()
-                || provider.sources.is_empty()
-                || (provider.temporary_files && package != local::media::PACKAGE_ID)
-                || (provider.picked_files && package != local::vision::PACKAGE_ID)
-            {
-                return Err(format!("{package} needs a phone view or file provider. Move this call to the phone entry."));
+            if !provider.schema.views.is_empty() || provider.sources.is_empty() {
+                return Err(format!("{package} needs a view or has no Swift provider. Move this call to the phone entry."));
             }
             if package == local::vision::PACKAGE_ID {
                 self.image_folders = Some(local::vision::folders(app)?);
