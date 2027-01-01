@@ -474,6 +474,7 @@ impl WorkerCore {
                 kind,
                 request,
                 target: _target,
+                value: ref _value,
                 ..
             } = **input
             {
@@ -485,6 +486,10 @@ impl WorkerCore {
                         receipt = request.map(|r| InputReceipt::Page(r, _target.node));
                     }
                     NativeEvent::Contextmenu => receipt = request.map(InputReceipt::Menu),
+                    #[cfg(exact_choice_keys)]
+                    NativeEvent::ControlChange if _value.starts_with("choice ") => {
+                        self.requests.shortcut = request;
+                    }
                     // Form controls use the low word for their scene kind.
                     #[cfg(exact_mac_toolbar_changes)]
                     NativeEvent::ControlChange if request.is_some_and(|r| r >> 32 != 0) => {
@@ -865,6 +870,13 @@ impl KeyCompletion {
     }
 }
 
+#[cfg(all(
+    exact_mac_calls,
+    any(exact_live_queries, exact_app_library, exact_app_http)
+))]
+pub(super) const TRACK_CALLS: bool =
+    CoreEngine::FENCED_SENDS || cfg!(any(exact_live_queries, exact_app_library));
+
 type FrameReveals = (Acknowledgement, Vec<(u32, u32)>);
 
 #[derive(Default)]
@@ -904,8 +916,11 @@ pub(super) struct Projection {
     ))]
     pub(super) retired: Vec<Ticket>,
     /// The calls that main took and the engine still waits for.
-    #[cfg(all(exact_mac_calls, any(exact_live_queries, exact_app_library)))]
-    pub(super) asked: Vec<<CoreEngine as Engine>::Capability>,
+    #[cfg(all(
+        exact_mac_calls,
+        any(exact_live_queries, exact_app_library, exact_app_http)
+    ))]
+    pub(super) asked: [Vec<<CoreEngine as Engine>::Capability>; TRACK_CALLS as usize],
     #[cfg(exact_mac_modules)]
     pub(super) modules: modules::Projection,
 }
@@ -1251,10 +1266,7 @@ pub unsafe extern "C" fn exact_worker_mac_calls_pump(
                     .deliver_pending(&mut s.pending_replies)
                     .map_err(|e| format!("app reply refused: {e:?}"))?;
             }
-            let app = &mut s.meta.0.lock().unwrap().appkit;
-            let calls = std::mem::take(&mut app.calls);
-            #[cfg(any(exact_live_queries, exact_app_library))]
-            app.asked.extend(calls.iter().map(|c| c.capability.clone()));
+            let calls = s.meta.0.lock().unwrap().appkit.take_calls();
             Ok(calls)
         },
     );
