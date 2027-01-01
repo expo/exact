@@ -2,6 +2,7 @@ package exact.android
 
 import android.app.Activity
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.text.SpanWatcher
@@ -425,15 +426,74 @@ class FieldAtomsTest {
         return text.toString() != before
     }
 
-    @Test fun aCopiedMentionIsItsSource() {
+    @Test fun aCopiedMentionShowsItsLabelAndPastesItsSource() {
         open("a @ada b")
         edit.setSelection(1, 7)
         edit.onTextContextMenuItem(android.R.id.copy)
         val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!.getItemAt(0).text
-        assertEquals(" @ada ", clip.toString())
+        assertEquals(" Ada Lovelace ", clip.toString())
         edit.setSelection(8)
-        edit.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        edit.onTextContextMenuItem(android.R.id.paste)
         assertEquals("a <@ada> b <@ada> |", shown())
+    }
+
+    @Test fun cutAndPasteUndoWholeMentions() {
+        open("hi @ada @bo there")
+        edit.setSelection(12, 3)
+        edit.onTextContextMenuItem(android.R.id.cut)
+        val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals(1, clip.itemCount)
+        assertEquals("Ada Lovelace Bo ", clip.getItemAt(0).text.toString())
+        assertEquals("hi there", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("hi <@ada> <@bo> there", shown().replace("|", ""))
+        edit.setSelection(3, 8)
+        edit.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("hi @ada @bo @bo there", edit.text.toString())
+        edit.onTextContextMenuItem(android.R.id.undo)
+        assertEquals("hi <@ada> <@bo> there", shown().replace("|", ""))
+        edit.setSelection(0, 3)
+        edit.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        assertEquals("Ada Lovelace Bo @ada @bo there", edit.text.toString())
+    }
+
+    @Test fun shareSendsOnlyTheLabelAndSecureFieldsKeepTheClipboard() {
+        open("hi @ada there")
+        edit.setSelection(3, 7)
+        assertTrue(edit.onTextContextMenuItem(android.R.id.shareText))
+        val chooser = org.robolectric.Shadows.shadowOf(activity).nextStartedActivity
+        val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        assertEquals(Intent.ACTION_SEND, send.action)
+        assertEquals("text/plain", send.type)
+        assertEquals("Ada Lovelace", send.getStringExtra(Intent.EXTRA_TEXT))
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(null, "before"))
+        edit.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+        edit.setSelection(3, 7)
+        assertFalse(edit.onTextContextMenuItem(android.R.id.copy))
+        assertFalse(edit.onTextContextMenuItem(android.R.id.cut))
+        assertFalse(edit.onTextContextMenuItem(android.R.id.shareText))
+        assertEquals("before", clipboard.primaryClip!!.getItemAt(0).text)
+        assertEquals("hi @ada there", edit.text.toString())
+    }
+
+    @Test fun readerCopiesTheLabelAndPastesTheLink() {
+        open("a @ada b")
+        val node = SceneNode(2).apply {
+            kind = KIND_TEXT
+            text = "Ada"
+            flags = FLAG_SELECTABLE
+        }
+        scene.nodes[node.id] = node
+        val run = java.nio.ByteBuffer.allocate(28).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(3).putFloat(16f)
+        val wire = android.util.Base64.encodeToString(run.array(), android.util.Base64.NO_WRAP)
+        scene.setAtoms(node, wire + "\n" + """[[0,3,"2 0 0 ",0,"","[Ada](who:1)",0,-1,null,null,null,0,0,"Mention"]]""", false)
+        TextSelection(scene, canvas, node, null).copy(SelectedText.between(node.text, 0, 3, null))
+        val clip = activity.getSystemService(ClipboardManager::class.java).primaryClip!!
+        assertEquals("Ada", clip.getItemAt(0).text.toString())
+        edit.setSelection(2, 6)
+        edit.onTextContextMenuItem(android.R.id.paste)
+        assertEquals("a [Ada](who:1) b", edit.text.toString())
     }
 
     @Test fun theKeyboardReadsNoWordInAMention() {

@@ -1,6 +1,7 @@
 package exact.android
 
 import android.annotation.TargetApi
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -15,6 +16,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.text.method.PasswordTransformationMethod
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -75,7 +77,7 @@ private data class PillStyle(
     val size: Float, val font: Typeface?, val spacing: Float, val locales: LocaleList, val ink: Int, val limit: Int, val struck: Boolean,
 )
 
-/** Draws a pill over its source, which stays in the editor. The clipboard receives the source alone. */
+/** Draws a pill over its source, which stays in the editor. */
 private class PillSpan(val style: PillStyle, paint: TextPaint, density: Float, atom: Atom, icons: AtomIcons?) :
     AtomSpan(paint, atom.room, style.label, style.limit, density, atom, icons), NoCopySpan {
     init {
@@ -134,6 +136,14 @@ internal open class PillEditText(context: Context) : EditText(context) {
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             down = hit(event)?.let { Touch(it, event.x, event.y, scrollY) }
+            if (down != null && hasSelection()) {
+                val held = down
+                postDelayed({
+                    if (held != null && held === down && !held.cancelled && dragSelection(held.x, held.y)) {
+                        held.cancelled = true
+                    }
+                }, ViewConfiguration.getLongPressTimeout().toLong())
+            }
         }
         val touch = down ?: return super.dispatchTouchEvent(event)
         val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -191,7 +201,74 @@ internal open class PillEditText(context: Context) : EditText(context) {
         }
     }
 
+    private fun transfersPills() = pillsFor != null && isEnabled &&
+        transformationMethod !is PasswordTransformationMethod &&
+        imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+
+    private fun labels(start: Int, end: Int): String? {
+        val text = text ?: return null
+        if (start < 0 || start >= end) return null
+        val pills = text.pills(start, end)
+        if (pills.isEmpty()) return null
+        return buildString {
+            var at = start
+            for (pill in pills.sortedBy(text::getSpanStart)) {
+                append(text, at, text.getSpanStart(pill))
+                append(pill.style.label)
+                at = text.getSpanEnd(pill)
+            }
+            append(text, at, end)
+        }
+    }
+
+    private fun dragSelection(x: Float, y: Float): Boolean {
+        if (!transfersPills() || !hasSelection()) return false
+        val start = minOf(selectionStart, selectionEnd)
+        val end = maxOf(selectionStart, selectionEnd)
+        if (getOffsetForPosition(x, y) !in start..end) return false
+        val label = labels(start, end) ?: return false
+        return dragLabels(label, text!!.substring(start, end))
+    }
+
+    override fun performLongClick(x: Float, y: Float) = dragSelection(x, y) || super.performLongClick(x, y)
+
+    private fun transfer(id: Int): Boolean {
+        val text = text ?: return false
+        val start = minOf(selectionStart, selectionEnd)
+        val end = maxOf(selectionStart, selectionEnd)
+        if (start < 0) return false
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        if (id == android.R.id.paste) {
+            val clip = clipboard.primaryClip ?: return false
+            if (clip.itemCount != 1 || !clip.description.hasMimeType(ATOM_SOURCE)) return false
+            val source = clip.description.extras?.getString(ATOM_SOURCE) ?: return false
+            setSelection(end)
+            text.replace(start, end, source)
+            return true
+        }
+        val label = labels(start, end) ?: return false
+        if (id == android.R.id.shareText) shareLabels(label)
+        else {
+            clipboard.setPrimaryClip(atomClip(label, text.substring(start, end)))
+            if (id == android.R.id.cut) text.delete(start, end)
+        }
+        setSelection(if (id == android.R.id.cut) start else end)
+        return true
+    }
+
     override fun onTextContextMenuItem(id: Int): Boolean {
+        if (pillsFor != null) {
+            when (id) {
+                android.R.id.cut, android.R.id.copy, android.R.id.shareText -> {
+                    if (!transfersPills() || id == android.R.id.cut && keyListener == null) return false
+                    if (transfer(id)) return true
+                }
+                android.R.id.paste -> {
+                    if (!isEnabled || keyListener == null) return false
+                    if (transfersPills() && transfer(id)) return true
+                }
+            }
+        }
         restoring = id == android.R.id.undo || id == android.R.id.redo
         try {
             return super.onTextContextMenuItem(id)
