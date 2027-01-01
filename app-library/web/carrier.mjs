@@ -267,6 +267,8 @@ export function start(module, services) {
         handleAsk(message);
         break;
       case 'drop':
+// @local
+// @worker cancel
         if (opening !== null) {
           const stream = opening.streams.get(message.id);
           if (stream) {
@@ -491,6 +493,8 @@ export function start(module, services) {
         return;
       }
     }
+// @local
+// @worker defer
     const tables = asked.tables.map((bytes) => {
       opening.lastHandle += 1n;
       return [opening.lastHandle, bytes];

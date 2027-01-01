@@ -558,9 +558,16 @@ pub(crate) fn combine_all_modules(
         .unwrap();
         bindings.push(format!("[{}]:$allWith", quote(WITH)));
         bindings.push(format!("[{}]:$allHost", quote(HOST)));
+        // Each app.ts invocation owns its signal, including across await.
+        // A compiled stream keeps the same lease until the iterator closes.
         writeln!(
             js,
-            "export function bind(c){{return Object.assign($b(c),{{{}}});}}",
+            "const $compiled={{{}}};\n\
+             export function bind(c,signal){{return Object.assign($b((pkg,op,args)=>{{\
+               const name=(pkg.includes('/')?pkg:'@exact/'+pkg)+'.'+op.replace(/^@stream /,'');\
+               const run=$compiled[name];\
+               return run?$allWith(signal,()=>run(args),false):c(pkg,op,args);\
+             }}),$compiled);}}",
             bindings.join(",")
         )
         .unwrap();

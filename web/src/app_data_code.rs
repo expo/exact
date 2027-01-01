@@ -870,6 +870,7 @@ pub(crate) fn build_code_module(
                 &batch,
             ),
             restartable,
+            crate::chunk_api::inline_digest(&wasm_bytes),
         )),
     };
     let (js, uses_direct_rt) = generate_esm(
@@ -925,7 +926,7 @@ fn generate_esm(
     runtime_file: &str,
     kotlin: Option<(&str, &str)>,
     swift_adapter: Option<&str>,
-    worker: Option<(String, bool)>,
+    worker: Option<(String, bool, String)>,
     grants: &FetchGrants,
     account: bool,
 ) -> Result<(String, bool), String> {
@@ -1042,14 +1043,21 @@ fn generate_esm(
     }
     if needs_writer {
         js.push_str("const $e=new TextEncoder();\n");
-        js.push_str(WRITER_JS);
+        if worker.is_some() {
+            js.push_str(&WRITER_JS.replace(
+                "s(x){const u=",
+                "s(x){if(typeof x!=='string')throw TypeError('expected a string');const u=",
+            ));
+        } else {
+            js.push_str(WRITER_JS);
+        }
     }
     js.push_str(READER_JS);
     emit_net_service(&mut js, grants);
     emit_pkg_service(app, plan, &pkg_rows, &mut js)?;
-    if let Some((script, restartable)) = worker {
+    if let Some((script, restartable, digest)) = worker {
         let options = if kotlin.is_some() { ",$KO" } else { "" };
-        writeln!(js, "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W){options}).then(compiled=>({{compiled,expected:$T,url:new URL('./{script}',import.meta.url),restartable:{restartable}}})).catch(e=>{{$mod=null;throw e;}});").unwrap();
+        writeln!(js, "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W,{{integrity:'sha256-{digest}'}}){options}).then(compiled=>({{compiled,expected:$T,url:new URL('./{script}',import.meta.url),restartable:{restartable}}})).catch(e=>{{$mod=null;throw e;}});").unwrap();
     } else if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
@@ -1393,7 +1401,9 @@ function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 function $with(s,f,ns=false){const p=$s,pn=$ns;$s=s;$ns=!!ns;try{return f();}finally{$s=p;$ns=pn;}}\n\
 function $host(h){$h=h;}\n\
 function $b64(u){let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}\n\
-function $strm(h,fn){const rd=h.readable.getReader();return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
+function $strm(h,fn){const rd=h.readable.getReader(),sig=h.signal,stop=()=>rd.cancel().catch(()=>{});\
+if(sig){if(sig.aborted)stop();else{sig.addEventListener('abort',stop,{once:true});const clear=()=>sig.removeEventListener('abort',stop);rd.closed.then(clear,clear);}}\
+return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value));}catch(e){c.error(e);stop();}},cancel(r){return rd.cancel(r);}});}\n\
 function $open(mod){\
 const pkgAborts=new Map(),pkgSubs=new Map();\
 return start(mod,(replies,opfs)=>{\
@@ -1413,7 +1423,7 @@ return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
 async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop();const m=await $load();if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
 const car=($car??=$check($open(m))),p=car.ask(s,a,t,ns?{stream:false}:undefined);\
-try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
+try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);if(v?.__exactStream)v.signal=sig;ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\

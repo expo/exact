@@ -499,7 +499,7 @@ fn specialize_app_code(
         resolve,
     )?;
     for (_, used, _) in &mut lang_sources {
-        *used = code_bake::remaining_sources(compiled, used);
+        *used = code_bake::remaining_sources(compiled, used, has_ts);
     }
     let mut remaining_names: Vec<String> = lang_sources
         .iter()

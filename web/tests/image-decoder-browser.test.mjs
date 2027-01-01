@@ -789,7 +789,9 @@ test('an embedded app reads an answered picture, and frees it when it ends', asy
 }, 300_000);
 
 test('an image from the network goes through a decoder in Rust, which a page without such a picture does not load', async () => {
-  const site = publish('in-rust', {...inRust, 'app.contract': single});
+  // No other operation should request this library on either page.
+  const pictures = source => source.replace(/^use name .*\n|^  resource label .*\n|^      text label\n/gm, '');
+  const site = publish('in-rust', {...inRust, 'app.contract': pictures(single)});
   const {asked, log, colours, press, close} = await open(site);
   try {
     await log('400x300');
@@ -800,7 +802,7 @@ test('an image from the network goes through a decoder in Rust, which a page wit
   } finally {
     await close();
   }
-  const other = await open(publish('in-rust', {...inRust, 'app.contract': readable}));
+  const other = await open(publish('in-rust', {...inRust, 'app.contract': pictures(readable)}));
   try {
     await other.log('8x4');
     expect(other.asked.filter(path => path.includes('image-decoder') || path.endsWith('.wasm'))).toEqual([]);

@@ -281,6 +281,12 @@ pub(crate) fn prepare_with_direct(
             }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
+                    let qualified = format!("{specifier}.{name}");
+                    if super::app_source(plan, &qualified)
+                        && plan.sources.iter().any(|s| plan.str(s.name) == qualified)
+                    {
+                        continue;
+                    }
                     if !plan.modules.iter().any(|m| {
                         (m.send || m.live && specifier.starts_with("local/"))
                             && plan.str(m.package) == specifier
@@ -1216,7 +1222,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
                  if(lease.signal.aborted||(live&&(hidden||!live())))throw Error('retired');\
                  return {call};\
-               }}));\
+               }}),lease.signal);\
              }}"
         );
         // The first yield clears pending. Its iterator still owns the module calls.

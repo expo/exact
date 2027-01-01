@@ -3,6 +3,16 @@
   const initialDirect = null;
 // @worker ready
     if (opening?.pending) return false;
+// @worker defer
+    // Keep later calls on the page until the previous turn returns. A drop
+    // can then remove an unsent write without repeating the active call.
+    if (opening.pending || opening.asking) {
+      opening.waiting.set(asked.id, asked);
+      return;
+    }
+    opening.asking = true;
+// @worker cancel
+        if (opening?.waiting.delete(message.id)) break;
 // @worker drop
               if (module.restartable && opening.pending && !call.wrote &&
                   opening.calls.size === 1 && !opening.streams.size && !opening.requests.size &&
@@ -13,6 +23,7 @@
               }
 // @worker opening
     try {
+      state.waiting = new Map();
       const worker = state.worker = new Worker(module.url, {type: 'module'});
       worker.onmessage = ({data}) => {
         if (opening !== state || closed) return;
@@ -44,8 +55,20 @@
     const records = events.recordsBytes();
     // A view may belong to the caller, or be retained by work from this turn.
     const views = events.views.map(([handle, bytes]) => [handle, bytes.slice()]);
+    // A turn cannot yield until WebAssembly returns. Count only visible time
+    // so a suspended background tab can resume the same call.
+    let seconds = 0;
+    state.watch = setInterval(() => {
+      if (!globalThis.document?.hidden && ++seconds === 60) {
+        closeSession('the library worker did not answer for 60 seconds');
+      }
+    }, 1000);
     state.pending = copied => {
+      clearInterval(state.watch);
       state.pending = null;
+      state.asking = false;
+      for (const asked of state.waiting.values()) inbox.push(asked);
+      state.waiting.clear();
       finishTurn(state, events, dropped, decodeTurn(state, events, copied));
       if (!closed && (inbox.length || isReady())) scheduleMessage();
     };
@@ -59,4 +82,6 @@
 
   function finishTurn(state, events, dropped, result) {
 // @worker close
+    clearInterval(state.watch);
+    for (const asked of state.waiting.values()) inbox.push(asked);
     state.worker.terminate();
