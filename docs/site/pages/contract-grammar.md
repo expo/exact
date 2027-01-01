@@ -942,7 +942,7 @@ component App:
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
 | `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
-| `refreshes a, b` | Asks these resources of the same component again after a reply or a failure. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
+| `refreshes a, b` | Asks the named resources again after a reply or a failure. Name a local resource or one passed directly through props or injects. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
@@ -1007,7 +1007,7 @@ option   = "wait" "=" ( "frame" | "update" | "scrollend" | "idle" )
          | "tolerance" "=" NUMBER ;
 ```
 
-A task holds one timer, and its action takes no parameters. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
+A task holds one timer. It calls a local action, an action prop or an injected action with no arguments. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
 
 ```contract
 component App:
@@ -1460,7 +1460,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
-Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
+Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
 In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 

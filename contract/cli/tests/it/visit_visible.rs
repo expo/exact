@@ -252,6 +252,7 @@ fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
     let timer = timer.replace("text `${beats}`", "text \"tick\"");
     let child = format!("{screen}  view:\n    column:\n      Timer(beat=beat)\ncomponent Timer(beat: action):\n  task clock{timer}");
     let error = contract::compile(&child).unwrap_err();
+    assert!(!error.message.contains("outside the web"), "{error}");
     assert_eq!(error.id, "syntax-child-request-place");
     assert!(
         error.message.contains("declare a `state` in `Timer`"),
@@ -385,5 +386,57 @@ component App:
             }
         }
         assert_eq!(refusals(&pane, target), [vec![], vec![]]);
+    }
+}
+
+#[test]
+fn a_visit_finds_its_timer_through_styles_lets_and_forwarding_calls() {
+    let direct = SCREEN.replace(
+        "component Reader:",
+        "component Reader:\n  view:\n    Clock()\ncomponent Clock:",
+    );
+    for source in [
+        direct.replace("    text", "    with style(color=\"red\"):\n      text"),
+        direct.replace("text `${beats}`", "let n = beats\n    text `${n}`"),
+        direct.replace(
+            "    Clock()",
+            "    Frame()\ncomponent Frame:\n  view:\n    Clock()",
+        ),
+        direct.replace(
+            "    Clock()",
+            "    let color = \"red\"\n    with style(color=color):\n      Clock()",
+        ),
+        direct
+            .replace(
+                "    text",
+                "    Face(n=beats)\ncomponent Face(n: number):\n  view:\n    text",
+            )
+            .replace("${beats}", "${n}"),
+    ] {
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        assert_eq!(plan.timers.len(), 1);
+        let file = contract_syntax::parse(&source).unwrap();
+        assert_eq!(contract_syntax::expand(&file).unwrap().visit_tasks.len(), 1);
+    }
+}
+
+#[test]
+fn a_childs_refusal_names_the_timer_option_and_where_to_keep_it() {
+    let child = SCREEN.replace(
+        "component Reader:",
+        "component Reader:\n  view:\n    column:\n      Clock()\ncomponent Clock:",
+    );
+    for option in ["wait=idle", "tolerance=50"] {
+        let source = child.replace("1000, beat", &format!("1000, beat, {option}"));
+        let err = contract::compile(&source).unwrap_err();
+        assert_eq!(err.id, "syntax-child-request-place");
+        assert!(
+            err.message.contains("root component")
+                && err
+                    .message
+                    .contains(&format!("remove `{}=`", option.split_once('=').unwrap().0)),
+            "{err}"
+        );
+        assert!(!err.message.contains("outside the web"));
     }
 }

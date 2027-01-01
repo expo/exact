@@ -642,12 +642,46 @@ pub(super) fn page_element(
     c: &Component,
     span: crate::Span,
 ) -> bool {
-    let caller = &ctx.instances[ctx.instance as usize];
-    caller.parent == Some(visit.parent_instance)
-        && matches!(c.view.as_slice(), [Node::Element { .. }])
-        && ctx.component_index.get(caller.component.as_str()).is_some_and(|&index| {
-            matches!(ctx.file.components[index].view.as_slice(), [Node::Use { span: call, .. }] if *call == span)
-        })
+    fn outer(mut view: &[Node]) -> Option<&Node> {
+        while let [Node::Let { body, .. } | Node::WithStyle { body, .. }] = view {
+            view = body;
+        }
+        let [node] = view else { return None };
+        Some(node)
+    }
+
+    let component = |name: &str| {
+        ctx.component_index
+            .get(name)
+            .map(|&i| &ctx.file.components[i])
+    };
+    // Match each call site up to the screen. A second call in a slot can name
+    // the same component without supplying the page element.
+    let mut parent = ctx.instance;
+    let mut site = span;
+    while parent != visit.parent_instance {
+        let caller = &ctx.instances[parent as usize];
+        let Some(component) = component(&caller.component) else {
+            return false;
+        };
+        if !matches!(outer(&component.view), Some(Node::Use { span, .. }) if *span == site) {
+            return false;
+        }
+        let Some(next) = caller.parent else {
+            return false;
+        };
+        parent = next;
+        site = caller.call;
+    }
+    // A timed component may itself forward the call. Expansion diagnoses cycles.
+    let mut node = outer(&c.view);
+    for _ in 0..ctx.file.components.len() {
+        let Some(Node::Use { name, .. }) = node else {
+            break;
+        };
+        node = component(name).and_then(|next| outer(&next.view));
+    }
+    matches!(node, Some(Node::Element { .. }))
 }
 
 /// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
@@ -706,6 +740,7 @@ pub(super) fn lift(
     c: &Component,
     n: u32,
     owned: &BTreeMap<String, String>,
+    inputs: Option<&status::Inputs>,
     subst: &BTreeMap<String, Expr>,
     value_names: &BTreeSet<String>,
     span: crate::Span,
@@ -849,19 +884,32 @@ pub(super) fn lift(
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());
         }
-        let refreshes = (m.refreshes.iter())
-            .map(|(r, at)| {
-                let device = || {
-                    if routed && ctx.visits.contains_key(&lifted(r, n)) {
-                        lifted(r, n)
-                    } else {
-                        hoisted(name, r)
+        let mut refreshes = Vec::new();
+        for (r, at) in &m.refreshes {
+            let root = if let Some(local) = owned.get(r) {
+                local.clone()
+            } else if routed && ctx.visits.contains_key(&lifted(r, n)) {
+                lifted(r, n)
+            } else if c.props.iter().chain(&c.injects).any(|p| &p.name == r) {
+                match inputs.and_then(|args| args.get(r)) {
+                    Some(status::Request::Read(target, _)) => target.clone(),
+                    value => {
+                        let at = match value {
+                            Some(status::Request::Value(_, at)) => *at,
+                            _ => span,
+                        };
+                        ctx.refuse("type-refreshes-not-resource", format!(
+                            "`{}` refreshes `{r}`. Pass a resource name directly to `{r}`, or pass the save action from the component that owns the resource.",
+                            c.declared_name()
+                        ), at);
+                        continue;
                     }
-                };
-                let root = owned.get(r).cloned().unwrap_or_else(device);
-                (root, *at)
-            })
-            .collect();
+                }
+            } else {
+                hoisted(name, r)
+            };
+            refreshes.push((root, *at));
+        }
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
@@ -1004,35 +1052,32 @@ pub(super) fn lift_tasks(
     let shown = placement(ctx, span).filter(|_| !routed);
     let Some(shown) = shown else {
         let name = c.declared_name();
-        let task = &c.tasks[0].name;
+        let timer = c
+            .tasks
+            .iter()
+            .find(|t| !t.options.is_empty())
+            .unwrap_or(&c.tasks[0]);
+        let task = &timer.name;
         let page = ctx.route_entry.is_some();
-        let framed = match page {
-            true => framed_row(ctx),
-            false => ctx
-                .gates
-                .iter()
-                .any(|g| matches!(g, Gate::Row { .. } | Gate::Local)),
-        };
-        let frame = if screen {
-            let mut remedy = String::new();
+        let mut frame = String::new();
+        if screen || framed_row(ctx) {
             if c.states.is_empty() {
-                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
-            }
-            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
-                remedy.push_str(&format!(
-                    " To keep the task on this screen outside the web, remove `{option}=`."
+                frame.push_str(&format!(
+                    " To run tasks here, declare a `state` in `{name}`."
                 ));
             }
-            remedy
-        } else if !framed || !c.states.is_empty() {
-            String::new()
-        } else {
-            let (hosts, each) = match page {
-                true => (", outside the web,", "place"),
-                false => ("", "row"),
-            };
-            format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
-        };
+            if !timer.options.is_empty() {
+                let options = timer
+                    .options
+                    .iter()
+                    .map(|(option, ..)| format!("`{option}=`"))
+                    .collect::<Vec<_>>();
+                frame.push_str(&format!(
+                    " To keep the task here, remove {}.",
+                    options.join(" and ")
+                ));
+            }
+        }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
             false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),

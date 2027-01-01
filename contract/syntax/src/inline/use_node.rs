@@ -251,8 +251,12 @@ fn finish_use(
             ctx.file.components.first().and_then(|c| c.view.first()),
             Some(Node::Element { attrs, .. }) if attrs.iter().any(|a| a.name == "navigationKey")
         );
-        if root_has_nav_key && body.len() == 1 {
-            if let Some(Node::Element { attrs, span, .. }) = body.first_mut() {
+        if root_has_nav_key {
+            let mut page = body.as_mut_slice();
+            while let [Node::Let { body, .. } | Node::WithStyle { body, .. }] = page {
+                page = body.as_mut_slice();
+            }
+            if let [Node::Element { attrs, span, .. }] = page {
                 if !attrs.iter().any(|a| a.name == "navigationKey") {
                     let sp = *span;
                     attrs.insert(
@@ -1117,6 +1121,7 @@ fn prepare_use<'a>(
             c,
             n,
             &owned,
+            lifted_resources.inputs.as_deref(),
             &child_subst,
             &value_names,
             *span,

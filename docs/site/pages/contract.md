@@ -1155,7 +1155,7 @@ The bindings reach only matching injects in the content drawn by `children`. Oth
 
 To share a collection across screens, wrap `outlet` in a component that owns the read and the save. Render `children` directly so the screens stay directly under `main`. The owner stays mounted across visits. Keep each draft on its screen.
 
-The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. An injected string carries the value of the answer. Declare `refreshes` on the owner’s mutation so either screen can request a save and the owner refreshes once when it succeeds.
+The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. A screen that owns its save can instead [refresh the injected resource](#refresh-a-page-from-its-sheet).
 
 ```contract
 routes nav:
@@ -1511,7 +1511,7 @@ component NoteCard(id: string):
       input(bind=reply, aria-label="Reply")
 ```
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. On native hosts it can also live [on a screen with local state](#pause-while-a-page-is-covered).
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live [on a screen with local state](#pause-while-a-page-is-covered).
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -2216,7 +2216,7 @@ component DishRow(dish: Dish, busy: bool, problem: string, take: action(string))
 
 The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
 
-- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
+- `refreshes items` asks the named resources again after a reply or a failure. Name a local resource or one passed directly through a prop or an injection. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. A backend's refusal, such as "only the crew may do this", is also such a reply: `on failed` does not run, and no check warns you if no action reads it. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
@@ -2346,21 +2346,35 @@ A `change` task cannot do this, because its action would change its own key (`an
 
 #### Refresh a page from its sheet
 
-Two components that ask the same source hold two answers. If a page and the sheet over it each declare the resource, a save in the sheet with `refreshes` leaves the page's answer as it was. Declare the resource and the mutation once in the root, and `provide` the answer and the action to both:
+Two components that ask the same source hold two answers. To refresh the list behind a sheet, declare the resource once and pass its name directly. Here the editor receives `notes` as `entries`. Each time a save settles, the root asks for the list once.
 
-```text
+```contract
+source listNotes() -> string[]:
+  url "https://save.example/notes"
+source write() -> string:
+  url "https://save.example/save"
+  method "POST"
+routes nav:
+  edit "/" Editor
 component App:
-  derive openId = stack(nav).slice(-20).find(e => e.name == "batch")?.params?.id ?? ""
-  resource open = getBatch(openId) when openId != ""
-  mutation saved as shape Saved refreshes open
-  action save(size: number):
-    send saved = resize(openId, size)
+  resource notes = listNotes() as shape string[]
   provide:
-    open = open
-    save
+    entries = notes
+  view:
+    main:
+      text notes.slice(0, 100).join(", ") testId="list"
+      outlet
+component Editor:
+  inject:
+    entries: string[]
+  mutation saved as shape string refreshes entries
+  action save:
+    send saved = write()
+  view:
+    button "Save" press=save testId="save"
 ```
 
-`stack(nav)` still holds the page while its sheet is on top, so `openId` stays the same.
+When you call the editor yourself, write `Editor(entries=notes)` and declare `entries: string[]` as a prop. You can forward that name through other components. Passing `notes.slice(0)` gives the editor a value it cannot refresh. Pass the resource and slice it in the editor instead.
 
 ### Data from a file at build time
 
@@ -2527,7 +2541,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. The view must lead to one element. It can pass through `let`, `with style` and components that forward the call. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Its timer calls the `tick` action prop without arguments. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
@@ -2551,22 +2565,28 @@ component Library:
         text("Open the book")
 
 component Reader:
-  view:
-    Frame():
-      link(href="/note"):
-        text("Open the note")
-
-component Frame:
-  slot
   state seconds = 0
   action count:
     seconds = seconds + 1
-  task clock when visitVisible():
-    every(1000, count)
   view:
-    column(position="absolute", inset=0, padding=16):
+    Frame(tick=count):
       text(`${seconds} s`)
-      children
+      link(href="/note"):
+        text("Open the note")
+
+component Frame(tick: action()):
+  slot
+  state running = true
+  action toggle:
+    running = !running
+  task clock when running && visitVisible():
+    every(1000, tick)
+  view:
+    let label = running ? "Pause" : "Resume"
+    with style(color="#264264"):
+      column(position="absolute", inset=0, padding=16):
+        button label press=toggle
+        children
 
 component Note:
   view:
