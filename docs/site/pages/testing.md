@@ -75,6 +75,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
 | `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
+| `tap "card" contextmenu` | Right-clicks the middle of the element, runs the closest `contextmenu` action and opens the closest `contextPopover`. Add `at 30 20` for a place in the element, or `keyboard` for the menu key. See [Test a context menu](#test-a-context-menu). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
@@ -94,7 +95,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
-| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` or [compiled app code](#answer-a-request-from-compiled-app-code) opens. |
 | `answer socket "wss://example.com/" with convex {}` | [Answers Convex queries and mutations](#test-a-convex-deployment) in memory. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
@@ -236,6 +237,47 @@ test "The panel takes input after its fade":
 - If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
 - If a later step turns the motion around, or removes the element, `ready` never runs.
 - `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
+
+## Test a context menu
+
+`tap "card" contextmenu` asks for the menu of an element as a right click in its middle does. A `contextmenu` action that [draws its menu at the pointer](interactions.md#open-a-menu-at-the-pointer) gets the same `PointerEvent` from `exact test` and `exact test web`:
+
+```contract
+component App:
+  state open = false
+  state x = 0
+  state y = 0
+  state by = ""
+  action ask(e: PointerEvent):
+    x = e.clientX
+    y = e.clientY
+    by = e.button == 2 ? "mouse" : "keyboard"
+    open = true
+  view:
+    column width=300 height=300:
+      button "Sketch" testId="card" width=200 height=100 contextmenu=ask
+      if open:
+        text by testId="menu" position="absolute" left=x top=y
+```
+
+```contract-test
+test "The menu opens at the pointer":
+  tap "card" contextmenu at 30 20
+  expect layout "menu" left == layout "card" left + 30
+  expect layout "menu" top == layout "card" top + 20
+  expect text "menu" == "mouse"
+test "A key opens the menu in the middle":
+  tap "card" contextmenu keyboard
+  expect layout "menu" left == layout "card" left + 100
+  expect text "menu" == "keyboard"
+```
+
+- `at 30 20` counts from the top left of the element. The closest `contextmenu` action around that place runs, and `target` is the `id` of the closest element there that has one.
+- A click gives `button` 2, `buttons` 2 and `pointerType` `"mouse"`, as Chrome does on a Mac and on Linux. `keyboard` moves the focus to the element, as Tab does, and gives `button` -1 and `buttons` 0. If a control in the element already has the focus, the key goes to that control.
+- Without `at`, the step first scrolls the boxes around the element until its middle shows. Only a browser also scrolls the page, so `exact test` reports `unknown` when the action reads the event and the place is past the bottom or right edge of the window. It also does so when it ignores a style that can change what the click lands on.
+- The step fails if another element covers the place or a box clips it. The menu key also reaches a covered element, but not one that cannot have the focus or is disabled.
+- `characterRange` is `none` in `exact test`.
+- On a Mac, `exact test web` fails a step with `keyboard`, because Chrome has no menu key there. Use `exact test`.
 
 ## Answer a source or module
 
@@ -939,7 +981,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it. For a Linux app with `dataActor` and a collection on the device, pass `--target linux`.
@@ -1396,7 +1438,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. Responses use the browser’s network; scripted failures keep their kind. Nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
-| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` or [compiled app code](#answer-a-request-from-compiled-app-code) opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
@@ -1515,7 +1557,7 @@ test "Two fingers enlarge the photo" on web:
 
 - **A step hits what a person would hit.** If another element covers the point, or the element has `pointer-events: none`, the step fails and names the element that takes the pointer.
 - **A step that names only a control scrolls to it first.** A plain `tap` or one with `modifiers`, `hover`, `dblclick` or `contextmenu`, each `type` that edits, copies or cuts, and `pick` scroll the page and the boxes around the control until a press would reach it. The app gets the `scroll` events, as from a person. A box with `overflow="hidden"` stays where it is, and if it hides the control, the step fails and names the box.
-- **A step about a place does not scroll.** This holds for `at`, `wheel`, `drag`, `dragenter`, `drop` and `pinch`. Use `scroll "id"` first if the place is outside the viewport.
+- **A step about a place does not scroll.** This holds for `at` (also after `contextmenu`), `wheel`, `drag`, `dragenter`, `drop` and `pinch`. Use `scroll "id"` first if the place is outside the viewport.
 - **The pointer stays where a step leaves it.** After `hover`, compare a [screenshot](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) to check the `:hover` style.
 - **A key goes to the element with the focus.** Press the element first, or name the page’s `main` when nothing has the focus. A key held with `for` or `down` doesn’t repeat.
 - **A drag uses one finger unless you add `mouse`.** Its times pass in the browser and on the page’s clock. A finger’s drag scrolls the page unless the element sets `touch-action`.
@@ -1766,7 +1808,7 @@ preview "List · Dark, large text" (width=320, height=640, scheme="dark", text-s
 
 An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name.
 
-To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window, and `now` has no effect.
+To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window. Set `now` to fix the date for `exactTime()` and `time`, or leave it out to use the live clock.
 
 The defaults below apply to `contract previews --verify`:
 

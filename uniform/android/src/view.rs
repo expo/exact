@@ -16,8 +16,9 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read, movers};
 use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Port, Pull, QuickMap,
+    QuickSet, RasterKey, SPARE, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers,
+    again,
 };
 use exact_vector::shapes;
 use std::{
@@ -120,6 +121,8 @@ pub struct Moved {
     pub by: [i32; 2],
     /// Its colour now, as 0xRRGGBBAA. A press can change it.
     pub fill: u32,
+    /// How opaque it is, of 255, in a whole frame.
+    pub shown: u8,
 }
 
 pub struct View {
@@ -160,10 +163,19 @@ pub struct View {
     gpu: Gpu,
     /// The page, by [`PAGE`], and each dialog, sheet or box that moves, by its node.
     surfaces: QuickMap<u32, Surface>,
-    /// The surfaces of what ended, the latest last, each with the node it was for.
+    /// The surfaces of what ended, the latest last, each with the node it was for. Their pictures have at most `spare`
+    /// pixels together.
     ended: Vec<(u32, Surface)>,
+    spare: i64,
     /// The page and each dialog or sheet, with the boxes that the host moves in it.
     roots: QuickMap<u32, Vec<Moved>>,
+    /// A page that is gone from the scene, and what moved in it. Whole frames show it in the place of one that does
+    /// not show yet.
+    left: Vec<Moved>,
+    /// Whether a page fades in the last whole frame, whether one did over more than a colour, and what is drawn over it.
+    fades: bool,
+    mixes: bool,
+    veil: Option<Surface>,
     /// The translucent boxes around those that move, for as long as they do. What fades together is one
     /// picture, so what moves in it needs one of its own too.
     faded: QuickSet<u32>,
@@ -219,7 +231,12 @@ impl View {
             gpu,
             surfaces: QuickMap::default(),
             ended: vec![],
+            spare: 0,
             roots: QuickMap::default(),
+            left: vec![],
+            fades: false,
+            mixes: false,
+            veil: None,
             faded: QuickSet::default(),
             views: QuickSet::default(),
             looks: Looks::default(),
@@ -454,8 +471,24 @@ impl View {
     }
 
     /// Takes a picture of a text field in a scroller, or of what is in a control.
-    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap) {
-        let (size, pixels) = (bitmap.size, bitmap.pixels());
+    pub fn draw_field(&mut self, node: u32, bitmap: &Bitmap, moves: bool) {
+        let (size, mut pixels) = (bitmap.size, bitmap.pixels());
+        // A control that moves has other pixels in each whole frame, and nothing is lowered again for them.
+        if moves {
+            match self.controls.replace(node, size, pixels) {
+                Ok(surface) => {
+                    if let Some(Surface { tiles, .. }) = self.surfaces.get_mut(&surface) {
+                        self.controls
+                            .give(surface, |key, pixels| match tiles.has(&key) {
+                                true => tiles.repaint(&key, pixels),
+                                false => tiles.give(key, pixels),
+                            });
+                    }
+                    return;
+                }
+                Err(back) => pixels = back,
+            }
+        }
         let pictures = &mut self.pictures;
         if match self.controls.holds(node) {
             true => self.controls.draw(node, size, pixels, pictures),
@@ -487,6 +520,7 @@ impl View {
             self.stands.clear();
         }
         self.workers.age();
+        self.leave();
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -530,7 +564,10 @@ impl View {
     fn end_pictures(&mut self, numbers: &[u32]) {
         let mut frame = ends(std::iter::empty());
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
-        for surface in self.surfaces.values_mut().chain(ended) {
+        let left = |node: &u32| self.left.iter().any(|part| part.node == *node);
+        let surfaces = self.surfaces.iter_mut();
+        let surfaces = surfaces.filter_map(|(node, it)| (!left(node)).then_some(it));
+        for surface in surfaces.chain(ended) {
             for number in numbers {
                 surface.tiles.end_picture(*number, &mut frame);
             }
@@ -588,6 +625,8 @@ impl View {
             self.changed();
         }
         if top == PAGE {
+            self.left.clear();
+            self.spare = SPARE * i64::from(size.width) * i64::from(size.height);
             (self.tiled, self.wholes) = (self.tiled + 1, 0);
             if self.tiled == SETTLED {
                 self.gpu.end_ring();
@@ -607,6 +646,7 @@ impl View {
             by,
             fill: None,
             fields: false,
+            face: false,
         };
         loop {
             let busy = self.show(top, [0; 2], size, ground, look);
@@ -642,6 +682,15 @@ impl View {
             return Some(true);
         }
         self.moves = false;
+        let fades = moves.iter().any(|it| 0 < it.shown && it.shown < 255);
+        if fades && self.mixes {
+            return None;
+        }
+        let left = self.left.first().map(|left| left.node);
+        if !moves.iter().any(|moved| Some(moved.node) == left) {
+            self.left.clear();
+        }
+        self.spare = SPARE * i64::from(size.width) * i64::from(size.height);
         if self.roots.insert(PAGE, moves).is_none() {
             self.begin(PAGE);
             self.changed();
@@ -655,6 +704,7 @@ impl View {
             by: [0.; 2],
             fill: None,
             fields: !self.fields.is_empty(),
+            face: false,
         };
         let screen = [0, 0, size.width as i32, size.height as i32];
         // A page that changed is made in the memory of the frame.
@@ -681,7 +731,11 @@ impl View {
         let pull = port
             .zip(pulled)
             .map(|(port, (_, by))| self.pull(&port, by, scale));
-        let last = self.gpu.last(size).filter(|_| self.ground == ground);
+        // Nothing of a page that fades is as it was.
+        let fades = fades || !self.left.is_empty();
+        let changes = std::mem::replace(&mut self.fades, fades) || fades;
+        let last = self.gpu.last(size);
+        let last = last.filter(|_| self.ground == ground && !changes);
         let copy = last.and_then(|from| Some((self.copies(size, &stands)?, from)));
         let before = std::mem::replace(&mut self.pulled, pull.map(|pull| pull.node));
         (self.stands, self.ground) = (stands, ground);
@@ -748,7 +802,10 @@ impl View {
             });
         }
         let places = shows.then(|| surface.tiles.places(at, clip, &scrolled));
-        if shows {
+        if self.moved(node).is_some_and(|moved| moved.shown == 0) {
+            let wanted = surface.tiles.wanted(size, at, clip, &scrolled);
+            self.ask(&mut surface, wanted);
+        } else if shows {
             let stand = surface.tiles.stand(size, at, clip, &scrolled);
             stands.push((node, stand));
         }
@@ -761,7 +818,8 @@ impl View {
             let by = moved.map_or([0; 2], |moved| moved.by);
             let at = [0, 1].map(|i| place.offset[i] + by[i]);
             let fill = moved.map(|moved| moved.fill);
-            let look = Look { fill, ..look };
+            let face = true;
+            let look = Look { fill, face, ..look };
             if moved.is_some() && place.round.is_none() {
                 return self.ready(size, place.node, at, place.clip, look, stands);
             }
@@ -801,22 +859,54 @@ impl View {
         for (over, place) in places.into_iter().enumerate() {
             surface.tiles.draw(whole, &mut spans, over);
             whole.hold(holds || spans.holds(over));
-            let Some(Moved { by, fill, .. }) = self.moved(place.node) else {
+            let Some(moved) = self.shows(place.node) else {
                 continue;
             };
+            let Moved {
+                node, by, shown, ..
+            } = moved;
             let at = [0, 1].map(|i| place.offset[i] + by[i]);
-            let extent = self.surfaces.get(&place.node).map(|it| it.extent);
-            if extent.is_some_and(|extent| meets(extent, at, place.clip)) {
-                let fill = Some(fill);
+            let extent = self.surfaces.get(&node).map(|it| it.extent);
+            if shown > 0 && extent.is_some_and(|extent| meets(extent, at, place.clip)) {
+                // Before the page is drawn, which can give the whole frame its own colour.
+                let veil = (shown < 255).then(|| Page::veil(whole, place.clip, 255 - shown));
+                self.mixes |= veil.is_some() && !whole.is_plain(place.clip);
+                let fill = Some(moved.fill);
                 let holds = holds || spans.holds(over);
                 let look = Look { fill, ..look };
-                busy |= self.add(whole, place.node, at, place.clip, look, holds);
+                busy |= self.add(whole, node, at, place.clip, look, holds);
+                if let Some(veil) = veil {
+                    self.veil(whole, &veil, place.clip);
+                }
             }
             whole.hold(holds);
         }
         surface.tiles.draw(whole, &mut spans, count);
         self.surfaces.insert(node, surface);
         busy
+    }
+
+    /// Draws what is behind a page over it again, as if the page were less opaque.
+    fn veil(&mut self, whole: &mut Whole, page: &Page, clip: [i32; 4]) {
+        let mut veil = self.veil.take().unwrap_or_else(|| self.gpu.surface());
+        veil.tiles.show(page).expect("a page of one box");
+        let (mut spans, _) = veil.tiles.whole(whole, [0; 2], clip, |_| [0; 2]);
+        veil.tiles.draw(whole, &mut spans, 0);
+        self.veil = Some(veil);
+    }
+
+    /// Keeps what shows a page that is about to leave the scene, for as long as whole frames name it among what moves.
+    /// Whether they can show it.
+    pub fn keep(&mut self, node: u32) -> bool {
+        if self.mixes || !self.stands.iter().any(|(it, _)| *it == node) {
+            return false;
+        }
+        let around = |at| std::iter::successors(Some(at), |at| self.scene.parent(*at));
+        let inner = |it: &&u32| **it != node && around(**it).any(|it| it == node);
+        let parts = self.surfaces.keys().filter(inner);
+        let parts = std::iter::once(&node).chain(parts);
+        self.left = parts.filter_map(|it| self.moved(*it)).collect();
+        true
     }
 
     /// Where a scroller shows that is in a surface which is moved by `at` and shows in `clip`, or in one
@@ -860,8 +950,16 @@ impl View {
         }
     }
 
+    /// What shows in the place of a box that the host moves: that, or the page that was there before. One fades away
+    /// before the other comes.
+    fn shows(&self, node: u32) -> Option<Moved> {
+        let moved = self.moved(node)?;
+        let left = self.left.first().filter(|_| moved.shown == 0);
+        left.map_or(Some(moved), |left| self.moved(left.node))
+    }
+
     fn moved(&self, node: u32) -> Option<Moved> {
-        let mut moves = self.roots.values().flatten();
+        let mut moves = self.roots.values().flatten().chain(&self.left);
         moves.find(|moved| moved.node == node).copied()
     }
 
@@ -895,7 +993,11 @@ impl View {
             self.begin(node);
         }
         let at = [x + look.by[0], y + look.by[1]].map(|at| -(at * look.scale) as i32);
-        let look = Look { fill: None, ..look };
+        let look = Look {
+            fill: None,
+            face: false,
+            ..look
+        };
         // The pictures in it are at most this far away.
         for _ in 0..30 {
             self.take();
@@ -941,6 +1043,7 @@ impl View {
             self.say(format!("more than {MOST} boxes that move"));
             parts = parts.into_iter().take(MOST).collect();
         }
+        parts.extend(self.left.iter().map(|part| part.node));
         let shown = |node: &&u32| !self.roots.contains_key(node);
         let shown: QuickSet<u32> = self.surfaces.keys().filter(shown).copied().collect();
         if shown == parts {
@@ -954,11 +1057,15 @@ impl View {
 
     fn begin(&mut self, node: u32) {
         let same = self.ended.iter().position(|(was, _)| *was == node);
-        let at = same.or((self.ended.len() > ENDED).then_some(0));
-        let surface = match at {
+        let gone = |(was, _): &(u32, Surface)| self.scene.item(*was).is_none();
+        let at = same
+            .or_else(|| self.ended.iter().position(gone))
+            .or((self.ended.len() > ENDED).then_some(0));
+        let mut surface = match at {
             Some(at) => self.ended.remove(at).1,
             None => self.gpu.surface(),
         };
+        surface.changed = true;
         self.surfaces.insert(node, surface);
     }
 
@@ -971,6 +1078,25 @@ impl View {
         self.ended.push((node, surface));
         if let Some(at) = self.ended.len().checked_sub(ENDED + 1) {
             self.gpu.clear(&mut self.ended[at].1);
+        }
+        self.leave();
+    }
+
+    /// Lets go of all that is kept for what left the scene, as it does not come back, and of the pictures of the rest of
+    /// what ended that are too many. The latest keeps its own first.
+    fn leave(&mut self) {
+        let mut frame = ends(std::iter::empty());
+        let mut spare = self.spare;
+        for (node, surface) in self.ended.iter_mut().rev() {
+            if self.scene.item(*node).is_some() {
+                spare -= surface.tiles.keep(spare, &mut frame);
+            } else {
+                self.gpu.clear(surface);
+                surface.tiles.keep(0, &mut frame);
+            }
+        }
+        if !frame.commands.is_empty() {
+            self.gpu.give(frame, vec![]);
         }
     }
 
@@ -1066,6 +1192,12 @@ impl View {
                 surface.extent = surface.tiles.extent();
             }
         }
+        let own = || {
+            let mut display = surface.read.as_ref()?.display.iter();
+            display.find(|drawing| drawing.node == node)
+        };
+        let face = look.face && own().is_some_and(is_control);
+        let look = Look { face, ..look };
         let scrolled = |node: u32| {
             let by = self.scrolled.get(&node).copied().unwrap_or_default();
             by.map(|by| -(by * look.scale).round() as i32)
@@ -1111,8 +1243,9 @@ impl View {
         if has_controls {
             let at = (look.scale, look.by);
             let filled = colours::picker(&self.scene, self.palette.as_ref());
+            let hosts = Some(node).filter(|_| !look.face);
             self.controls
-                .show(display.to_mut(), node, at, filled, &mut self.pictures);
+                .show(display.to_mut(), hosts, at, filled, &mut self.pictures);
         }
         let (pictures, vectors) = (&self.pictures, &self.vectors);
         if let Some(fill) = look.fill {

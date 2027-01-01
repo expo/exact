@@ -1445,41 +1445,47 @@ fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
 }
 
 #[test]
-fn popover_toggle_links_for_listeners_and_resident_hosts() {
-    let emits = |hooks| host_hooks(hooks).contains("func reportPopover(");
-    for listener in ["", "toggle=changed"] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state opened = false
-  action changed(e: ToggleEvent):
-    opened = e.newState == "open"
-  view:
-    column:
-      button "Show" popovertarget="panel"
-      column id="panel" popover="auto" {listener}:
-        text "Panel"
-"#
-        ))
-        .unwrap();
-        let mut hooks = SwiftHooks {
-            alerts: true,
+fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
+    use crate::build::swift_link;
+    for linked_live in [false, true] {
+        let hooks = SwiftHooks {
+            linked_live,
+            ibex_carrier: true,
+            window_host: true,
+            in_app_abi: true,
             ..SwiftHooks::default()
         };
-        hooks.configure_window_hosts(&plan, false, false, false, false, false);
-        assert_eq!(emits(hooks), !listener.is_empty());
-        let host = crate::build::native_session::Host::default();
-        let host = host.alerts().scene_content().accessibility();
-        let host = host.appearance().native_hints().heading().button();
-        let embedded = host.emit(&plan).unwrap();
+        use crate::build::{core_product::Selected, BuildAction};
+        let mut host = Selected::of(&BuildAction::LinkInteractive(std::path::Path::new("out")));
+        let mut files = Vec::new();
+        let mut header = String::new();
+        hooks.link_saves(&mut host, true, &mut files, &mut header);
+        let has = |name: &str| files.iter().any(|file| file.ends_with(name));
+        assert_eq!(has("LiveReload.swift"), linked_live);
+        assert_eq!(has("SimulatorSaves.swift"), !linked_live);
+        assert_eq!(header.contains("exact_phone_save"), !linked_live);
         assert_eq!(
-            embedded.swift.contains("func reportPopover("),
-            !listener.is_empty()
+            host.config
+                .product_rustflags()
+                .contains(&"exact_phone_saves"),
+            !linked_live
         );
-    }
-    for resident in [false, true] {
+        let flags = swift_link::host_defines(&hooks, &Default::default());
         assert_eq!(
-            emits(SwiftHooks::without_a_plan(false, false, resident)),
-            resident
+            flags
+                .into_iter()
+                .any(|(on, name)| on && name == "LINKED_LIVE"),
+            linked_live
         );
+        let swift = host_hooks(hooks);
+        assert_eq!(
+            swift.contains("LiveDevReloader.attached(to: self)?.currentRevision"),
+            linked_live
+        );
+        assert!(swift.contains("#if LINKED_LIVE"));
+        let bypass = swift
+            .find(r#"if argument("--live-revision") != nil { return nil }"#)
+            .unwrap();
+        assert!(swift[bypass..].contains("#endif\n  if let existing = slot"));
     }
 }
