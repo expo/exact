@@ -490,8 +490,7 @@ component App:
     assert!(!text(&files["index.html"]).contains(r#"rel="preload" as="fetch""#));
 }
 
-/// The page below another may itself be the Markdown text or the field. A list that a wide window shows
-/// beside its detail is in view.
+/// The page below another may itself be the Markdown text or the field.
 #[test]
 fn a_document_does_not_preload_the_reader_for_a_page_that_another_covers() {
     for (shape, page) in [
@@ -538,8 +537,7 @@ component App:
         for (document, preloads) in [("index.html", true), ("about/index.html", false)] {
             let html = std::str::from_utf8(&files[document]).unwrap();
             let link = r#"<link rel="preload" as="fetch" href="/assets/reader."#;
-            let expected = preloads || shape == "split";
-            assert_eq!(html.contains(link), expected, "{shape}: {document}");
+            assert_eq!(html.contains(link), preloads, "{shape}: {document}");
         }
     }
 }

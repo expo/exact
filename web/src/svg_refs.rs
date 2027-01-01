@@ -24,6 +24,8 @@ pub(crate) struct Definitions {
     shared: BTreeSet<String>,
     /// Each id that a `clip-path` names, and whether it means a `clipPath` in every place.
     clips: BTreeMap<String, bool>,
+    /// A reference can name a local definition, even if a condition hides it.
+    local_references: bool,
 }
 
 /// An element, with the elements and the arms around it from the outside in.
@@ -117,6 +119,7 @@ fn find(plan: &Plan) -> Definitions {
             let leaders = sites.iter().filter_map(|site| found.leaders.get(site));
             leaders.copied().collect()
         };
+        found.local_references = !found.leaders.is_empty() || !open.is_empty();
         // The browser still chooses between definitions that come and go around a reference.
         found.copies = &leaders(copies) - &leaders(open);
     }
@@ -277,6 +280,11 @@ pub(crate) fn one_of_several(plan: &Plan, site: usize) -> bool {
 /// Whether a copy outside rows publishes an id of its own.
 pub(crate) fn copies(plan: &Plan) -> bool {
     !definitions(plan).copies.is_empty()
+}
+
+/// A light DOM mount gives even a single drawing its own ids.
+pub(crate) fn local_references(plan: &Plan) -> bool {
+    definitions(plan).local_references
 }
 
 /// Whether a drawing refers to a definition that each row has.

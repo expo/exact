@@ -1,9 +1,10 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
-const {place, publish, published, newPage} = publishedPages();
+const {place, publish, published} = publishedPages();
 const hello = JSON.parse(readFileSync(resolve(import.meta.dir, '../../apps/hello/app.json'), 'utf8'));
 const files = {'app.json': JSON.stringify({...hello, data: ['kind'], web_shortcuts: {in_editors: [], when_hidden: ['chord']}})};
 
@@ -161,7 +162,7 @@ const selects = `component App:
 
 // Opens a page whose `#a` and `#b` each hold the app, and gives the second one to `check`.
 // With `alone` the app is the page.
-async function mounted({site}, {shadow, fragment, alone}, check) {
+async function mounted({site}, {shadow, fragment, alone, engine}, check) {
   const html = fragment || alone ? readFileSync(join(site, 'index.html'), 'utf8') : '';
   const body = alone ? html : fragment ? `<div id="a"></div><div id="b"><div id="part"><template shadowrootmode="open">${html}</template></div></div>`
     : `<div id="a"></div><div id="b"></div><script type="module">
@@ -170,10 +171,12 @@ async function mounted({site}, {shadow, fragment, alone}, check) {
     </script>`;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
     const {pathname} = new URL(request.url);
+    if (pathname === '/favicon.ico') return new Response(null, {status: 204});
     return pathname === '/' ? new Response('<!doctype html>' + body, {headers: {'content-type': 'text/html'}})
       : new Response(Bun.file(join(site, pathname)));
   }});
-  const page = await newPage(), errors = [];
+  const browser = await suiteBrowser(engine);
+  const page = await browser.newPage(), errors = [];
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
   try {
@@ -181,7 +184,7 @@ async function mounted({site}, {shadow, fragment, alone}, check) {
     await check(page.locator(alone ? 'body' : '#b'), page);
     expect(errors).toEqual([]);
   } finally {
-    await page.context().close();
+    await browser.close();
     server.stop(true);
   }
 }
@@ -364,3 +367,45 @@ for (const [name, flags, mode] of [
     await said('0/0');
   });
 }, 120000);
+
+const drawingApp = `component App:
+  state other = false
+  action swap:
+    other = !other
+  view:
+    column:
+      button "Swap" press=swap
+      svg width=40 height=40:
+        defs:
+          linearGradient id="ink":
+            stop offset=0 stop-color="red"
+          linearGradient id="wash":
+            stop offset=0 stop-color="blue"
+          path id="mark" d="M0 0h10v40h-10z"
+          path id="bar" d="M0 0h20v40h-20z"
+        rect width=40 height=40 fill=(other ? "url(#wash)" : "url(#ink)"):
+          @media (min-width: 600px):
+            stroke="url(#wash)"
+        use href=(other ? "#bar" : "#mark")
+`;
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`two light DOM mounts draw with their own SVG references in ${engine}`, async () => {
+    const app = publish('drawing-' + engine, drawingApp, '--embed');
+    await mounted(app, {shadow: false, engine}, async (second, page) => {
+      const drawing = host => host.evaluate(root => {
+        const svg = root.querySelector('svg'), style = getComputedStyle(svg.querySelector('rect'));
+        const target = value => {
+          const id = value.split('#')[1]?.split(/[")]/)[0], node = document.getElementById(id);
+          return svg.contains(node) ? id.split('-').at(-1) : value;
+        };
+        const use = svg.querySelector('use');
+        return [target(style.fill), target(style.stroke), target(use.getAttribute('href')), use.getBBox().width];
+      });
+      expect(await drawing(second)).toEqual(['ink', 'wash', 'mark', 10]);
+      await second.getByRole('button').click();
+      expect(await drawing(second)).toEqual(['wash', 'wash', 'bar', 20]);
+      expect(await drawing(page.locator('#a'))).toEqual(['ink', 'wash', 'mark', 10]);
+    });
+  }, 30000);
+}

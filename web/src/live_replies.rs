@@ -772,21 +772,41 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                 "function atomColor(color){{return {{{colors}}}[color?.trim()]??color}}\n"
             ));
         }
-        // The sections of `theme` lie inside those of `atoms`, which lie inside the others.
-        let reader = select_template(include_str!("live_markdown.js"), "theme", themed);
-        let reader = select_template(&reader, "iconRange", mapped);
-        let reader = select_template(&reader, "icons", read && icons);
-        let reader = select_template(&reader, "atoms", read);
-        let reader = select_template(&reader, "editor", formats);
-        let reader = select_template(&reader, "preview", preview);
-        let reader = select_template(&reader, "mapped", mapped);
-        let reader = select_template(&reader, "offsets", mapped || formats);
-        let reader = select_template(&reader, "ranges", preview || formats);
-        let reader = select_template(&reader, "dev", development);
+        let panels = plan
+            .view_nodes()
+            .any(|(site, _)| crate::routes::dialog_or_popover(plan, site));
+        let mut covered = Vec::new();
         let pages = crate::focus::pages(plan);
-        let reader = select_template(&reader, "covered", pages.is_some())
-            .replace("COVERED", pages.map_or("", |pages| pages.covered));
-        let reader = select_template(&reader, "file", replies.files.is_some());
+        if let Some(pages) = &pages {
+            covered.push(pages.covered);
+        }
+        if panels {
+            covered.push("dialog:not([open]),[popover]:not(:popover-open)");
+        }
+        let file = replies.files.is_some();
+        // Resolve inner sections before the ones that contain them.
+        let reader = crate::control_emission::select(
+            include_str!("live_markdown.js"),
+            &[
+                ("theme", themed),
+                ("iconRange", mapped),
+                ("icons", read && icons),
+                ("atoms", read),
+                ("editor", formats),
+                ("preview", preview),
+                ("mapped", mapped),
+                ("offsets", mapped || formats),
+                ("ranges", preview || formats),
+                ("dev", development),
+                ("pages", pages.is_some()),
+                ("panels", panels),
+                ("covered", !covered.is_empty()),
+                ("file", file),
+                ("wait", file || panels),
+                ("inline", !file),
+            ],
+        )
+        .replace("COVERED", &covered.join(","));
         let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         if let Some(files) = &replies.files {
             let digest = Sha256::digest(module);
