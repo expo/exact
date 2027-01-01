@@ -897,4 +897,32 @@ export async function shared() { return { ok: true }; }
         &source.replace("return { ok: true }", "return probe()"),
     );
     assert!(refusals(&app, Some("linux")).contains(&(UNSUPPORTED.into(), "@exact/passkeys".into())));
+    app.write(
+        "probe.ts",
+        r#"import { isSupported } from '@exact/passkeys';
+export async function probe() { return { ok: await isSupported() }; }
+export default function kept() { return probe(); }
+"#,
+    );
+    let source = r#"import kept, { probe } from './probe';
+export const grants = 'passkeys';
+export async function checkPasskey() { return probe(); }
+export async function shared() { return kept(); }
+"#;
+    app.write("app.ts", source);
+    for host in ["linux", "windows"] {
+        assert!(
+            refusals(&app, Some(host)).contains(&(UNSUPPORTED.into(), "@exact/passkeys".into())),
+            "{host}"
+        );
+    }
+    app.write(
+        "app.ts",
+        r#"import kept from './probe';
+export const grants = 'passkeys';
+export async function checkPasskey() { return kept(); }
+export async function shared() { return { ok: true }; }
+"#,
+    );
+    contract::preflight(&app.0, Some("linux")).unwrap();
 }

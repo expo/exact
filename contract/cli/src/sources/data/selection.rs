@@ -2,7 +2,7 @@
 use super::{with_program, Loader, Origin, Walked};
 use crate::sources::{preflight::Calls, Kind};
 use oxc_ast::{
-    ast::{Expression, ImportDeclarationSpecifier, Statement},
+    ast::{ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier, Statement},
     AstKind,
 };
 use oxc_semantic::SemanticBuilder;
@@ -74,17 +74,35 @@ impl Graph {
             for stmt in &program.body {
                 let import = match stmt {
                     Statement::ImportDeclaration(import) => import,
+                    Statement::ExportDefaultDeclaration(export) => {
+                        if let ExportDefaultDeclarationKind::FunctionDeclaration(f) =
+                            &export.declaration
+                        {
+                            if let Some(id) = &f.id {
+                                self.reads
+                                    .entry((i, "default".into()))
+                                    .or_default()
+                                    .push((i, id.name.to_string()));
+                            }
+                        }
+                        continue;
+                    }
                     Statement::ExportFromDeclaration(_) => return None,
                     _ => continue,
                 };
                 let spec = import.source.value.as_str()?;
                 let local = file.local.iter().find(|(s, _)| s == spec);
                 for item in import.specifiers.iter().flatten() {
-                    let ImportDeclarationSpecifier::ImportSpecifier(row) = item else {
-                        continue;
+                    let (id, name) = match item {
+                        ImportDeclarationSpecifier::ImportSpecifier(row) => {
+                            (&row.local, row.imported.name().to_string())
+                        }
+                        ImportDeclarationSpecifier::ImportDefaultSpecifier(row) => {
+                            (&row.local, "default".into())
+                        }
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_) => return None,
                     };
-                    let binding = (i, row.local.name.to_string());
-                    let name = row.imported.name().to_string();
+                    let binding = (i, id.name.to_string());
                     if let Some((_, target)) = local {
                         let j = files.iter().position(|w| &w.file == target)?;
                         self.reads.entry(binding).or_default().push((j, name));
