@@ -20,6 +20,21 @@ component Mixed(rows: string[])
       children
       for row in rows key=row
         children
+component Twice
+  slot
+  view
+    column
+      children
+      children
+component Lists(a: bool)
+  slot
+  view
+    if a
+      for row in [1, 2] key=row
+        children
+    else
+      for row in [3] key=row
+        children
 component Count
   state n = 0
   action add
@@ -93,6 +108,8 @@ fn places_that_repeat_a_fill_read_the_same_nodes() {
 fn a_place_that_differs_for_the_fill_expands_it() {
     for view in [
         "      Mixed(rows=[\"a\"])\n        Count()\n",
+        "      Twice()\n        Count()\n",
+        "      Lists(a=true)\n        Count()\n",
         "      Two(a=true)\n        Ask()\n",
         "      Two(a=true)\n        Work()\n",
     ] {

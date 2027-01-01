@@ -153,6 +153,7 @@ pub struct Expanded {
     /// Instance indices in a separately expanded shared body are local to that body.
     pub body_instances: BTreeMap<String, Vec<Instance>>,
     /// Enclosing instance index in `instances` for each retained `Node::Use` in `root.view`, in walk order.
+    /// With [`Self::repeats`], the calls in nodes that places share are here once.
     pub use_parents: Vec<u32>,
     /// Same for retained `Node::Use`s inside each separately expanded shared body (indexes `body_instances[name]`).
     pub body_use_parents: BTreeMap<String, Vec<u32>>,

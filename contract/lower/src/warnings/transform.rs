@@ -11,7 +11,7 @@ use super::{has, miswiring::names_may_match, width};
 use crate::LowerError;
 use contract_syntax::{Attr, BinOp, Expr, Node, Owner, Span, StyleDecl, TemplatePart, UnOp};
 use contract_types::Checked;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Ancestor {
     target: usize,
@@ -24,7 +24,7 @@ struct Binding {
     rows: Vec<Option<usize>>,
     span: Span,
     repeated: bool,
-    choices: Vec<(Choice, bool)>,
+    choices: Vec<(Choice, usize)>,
 }
 
 /// A condition's `then` arm and a match's `some` arm are arm `false`.
@@ -37,7 +37,7 @@ enum Test {
 /// What chose an arm: the region itself, or a value read without locations.
 #[derive(Clone, PartialEq)]
 enum Choice {
-    Region(u32),
+    Region(usize),
     Read(Test, Expr),
 }
 
@@ -67,11 +67,15 @@ struct Walk<'a> {
     styles: &'a [StyleDecl],
     next: usize,
     ancestors: Vec<Ancestor>,
-    choices: Vec<(Choice, bool)>,
+    choices: Vec<(Choice, usize)>,
     bindings: Vec<Binding>,
     locals: Vec<Local<'a>>,
     loops: Vec<Repetition>,
-    regions: Vec<(u32, BTreeSet<u32>)>,
+    /// How many `if`s and `match`es were met. Places can share one, with its tag.
+    choosing: usize,
+    /// The loops around each region met, by its tag. A fill that several arms share reads the
+    /// state of the first one.
+    regions: BTreeMap<u32, BTreeSet<u32>>,
 }
 
 pub(super) fn owners(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
@@ -183,7 +187,7 @@ impl<'a> Walk<'a> {
                     otherwise,
                     ..
                 } => {
-                    let exclusive = !self.varies(cond);
+                    let exclusive = self.exclusive(cond);
                     let cond = self.read(cond);
                     let guard = cond.as_ref().map(|cond| (Test::Cond, cond));
                     self.arm(*tag, false, then, exclusive, guard);
@@ -196,7 +200,7 @@ impl<'a> Walk<'a> {
                     none,
                     ..
                 } => {
-                    let exclusive = !self.varies(subject);
+                    let exclusive = self.exclusive(subject);
                     let read = self.read(subject);
                     let guard = read.as_ref().map(|subject| (Test::Subject, subject));
                     let count = self.locals.len();
@@ -244,7 +248,7 @@ impl<'a> Walk<'a> {
                         var,
                         index,
                     });
-                    self.arm(*tag, false, body, false, None);
+                    self.arm(*tag, false, body, None, None);
                     self.loops.pop();
                     self.locals.truncate(count);
                 }
@@ -252,14 +256,19 @@ impl<'a> Walk<'a> {
                     tag, subject, arms, ..
                 } => {
                     let deps = self.dependencies(subject);
-                    for arm in arms {
+                    let region = self.exclusive(subject).map(Choice::Region);
+                    for (at, arm) in arms.iter().enumerate() {
                         let count = self.locals.len();
+                        let choices = self.choices.len();
+                        self.choices
+                            .extend(region.clone().map(|region| (region, at)));
                         for b in arm.pattern.bindings() {
                             if b != "_" {
                                 self.bind(b, *tag, deps.clone());
                             }
                         }
-                        self.arm(*tag, false, &arm.body, false, None);
+                        self.arm(*tag, false, &arm.body, None, None);
+                        self.choices.truncate(choices);
                         self.locals.truncate(count);
                     }
                 }
@@ -287,9 +296,11 @@ impl<'a> Walk<'a> {
         tag: u32,
         arm: bool,
         nodes: &'a [Node],
-        exclusive: bool,
+        exclusive: Option<usize>,
         guard: Option<(Test, &Expr)>,
     ) {
+        let around = self.loops.iter().map(|l| l.tag).collect();
+        self.regions.insert(tag, around);
         let saved: Vec<_> = self.loops.iter().map(|l| l.eligible.clone()).collect();
         if let Some((test, guard)) = guard {
             if taken(test, read(guard, &|_| None)) == Some(!arm) {
@@ -320,23 +331,21 @@ impl<'a> Walk<'a> {
             .loops
             .iter()
             .any(|l| l.eligible.as_ref().is_some_and(Vec::is_empty));
-        if exclusive {
-            self.choices.push(match guard {
+        if let Some(region) = exclusive {
+            let (choice, arm) = match guard {
                 Some((Test::Cond, guard)) => {
                     let (guard, arm) = polarity(guard, arm);
                     (Choice::Read(Test::Cond, guard), arm)
                 }
                 Some((test, guard)) => (Choice::Read(test, guard.clone()), arm),
-                None => (Choice::Region(tag), arm),
-            });
+                None => (Choice::Region(region), arm),
+            };
+            self.choices.push((choice, usize::from(arm)));
         }
-        self.regions
-            .push((tag, self.loops.iter().map(|l| l.tag).collect()));
         if !unreachable {
             self.nodes(nodes);
         }
-        self.regions.pop();
-        if exclusive {
+        if exclusive.is_some() {
             self.choices.pop();
         }
         for (repetition, eligible) in self.loops.iter_mut().zip(saved) {
@@ -373,6 +382,12 @@ impl<'a> Walk<'a> {
         simple(&value).then_some(value)
     }
 
+    /// The number of this region if every row takes the same arm of it.
+    fn exclusive(&mut self, value: &Expr) -> Option<usize> {
+        self.choosing += 1;
+        (!self.varies(value)).then_some(self.choosing)
+    }
+
     /// Shared state and derives choose the same arm in every row. Lifted
     /// child state belongs to its region instance, even with a shared initializer.
     /// Expansion substitutes child derives with their bodies; root derives are shared.
@@ -395,11 +410,7 @@ impl<'a> Walk<'a> {
                     out.extend(&local.dependencies);
                 } else {
                     for (_, tag) in self.scoped.iter().filter(|(n, _)| n == name) {
-                        if let Some((_, loops)) =
-                            self.regions.iter().find(|(region, _)| region == tag)
-                        {
-                            out.extend(loops);
-                        }
+                        out.extend(self.regions.get(tag).into_iter().flatten());
                     }
                 }
             }

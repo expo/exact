@@ -367,3 +367,37 @@ component Chart(size: number):
         assert_eq!(types, [SurfaceType::Number, SurfaceType::Bool], "{id}");
     }
 }
+
+/// Without the excluded `Note`, `Chart` has another number than in the checked page.
+#[test]
+fn a_canvas_after_an_excluded_call_keeps_its_argument_types() {
+    let source = "component App:
+  view:
+    column:
+      Gate(show=false)
+      Chart(size=2)
+component Gate(show: bool):
+  view:
+    column:
+      if show:
+        Note()
+component Note:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    button \"note\" press=flip
+component Chart(size: number):
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button \"turn\" press=turn
+      canvas surface=board(size, on) height=8
+";
+    let (plan, map) = App::new(DESIGN, source).compile();
+    assert_eq!(plan.surfaces.len(), 1);
+    let types = map.surface_signature(SurfacesId(0)).unwrap();
+    assert_eq!(types, [SurfaceType::Number, SurfaceType::Bool]);
+}
