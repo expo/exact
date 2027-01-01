@@ -597,3 +597,154 @@ fn a_refused_member_is_reported_once() {
     let ids: Vec<_> = errors.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids.len(), 1, "{errors:?}");
 }
+
+/// `app` names the root wherever it stands. The root can own a store, which a guard reads, and
+/// the first component cannot.
+#[test]
+fn the_root_that_app_names_can_own_a_store() {
+    let source = r#"app App uses [routes]
+
+routes nav:
+  home "/" Home
+  long "/long" Home
+    when desk.long else redirect home
+
+store Desk(id: string):
+  derive long = id.length > 3
+
+component Home:
+  view:
+    text "Home"
+
+component App:
+  store desk = Desk("7")
+  view:
+    main:
+      outlet
+"#;
+    contract::compile(source).unwrap();
+    let first = "component First:\n  store desk = Desk(\"7\")\n  view:\n    text \"x\"\n\n";
+    let first = source.replace("component Home:", &format!("{first}component Home:"));
+    let refused = contract::compile(&first).unwrap_err();
+    assert_eq!(refused.id, "syntax-store-place", "{refused}");
+    assert!(refused.message.contains("`First`"), "{refused}");
+}
+
+/// A record that a component takes with `inject:` is not called a store.
+#[test]
+fn a_record_with_a_dot_is_not_a_store() {
+    let app = |go: &str| {
+        format!("component App:\n  state desk = Note(text=\"a\")\n  provide:\n    desk\n  view:\n    Reader()\n\ncomponent Reader:\n  inject:\n    desk: Note\n  state n = 0\n  action go:\n    {go}\n  view:\n    button desk.text press=go\n")
+    };
+    let note = "type Note = { text: string }\n";
+    let imported = |go: &str| {
+        let root = Folder::app(&[
+            (
+                "app.contract",
+                &format!("use Note from \"./note.contract\"\n\n{}", app(go)),
+            ),
+            ("note.contract", note),
+        ]);
+        contract::compile_path(&root)
+    };
+    contract::compile(&format!("{note}\n{}", app("n = 1"))).unwrap();
+    imported("n = 1").unwrap();
+    // Another component's `store desk` does not make this one's record a store.
+    let other = format!(
+        "{note}\n{}\nstore Desk():\n  state draft = \"\"\n\ncomponent Other:\n  inject:\n    desk: Desk\n  view:\n    text desk.draft\n",
+        app("desk.text = \"b\"")
+    );
+    for source in [format!("{note}\n{}", app("desk.text = \"b\"")), other] {
+        let refused = contract::compile(&source).unwrap_err();
+        assert!(!refused.message.contains("store"), "{refused}");
+    }
+    // The type is in another file, which the parser does not see.
+    let refused = imported("desk.text = \"b\"").unwrap_err();
+    assert!(
+        refused.message.contains("If it is a record, assign a copy"),
+        "{refused}"
+    );
+}
+
+/// The app's text tables are read after the types of a store's members are found.
+#[test]
+fn a_store_reads_the_apps_text() {
+    let source = SMALL.replace(
+        "  derive long",
+        "  derive hello = t(\"hello\")\n  derive count = t(\"count\", n=2).length\n  derive long",
+    );
+    let source = source.replace(
+        "  view:\n    text desk.draft\n",
+        "  view:\n    column:\n      text desk.hello\n      text desk.count\n      text label()\n",
+    );
+    let source = format!("fn label() -> string = t(\"hello\")\n\n{}", source);
+    let with = |source: &str| {
+        let root = Folder::app(&[
+            ("app.contract", source),
+            (
+                "strings/en.json",
+                r#"{"hello": "Hello", "count": "{n} notes"}"#,
+            ),
+        ]);
+        contract::compile_path(&root)
+    };
+    with(&source).unwrap();
+    let refused = with(&source.replace("t(\"hello\")\n  derive", "t(\"helo\")\n  derive"));
+    assert_eq!(refused.unwrap_err().id, "type-strings-unknown-key");
+}
+
+/// A store and a type of another file can have one name. Each file reads its own.
+#[test]
+fn a_store_can_have_the_name_of_a_type_in_another_file() {
+    let other = "type Desk = { title: string }\n\ncomponent Chip:\n  state desk = Desk(title=\"c\")\n  provide:\n    desk\n  view:\n    Inner()\n\ncomponent Inner:\n  inject:\n    desk: Desk\n  view:\n    text desk.title\n";
+    let app = SMALL.replace("      Reader()\n", "      Reader()\n      Chip()\n");
+    for (uses, app, files) in [
+        ("use Chip from \"./other.contract\"\n", app.clone(), vec![]),
+        (
+            "use Chip, Desk as Title from \"./other.contract\"\n",
+            app.clone(),
+            vec![],
+        ),
+        {
+            let (store, rest) = app.split_once("component App:").unwrap();
+            (
+                "use Chip from \"./other.contract\"\nuse Desk from \"./desk.contract\"\n",
+                format!("component App:{rest}"),
+                vec![("desk.contract", store.to_owned())],
+            )
+        },
+    ] {
+        let source = format!("{uses}\n{app}");
+        let mut all = vec![("app.contract", source.as_str()), ("other.contract", other)];
+        all.extend(files.iter().map(|(name, text)| (*name, text.as_str())));
+        contract::compile_path(&Folder::app(&all)).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        let wrong = source.replace("desk.edit(\"x\")", "desk.edt(\"x\")");
+        all[0].1 = &wrong;
+        let refused = contract::compile_path(&Folder::app(&all)).unwrap_err();
+        assert!(
+            refused.message.contains("Did you mean `desk.edit`?"),
+            "{refused}"
+        );
+    }
+}
+
+/// An argument of the wrong type hides what follows from it in the store, and nothing else.
+#[test]
+fn a_wrong_argument_hides_only_its_own_consequences() {
+    let (store, components) = SMALL.split_once("component App:").unwrap();
+    let source = format!(
+        "{}\nroutes nav:\n  home \"/\" Home\n    when nothing else redirect other\n  other \"/other\" Home\n\ncomponent Home:\n  view:\n    text \"Home\"\n",
+        format!("component App:{components}\n{store}")
+            .replace("Desk(\"7\")", "Desk(7)")
+            .replace("      Reader()\n", "      Reader()\n      outlet\n")
+    );
+    let errors = contract::compile_path_all(&Folder::app(&[("app.contract", &source)]), false);
+    let errors = errors.err().unwrap();
+    let mut ids: Vec<_> = errors.iter().map(|e| e.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["type-route-guard-scope", "type-store-argument"],
+        "{errors:?}"
+    );
+}

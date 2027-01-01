@@ -217,13 +217,21 @@ pub(crate) fn refuse<T>(
     })
 }
 
-/// The refusal of something that would change a store's member from outside it.
-pub(crate) fn outside(written: &str, alias: &str, span: Span) -> SyntaxError {
+/// The refusal of something that would change a store's member from outside it. `known` says
+/// whether `alias` is known to be a store: an inject's type can be a record of another file.
+pub(crate) fn outside(written: &str, alias: &str, known: bool, span: Span) -> SyntaxError {
+    let action =
+        format!("Write an action for it in the store and call it here, as in `{alias}.change()`");
     SyntaxError {
         id: "syntax-store-access",
-        message: format!(
-            "`{written}` changes a member of the store `{alias}`, which only the store's own actions can do. Write an action for it in the store and call it here, as in `{alias}.change()`"
-        ),
+        message: match known {
+            true => format!(
+                "`{written}` changes a member of the store `{alias}`, which only the store's own actions can do. {action}"
+            ),
+            false => format!(
+                "`{written}` cannot change a member of `{alias}` here. If `{alias}` is a store, only its own actions can do that. {action}. If it is a record, assign a copy to its state, as in `{alias} = {alias} with {{ … }}`, in the component that declares the state"
+            ),
+        },
         span,
     }
 }
@@ -544,7 +552,7 @@ impl Reads {
         let state = self.stores[&self.here[alias]].get(member) == Some(&Kind::State);
         let written = format!("bind={alias}.{member}");
         if !state {
-            return outside(&written, alias, span);
+            return outside(&written, alias, true, span);
         }
         SyntaxError {
             id: "syntax-store-access",

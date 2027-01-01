@@ -74,6 +74,19 @@ impl Loader<'_, '_> {
                     if own.contains_key(&key) {
                         continue;
                     }
+                    // Once the files are merged, an inject's type is a store or a shape by its
+                    // name alone.
+                    let store = kind == Kind::Component
+                        && (unit.file.components.iter())
+                            .any(|c| c.stores.declared && c.name == name);
+                    let a_type = |unique: &str| {
+                        let mut others = self.units.iter().enumerate();
+                        store
+                            && others.any(|(other, unit)| {
+                                other != index
+                                    && declarations(&unit.file).any(|d| d == (Kind::Call, unique))
+                            })
+                    };
                     let mut unique = name.to_owned();
                     let mut n = 1;
                     // A used file's shape named like a roster function is
@@ -136,6 +149,7 @@ impl Loader<'_, '_> {
                     };
                     while taken.contains(&(kind, unique.clone()))
                         || roster(&unique)
+                        || a_type(&unique)
                         || bound_anywhere(&unique)
                     {
                         n += 1;

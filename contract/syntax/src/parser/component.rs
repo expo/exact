@@ -50,6 +50,7 @@ impl Parser<'_> {
         let span = self.expect_word(keyword)?;
         // Reset with each top-level declaration.
         self.in_block = block;
+        self.scan_stores();
         let name = self.named_ident(span)?;
         let inline_props = if !block {
             self.parse_component_inline_params(&name)?

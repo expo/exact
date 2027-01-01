@@ -1,10 +1,13 @@
 //! The types of a store's members (LLP 1035.005.004 D4): each store is checked whole, where it is
 //! declared, and the components that read a member take its type from there.
 
+use crate::strings::Strings;
 use crate::{check_declarations, component, infer, Scope, Sink, Ty, TypeError, Types};
 use crate::{Component, ComponentTypes};
 use contract_syntax::stores::action;
-use contract_syntax::{File, Span, TypeExpr};
+use contract_syntax::{File, Span, TypeExpr, VisitSpans};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The stores of `file` with the calls of their own actions expanded, and their types.
 fn check_members(
@@ -42,8 +45,9 @@ pub fn type_injects(file: &mut File) {
     if file.components.iter().all(|c| c.stores.injected.is_empty()) {
         return;
     }
-    // [`check`] reports what is wrong with a declaration or a store.
-    let Ok(shapes) = check_declarations(file, None) else {
+    // [`check`] reports what is wrong with a declaration or a store, and checks each `t(…)`
+    // against the tables, which are not read yet.
+    let Ok(shapes) = check_declarations(file, Some(Arc::new(Strings::default()))) else {
         return;
     };
     let mut types = Types {
@@ -159,24 +163,17 @@ pub(crate) fn caused_by_arguments(file: &File, errors: &mut Vec<TypeError>) {
     if !errors.iter().any(|e| e.id == ARGUMENT) {
         return;
     }
-    let provided: Vec<Span> = (file.components.iter())
+    let provided = (file.components.iter())
         .flat_map(|c| c.provider_bindings())
         .filter(|b| b.name.contains('.'))
-        .map(|b| b.span)
-        .collect();
-    // A store ends where the next declaration begins.
-    let declared = (file.components.iter().chain(file.stores()).map(|c| c.span))
-        .chain(file.fns.iter().map(|f| f.span))
-        .chain(file.shapes.iter().map(|s| s.span));
-    let begins: Vec<Span> = declared.collect();
-    let in_store = |span: Span| {
-        let before = (begins.iter())
-            .filter(|b| b.source_id == span.source_id && b.line <= span.line)
-            .max_by_key(|b| b.line);
-        before.is_some_and(|b| file.stores().iter().any(|c| c.span == *b))
-    };
-    let of = |span: Span| in_store(span) || provided.contains(&span);
-    errors.retain(|e| e.id == ARGUMENT || !of(e.span));
+        .map(|b| b.span);
+    let mut caused: BTreeSet<Span> = provided.collect();
+    for store in &mut file.stores().to_vec() {
+        store.visit_spans(&mut |span| {
+            caused.insert(*span);
+        });
+    }
+    errors.retain(|e| e.id == ARGUMENT || !caused.contains(&e.span));
 }
 
 const ARGUMENT: &str = "type-store-argument";

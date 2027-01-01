@@ -9,7 +9,7 @@ use crate::lexer::{escape, template_expr_end, LexError, Lexer, SourceToken as To
 use crate::members::Deferred;
 use crate::Span;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 mod anatomy;
 mod attrs;
@@ -221,9 +221,11 @@ struct Parser<'src> {
     /// The alias of each `use * as alias` line, with the members called through it
     /// and the refusals of those that are not called.
     namespaces: BTreeMap<String, (Vec<UseName>, Vec<SyntaxError>)>,
-    /// The names that can be a store where they are read: those of `store` lines, and the
-    /// injects with a declared type.
-    store_aliases: BTreeSet<String>,
+    /// The types and the stores that this file declares, and whether each is a store.
+    declared_types: BTreeMap<String, bool>,
+    /// The names that can be a store in the component being read, and whether each is known to
+    /// be one: an inject's type can be declared in another file.
+    store_aliases: BTreeMap<String, bool>,
     /// Whether a call `alias.name(…)` was kept for the lifting of stores to decide.
     store_called: bool,
 }
@@ -460,12 +462,13 @@ impl<'src> Parser<'src> {
                 }
             }
         }
-        self.scan_stores();
+        self.scan_declared_types();
         let mut file = File::default();
         let mut errors = Vec::new();
         loop {
             let start = self.pos;
             self.in_block = false;
+            self.store_aliases.clear();
             let declared = self.declaration(&mut file);
             errors.append(&mut self.recovered);
             match declared {

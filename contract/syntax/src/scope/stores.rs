@@ -29,12 +29,14 @@ impl Rewriter<'_> {
         }
     }
 
-    /// An inject's type is a store before it is a shape of that name in another file.
+    /// An inject's type is a store that this file names before it is a shape of that name in
+    /// another file.
     pub(super) fn store_type(&self, p: &mut Param) -> R {
         if let Some(TypeExpr::Named(name, span)) = &mut p.ty {
-            if !self.scope.names.contains_key(&(Kind::Call, name.clone()))
+            if self.scope.get(Kind::Call, name).is_none()
                 && !self.scope.builtin_types.contains(name.as_str())
-                && self.scope.elsewhere(Kind::Call, name).is_none()
+                && (self.scope.get(Kind::Component, name).is_some()
+                    || self.scope.elsewhere(Kind::Call, name).is_none())
             {
                 return self.scope.rename(Kind::Component, name, *span);
             }

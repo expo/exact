@@ -4,33 +4,26 @@ use super::*;
 use crate::stores::StoreUse;
 
 impl Parser<'_> {
-    /// A call through a store can stand above the line that names the store.
-    pub(super) fn scan_stores(&mut self) {
-        let mut inject = None;
+    fn word(&self, at: usize) -> Option<&str> {
+        match self.tokens.get(at).map(|t| &t.kind) {
+            Some(TokenKind::Ident(w)) => Some(w.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Find the types and the stores of the file, which can stand below the components.
+    pub(super) fn scan_declared_types(&mut self) {
         let mut depth = 0usize;
         for at in 0..self.tokens.len() {
-            let word = |n: usize| match self.tokens.get(at + n).map(|t| &t.kind) {
-                Some(TokenKind::Ident(w)) => Some(w.as_ref()),
-                _ => None,
-            };
-            let punct = |n: usize, p: &str| matches!(self.tokens.get(at + n).map(|t| &t.kind), Some(TokenKind::Punct(q)) if *q == p);
             match &self.tokens[at].kind {
                 TokenKind::Indent => depth += 1,
-                TokenKind::Dedent => {
-                    depth = depth.saturating_sub(1);
-                    inject = inject.filter(|from| depth > *from);
-                }
-                TokenKind::Ident(w) if w == "inject" && !punct(1, "=") => inject = Some(depth),
-                TokenKind::Ident(w) if w == "store" && punct(2, "=") => {
-                    if let Some(alias) = word(1) {
-                        let alias = alias.to_owned();
-                        self.store_aliases.insert(alias);
-                    }
-                }
-                TokenKind::Ident(name) if inject.is_some() && punct(1, ":") => {
-                    if word(2).is_some_and(|ty| ty.starts_with(|c: char| c.is_ascii_uppercase())) {
-                        let name = name.clone().into_owned();
-                        self.store_aliases.insert(name);
+                TokenKind::Dedent => depth = depth.saturating_sub(1),
+                TokenKind::Ident(w) if depth == 0 => {
+                    let store = w == "store";
+                    if store || w == "type" || w == "enum" {
+                        if let Some(name) = self.word(at + 1).map(str::to_owned) {
+                            self.declared_types.insert(name, store);
+                        }
                     }
                 }
                 _ => {}
@@ -38,10 +31,53 @@ impl Parser<'_> {
         }
     }
 
-    /// Whether `name` can be a store here. A members block does not see the component's `store`
-    /// lines.
+    /// Find the stores of the component that starts here. A call through a store can stand above
+    /// the line that names the store.
+    pub(super) fn scan_stores(&mut self) {
+        let mut inject = None;
+        let mut depth = 0usize;
+        for at in self.pos..self.tokens.len() {
+            let punct = |n: usize, p: &str| matches!(self.tokens.get(at + n).map(|t| &t.kind), Some(TokenKind::Punct(q)) if *q == p);
+            match &self.tokens[at].kind {
+                TokenKind::Indent => depth += 1,
+                TokenKind::Dedent => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return;
+                    }
+                    inject = inject.filter(|from| depth > *from);
+                }
+                TokenKind::Ident(w) if w == "inject" && !punct(1, "=") => inject = Some(depth),
+                TokenKind::Ident(w) if w == "store" && punct(2, "=") => {
+                    if let Some(alias) = self.word(at + 1).map(str::to_owned) {
+                        self.store_aliases.insert(alias, true);
+                    }
+                }
+                TokenKind::Ident(name) if inject.is_some() && punct(1, ":") => {
+                    let ty = (self.word(at + 2))
+                        .filter(|ty| ty.starts_with(|c: char| c.is_ascii_uppercase()));
+                    let Some(ty) = ty else { continue };
+                    let store = self.declared_types.get(ty).copied();
+                    if store != Some(false) {
+                        let name = name.clone().into_owned();
+                        self.store_aliases.insert(name, store.is_some());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether `name` can be a store here, and then whether it is known to be one. A members
+    /// block does not see the component's `store` lines.
+    fn store_here(&self, name: &str) -> Option<bool> {
+        let known = self.store_aliases.get(name).copied();
+        known.or(self.in_block.then_some(false))
+    }
+
+    /// Whether `name` can be a store here.
     pub(super) fn reads_store(&self, name: &str) -> bool {
-        self.in_block || self.store_aliases.contains(name)
+        self.store_here(name).is_some()
     }
 
     /// `store alias = Name(args)`.
@@ -104,15 +140,16 @@ impl Parser<'_> {
 
     /// Refuse a statement or clause that changes a store's member from outside it.
     pub(super) fn not_of_a_store(&self, alias: &str, word: &str) -> R<()> {
-        if !self.store_aliases.contains(alias) || !self.at_punct(".") {
+        let Some(known) = self.store_here(alias).filter(|_| self.at_punct(".")) else {
             return Ok(());
-        }
+        };
         let TokenKind::Ident(member) = self.peek2() else {
             return Ok(());
         };
         Err(crate::stores::outside(
             &format!("{word} {alias}.{member}"),
             alias,
+            known,
             self.peek().span,
         ))
     }
@@ -123,7 +160,8 @@ impl Parser<'_> {
         let (member, span) = self.ident()?;
         if self.at_punct("=") {
             let written = format!("{alias}.{member} = …");
-            return Err(crate::stores::outside(&written, alias, span));
+            let known = self.store_here(alias) == Some(true);
+            return Err(crate::stores::outside(&written, alias, known, span));
         }
         self.store_called = true;
         Ok(format!("{alias}.{member}"))
@@ -137,13 +175,12 @@ impl Parser<'_> {
         let Some(vnext) = file.names.vnext() else {
             return;
         };
-        let taken: std::collections::BTreeSet<_> = (vnext.api_aliases.keys())
-            .map(|(api, _)| api)
-            .filter(|api| self.store_aliases.contains(*api))
-            .cloned()
-            .collect();
+        let apis: std::collections::BTreeSet<_> =
+            vnext.api_aliases.keys().map(|(api, _)| api).collect();
         for c in &mut file.components {
-            c.stores.apis = taken.iter().cloned().collect();
+            let owned = c.stores.owned.iter().map(|s| &s.alias);
+            let names = owned.chain(c.injects.iter().map(|p| &p.name));
+            c.stores.apis = names.filter(|name| apis.contains(name)).cloned().collect();
         }
     }
 }

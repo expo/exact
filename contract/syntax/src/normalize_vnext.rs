@@ -150,7 +150,29 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
     Ok(())
 }
 
+/// Move the component that `app Root uses [...]` names to index 0.
+fn root_first(file: &mut File) -> Result<(), SyntaxError> {
+    let Some(app) = file.names.vnext().and_then(|v| v.app.clone()) else {
+        return Ok(());
+    };
+    let root = (file.components.iter()).position(|c| c.name == app.root && !c.stores.declared);
+    let Some(root) = root else {
+        return Err(SyntaxError {
+            id: "syntax-app-unknown-root",
+            message: format!(
+                "`app {}` names no component declared in this file",
+                app.root
+            ),
+            span: app.span,
+        });
+    };
+    file.components[..=root].rotate_right(1);
+    Ok(())
+}
+
 fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    // 1. Only the root and the screens of routes can own a store.
+    root_first(file)?;
     let stores = crate::stores::any(file);
     if stores {
         crate::stores::lift(file)?;
@@ -166,25 +188,6 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         resolve_split_defaults(file)?;
         crate::inline::routes::normalize_stack_splits(file);
         return crate::scope::local_ids::expand(file, whole);
-    }
-
-    // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
-    if let Some(app) = file.names.vnext().and_then(|v| v.app.clone()) {
-        if let Some(idx) = file.components.iter().position(|c| c.name == app.root) {
-            if idx != 0 {
-                let root = file.components.remove(idx);
-                file.components.insert(0, root);
-            }
-        } else {
-            return Err(SyntaxError {
-                id: "syntax-app-unknown-root",
-                message: format!(
-                    "`app {}` names no component declared in this file",
-                    app.root
-                ),
-                span: app.span,
-            });
-        }
     }
 
     // 2. Record declared `source` shapes so `resource`/`mutation` can resolve `TypeExpr::Infer`.
