@@ -50,22 +50,15 @@ function routeNext(op,live,raw,d,arrival,capture){
       console.error(error);
       return live;
     }
-    cover=live.stack.findIndex(e=>e[0]===visit);
-    if(cover<0||cover===live.stack.length-1)return live;
+    cover=live.stack.slice(0,-1).findIndex(e=>e[0]===visit);
+    if(cover<0)return live;
     op='replace';
   }
-/*}else{*//*}cover*//*replace{*/  if(op==='replace'){
-    /* The router checks the root before commit checks the parameters on top. */
-    const at=/*cover{*/cover??/*}else{*//*}cover*/live.stack.length-1;
-    /*root-match{*/const {row}=d||routeURL('/'+raw.split(/[?#]/,1)[0].replace(/^\//,''),false,true);
-    /*}else{*//*}root-match*/if(at===0){
-      const old=live.stack[0][1]/*root-match{*//*}else{*/,{row}=d||routeURL(raw)/*}root-match*/;
-      /*peers{*/const belongs=row=>row.name===live.tab||row.peer&&routeRows[row.parent].name===live.tab;
-      /*}else{*//*}peers*/if(old!==row.name/*peers{*/&&!(belongs(row)&&belongs(routeRows.find(row=>row.name===old)))/*}else{*//*}peers*/){
-        console.error('replace cannot change the root route. Use push instead.');
-        return live;
-      }
-    }
+/*}else{*//*}cover*//*replace{*/  const old=live.stack.at(/*cover{*/cover??/*}else{*//*}cover*/-1)/*root-match{*/,row=op==='replace'&&(d||routeURL(raw.replace(/^\/?([^?#]*).*/s,'/$1'),false,true)).row/*}else{*//*}root-match*/;
+  if(/*root-match{*/row/*}else{*/op==='replace'/*}root-match*/&&/*cover{*/!(cover??live.stack.length-1)/*}else{*/live.stack.length===1/*}cover*/&&old[1]!==/*root-match{*/row/*}else{*/(d||routeURL(raw)).row/*}root-match*/.name/*peers{*/
+    &&![old[1],/*root-match{*/row/*}else{*/(d||routeURL(raw)).row/*}root-match*/.name].every(name=>name===live.tab||routeRows.some(row=>row.name===name&&row.peer&&routeRows[row.parent].name===live.tab))/*}else{*//*}peers*/){
+    console.error('replace cannot change the root route. Use push.');
+    return live;
   }
 /*}else{*//*}replace*//*cover{*/  /* The screen on top stays, so nothing leaves it. */
   if(cover===undefined){
@@ -123,11 +116,10 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
   }
   /*replace{*/else if(op==='replace'){
-    const last=/*cover{*/cover??/*}else{*//*}cover*/stack.length-1,old=stack[last];
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
 /*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
-/*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
+/*}else{*//*}cover*/    out.stack=stack.with(/*cover{*/cover??/*}else{*//*}cover*/-1,next);
 /*cover{*/    if(cover!==undefined){
       const was=out.was||[],ids=new Set((out.tabs?out.tabs.flatMap(t=>t[1]):out.stack).map(e=>e[0]));
       out.was=was.filter(w=>!routeWas(w,old)&&!routeWas(w,next)&&(w[2][0]===old[0]||ids.has(w[2][0])))

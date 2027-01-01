@@ -59,7 +59,7 @@ test('a refused route call keeps the other writes that CoreEngine accepts', asyn
   const {runner} = await import('./routed-turn-differential/run.mjs');
   const {site} = await import('./routed-turn-differential/browser.mjs');
   const {withBrowserApp} = await import('./support/browser.mjs');
-  const root = 'replace cannot change the root route. Use push instead.';
+  const root = 'replace cannot change the root route. Use push.';
   const path = {reason:'Syntax', detail:'path', fix:'use an origin-relative path without a fragment or backslash'};
   const cases = [
     ['missing', '/absent', {reason:'UnknownRoute', detail:'/absent', fix:'open a URL the app declares'}],

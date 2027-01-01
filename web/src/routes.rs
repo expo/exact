@@ -1221,9 +1221,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
+    let source = select_template(&source, "root-match", checks_root(plan));
     let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);
-    let source = select_template(&source, "root-match", checks_root(plan));
     let source = select_template(&source, "replace", ops.replace);
     let other_tabs = multiple_roots(plan);
     let source = select_template(&source, "other-tabs", other_tabs);
