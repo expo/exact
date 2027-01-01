@@ -760,6 +760,10 @@ impl Package<'_> {
         if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
             return self.build_kotlin_native(release, source);
         }
+        self.build_kotlin_jvm(release, source)
+    }
+
+    pub(super) fn build_kotlin_jvm(&self, release: bool, source: &Path) -> Result<Built, String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
