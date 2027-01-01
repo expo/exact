@@ -375,11 +375,21 @@ page made. A file on another origin needs that server's
 
 An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
-literal first argument. iOS, macOS, Android and Linux [take a converted
-file](SPATIAL.md#load-an-upload-into-a-running-renderer) at a direct HTTPS URL.
-`exact check` refuses the call on a host that shows no games, such as Windows. In
-an app for such a host as well, put the `send` under
-`if page.platform != "windows":`, where `page` is `exactPage()`.
+literal first argument.
+
+On iOS, macOS and Android, name the game under `worlds` in `app.json`.
+Declare the mutation as `shape bool` and give `loadModel` a direct HTTPS URL
+for the converted model. A relative path such as `/uploads/fox.model` fails.
+Set `models = true` under `[package.metadata.exact.world]` in the game's
+`Cargo.toml`. On Android, export `places`. See the
+[native setup and example](SPATIAL.md#load-an-upload-into-a-running-renderer)
+for each host. On Linux the page [names the provided animated
+preview](SPATIAL.md#load-an-upload-into-a-running-renderer) and gives
+`loadModel` a converted model at the same kind of address.
+
+`exact check` refuses the calls for tvOS and Windows. If only the web
+version of your app loads models, put the `send` under
+`if page.platform == "web":`, where `page` is `exactPage()`.
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
@@ -427,8 +437,11 @@ component App:
 
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
-that is refused leaves the old model in place, and its list too. [Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
-returns the same list for a converted bundle at a direct HTTPS URL.
+that is refused leaves the old model in place, and its list too.
+[Android](SPATIAL.md#load-an-upload-into-a-running-renderer) returns the
+same list for a converted bundle at a direct HTTPS URL. On iOS and macOS,
+use `shape bool`. Choose between the two mutations by the `platform` field
+of `exactPage()`.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
