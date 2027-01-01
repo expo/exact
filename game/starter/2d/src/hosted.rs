@@ -1,6 +1,6 @@
 //! The game on a canvas of an app, which names this package under `worlds` in its `app.json`.
-use crate::{bindings, Args, Marker, TheGame, COMMANDS, IDENTITY, SEED};
-use exact_game_core::{data, Inbound, Sim};
+use crate::{bindings, Args, Marker, TheGame, IDENTITY, SEED};
+use exact_game_core::{data, Inbound, Input, Sim};
 use exact_game_hosted::{
     exact_game_host::{Origin, Refusal},
     HostedWorld,
@@ -43,6 +43,18 @@ pub fn hosted_world_for(
         let at = place(sim);
         (told.replace(at) != Some(at)).then(|| format!("{{\"at\":{at}}}"))
     }))
+}
+
+/// The topic of the words that an app around the game sends it with `postMessage`.
+const COMMANDS: &str = "commands";
+
+/// The steps to the right that this tick's words ask for.
+pub(crate) fn told(input: &Input) -> i32 {
+    let words = input.messages().iter().filter(|m| m.topic == COMMANDS);
+    let words = words.filter_map(|m| m.value::<String>().ok());
+    words
+        .map(|word| i32::from(word == "right") - i32::from(word == "left"))
+        .sum()
 }
 
 /// Takes the words of the app's `postMessage`.

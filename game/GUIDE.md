@@ -1012,7 +1012,7 @@ Install [the presenters with the `surfaces` feature, and `spirv-val`](../contrac
 
 `src/hosted.rs` connects the game to the app. `hosted_world` makes the game, `with_posts` turns the text of a `postMessage` into an input of the next tick, and `with_record` gives `exactSurface` a JSON object when it changed. The build runs `examples/bake_shaders.rs` for the game's shaders. To show a game without these two files, such as one made with `--starter 3d`, copy them from a new 2D game with the lines of its `Cargo.toml` that they need: `renderer = "baked"` under `[package.metadata.exact.world]`, the dependencies on `exact-game-hosted`, `exact-game-session` and `exact-gpu-device`, and the development dependency on `exact-game-bake`. Then change the messages and the record to those of your game.
 
-The canvas hears the mouse, the wheel, and the keys while it has the focus. The game stands still while the canvas is hidden, and draws nothing when nothing changes. Up to four canvases run at a time. On Linux a game in an app has no sound, starts anew on each launch, and cannot use `loadModel`, `unloadModel` or `requestPermission`.
+The canvas hears the mouse, and the keys while it has the focus. A game whose bindings name the wheel, such as `WheelDown`, takes the turns over its canvas. The game stands still while the canvas is hidden, and draws nothing when nothing changes. Up to four canvases run at a time. On Linux a game in an app has no sound, cannot capture the pointer for `PointerMotion`, starts anew on each launch, and cannot use `loadModel`, `unloadModel` or `requestPermission`.
 
 ### Android below API 33
 

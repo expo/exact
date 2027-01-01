@@ -17,8 +17,6 @@ pub const REPAIR: &str =
 
 pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game that Exact provides. Leave the canvas out of the Linux entry.";
 
-pub const PERMISSION_REFUSAL: &str = "On Linux an app's own game has no motion sensor to ask for. Leave requestPermission(\"accelerometer\", …) out of the Linux entry.";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surfaces {
@@ -36,7 +34,7 @@ impl Surfaces {
     /// The names in `app.json`, or none for an entry that leaves each canvas out. The build reads
     /// what each names. A game that the toolchain provides has a window of its own.
     pub(super) fn declared(manifest: &serde_json::Value, plan: &Plan) -> Option<Self> {
-        let own = super::world::binding(manifest).is_none();
+        let own = matches!(super::world::provided(manifest), Ok(None));
         let tables = [Some("surfaces"), own.then_some("worlds")];
         let tables = tables.into_iter().flatten();
         let rows = tables.filter_map(|table| manifest.get(table)?.as_object());

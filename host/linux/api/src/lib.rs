@@ -54,7 +54,7 @@ pub mod videos;
 mod vocabulary;
 pub mod workspace;
 mod world;
-pub use world::{Descriptor, World};
+pub use world::{provided, Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
 use exact_core_plan::AdmissionSite;
@@ -363,7 +363,7 @@ fn describe_build(
     }
     let uniform = json["renderer"] == "uniform";
     let mut app = App {
-        world: world::binding(&json),
+        world: provided(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
         #[cfg(feature = "app-code")]
         app_code,

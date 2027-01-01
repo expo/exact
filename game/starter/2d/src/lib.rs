@@ -66,18 +66,6 @@ pub const REACH: i32 = 160;
 /// How far the marker moves toward its target in one tick.
 pub const GLIDE: i32 = 4;
 
-/// The topic of the words that an app around the game sends it with `postMessage`.
-pub const COMMANDS: &str = "commands";
-
-/// The steps to the right that this tick's words ask for.
-fn told(input: &Input) -> i32 {
-    let words = input.messages().iter().filter(|m| m.topic == COMMANDS);
-    let words = words.filter_map(|m| m.value::<String>().ok());
-    words
-        .map(|word| i32::from(word == "right") - i32::from(word == "left"))
-        .sum()
-}
-
 pub struct TheGame;
 
 impl Game for TheGame {
@@ -100,7 +88,10 @@ impl Game for TheGame {
         // A tap that is pressed and released within one tick is held for none of it.
         let player = input.player(Player(0));
         let moving = |action| i32::from(player.held(action) || player.pressed(action));
-        let direction = moving("right") - moving("left") + told(input);
+        let direction = moving("right") - moving("left");
+        // The game's own page sends no words.
+        #[cfg(not(target_arch = "wasm32"))]
+        let direction = direction + hosted::told(input);
         let mut markers = world.query::<&Marker>();
         let found = markers
             .iter()

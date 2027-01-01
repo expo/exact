@@ -85,6 +85,7 @@ impl Playing {
             None => (game.hosted)("{}", shaders)?,
         };
         world.set_os_text_bridge(Arc::new(Text::default()));
+        world.continues_overlays();
         let shown = true;
         Ok(Self { name, world, shown })
     }

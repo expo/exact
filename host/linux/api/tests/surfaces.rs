@@ -230,16 +230,11 @@ fn seeded_an_app_brings_its_own_games() {
         refused.contains("or its game under \"worlds\""),
         "{refused}"
     );
-    let asks = r#"component App:
-  mutation answer as shape string
-  action ask:
-    send answer = requestPermission("accelerometer", "world")
-  view:
-    canvas surface=world() width=100 height=40:
-      button "Shake" press=ask
-"#;
-    let refused = describe(root.path(), &contract::compile(asks).unwrap(), false).unwrap_err();
-    assert_eq!(refused, surfaces::PERMISSION_REFUSAL);
+    for worlds in [r#"["my-game"]"#, r#"{"world":123}"#, r#"{"arena":" "}"#] {
+        let worlds = format!(r#","worlds":{worlds}"#);
+        let refused = check(root.path(), &worlds, r#"text "Hello""#).unwrap_err();
+        assert!(refused.contains("worlds must name"), "{refused}");
+    }
     let provided = r#","worlds":{"world":"chronobounce"}"#;
     let refused = check(root.path(), provided, &canvas("arena"));
     assert!(refused.is_err());

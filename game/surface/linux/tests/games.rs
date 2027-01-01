@@ -2,9 +2,10 @@
 //! starter that `game new` copies rests until something moves its marker.
 #![cfg(target_os = "linux")]
 use exact_game_bake::{bake_spec, BakeSpec, RenderShaderDecl, RendererKind, TargetKind};
-use exact_game_host::ViewFacts;
+use exact_game_host::{Refusal, ViewFacts};
+use exact_game_hosted::HostedWorld;
 use exact_game_web::WebGame;
-use exact_gpu_surface::{Input, Key, Phase, Pointer};
+use exact_gpu_surface::{Input, Key, Modifiers, Phase, Pointer, Wheel};
 use exact_linux_surface::ffi::Row;
 use exact_linux_surface::{games::Game, Again, Canvas};
 use std::sync::Arc;
@@ -46,9 +47,13 @@ fn canvas(game: Game, spec: BakeSpec) -> Canvas {
 }
 
 fn starter() -> Canvas {
-    use exact_game_starter_2d::{hosted_world, hosted_world_for, TheGame};
+    starter_with(exact_game_starter_2d::hosted_world)
+}
+
+fn starter_with(hosted: fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>) -> Canvas {
+    use exact_game_starter_2d::{hosted_world_for, TheGame};
     let game = Game {
-        hosted: hosted_world,
+        hosted,
         hosted_with_assets: None,
         assets: None,
     };
@@ -69,13 +74,46 @@ fn starter() -> Canvas {
     )
 }
 
+/// The starter with a wheel that sends its marker.
+fn wheeled(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    use exact_game_core::{data, Player};
+    use exact_game_session::{Origin, Renderer, Session};
+    use exact_game_starter_2d::{bindings, Args, Marker, TheGame, IDENTITY, SEED};
+    let mut session = Session::new(0, 0);
+    session.record_shader_selections().map_err(Refusal)?;
+    let args = data::encode(&Args::default());
+    let producers = <TheGame as WebGame>::producers;
+    let start = Origin::of::<TheGame>(IDENTITY, args, SEED, producers);
+    let renderer = |generation, lifetime| Renderer::new(Default::default(), generation, lifetime);
+    session.make_with(|| Ok(start), renderer).unwrap();
+    let mut keys = bindings();
+    keys.bind_action(Player(0), "right", "WheelDown").unwrap();
+    session.devices(keys).unwrap();
+    let world = HostedWorld::new(session, bundle.map(<[u8]>::to_vec))?;
+    Ok(world.with_record(|sim| {
+        let mut markers = sim.world().query::<&Marker>();
+        let target = markers.iter().next().map(|(_, marker)| marker.target);
+        target.map(|target| target.to_string())
+    }))
+}
+
 fn arena() -> Canvas {
-    use chronobounce::{hosted_with_bundle_for, hosted_world, hosted_world_with_assets, Args};
-    let game = Game {
+    use chronobounce::{hosted_world, hosted_world_with_assets};
+    arena_with(Game {
         hosted: hosted_world,
         hosted_with_assets: Some(hosted_world_with_assets),
         assets: None,
-    };
+    })
+}
+
+/// The arena with an overlay made to be finished in several submissions.
+fn whole(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    let world = chronobounce::hosted_world("{}", bundle)?;
+    Ok(world.with_frame_overlay(chronobounce::ChronoOverlay::for_readback()))
+}
+
+fn arena_with(game: Game) -> Canvas {
+    use chronobounce::{hosted_with_bundle_for, Args};
     canvas(
         game,
         BakeSpec {
@@ -192,6 +230,31 @@ fn a_held_key_goes_on_until_the_focus_leaves() {
     assert_ne!(window.record(), at);
 }
 
+/// The wheel goes to the canvas below the pointer, which need not have the focus.
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_wheel_reaches_a_game_that_binds_it() {
+    let mut window = Window::new(starter_with(wheeled));
+    let turn = |window: &mut Window, points| {
+        let wheel = Input::Wheel(Wheel {
+            at: [20.0; 2],
+            delta: [0.0, points],
+            precise: false,
+            phase: None,
+            modifiers: Modifiers::default(),
+            momentum: false,
+        });
+        window.canvas.input(window.at, wheel).unwrap();
+        window.rest();
+        window.record()
+    };
+    window.rest();
+    assert_eq!(window.record(), "0");
+    assert_eq!(turn(&mut window, 16.0), "4");
+    window.canvas.input(window.at, Input::Focus(false)).unwrap();
+    assert_eq!(turn(&mut window, 16.0), "8");
+}
+
 #[test]
 #[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
 fn a_hidden_game_stands_still() {
@@ -245,4 +308,30 @@ fn an_overlay_with_text_is_whole_in_the_picture() {
         .input(window.at, Input::Pointer(press))
         .unwrap();
     window.frame();
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn an_overlay_of_several_submissions_is_whole_in_the_picture() {
+    for size in [[530, 784], [1280, 720]] {
+        let expected = Game {
+            hosted: whole,
+            hosted_with_assets: None,
+            assets: None,
+        };
+        let [drawn, expected] = [arena(), arena_with(expected)].map(|mut canvas| {
+            canvas.show(true).unwrap();
+            let mut pictures = Vec::new();
+            for frame in 1..=4 {
+                let (picture, _) = canvas.frame(size, 1.0, frame * PERIOD, PERIOD).unwrap();
+                pictures.extend(picture.map(<[u8]>::to_vec));
+            }
+            pictures
+        });
+        assert_eq!(drawn.len(), expected.len());
+        for (frame, (drawn, expected)) in drawn.iter().zip(&expected).enumerate() {
+            let differs = drawn.iter().zip(expected).filter(|(a, b)| a != b).count();
+            assert_eq!(differs, 0, "bytes of frame {frame} at {size:?}");
+        }
+    }
 }

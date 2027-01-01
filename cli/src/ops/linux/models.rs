@@ -1,25 +1,29 @@
-//! The `loadModel` and `unloadModel` calls that a Linux window answers (LLP 1183.007 L6).
+//! The requests of a page that the game of a Linux window answers: `loadModel` and `unloadModel`
+//! (LLP 1183.007 L6), and `requestPermission("accelerometer", …)`.
 use super::api;
 use std::path::Path;
 
 /// Refuses a call that no game of the window can answer.
 pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> {
+    let game = || api::provided(&contract::Manifest::read(root)?.json);
     exact_plan_analysis::arguments::model_call(plan, "linux", |call, canvas| {
         if canvas != "world" {
             return Err(format!(
                 "A Linux window loads models into a game that Exact provides, on the canvas surface=world(). Write \"world\" in place of \"{canvas}\" in {call}, or leave {call} out of the Linux entry."
             ));
         }
-        let manifest = contract::Manifest::read(root)?;
-        let game = serde_json::from_value::<api::World>(manifest.json["worlds"][canvas].clone());
-        if game.is_ok_and(|game| game.descriptor().models) {
+        if game()?.is_some_and(|game| game.descriptor().models) {
             return Ok(());
         }
         Err(format!(
-            "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" as worlds.world in app.json, or leave {call} out of the Linux entry."
+            "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" alone under worlds in app.json, as \"world\", or leave {call} out of the Linux entry."
         ))
-    })
-    .map(drop)
+    })?;
+    let mut names = plan.sources.iter().map(|source| plan.str(source.name));
+    if names.any(|name| name == exact_plan::PERMISSION_SEND) && game()?.is_none() {
+        return Err("On Linux an app's own game has no motion sensor to ask for. Leave requestPermission(\"accelerometer\", …) out of the Linux entry.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -54,9 +58,44 @@ mod tests {
             "{why}"
         );
         let named = |game: &str| format!(r#", "worlds": {{"world": "{game}"}}"#);
-        for worlds in ["".into(), named("chronobounce"), named("my-game")] {
+        let two = r#", "worlds": {"world": "exact-game-animated-preview", "arena": "my-game"}"#;
+        for worlds in [
+            "".into(),
+            named("chronobounce"),
+            named("my-game"),
+            two.into(),
+        ] {
             let why = build(PAGE, &worlds).unwrap_err();
             assert!(why.contains("needs a Linux game with places"), "{why}");
+        }
+    }
+
+    /// Each kind of window refuses the call by its name.
+    #[test]
+    fn a_build_refuses_to_ask_an_own_game_for_motion() {
+        let app = tempfile::tempdir().unwrap();
+        let manifest = r#"{"app": {"id": "org.example.game", "name": "Game"}, "worlds": {"arena": "my-game"}}"#;
+        fs::write(app.path().join("app.json"), manifest).unwrap();
+        let page = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "arena")
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Shake" press=ask
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+        let alone = &page[page.find("component").unwrap()..page.find("      list").unwrap()];
+        for page in [page, alone] {
+            fs::write(app.path().join("app.contract"), page).unwrap();
+            let why = compile(app.path(), false, None).map(drop).unwrap_err();
+            assert!(why.contains("no motion sensor to ask for"), "{why}");
         }
     }
 }

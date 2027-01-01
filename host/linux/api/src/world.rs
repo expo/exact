@@ -57,10 +57,19 @@ impl World {
 
 /// The provided game that `worlds` names alone, as "world". The build makes any other from its
 /// package.
-pub(super) fn binding(manifest: &Value) -> Option<World> {
-    let worlds = manifest.get("worlds")?.as_object()?;
-    let world = worlds.get("world").filter(|_| worlds.len() == 1)?;
-    serde_json::from_value(world.clone()).ok()
+pub fn provided(manifest: &Value) -> Result<Option<World>, String> {
+    let Some(worlds) = manifest.get("worlds") else {
+        return Ok(None);
+    };
+    let named = |game: &Value| game.as_str().is_some_and(|name| !name.trim().is_empty());
+    let worlds = worlds
+        .as_object()
+        .filter(|worlds| worlds.values().all(named))
+        .ok_or(
+            "worlds must name a game's package for each canvas, as in {\"arena\": \"my-game\"}",
+        )?;
+    let world = worlds.get("world").filter(|_| worlds.len() == 1);
+    Ok(world.and_then(|name| serde_json::from_value(name.clone()).ok()))
 }
 
 #[derive(Deserialize)]

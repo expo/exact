@@ -178,7 +178,7 @@ impl Canvas {
     ) -> Result<Self, String> {
         report.at("module", "no-drawer");
         let row = rows.iter().find(|row| row.name() == name).ok_or_else(|| {
-            format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json.")
+            format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.")
         })?;
         report.reason = "refused";
         let wake = NoticeWake::with_signal(move || signal());
