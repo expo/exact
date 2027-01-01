@@ -122,20 +122,24 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_pan(None)?;
         let bar = self.bar_at(x, y).is_some();
         self.pointer_down(x, y)?;
+        if bar {
+            return Ok(());
+        }
         // Windows gives the mouse to the field that has the focus, and this press moves it there.
         let field = self.pressed.is_some_and(|node| self.editable(node));
-        if bar || field {
-            return Ok(());
+        if field {
+            return self.hear_early((x, y), at, keys).map(drop);
         }
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
         // The action of `pointerdown` can move the page. The press was on what it showed before.
         let pan = self.pointer_target(x, y, |p| p.pan).map(|(node, _)| node);
-        if let Some((node, corner)) = self
+        let holder = self
             .pointer_target(x, y, PointerHandlers::listens)
-            .filter(|(node, _)| slider.is_none_or(|s| s == *node))
-        {
-            self.hold(node, corner, at, keys)?;
+            .filter(|(node, _)| slider.is_none_or(|s| s == *node));
+        let tells = self.hear_early((x, y), at, keys)?;
+        if let Some((node, corner)) = holder {
+            self.hold(node, corner, at, keys, tells)?;
         }
         if slider.is_none() {
             self.begin_pan(pan, at);
@@ -144,12 +148,46 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_lost()
     }
 
+    /// Tell the `pointerdowncapture` listeners around the press. The engine finds them from any
+    /// place in the page, so the press needs no enabled element under it. Say whether the element
+    /// that holds the press still hears its down.
+    fn hear_early(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<bool, String> {
+        let (px, py) = (x.floor() as i32, y.floor() as i32);
+        let near = self.presented().and_then(|frame| {
+            let listens = |p: &crate::paint::Control| self.handlers(p.node).captures;
+            let mut pointers = frame.pointers.iter().enumerate();
+            let mut found = pointers.clone().filter(|(_, (p, _))| listens(p));
+            let over = pointers.rfind(|(_, (p, _))| listens(p) && p.covers(px, py));
+            let (at, (p, _)) = over.or_else(|| found.next())?;
+            Some((p.node, frame.corner(Target::Pointer(at), p.rect)))
+        });
+        let Some((node, corner)) = near else {
+            return Ok(true);
+        };
+        let sample = PointerSample {
+            border: corner.offset(at.0, at.1),
+            client: [at.0, at.1],
+            pressed: true,
+            modifiers: keys.pointer_bits(),
+        };
+        let tells = self.engine.terminal_press(node, sample)?;
+        self.settle()?;
+        Ok(tells)
+    }
+
+    /// `tells` is false when a listener around the element ended the down.
     fn hold(
         &mut self,
         node: u32,
         corner: Corner,
         at: (f32, f32),
         keys: Held,
+        tells: bool,
     ) -> Result<(), String> {
         let Some(generation) = self.snapshot.item(node).map(|n| n.node.generation) else {
             return Ok(());
@@ -163,6 +201,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             modifiers: keys.pointer_bits(),
             drag: Drag::None,
         });
+        if !tells {
+            return Ok(());
+        }
         self.point_at(
             node,
             corner,
@@ -349,7 +390,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     #[cfg(feature = "windows-cursor")]
     pub fn takes_pointer(&self, node: u32) -> bool {
         let hears = self.handlers(node);
-        hears.any() || hears.asks()
+        hears.takes_press() || hears.asks()
     }
 
     pub(super) fn handlers(&self, node: u32) -> PointerHandlers {

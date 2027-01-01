@@ -632,6 +632,9 @@ pub(super) struct Measured {
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
+    /// What the capture listeners did with the press that the holder has yet to hear.
+    #[cfg(feature = "contact-input")]
+    pub(super) heard: Option<crate::input::down_route::Heard>,
 }
 
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.

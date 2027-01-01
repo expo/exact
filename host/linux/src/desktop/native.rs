@@ -101,6 +101,13 @@ impl DialogWidgets {
                 layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
             }
             #[cfg(feature = "commands")]
+            {
+                contacts::show(widget, target, self.content.upcast_ref());
+                if meta.pointer.captures {
+                    contacts::hear_early(widget, queue(), tx);
+                }
+            }
+            #[cfg(feature = "commands")]
             if meta.pointer.any() {
                 let over = contacts::Over::Dialog(self.content.upcast_ref());
                 return contacts::attach(
@@ -594,6 +601,8 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
+#[cfg(feature = "commands")]
+pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
@@ -942,6 +951,10 @@ impl Native {
                 false => named(widget.root()?.upcast_ref(), over),
             };
             watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
+        }
+        #[cfg(feature = "commands")]
+        if c.meta.pointer.captures || c.around.as_ref().is_some_and(|around| around.captures) {
+            contacts::hear_early(&widget, &pointer().queue, &contacts);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {

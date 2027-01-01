@@ -1169,3 +1169,100 @@ fn seeded_a_field_keeps_the_context_menu_from_the_element_around_it() {
     send(&mut display, [press(85)]);
     assert_eq!(display.host.text("log").unwrap(), "page");
 }
+
+/// Press each element of `expected` and compare the log, which one action of the page can restart.
+fn presses(display: &mut Display, expected: &[(&str, &str)]) {
+    for (id, log) in expected {
+        let [x, y, ..] = support::bounds(display, id);
+        let at = (x + 60, y + 15);
+        send(
+            display,
+            [MouseDown(at.0, at.1, NONE), MouseUp(at.0, at.1, NONE)],
+        );
+        assert_eq!(display.host.text("log").unwrap_or_default(), *log, "{id}");
+    }
+}
+
+#[test]
+fn seeded_a_container_hears_a_press_before_its_child() {
+    let mut display = open(include_str!(
+        "../../../../apple/tool/tests/gestures/down-capture/app.contract"
+    ));
+    send(&mut display, [Resize((300, 800), 96), Expose]);
+    let expected = [
+        ("card", "card M I D P"),
+        ("stop", "stop M P"),
+        ("prevent", "prevent M I D P"),
+        ("off", "off M I D"),
+        ("plain", "plain M I"),
+        ("scroll", "scroll"),
+        ("pass", "pass P"),
+        ("blocked", "blocked"),
+        ("group", "group"),
+        ("move", "move D"),
+        ("inside", "inside D"),
+    ];
+    presses(&mut display, &expected);
+}
+
+#[test]
+fn seeded_a_container_hears_presses_that_what_is_in_it_keeps() {
+    let source = r##"component App:
+  state log = ""
+  state lower = false
+  action clear:
+    log = ""
+    lower = false
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${e.offsetX},${e.offsetY}; `
+  action say(what: string):
+    log = `${log}${what}; `
+  action lowers(e: PointerEvent):
+    lower = true
+    log = `${log}lowers ${e.offsetY}; `
+  view:
+    column width=300 height=400:
+      column pointerdowncapture=hear("field") width=300 height=40:
+        input id="name" aria-label="Name" value="" width=200 height=40
+      column pointerdowncapture=hear("range") width=300 height=40:
+        input id="level" type="range" value=50 aria-label="Level" pointerdown=hear("level") width=200 height=40
+      box id="edge" width=92 height=32 pointerdowncapture=hear("edge") border="4px solid red"
+      scroll height=40 width=200 pointerdowncapture=hear("list"):
+        box id="tall" width=100 height=40
+        box id="second" width=100 height=40 pointerdowncapture=hear("row") pointerdown=hear("down") pointerup=say("up")
+      column width=200 height=40 pointerdowncapture=hear("around"):
+        button "Fixed" id="fixed" margin-left=210 width=80 height=30 disabled=true
+      column width=200 height=40 pointerdowncapture=hear("first") pointerdown=hear("nearest"):
+        box id="moves" width=100 height=40 pointerup=say("up")
+      column width=200 height=(lower ? 80 : 40) padding-top=(lower ? 40 : 0) pointerdowncapture=lowers:
+        box id="low" width=100 height=40 pointerdowncapture=hear("inner") pointerdown=hear("box")
+      text log testId="log"
+      button press=clear testId="clear" position="absolute" top=380 left=0 width=40 height=20:
+        text "x"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 400), 96), Expose]);
+    let click = |x, y| [MouseDown(x, y, NONE), MouseUp(x, y, NONE)];
+    for (at, log) in [
+        // A text field and a slider keep the press, and the container still hears it.
+        ((20, 20), "field name 20,20;"),
+        ((20, 60), "range level 20,20; level level 20,20;"),
+        // The offset starts at the padding edge.
+        ((20, 100), "edge edge 16,16;"),
+        ((20, 140), "list tall 20,20;"),
+        // This button is outside the box of its column.
+        ((220, 170), "around fixed 220,10;"),
+        // The box holds the press and hears no down, so the nearest listener around it does.
+        ((20, 220), "first moves 20,20; nearest moves 20,20; up;"),
+        // Each listener keeps its place from before the first action moved it.
+        ((20, 260), "lowers 20; inner low 20,20; box low 20,20;"),
+    ] {
+        send(&mut display, click(at.0, at.1));
+        assert_eq!(heard(&mut display), log);
+    }
+    send(&mut display, [Wheel(20, 140, 400.)]);
+    support::show(&mut display);
+    send(&mut display, click(20, 140));
+    let expected = "list second 20,20; row second 20,20; down second 20,20; up;";
+    assert_eq!(heard(&mut display), expected);
+}
