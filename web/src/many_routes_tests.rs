@@ -323,3 +323,43 @@ component Field(label: string, loading: bool, act: action):
     assert_eq!(result.exit_code, 1);
     assert!(result.findings.iter().any(|d| d.message.contains("twice")));
 }
+
+/// The documents of `page` are projected again, because only some of them record a media event.
+/// By then the app is refused, which leaves them without a script.
+#[test]
+fn a_refused_app_with_early_media_events_reports_only_the_refusal() {
+    for media in [
+        r#"image "https://example.com/a.svg" alt="" load=hear"#,
+        r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#,
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  last "/last" render=build
+component App:
+  state heard = 0
+  state name = ""
+  action hear:
+    heard = heard + 1
+  action write(value: string):
+    name = value
+  view:
+    column:
+      if top(nav).name == "page" && top(nav).params.slug == "one":
+        {media}
+      text `${{heard}} ${{name}}`
+      input value=name input=write aria-label="Name"
+      if top(nav).name == "last":
+        button "Hear" press=hear aria-labelledby="missing"
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let manifest = r#"{"app":{"id":"dev.exact.media","name":"Media"},"web_previews":{"origin":"https://example.com"}}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let found = crate::build(&request).findings;
+        assert_eq!(found.len(), 1, "{media}: {found:?}");
+        assert!(found[0].message.contains("\"missing\""), "{found:?}");
+    }
+}

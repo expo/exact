@@ -171,9 +171,6 @@ impl Drop for Claim<'_> {
             cache.keep(&self.key, output);
         } else {
             cache.entries.remove(&self.key);
-            if let Some(bounded) = &mut cache.bounded {
-                bounded.longest.get_or_insert(0);
-            }
         }
         self.cache.ready.notify_all();
     }
@@ -181,7 +178,8 @@ impl Drop for Claim<'_> {
 
 /// The most text that a check keeps for documents that can repeat a script. A document past it
 /// prints its script again, with the same findings. Printing takes several times the memory of the
-/// script, so the workers of a check also print no more text than this at once.
+/// script, so the workers of a check also print no more text than this at once, judged by the
+/// longest script so far.
 const CHECK_BYTES: usize = 64 << 20;
 
 impl SharedActivationCache {

@@ -469,7 +469,7 @@ fn a_check_keeps_a_bounded_amount_of_script() {
     );
 }
 
-/// The first script of a check is printed alone. Then as many are printed at once as the limit
+/// A check prints scripts alone until one is finished. Then as many are printed at once as the limit
 /// holds of the longest one.
 #[test]
 fn a_check_prints_a_bounded_amount_of_script_at_once() {
@@ -498,7 +498,10 @@ fn a_check_prints_a_bounded_amount_of_script_at_once() {
     let refused = SharedActivationCache::for_check();
     drop(refused.output(key(0)).err());
     let _one = refused.output(key(1)).err().unwrap();
-    assert!(refused.lock().can_print(), "a refused script has no text");
+    assert!(
+        !refused.lock().can_print(),
+        "a refused script does not tell how long the others are"
+    );
 }
 
 #[test]

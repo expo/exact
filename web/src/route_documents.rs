@@ -44,9 +44,9 @@ pub(crate) struct Shared<'a> {
 }
 
 /// Whether a check can let each document go before it projects the next one. The steps after the
-/// projection read the documents only to publish them, except in two cases. The published plan
-/// must pass the split or the page policy of its release, and those read the documents. Equal
-/// scripts of a release also decide which page logs input.
+/// projection read the documents only to publish them, except in two cases. The split of the
+/// published plan can fail, and equal scripts of a release decide which page logs input. A page
+/// policy reads only markup that the publisher wrote, so no app can make it fail.
 pub(crate) fn drops_documents(
     plan: &plan::Plan<'_>,
     options: &Build,
@@ -1070,6 +1070,7 @@ pub(crate) fn project_again(
                 &mut census.boots,
             );
             if agree(&out.files, &out.activations, &out.modules) == logged {
+                forget_scripts(&out.files, activations, modules);
                 files.extend(out.files);
                 activations.extend(out.activations);
                 modules.extend(out.modules);
@@ -1234,6 +1235,19 @@ pub(crate) fn project_parallel(
     Ok(())
 }
 
+/// Before `pages` replace earlier ones. A page projected again can have no script left, as when the
+/// app is refused.
+fn forget_scripts(
+    pages: &BTreeMap<String, Vec<u8>>,
+    activations: &mut BTreeMap<String, Range<usize>>,
+    modules: &mut Modules,
+) {
+    for file in pages.keys() {
+        activations.remove(file);
+        modules.remove(file);
+    }
+}
+
 impl Out {
     fn finish_styles(&mut self, census: &mut census::Census) {
         census.css_sheet.finalize_files(
@@ -1246,11 +1260,7 @@ impl Out {
     }
 
     fn merge(&mut self, part: Self) {
-        // A page projected again can have no script left, as when the app is refused.
-        for file in part.files.keys() {
-            self.activations.remove(file);
-            self.modules.remove(file);
-        }
+        forget_scripts(&part.files, &mut self.activations, &mut self.modules);
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
         self.request_keys.extend(part.request_keys);
