@@ -1427,6 +1427,16 @@ fn modal_popover() -> Result<()> {
 #[ignore = "checks the commands and events of a dialog opened two ways in UIKit"]
 fn panel_commands() -> Result<()> {
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let entry = out.path().join("app.contract");
+    // Only UIKit adapts a popover to a sheet in a compact window.
+    let source = concat!(
+        include_str!("alerts/panel-commands.contract"),
+        r#"      button "Adaptive" press=reset popovertarget="adaptive"
+      column id="adaptive" popover="auto" navigationDetent="medium" toggle=changed width="100%" height="100%":
+        text "Panel content" height=44
+"#
+    );
+    fs::write(&entry, source)?;
     let product = build::build_app_core_from(
         Options {
             simulator: true,
@@ -1434,12 +1444,16 @@ fn panel_commands() -> Result<()> {
             reference: false,
         },
         "panel-commands",
-        &root().join("apple/tool/tests/alerts/panel-commands.contract"),
+        &entry,
     )?;
-    let device =
-        Simulator::named_for_automation(&format!("panel-commands-{}", std::process::id()))?;
-    device.install(&product)?;
     let test = include_str!("alerts/PanelCommands.swift").replace("BUNDLE_ID", &product.identifier);
-    observer::observe(&device.id, out.path(), &test, "Test Case")?;
+    for create in [Simulator::named_for_automation, Simulator::pad] {
+        let mut device = create(&format!("f3-popover-toggle-phones-{}", std::process::id()))?;
+        let result = device
+            .install(&product)
+            .and_then(|_| observer::observe(&device.id, out.path(), &test, "Test Case"));
+        device.delete()?;
+        result?;
+    }
     Ok(())
 }

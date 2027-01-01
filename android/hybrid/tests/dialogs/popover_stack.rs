@@ -167,3 +167,67 @@ fn a_popover_command_closes_a_native_alert() {
         assert_eq!(tail.open_stack.len(), open, "{presses:?}");
     }
 }
+
+#[test]
+fn toggle_reports_each_popover_transition_once() {
+    let (mut session, mut scene) = boot_popovers(
+        r#"component App:
+  state log = ""
+  state present = true
+  action changed(name: string, e: ToggleEvent):
+    log = `${log}${name}:${e.oldState}>${e.newState} `
+  action drop:
+    present = false
+  view:
+    main:
+      button "Show" testId="show" popovertarget="p" popovertargetaction="show"
+      button "Other" testId="other" popovertarget="q"
+      text log testId="log"
+      if present:
+        column id="p" popover="auto" toggle=changed("p"):
+          button "Hide" testId="hide" popovertarget="p" popovertargetaction="hide"
+          button "Remove" testId="drop" press=drop
+      column id="q" popover="auto" toggle=changed("q"):
+        text "Other panel"
+"#,
+    );
+    let mut expected = String::new();
+    for (now, (name, events)) in (1..).zip([
+        ("show", "p:closed>open "),
+        ("show", ""),
+        ("hide", "p:open>closed "),
+        ("show", "p:closed>open "),
+        ("other", "p:open>closed q:closed>open "),
+        ("back", "q:open>closed "),
+        ("show", "p:closed>open "),
+        ("outside", "p:open>closed "),
+        ("show", "p:closed>open "),
+        ("drop", ""),
+    ]) {
+        if matches!(name, "back" | "outside") {
+            let dialogs = scene.dialogs.as_ref().unwrap();
+            let row = dialogs
+                .dialogs
+                .iter()
+                .find(|row| dialogs.open_stack.contains(&row.node))
+                .unwrap();
+            if name == "outside" {
+                let outside = scene.any_by_test_id("log")[0];
+                assert!(session.dismiss_from_window(row.node, row.generation, outside, now));
+            } else {
+                assert!(session.dismiss_dialog(row.node, row.generation, true, now));
+            }
+            assert!(!session.dismiss_dialog(row.node, row.generation, true, now));
+        } else {
+            let node = scene.any_by_test_id(name)[0];
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, now));
+        }
+        pump_all(&mut session, &mut scene);
+        expected.push_str(events);
+        assert_eq!(
+            scene.texts_under(scene.any_by_test_id("log")[0]).concat(),
+            expected,
+            "{name}"
+        );
+    }
+}

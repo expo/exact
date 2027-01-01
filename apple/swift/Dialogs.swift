@@ -964,6 +964,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       dialogMenuChanged(self)
       reportStack()
+      if dialog?.kind == 3 { reportPopover(host, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       stopFollowingAnchor(controller)
@@ -1131,6 +1132,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     _ targets: [Presentation], timing: AlertClose, barrierSeq: UInt64 = 0
   ) {
     guard let host else { return }
+    for item in targets where item.popover { reportPopover(host, item.shown, open: false) }
     if timing == .afterPostedTurn {
       let dialogs = targets.compactMap { $0.popover ? nil : $0.shown }
       guard !dialogs.isEmpty else { return }
@@ -1207,7 +1209,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
   }
   private func retire(_ item: Presentation?) {
-    guard let (seq, target, popover) = item, !popover else { return }
+    guard let (seq, target, popover) = item else { return }
+    if popover {
+      if let host { reportPopover(host, target, open: false) }
+      return
+    }
     let barrier = closeBarrierSeq()
     guard pending != nil || (barrier > 0 && seq <= barrier) else { return postRetirement(target) }
     host?.worked("dialog-retirement-deferred", target.target.node)
@@ -1354,6 +1360,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 @MainActor @inline(__always) private func paintDialogBackdrop(
   _: some UIViewController, _: ExactSceneDialog, _: SessionView
 ) {}
+@MainActor private func reportPopover(_: some AnyObject, _: NativeTarget, open _: Bool) {}
 @MainActor private func dialogMenuChanged(_: some AnyObject) {}
 @MainActor private func announceBanner(_: some UIView, _: UInt32) {}
 

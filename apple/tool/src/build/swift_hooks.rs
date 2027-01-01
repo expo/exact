@@ -713,6 +713,7 @@ pub(super) struct SwiftHooks {
     pub clock: bool,
     pub alerts: bool,
     pub alert_default: bool,
+    pub popover_toggle: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub frame_timers: bool,

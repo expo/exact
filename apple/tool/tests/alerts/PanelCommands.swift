@@ -5,6 +5,17 @@ final class Observe: XCTestCase {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
     app.launch()
+    if app.frame.width < 600 {
+      app.buttons["Adaptive"].tap()
+      let panel = app.staticTexts["Panel content"]
+      XCTAssertTrue(panel.waitForExistence(timeout: 5))
+      XCTAssertGreaterThan(panel.frame.minY, app.frame.height / 3)
+      panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+        forDuration: 0.1,
+        thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.95)))
+      XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+      XCTAssertTrue(app.staticTexts["Toggles closed>open open>closed"].waitForExistence(timeout: 5))
+    }
     let modal = ["Close", "Request", "Script"]
     let popover = ["Hide", "Target", "Toggle", "Hide action", "Toggle action"]
     for opener in ["Popover", "Modal"] {
@@ -35,6 +46,10 @@ final class Observe: XCTestCase {
           command == "Request" || command == "Dismiss" ? "Opened cancel close" : "Opened close"
         XCTAssertTrue(
           app.staticTexts[sheet ? log : "Opened"].waitForExistence(timeout: 5),
+          "\(command) on \(opener) \(app.debugDescription)")
+        let changes = sheet ? "Toggles" : "Toggles closed>open open>closed"
+        XCTAssertTrue(
+          app.staticTexts[changes].waitForExistence(timeout: 5),
           "\(command) on \(opener) \(app.debugDescription)")
       }
     }

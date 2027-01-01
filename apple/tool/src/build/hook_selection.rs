@@ -114,6 +114,13 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.popover_toggle = reloadable
+            || plan.nodes.iter().any(|node| {
+                node.handlers
+                    .iter()
+                    .any(|h| plan.handler(h).event == exact_plan::EventKind::Toggle)
+                    && selection::has_prop(plan, &node, PropId::Popover)
+            });
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
