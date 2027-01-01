@@ -815,7 +815,9 @@ To call WatchKit from Swift, use `Platform.mainThread`. The application and devi
 #endif
 ```
 
-Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. You can also call packages such as `@exact/device` directly. The build names the package if its selected Swift provider cannot run on the Watch. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. You can also call packages such as `@exact/device` directly. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+
+A shared `app.rs` can read the clipboard on the phone and export a separate greeting for the Watch. If only the compiled code refers to a package operation without a Watch provider, the Watch build warns with the package name and omits the operation. Calling it on the Watch returns `E_UNSUPPORTED`. Naming the same operation in the Watch Contract is a build error.
 
 **Networking on a Watch**
 

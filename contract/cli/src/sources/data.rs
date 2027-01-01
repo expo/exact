@@ -118,7 +118,25 @@ impl Loader<'_, '_> {
             return Ok(());
         }
         let mut names = BTreeMap::new();
-        for (pkg, ops) in scanned {
+        for (pkg, mut ops) in scanned {
+            if target == Some("watchos") {
+                // A shared library can contain calls used only by the phone. Contract imports
+                // are resolved separately and still require a provider for every named call.
+                let supported = exact_module_schema::local::watchos_calls(&pkg);
+                let whole = ops.is_empty();
+                let before = ops.len();
+                if whole {
+                    ops.extend(supported.iter().map(|s| (*s).to_owned()));
+                } else {
+                    ops.retain(|name| supported.contains(&name.as_str()));
+                }
+                if ops.is_empty() || (!whole && ops.len() < before) {
+                    eprintln!("warning: watchOS omits unsupported calls to {pkg} in shared app code. They return E_UNSUPPORTED.");
+                }
+                if ops.is_empty() {
+                    continue;
+                }
+            }
             let imported = ImportedNames {
                 all: ops.is_empty(),
                 names: ops,
@@ -162,7 +180,11 @@ impl Loader<'_, '_> {
     pub(super) fn load_implicit_packages(&mut self) -> Result<(), Vec<crate::CompileError>> {
         if self.sources.manifest.is_none() {
             let mut clipboard = false;
-            if self.root_given.ends_with("app.contract") {
+            if self.cx.page_target.as_deref() == Some("watchos") {
+                if !self.app_root.join("watchos.ts").is_file() {
+                    self.load_compiled_packages(Some("watchos"))?;
+                }
+            } else if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
                     crate::Manifest::read_with_source_in(self.app_root, self.cx.policy.as_mut())
                 {
@@ -175,10 +197,6 @@ impl Loader<'_, '_> {
                     self.load_data_packages(&module, None, None)?;
                 }
                 self.load_compiled_packages(None)?;
-            } else if self.cx.page_target.as_deref() == Some("watchos")
-                && !self.app_root.join("watchos.ts").is_file()
-            {
-                self.load_compiled_packages(Some("watchos"))?;
             }
             let tags = self
                 .units

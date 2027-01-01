@@ -1,6 +1,14 @@
 //! What a plan links of the standard packages: each keeps only the calls that the app makes.
 use super::*;
 
+/// Packages opt in with the calls their Swift provider implements on watchOS.
+pub fn watchos_calls(package: &str) -> &'static [&'static str] {
+    [device::WATCHOS]
+        .into_iter()
+        .find_map(|(name, calls)| (package == name).then_some(calls))
+        .unwrap_or_default()
+}
+
 pub fn background_provider(
     plan: &exact_plan::Plan,
     id: &str,

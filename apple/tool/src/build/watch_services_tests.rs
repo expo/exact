@@ -202,34 +202,46 @@ fn watch_links_the_services_each_program_uses() {
     }
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compiles the clipboard provider against the watchOS SDK"]
+#[ignore = "builds a release Watch entry beside a phone-only clipboard call"]
 fn watch_names_a_package_it_cannot_link() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
-    let mut m = suite_app(app, "packages", "rs", 8080);
-    m.json["packages"] = json!(["@exact/clipboard"]);
-    m.json["grants"] = json!(["clipboard.read"]);
-    fs::write(app.join("app.json"), m.json.to_string()).unwrap();
-    let path = app.join("app.rs");
-    let code = fs::read_to_string(&path)
-        .unwrap()
-        .replace("exact_packages::device", "exact_packages::clipboard")
-        .replace("device::get_info", "clipboard::read_text")
-        .replace("device::get_network", "clipboard::read_text");
-    fs::write(path, code).unwrap();
-    let product = plan(app, &m.watch().unwrap().unwrap(), false).unwrap();
-    let sdk = sdk_tool(
-        "xcrun",
-        &strings(&["--sdk", "watchsimulator", "--show-sdk-path"]),
+    let fixture = root().join("apple/tool/tests/fixtures/watch-shared");
+    for name in ["app.json", "app.rs", "app.contract", "watch.contract"] {
+        fs::copy(fixture.join(name), app.join(name)).unwrap();
+    }
+    let m = contract::Manifest::read(app).unwrap();
+    let entry = m.watch().unwrap().unwrap();
+    let product = plan(app, &entry, false).unwrap();
+    assert!(
+        product.plan.modules.is_empty(),
+        "phone-only clipboard in the Watch plan"
+    );
+    assert!(product.provider_inputs().next().is_none());
+    let (bundle, _) = build_watch_bundle_mode(
+        app,
+        "dev.exact.suite.shared",
+        "Shared",
+        true,
+        &app.join("out"),
+    );
+    assert!(bundle.join("Shared").is_file());
+    fs::write(
+        app.join("watch.contract"),
+        r#"use readText, ClipboardText from "@exact/clipboard"
+component App:
+  mutation pasted as shape ClipboardText
+  action paste:
+    send pasted = readText()
+  view:
+    button "Paste" press=paste
+"#,
     )
     .unwrap();
-    let target = format!("arm64-apple-watchos{MINIMUM_OS}-simulator");
-    let error = product
-        .modules
-        .link(app, app, &sdk, &target, &mut vec![])
-        .unwrap_err();
+    let error = plan(app, &entry, false)
+        .err()
+        .expect("explicit Watch clipboard use");
     let why = error.to_string();
     assert!(
         why.contains("@exact/clipboard") && why.contains("watchOS"),

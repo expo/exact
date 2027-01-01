@@ -400,6 +400,8 @@ pub fn compile(
             app_code = true;
             app_http = app_code::sends(&manifest.json);
             services = exact_library_build::services_need(app, &manifest.json);
+            // With no provider, the carrier answers package calls with E_UNSUPPORTED.
+            services.packages &= !plan.modules.is_empty();
             Ok(())
         },
         |plan, id| modules.select(app, plan, id),

@@ -22,9 +22,18 @@ impl Modules {
             return Ok(());
         }
         if !local::app_owned(id) {
-            // Resolve precisely the slices selected by the plan. The watch SDK checks their
-            // Swift against the watch deployment target at link time.
             let package = local::provider_interface(id);
+            let supported = local::watchos_calls(package);
+            for row in plan
+                .modules
+                .iter()
+                .filter(|row| plan.str(row.package) == id)
+            {
+                let operation = plan.str(row.declared);
+                if !supported.contains(&operation) {
+                    return Err(format!("{package}.{operation} has no watchOS provider. Move this call to the phone entry."));
+                }
+            }
             let provider = native_views::local::apple_provider(app, Target::Ios, plan, id)
                 .map_err(|e| format!("{package} on watchOS: {}", e.message))?;
             if !provider.schema.views.is_empty()
