@@ -348,7 +348,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The name that a mounted canvas gives its surface.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(any(exact_world_models, not(exact_core_no_std)))]
     pub fn surface_name(&self, node: u32, generation: u32) -> Option<&str> {
         let session = self.session.as_ref()?;
         let slot = session.shown_target(&self.view.numbers, node, generation)?;

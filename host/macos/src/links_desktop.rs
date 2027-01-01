@@ -998,7 +998,7 @@ struct MacVideoSeek {{
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        crate::links::emit_world_view(selected, swift);
+        crate::links_optional::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }
@@ -1041,7 +1041,7 @@ struct MacVideoSeek {{
         @MainActor "drainMacWorldCommands(_ host: SessionView)" => [r#"{
   guard let s = host.session else { return }
   turnMacSurfaces(host)
-  while true {
+"#, optional(selected.archive_plan.world_models, "  host.drainModelCalls()\n"), r#"  while true {
     var tPtr: UnsafePointer<UInt8>?
     var mPtr: UnsafePointer<UInt8>?
     var tLen = 0

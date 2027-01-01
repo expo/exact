@@ -248,7 +248,9 @@ pub fn world_surface_selector(plan: &exact_plan::Plan, default: &str) -> String 
 }
 
 pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::SwiftHooks) {
-    let world_type = if selection.contact_surfaces.is_empty() {
+    let world_type = if selection.model_base.is_some() {
+        "ModelCanvas"
+    } else if selection.contact_surfaces.is_empty() {
         "WorldView"
     } else {
         "TwoContactWorldView"
@@ -290,8 +292,9 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
         out,
         "  @inline(__always) func canvasViewType(_ id: UInt32) -> UIView.Type? {{ {canvas_type} }}"
     );
-    emit_swift_hooks(
+    emit_hooks(
         out,
+        selection.model_base.is_some(),
         selection.worlds,
         &selection.world_selector,
         &selection.contact_surfaces,
@@ -300,8 +303,19 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
 }
 
 /// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
+#[cfg(test)]
 pub(super) fn emit_swift_hooks(
     out: &mut String,
+    worlds: bool,
+    selector: &str,
+    contacts: &[(String, u8)],
+    surfaces: bool,
+) {
+    emit_hooks(out, false, worlds, selector, contacts, surfaces)
+}
+fn emit_hooks(
+    out: &mut String,
+    models: bool,
     worlds: bool,
     selector: &str,
     contacts: &[(String, u8)],
@@ -369,6 +383,9 @@ pub(super) fn emit_swift_hooks(
     guard let s = session else { return }
 "#,
     );
+    if models {
+        out.push_str("    drainModelCalls()\n");
+    }
     if surfaces {
         out.push_str("    for view in views.values { (view as? SurfaceView)?.turned() }\n");
     }
@@ -1268,3 +1285,103 @@ fn public_exports(
 #[cfg(test)]
 #[path = "world_tests.rs"]
 mod tests;
+
+/// Only reachable calls select the session bridge. Every named game must
+/// install places, including when the page also mounts other games or drawers.
+pub fn check_model_calls(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    rows: &BTreeMap<String, String>,
+    host: &str,
+) -> std::result::Result<bool, String> {
+    let mut requested = BTreeMap::new();
+    exact_plan_analysis::arguments::model_call(plan, host, |call, name| {
+        let package = rows
+            .get(name)
+            .filter(|row| surface::drawer(row).is_none())
+            .ok_or_else(|| {
+                format!("Declare the game for {call} under worlds.{name} in app.json.")
+            })?;
+        requested.insert(name.to_owned(), package.clone());
+        Ok(())
+    })?;
+    if requested.is_empty() {
+        return Ok(false);
+    }
+    let games = linked(&root(), app, &requested).map_err(|e| e.to_string())?;
+    for (name, package) in requested {
+        let doc = world_audit::read_world_manifest(&games.dirs[&name], &package)
+            .map_err(|e| e.to_string())?;
+        if world_audit::world_setting(&doc, "models").and_then(toml::Value::as_bool) != Some(true) {
+            return Err(format!("For loadModel or unloadModel on {name}, install model places in {package} and set models = true in [package.metadata.exact.world]."));
+        }
+    }
+    Ok(true)
+}
+
+/// The request owns its UTF-8 strings until Swift returns it to the session.
+pub fn emit_model_calls(
+    captured: Option<CapturedInputs>,
+    base: &str,
+    header: &mut String,
+    swift: &mut String,
+) {
+    let prefix = CapturedInputs::session_prefix(captured, false);
+    *header += &include_str!("../../../world/include/exact_world_models.h").replace(
+        "#include \"exact_world.h\"",
+        "typedef struct ExactWorldHandle ExactWorldHandle;",
+    );
+    *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
+    *swift += &format!("typealias ModelCanvasBase = {base}\nlet takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n");
+}
+
+pub(super) fn model_base(enabled: bool, single: bool) -> Option<&'static str> {
+    enabled.then_some(if single {
+        "WorldView"
+    } else {
+        "TwoContactWorldView"
+    })
+}
+
+impl swift_hooks::SwiftHooks {
+    pub(super) fn link_models(
+        &self,
+        inputs: Option<CapturedInputs>,
+        sources: &mut Vec<PathBuf>,
+        header: &mut String,
+        swift: &mut String,
+    ) {
+        if let Some(base) = self.model_base {
+            emit_model_calls(inputs, base, header, swift);
+            sources.swift(true, "world/swift/WorldModels");
+            sources.swift(true, "world/swift/ModelCanvas");
+        }
+    }
+}
+#[test]
+fn select_only_reachable_model_calls_to_games_with_places() {
+    let app = root().join("apps/hello");
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool
+  action press:
+    if page.platform == "ios":
+      send shown = loadModel("first", "stage", "https://example.org/fox.model")
+    if page.platform == "macos":
+      send shown = unloadModel("second", "stage")
+  view:
+    column:
+      canvas surface=first() width=80 height=48
+      canvas surface=second() width=80 height=48
+      button "Preview" press=press
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut rows = BTreeMap::from([("first".into(), "exact-game-model-preview".into())]);
+    let check = |rows, host| check_model_calls(&app, &plan, rows, host);
+    assert!(check(&rows, "ios").unwrap());
+    assert!(check(&rows, "macos").unwrap_err().contains("worlds.second"));
+    rows.insert("second".into(), "exact-game-plant-life".into());
+    assert!(check(&rows, "macos").unwrap_err().contains("models = true"));
+    assert!(!check(&rows, "tvos").unwrap());
+}
