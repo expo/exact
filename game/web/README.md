@@ -259,6 +259,11 @@ Without usable timestamps, `gpuMs` is null and `passes` is empty. No readback
 delays a report. Run `bun test game/web/tests/frames.test.mjs` to check this path.
 
 `bun game/web/tests/seeds.mjs` runs the retained browser mutations.
+Name seeds to run only those: `bun game/web/tests/seeds.mjs wake loss`. Each
+edit in `tests/inject.mjs` names a text that must occur exactly once in the
+source it breaks. When you change that text, the build of the check page stops
+with `seed source missing` or `seed source repeated`, and
+`bun test game/web/tests/tables.test.mjs` reports it without a browser.
 `--record` on the acceptance command records bytes and timings in
 `measurements.json`. `seeds.json` records which mutations were refused by their
 own acceptance assertion. Counters, mutation hooks and the timing loop exist only
