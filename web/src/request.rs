@@ -205,6 +205,7 @@ impl Server {
         let public = census.prepare_requests.clone().unwrap_or_default();
         public::check(plan, &public).map_err(projection::unsupported)?;
         let recipe = Recipe::new(plan, census, shared, files, &public);
+        let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
         // The one document of a client shell has the markup of its root page.
@@ -233,7 +234,12 @@ impl Server {
                         )
                     };
                     let row = match policy(plan, &routes, &sample, Some(&public)) {
-                        policy @ Policy::Render(..) => shell(policy),
+                        policy @ Policy::Render(..) => {
+                            match public::required_package(plan, &packages, i) {
+                                Some(why) => Some((Policy::Refuse(why), None)),
+                                None => shell(policy),
+                            }
+                        }
                         policy => Some((policy, None)),
                     };
                     interactive.extend(row.map(|row| (i, row)));

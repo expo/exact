@@ -947,7 +947,9 @@ With `"modules": ["app-sources"]`, the host can still answer `lookup` when the b
 
 Name only `lookup` in `prepare_public`. On `/details/7`, the document shows the host's answer and the empty status. The browser asks for notification status when the visitor returns to the list. A read whose gate depends on a private source stays in the browser too.
 
-If a request route always needs a package operation, preparation names the route and operation. If the URL or a reply opens the gate, log `answer.refusal` and serve the published shell or your own error page. Keep the diagnostic out of the response.
+The page beneath the requested one reads its resources too. Give a package read in its component a gate on the route, such as `when top(nav).name == "list"`. Buttons and other actions can use package operations anywhere, because the server runs no action.
+
+If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. Other routes still render. Log the refusal and serve the published shell or your own error page. Keep the diagnostic out of the response.
 
 ### URL snapshots
 

@@ -640,17 +640,25 @@ fn app_source_manifest_only() {
 
 #[test]
 fn app_source_rust_export_in_the_same_bundle_is_not_public() {
-    let raw = contract::compile(FIXTURE).unwrap();
-    let mut plan = Plan::new(&raw);
-    plan.facts.app_module.owned_sources = true;
-    plan.facts.app_module.exports.insert("lookup".into());
-    plan.facts.modules.bundled_app_ts = true;
-    let public = BTreeSet::from(["lookup".into()]);
-    public::check(&plan, &public).unwrap();
-    plan.facts.modules.rust_sources = Box::new(["lookup".into()]);
-    assert!(public::check(&plan, &public)
-        .unwrap_err()
-        .contains("lookup()"));
+    let manifest = OWNED.replacen('{', r#"{"rust":{"module":{"package":"letters"}},"#, 1);
+    let source = edit(&[(
+        "  action again:",
+        "  resource count = letters(route.params.id) when open as shape number else empty()\n  action again:",
+    )]);
+    let files = [
+        ("app.ts", APP),
+        (
+            "logic/Cargo.toml",
+            "[package]\nname = \"letters\"\nedition = \"2021\"\n[workspace]\n",
+        ),
+        (
+            "logic/src/lib.rs",
+            "#[no_mangle]\npub extern \"C\" fn letters() {}\n",
+        ),
+    ];
+    let app = app_of(&manifest, &source, &files);
+    let error = prepare_public(app.path(), &["letters"]).err().unwrap();
+    assert!(error[0].message.contains("letters()"), "{error:?}");
 }
 
 fn notifications(gate: &str) -> String {
@@ -669,34 +677,44 @@ fn app_source_other_package() {
 
 #[test]
 fn app_source_active_package_names_the_read_and_route() {
-    let prepare = |gate| {
-        prepared_with(
-            PACKAGES,
-            &notifications(gate),
-            &[("app.ts", APP)],
-            &["lookup"],
-        )
+    let refused = |server: &Server, url: &str, route: &str| {
+        let page =
+            render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
+        assert!(page.html.is_empty());
+        let why = page.refusal.unwrap();
+        let needs = format!("{route} needs notificationStatus()");
+        assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
     };
-    let why = prepare("open").err().unwrap();
-    assert!(
-        why.contains("notificationStatus()") && why.contains("detail"),
-        "{why}"
+    let settings = (
+        "render=request\n",
+        "render=request\n    settings \"/settings\" render=request\n",
     );
+    for (gate, url, route, others) in [
+        ("open", "/details/8", "detail", false),
+        // A path parameter is never empty, so the route alone opens this gate.
+        ("route.params.id != \"\"", "/details/8", "detail", false),
+        ("route.params.id == \"8\"", "/details/8", "/details/8", true),
+        ("route.name == \"settings\"", "/settings", "settings", true),
+    ] {
+        let source = notifications(gate).replacen(settings.0, settings.1, 1);
+        let server = prepared_with(PACKAGES, &source, &[("app.ts", APP)], &["lookup"]).unwrap();
+        refused(&server, url, route);
+        if others {
+            seven(&server);
+        }
+    }
+    let server = prepared_with(PACKAGES, PACKAGE, &[], &[]).unwrap();
+    refused(&server, "/details/7", "detail");
+}
 
-    let server = prepare("route.params.id == \"8\"").unwrap();
+#[test]
+fn app_source_answers_beside_the_package_actions_of_a_reader() {
+    let source = notifications("!open")
+        .replace("NotificationStatus from", "NotificationStatus, requestNotificationPermission, scheduleLocal from")
+        .replace("  action again:", "  mutation answer as shape NotificationStatus refreshes status\n  action allow:\n    send answer = requestNotificationPermission()\n  action remind:\n    scheduleLocal(id=\"lamp\", title=\"Ready\", tapUrl=path(\"list\"))\n  action again:")
+        .replace("        text item.title", "        button \"Allow\" press=allow\n        button \"Remind\" press=remind\n        text item.title");
+    let server = prepared_with(PACKAGES, &source, &[("app.ts", APP)], &["lookup"]).unwrap();
     seven(&server);
-    let page = render_public(&server, "/details/8", LIMITS, no_get, |_| {
-        panic!("unexpected call")
-    })
-    .unwrap();
-    assert!(page.html.is_empty());
-    let why = page.refusal.unwrap();
-    assert!(
-        why.contains("notificationStatus()")
-            && why.contains("/details/8")
-            && why.contains("package"),
-        "{why}"
-    );
 }
 
 #[test]

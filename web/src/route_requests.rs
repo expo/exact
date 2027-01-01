@@ -352,10 +352,17 @@ fn own_params(table: &exact_route::Table, route: usize) -> Vec<u16> {
 /// A gate at a document whose top route is `name`, holding the parameters `own` where it is a
 /// route of the table: the gate folded there (`on_route`) and its value (`at`). The launch script
 /// and the choice of the startup boundary both decide by it (LLP 1162.000 D4).
-pub(crate) fn decide(gate: &Term, own: Option<&[u16]>, name: &str) -> (Term, Option<Value>) {
+fn decide(gate: &Term, own: Option<&[u16]>, name: &str) -> (Term, Option<Value>) {
     let gate = own.map_or_else(|| gate.clone(), |own| on_route(gate, own));
     let value = at(&gate, name, &mut vec![]);
     (gate, value)
+}
+
+/// Whether `gate` is true at every address of `route`.
+pub(crate) fn holds(plan: &Plan, gate: &Term, route: usize) -> bool {
+    let own = own_params(plan.route_table(), route);
+    let name = plan.str(plan.routes[route].name);
+    decide(gate, Some(&own), name).1 == Some(Value::Bool(true))
 }
 
 /// `t` at a URL whose route holds the parameters `own`: each is a nonempty path segment there,
