@@ -38,10 +38,11 @@ pub(crate) fn types(
     output: &ToolOutput<'_>,
     roots: Option<&crate::snapshot::PackageRoots>,
     work: &crate::snapshot::CheckerWork,
+    cache: Option<&exact_native_cache::Cache>,
 ) -> Result<ToolDigest, BuildError> {
     run(checker, stage, req, source, output, roots, work)?;
     let name = if is_bun(checker) { "bun" } else { "tsc" };
-    tools::digest(name, checker, req.mode, output)
+    tools::digest(name, checker, cache, output)
 }
 
 /// Check the staged sources. This calls `output` once, after it has written its files.

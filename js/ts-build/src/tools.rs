@@ -4,16 +4,20 @@ use exact_native_cache::Cache;
 use sha2::{Digest, Sha256};
 use std::{fs, io, path::Path, process::Command, time::SystemTime};
 
-/// The programs have tens of megabytes. A development build takes what an earlier one found out
-/// while the file is the same. A release reads each of them.
+/// Where a build that starts the programs itself finds what an earlier one learned about them. They
+/// have tens of megabytes. A release reads each of them.
+pub(crate) fn record(mode: BuildMode) -> Option<Cache> {
+    (mode != BuildMode::Release).then(Cache::local).flatten()
+}
+
+/// Pass a `cache` only if `output` starts the program. Another runner's answer belongs to its caller.
 pub(crate) fn digest(
     name: &str,
     binary: &Path,
-    mode: BuildMode,
+    cache: Option<&Cache>,
     output: &ToolOutput<'_>,
 ) -> Result<ToolDigest, BuildError> {
-    let cache = (mode != BuildMode::Release).then(Cache::local).flatten();
-    identify(name, binary, cache.as_ref(), SystemTime::now(), output)
+    identify(name, binary, cache, SystemTime::now(), output)
 }
 
 fn identify(
@@ -50,6 +54,10 @@ fn identify(
 /// A script can start another program, and so can a `bun` that a version manager installs. Their
 /// own files do not tell which version answers.
 fn is_script(binary: &Path) -> bool {
+    let batch = |ext: &std::ffi::OsStr| ["bat", "cmd"].iter().any(|b| ext.eq_ignore_ascii_case(b));
+    if binary.extension().is_some_and(batch) {
+        return true;
+    }
     let mut start = [0; 2];
     let read = fs::File::open(binary).and_then(|mut f| io::Read::read_exact(&mut f, &mut start));
     read.is_ok() && start == *b"#!"

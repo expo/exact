@@ -1,6 +1,5 @@
 //! Cache only complete, admitted development products from an isolated snapshot.
 use super::*;
-use exact_native_cache::Cache;
 use std::io;
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -82,6 +81,7 @@ pub(super) fn product(
     let tools = Tools::resolve()?;
     let mut roots = req.dep_root.is_none().then(snapshot::PackageRoots::default);
     let snapshot = checked_snapshot(req, env, roots.as_mut())?;
+    let cache = tools::record(req.mode);
     let build = |map: Option<&mut String>| {
         let b = build_staged(
             &tools,
@@ -92,6 +92,7 @@ pub(super) fn product(
             &snapshot,
             publication,
             direct,
+            cache.as_ref(),
         )?;
         let actor = publication.actor();
         if b.fetch.as_ref().is_some_and(|lines| {
@@ -137,11 +138,11 @@ pub(super) fn product(
             .then(|| b.bundle_mjs.to_string());
         Ok((esm, manifest, bytes))
     };
-    if req.mode == BuildMode::Release || map.is_some() {
+    if map.is_some() {
         return build(map);
     }
     let build = || build(None);
-    let Some(cache) = Cache::local() else {
+    let Some(cache) = &cache else {
         return build();
     };
     let Ok(key) = key(
@@ -152,7 +153,7 @@ pub(super) fn product(
         publication,
         kept,
         direct,
-        &cache,
+        cache,
     ) else {
         return build();
     };

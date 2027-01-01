@@ -106,6 +106,30 @@ fn other_contents_with_the_same_size_and_time_are_read() {
     assert_eq!(work, [1, 1]);
 }
 
+/// A folder that comes back holds the files with the times and the identities they had.
+#[test]
+fn a_file_replaced_while_it_was_read_is_read_again() {
+    let mut app = App::settled(&[("app.ts", &format!("import \"./lib/kept\";\n{ROWS}"))]);
+    for (folder, text) in [("lib", ROWS), ("other", SECRETS)] {
+        fs::create_dir(app.dir.path().join(folder)).unwrap();
+        app.write(&format!("{folder}/kept.ts"), text);
+    }
+    app.session.cache.scripts.read = |file| {
+        let lib = file.parent().unwrap();
+        let other = lib.with_file_name("other");
+        if lib.ends_with("lib") && other.exists() {
+            fs::rename(lib, lib.with_file_name("first"))?;
+            fs::rename(other, lib)?;
+        }
+        fs::read_to_string(file)
+    };
+    assert_eq!(app.compile("web").0.len(), 1);
+    let at = |name| app.dir.path().join(name);
+    fs::rename(at("lib"), at("second")).unwrap();
+    fs::rename(at("first"), at("lib")).unwrap();
+    assert_eq!(app.compile("web").0, [""; 0]);
+}
+
 #[test]
 fn a_removed_import_and_a_removed_file_reach_nothing() {
     let entry = format!("import \"./kept\";\n{ROWS}");

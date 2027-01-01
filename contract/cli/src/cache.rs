@@ -9,8 +9,9 @@
 //!   `(canonical_path, sha256(bytes))`.
 //! - `Scripts`: the imports, exports, grants and native calls of each TypeScript file that
 //!   `app.ts` reaches. A file is read again unless its size, its times and its identity are as they
-//!   were, and parsed again only if its text changed.
-//! - Bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
+//!   were, and parsed again only if its text changed. It is dropped after eight walks that did
+//!   not reach it, and no number of files limits it.
+//! - Elsewhere, bounded LRU eviction (`MAX_CACHE_ENTRIES = 1,024`) so long-running `exact dev` and
 //!   `exact dev-preflight` sessions keep bounded memory with zero process-wide state (`P12`).
 //!
 //! The session also keeps one plan and the inputs needed to validate it.

@@ -26,6 +26,8 @@ pub(crate) struct Scripts {
     pub(crate) parses: u64,
     /// A test moves the clock past the seconds in which a file settles.
     pub(crate) now: fn() -> SystemTime,
+    /// A test replaces a file while it is read.
+    pub(crate) read: fn(&Path) -> std::io::Result<String>,
 }
 
 impl Default for Scripts {
@@ -36,6 +38,7 @@ impl Default for Scripts {
             reads: 0,
             parses: 0,
             now: SystemTime::now,
+            read: |file| std::fs::read_to_string(file),
         }
     }
 }
@@ -57,14 +60,18 @@ impl Scripts {
     /// The script at `file`, or nothing when it cannot be read. A file with the stamp it had is not
     /// read, and one with the contents it had is not parsed.
     pub(super) fn get(&mut self, file: &Path) -> Option<Arc<Script>> {
-        let stamp = Stamp::settled(file, (self.now)()).ok().flatten();
+        let now = (self.now)();
+        let settled = || Stamp::settled(file, now).ok().flatten();
+        let stamp = settled();
         let kept = self.files.get_mut(file);
         if let Some(kept) = kept.filter(|kept| stamp.is_some() && kept.stamp == stamp) {
             kept.walk = self.walk;
             return Some(Arc::clone(&kept.script));
         }
         self.reads += 1;
-        let text = std::fs::read_to_string(file).ok()?;
+        let text = (self.read)(file).ok()?;
+        // A file that was replaced in the meantime is read again.
+        let stamp = stamp.filter(|stamp| settled().as_ref() == Some(stamp));
         let same = self.files.get(file).filter(|kept| kept.script.text == text);
         let script = match same {
             Some(kept) => Arc::clone(&kept.script),

@@ -83,11 +83,40 @@ fn a_tool_written_a_moment_ago_is_read_each_time() {
 fn a_launcher_is_asked_for_its_version_each_time() {
     let dir = tempfile::tempdir().unwrap();
     let cache = Cache::new(dir.path().join("cache"), 1 << 20);
-    for (name, text) in [("bun", "1.4.5"), ("tsc", "#!/bin/sh")] {
-        let tool = dir.path().join(name);
+    for (name, file, text) in [
+        ("bun", "bun", "1.4.5"),
+        ("tsc", "tsc", "#!/bin/sh"),
+        ("tsc", "tsc.CMD", "@node tsc.js"),
+    ] {
+        let tool = dir.path().join(file);
         fs::write(&tool, text).unwrap();
         for _ in 0..2 {
-            assert_eq!(identified(name, &tool, &cache, later()).1, 1, "{name}");
+            assert_eq!(identified(name, &tool, &cache, later()).1, 1, "{file}");
         }
     }
+}
+
+#[test]
+fn a_release_has_no_record() {
+    assert!(record(BuildMode::Release).is_none());
+    let development = record(BuildMode::Development {
+        skip_typecheck: false,
+    });
+    assert_eq!(development.is_some(), Cache::local().is_some());
+}
+
+/// The record answers for a file that did not change, so an answer put there shows who takes it.
+#[test]
+fn only_a_build_with_a_record_takes_a_digest_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::new(dir.path().join("cache"), 1 << 20);
+    let tool = dir.path().join("tsc");
+    fs::write(&tool, "7.0.2").unwrap();
+    let recorded = || Ok::<_, io::Error>("recorded".to_owned());
+    cache.fact(&tool, "sha256", later(), recorded).unwrap();
+    assert_eq!(sha256(&tool, Some(&cache), later()).unwrap(), "recorded");
+    let found = identified("tsc", &tool, &cache, later()).0;
+    assert_eq!(found.sha256, "recorded");
+    let read = sha256_hex(b"7.0.2");
+    assert_eq!(sha256(&tool, None, later()).unwrap(), read);
 }
