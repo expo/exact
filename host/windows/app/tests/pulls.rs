@@ -359,6 +359,41 @@ fn a_finger_pans_only_what_refreshes_and_keeps_no_press() {
 }
 
 #[test]
+fn a_finger_on_a_slider_a_field_or_a_scroll_bar_keeps_its_drag() {
+    let page = Page::open(
+        r#"component App:
+  state level = 5
+  state name = ""
+  state asked = 0
+  action reload:
+    asked = asked + 1
+  action set(next: string):
+    name = next
+  action slide(next: number):
+    level = next
+  view:
+    column width=400:
+      scroll testId="feed" height=200 width=240 refresh=reload:
+        input type="range" min="0" max="10" value=level input=slide testId="slider" aria-label="Level" height=40
+        input type="range" min="0" max="10" value=level input=slide disabled=true testId="off" aria-label="Fixed" height=40
+        input value=name input=set testId="field" aria-label="Name" height=40
+        button "Press" press=reload testId="button" height=40
+        column height=900 flex-shrink=0
+"#,
+    );
+    let targets = page.display.targets();
+    let pans = |name: &str| {
+        let [x, y, w, h] = bounds(&page.display, name);
+        targets.pans(x + w / 2, y + h / 2)
+    };
+    assert!(!pans("slider"));
+    assert!(!pans("field"));
+    assert!(pans("off") && pans("button"));
+    let [x, y, w, h] = bounds(&page.display, "feed");
+    assert!(!targets.pans(x + w - 4, y + h / 2), "the scroll bar");
+}
+
+#[test]
 fn a_pull_goes_to_the_innermost_scroller_whose_content_is_at_the_top() {
     let mut page = Page::open(KEYS);
     page.finger("inner", 128);

@@ -511,6 +511,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     shown = None;
                     watch = Default::default();
                     sizes = Default::default();
+                    #[cfg(feature = "gtk-refresh")]
+                    {
+                        pulls = Default::default();
+                    }
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;

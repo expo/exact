@@ -158,6 +158,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.handlers(node).any()
     }
 
+    /// Whether a finger drags something in this control: the thumb of a slider or a selection.
+    pub fn drags(&self, node: u32) -> bool {
+        self.enabled(node) && (self.editable(node) || self.kind(node) == Some(Kind::Range))
+    }
+
     fn refreshes(&self, node: u32) -> bool {
         self.enabled(node) && !self.inert(node) && self.engine.pull_state(node).pulls
     }

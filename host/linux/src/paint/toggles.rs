@@ -201,21 +201,25 @@ pub(super) fn progress(
     frame.fill(done, round, clip, accent);
 }
 
-/// The sign of a refresh: the ring of an unknown progress on a disc, which comes down from the top
-/// of the scroller `port` with `part` of a pull.
+/// Where the sign of a refresh is, which comes down from the top of the scroller `port` with `part`
+/// of a pull.
+#[cfg(feature = "pull-refresh")]
+pub(super) fn refresh_disc(port: Rect, part: f32) -> Rect {
+    const SIDE: i32 = 36;
+    let down = crate::travel::Travel::place(part, SIDE as f32).round() as i32;
+    Rect::new(port.x + (port.w - SIDE) / 2, port.y + down, SIDE, SIDE)
+}
+
+/// The sign of a refresh: the ring of an unknown progress on a disc.
 #[cfg(feature = "pull-refresh")]
 pub(super) fn refresh(
     out: &mut Painted,
     grid: Grid,
-    port: Rect,
+    disc: Rect,
     clip: Clip,
     part: f32,
     (palette, alpha, flags): (Palette, u32, u32),
 ) {
-    const SIDE: i32 = 36;
-    let down = crate::travel::Travel::place(part, SIDE as f32).round() as i32;
-    let disc = Rect::new(port.x + (port.w - SIDE) / 2, port.y + down, SIDE, SIDE);
-    let clip = clip.within(port);
     let alpha = (alpha as f32 * part).round() as u32;
     let rect = grid.rect(disc);
     let radii = [(rect.w / 2, rect.h / 2); 4];

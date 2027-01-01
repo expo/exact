@@ -1388,7 +1388,20 @@ fn node<'scene, const HARDWARE: bool>(
             #[cfg(feature = "pull-refresh")]
             if let Some(part) = view.pulls.and_then(|pulls| pulls.sign(id)) {
                 finish::<HARDWARE>(&mut out.frame, batch, native);
-                toggles::refresh(out, grid, rect, from.clip, part, (palette, alpha, flags));
+                let disc = toggles::refresh_disc(rect, part);
+                let clip = from.clip.within(rect);
+                #[cfg(feature = "drawn-elsewhere")]
+                {
+                    #[cfg(feature = "poses")]
+                    let upright = !from.posed;
+                    #[cfg(not(feature = "poses"))]
+                    let upright = true;
+                    let seen = disc.intersect(clip.rect);
+                    if upright && native.shows(id, Kind::Progress, seen, false) {
+                        native.turn(&mut out.frame);
+                    }
+                }
+                toggles::refresh(out, grid, disc, clip, part, (palette, alpha, flags));
             }
         }
     }

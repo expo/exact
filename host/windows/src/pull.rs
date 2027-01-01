@@ -1,10 +1,11 @@
 //! Pull to refresh in a window (LLP 1271.005 D16): where a finger pans, and what a pull leaves to
 //! the page.
 use crate::{turns::position, Host, Input, Puller, Sources, Targets, Viewport};
-use display::{Painted, Rect};
+use display::{bars::bars, Painted, Rect};
 use std::sync::{Arc, Mutex};
 
-/// The ports of the scrollers with `refresh`, and the elements that keep the press of a finger.
+/// The ports of the scrollers with `refresh`, and the elements and scroll bars that keep the press
+/// of a finger.
 #[derive(Default)]
 struct Zones {
     ports: Vec<Rect>,
@@ -77,7 +78,8 @@ impl Viewport {
             #[cfg(not(feature = "surfaces"))]
             false
         };
-        let keep = painted.controls.iter().filter(|c| canvas(c.node));
+        let controls = painted.controls.iter();
+        let keep = controls.filter(|c| canvas(c.node) || host.drags(c.node));
         #[cfg(feature = "pointers")]
         let keep = keep.chain(
             painted
@@ -86,7 +88,11 @@ impl Viewport {
                 .map(|(c, _)| c)
                 .filter(|c| host.follows_pointer(c.node)),
         );
-        let keep = keep.map(|c| c.rect.intersect(c.clip)).collect();
+        let keep = keep.map(|c| c.rect.intersect(c.clip));
+        let bars = (painted.scrollers.iter())
+            .flat_map(|port| bars(host.snapshot(), port).into_iter().flatten())
+            .map(|(_, bar)| bar.track);
+        let keep = keep.chain(bars).collect();
         *self.targets.pulls.0.lock().unwrap() = Zones { ports, keep };
     }
 }

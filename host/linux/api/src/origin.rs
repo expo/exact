@@ -227,6 +227,7 @@ pub fn field_actions(plan: &Plan) -> bool {
                 || handles(Submit)
                 || handles(Intersect)
                 || handles(Resize)
+                || handles(Refresh)
                 || handles(Truncationchange)
                 || (handles(Input) && handles(Change))
         })
