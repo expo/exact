@@ -829,7 +829,7 @@ impl Loader<'_, '_> {
         }
         let refused = self.check_namespaces(index, &uses, unique)?;
         let mut names = unique[index].clone();
-        let mut table = self.units[index]
+        let table = self.units[index]
             .file
             .routes
             .as_ref()
@@ -840,7 +840,14 @@ impl Loader<'_, '_> {
             }
             // The router already occupies the root slot. It has no module binding.
             if table == Some(target) {
-                table = None;
+                if targets[..line].contains(&target) {
+                    return Err(name_error(
+                        "analyze-routes-not-root",
+                        "The app root already imports this route table. Remove the repeated import"
+                            .into(),
+                        u.span,
+                    ));
+                }
                 continue;
             }
             // These imports read direct shape declarations, so reciprocal

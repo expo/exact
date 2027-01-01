@@ -785,12 +785,14 @@ fn root_imports_one_ordered_route_table() {
     assert_eq!(error.related[0].file.as_deref(), Some(table.as_path()));
 
     app.write("routes.contract", routes);
-    app.write(
-        "app.contract",
-        &entry.replace(view, &format!("{routes}{view}")),
-    );
-    assert_eq!(
-        session.compile_path(&path).err().unwrap().id,
-        "analyze-routes-not-root"
-    );
+    for extra in [routes, "use nav from \"./routes.contract\"\n"] {
+        app.write(
+            "app.contract",
+            &entry.replace(view, &format!("{extra}{view}")),
+        );
+        assert_eq!(
+            session.compile_path(&path).err().unwrap().id,
+            "analyze-routes-not-root"
+        );
+    }
 }
