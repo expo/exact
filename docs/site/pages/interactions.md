@@ -1149,7 +1149,7 @@ component App:
     column padding=16 gap=8 align-items="flex-start":
       for name in ["Lunch", "Tickets"] key=name:
         button name id=`row-${name}` press=inspect(name) testId=name
-      column id="details" popover="auto" padding=16 testId="details":
+      column id="details" popover="auto" position-area="right span-bottom" padding=16 testId="details":
         text `About ${subject}` testId="about"
 ```
 
