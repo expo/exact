@@ -58,11 +58,13 @@ extension SessionView {
 
 @MainActor private final class SheetSelection: NSObject {
   static let key = unsafeBitCast(SheetSelection.self, to: UnsafeRawPointer.self)
+  weak var page: UIViewController?
   let complete: (Bool) -> Void
 
   private(set) var edited = false
 
-  init(_ field: UIView, _ complete: @escaping (Bool) -> Void) {
+  init(_ field: UIView, page: UIViewController, _ complete: @escaping (Bool) -> Void) {
+    self.page = page
     self.complete = complete
     super.init()
     // An edit followed by Undo leaves the same string.
@@ -81,13 +83,16 @@ extension SessionView {
 }
 
 @MainActor func finishSheetSelection(_ host: SessionView) {
-  if let pending = host.takeSheetSelection() { pending.complete(!pending.edited) }
+  if let pending = host.takeSheetSelection(waitForDismissal: true) {
+    pending.complete(!pending.edited)
+  }
 }
 
 extension SessionView {
-  fileprivate func takeSheetSelection() -> SheetSelection? {
+  fileprivate func takeSheetSelection(waitForDismissal: Bool = false) -> SheetSelection? {
     guard let pending = objc_getAssociatedObject(self, SheetSelection.key) as? SheetSelection
     else { return nil }
+    if waitForDismissal, let page = pending.page, retiringSheet(self, page) { return nil }
     objc_setAssociatedObject(self, SheetSelection.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return pending
   }
@@ -110,19 +115,19 @@ extension SessionView {
     // Dismissing the keyboard can publish a layout revision while UIKit animates.
     let current = matchesRangeRevision(words) && !unsettled.contains(id)
     let text = field.textInputText
-    let pending = SheetSelection(field) { [weak self, weak field, owner = session] finished in
+    let pending = SheetSelection(field, page: page) {
+      [weak self, weak field, owner = session] finished in
       guard let self, self.session == owner else { return }
       let i = words.startIndex
       guard finished, current, let field, self.views[id] === field,
-        self.snapshot?.node(id)?.generation == words[i + 1].1
+        self.snapshot?.node(id)?.generation == words[i + 1].1,
+        self.dirtyFields[id] == nil, field.textInputText.utf8.elementsEqual(text.utf8),
+        !isCovered(field), let window = self.window, field.window === window
       else { return self.postSelection(ticket, "unavailable") { .unavailable } }
       guard field.markedTextRange == nil else {
         return self.postSelection(ticket, "composing") { .composing }
       }
-      guard self.dirtyFields[id] == nil,
-        field.textInputText.utf8.elementsEqual(text.utf8),
-        !isCovered(field), let window = self.window,
-        field.isFirstResponder || self.focusIsFree(in: window)
+      guard (KeyboardHost.firstResponder(in: window) as? UITextInput)?.markedTextRange == nil
       else { return self.postSelection(ticket, "unavailable") { .unavailable } }
       self.applyFocusCommand(2, id)
       self.answerSelection(ticket, words, unsettled, checkedRevision: true)

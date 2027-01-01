@@ -1,6 +1,8 @@
 routes nav:
   home "/":
-    picker "/picker" modal
+    picker "/picker" modal:
+      full "/picker/full"
+    other "/other" modal
 component App:
   state draft = "A猫B"
   state answer = "none"
@@ -18,6 +20,19 @@ component App:
     picking = false
     nav = back(nav)
     restore()
+  action stackFull:
+    nav = push(nav, "/picker/full")
+  action closeBoth:
+    picking = false
+    nav = back(back(nav))
+    restore()
+  action cover:
+    picking = false
+    nav = push(back(nav), "/other")
+    restore()
+  action editTitle:
+    closePicker()
+    setRangeText("title", "X", 0, 0, "end")
   action redirect:
     closePicker()
     focus("draft")
@@ -31,12 +46,20 @@ component App:
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` position="absolute" inset=0 padding=80:
+            input id="title" aria-label="Title" height=44
             textarea id="draft" bind=draft aria-label="Draft" height=80
             button "Open" press=open
             button "Reset" press=reset
+            button "Restore" press=restore
             text `${answers} ${answer}`
+        elif e.name == "full":
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" background-color="white" position="absolute" inset=0 padding=80:
+            button "Both" press=closeBoth
         else:
           column navigationKey=`${e.id}` position="absolute" inset=0 padding=80:
             input aria-label="Search" height=44
+            button "Stack" press=stackFull
+            button "Cover" press=cover
             button "Cancel" press=closePicker
+            button "Edit" press=editTitle
             button "Redirect" press=redirect

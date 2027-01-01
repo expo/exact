@@ -6,10 +6,12 @@ extension FieldChecks {
       Task { @MainActor in await checkVerticalInput(host) }
       return
     }
-    if let host, CommandLine.arguments.contains("--route-selection") {
-      Task { @MainActor in await checkRouteSelection(host) }
-      return
-    }
+    #if NAVIGATION
+      if let host, CommandLine.arguments.contains("--route-selection") {
+        Task { @MainActor in await checkRouteSelection(host) }
+        return
+      }
+    #endif
     let sheet = CommandLine.arguments.contains("--sheet")
     if let host, sheet || CommandLine.arguments.contains("--stack") {
       Task { @MainActor in await checkFocus(host, sheet: sheet) }
@@ -449,7 +451,7 @@ extension FieldChecks {
     ]
   }
 
-  @MainActor private func shows(_ text: String) -> Bool {
+  @MainActor func shows(_ text: String) -> Bool {
     host!.views.values.contains { ($0 as? UILabel)?.text == text }
   }
 
@@ -1019,62 +1021,6 @@ extension FieldChecks {
     await expect("selected again") { shows("1:3") }
     line.resignFirstResponder()
     await put("a line takes no newline", "applied 1:3")
-  }
-
-  @MainActor private func checkRouteSelection(_ host: SessionView) async {
-    defer { finish() }
-    await expect("mount") { host.window?.isKeyWindow == true && shows("0 none") }
-    guard let root = host.window?.rootViewController,
-      let draft = host.views.values.compactMap({ $0 as? UITextView }).first,
-      draft.becomeFirstResponder()
-    else { return failures.append("missing draft") }
-    for turn in 1...5 {
-      if turn > 1 {
-        press("Reset")
-        await expect("reset") { draft.text == "A猫B" }
-      }
-      draft.selectedRange = NSRange(location: 1, length: turn <= 3 ? 1 : 0)
-      press("Open")
-      await expect("present") { root.presentedViewController?.isBeingPresented == false }
-      guard let search = host.views.values.compactMap({ $0 as? UITextField }).first,
-        search.becomeFirstResponder()
-      else { return failures.append("missing search") }
-      await expect("search") { search.isFirstResponder }
-      guard let sheet = root.presentedViewController else { return failures.append("no sheet") }
-      if turn == 3 {
-        guard let presentation = sheet.presentationController, let delegate = presentation.delegate
-        else { return failures.append("no dismissal delegate") }
-        let dragging = await cancelSwipe(sheet) {
-          delegate.presentationControllerWillDismiss?(presentation)
-        }
-        await expect("cancelled swipe") { sheet.transitionCoordinator == nil }
-        if !dragging || !search.isFirstResponder || !shows("2 selected 1 2") {
-          return failures.append("cancelled swipe changed focus or answered")
-        }
-        delegate.presentationControllerWillDismiss?(presentation)
-        sheet.dismiss(animated: true) { delegate.presentationControllerDidDismiss?(presentation) }
-      } else if turn >= 4 {
-        press(turn == 4 ? "Redirect" : "Cancel")
-        if turn == 5 {
-          await expect("dismissing") { sheet.isBeingDismissed }
-          draft.text = "Changed"
-          draft.selectedRange = NSRange(location: 3, length: 0)
-        }
-        await expect("superseded") {
-          root.presentedViewController == nil && shows("\(turn) unavailable -1 -1")
-        }
-        if draft.selectedRange.length != 0 { failures.append("stale selection") }
-        continue
-      } else {
-        press("Cancel")
-      }
-      await expect("answer") { shows("\(turn) selected 1 2") }
-      if sheet.presentingViewController != nil { failures.append("answered before dismissal") }
-      await expect("dismiss") { root.presentedViewController == nil }
-      guard draft.isFirstResponder else { return failures.append("draft lost focus") }
-      draft.insertText("X")
-      await expect("replacement") { draft.text == "AXB" }
-    }
   }
 
   @MainActor private func checkSelections(_ host: SessionView) async {

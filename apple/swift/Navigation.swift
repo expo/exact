@@ -1,9 +1,9 @@
 import UIKit
 
 @MainActor func retiringSheet(_ host: SessionView, _ page: UIViewController) -> Bool {
-  guard let sheet = page.presentedViewController, sheet.sheetPresentationController != nil
-  else { return false }
-  return host.modals.isRetiring(sheet)
+  sequence(first: page, next: \.presentedViewController).dropFirst().contains {
+    $0.sheetPresentationController != nil && host.modals.isRetiring($0)
+  }
 }
 
 @inline(__always) private func finishSheetSelection(_: some UIView) {}
@@ -492,7 +492,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       animated: animateTransitions, make: make,
       onPresented: { interruptPointer(self) },
       onDisplaced: { [weak self] group, nav in self?.clearModalInteractiveState(group, nav) },
-      onSettled: { [weak self] in self?.retryPendingDialogs() },
+      onSettled: { [weak self] in self?.modalPresentationSettled() },
       retry: { [weak self] in self?.presentWaitingModals() })
     modals.inspectorEdit?.finish()
     scheduleModalBoundsSyncHook(self)
@@ -579,10 +579,18 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     private func retryPendingDialogs() {}
     private func retiringDialog(_: UIViewController) -> Bool { false }
   #endif
-  private func reconcileAfterModalRetirement() {
-    finishSheetSelection(self)
-    guard snapshot != nil, !installing else { return }
-    defer { retryPendingDialogs() }
+  func modalPresentationSettled(retired: Bool = false) {
+    guard snapshot != nil else { return }
+    guard !installing else {
+      DispatchQueue.main.async { [weak self] in self?.modalPresentationSettled(retired: retired) }
+      return
+    }
+    defer {
+      retryPendingDialogs()
+      finishSheetSelection(self)
+    }
+    // A displacement retries the presentation before calling onSettled.
+    guard retired else { return }
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
     reconcileEntriesWithoutAnimation()
@@ -622,7 +630,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     modals.retire(
       keeping: keeping, animated: animated && !reusing,
-      onSettled: { [weak self] in self?.reconcileAfterModalRetirement() })
+      onSettled: { [weak self] in self?.modalPresentationSettled(retired: true) })
   }
   private func transfersPage(from nav: UINavigationController, _ liveVisits: Set<UInt64>) -> Bool {
     controllers.contains { visit, page in

@@ -93,7 +93,11 @@ extension SessionView {
         explicit = applyFocusCommand(kind, argument) || explicit
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
-      case 65: explicit = replaceTextCommand(batch) || explicit
+      case 65:
+        if replaceTextCommand(batch) {
+          cancelSheetSelection(self)
+          explicit = true
+        }
       case 66: clearDocumentSelection(self)
       case 73: selectRange(batch, unsettled)
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100, 102: continue
@@ -103,7 +107,9 @@ extension SessionView {
       case 109: showPicker(batch)
       case 98: commitRange(batch)
       case 84, 85: floatVideo(kind == 84 ? argument : nil)
-      case 103 where openEditorFind(argument): explicit = true
+      case 103 where openEditorFind(argument):
+        cancelSheetSelection(self)
+        explicit = true
       case 89, 103: documentCommand(kind, argument)
       case 82:
         seekAudio(batch)
