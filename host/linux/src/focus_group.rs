@@ -45,13 +45,13 @@ struct Item {
     branch: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
+    row_root: bool,
 }
 
 /// The items of a listbox or a tree whose keys Exact supplies.
 pub(crate) struct Choices {
     keys: Keys,
     items: Vec<Item>,
-    window: Option<At>,
 }
 
 impl Choices {
@@ -63,6 +63,7 @@ impl Choices {
         companion: &TerminalCompanion,
         owner: u32,
         rtl: bool,
+        window: bool,
     ) -> Option<Self> {
         let role = scene.role(owner)?;
         let member = item_role(role)?;
@@ -105,6 +106,11 @@ impl Choices {
                     name: scene.name(node).unwrap_or_default(),
                     state,
                     branch: choices::branch(scene, owner, node),
+                    row_root: window
+                        && scene.parent(node).is_some_and(|row| {
+                            scene.parent(row) == Some(owner)
+                                && scene.role(row) == Some(Role::Listitem)
+                        }),
                     off,
                 });
             }
@@ -115,23 +121,11 @@ impl Choices {
             horizontal: role == Role::Listbox && meta.is_some_and(|m| m.horizontal),
             rtl,
         };
-        let window = scene.item(owner).and_then(|item| {
-            (item.node.flags & exact_scene::flag::SCROLLS != 0
-                && item
-                    .children
-                    .iter()
-                    .any(|&n| scene.role(n) == Some(Role::Listitem)))
-            .then_some((owner, item.node.generation))
-        });
-        reached.then_some(Self {
-            keys,
-            items,
-            window,
-        })
+        reached.then_some(Self { keys, items })
     }
 
     /// The items that the keys pass over.
-    #[cfg(feature = "desktop")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn off(&self) -> impl Iterator<Item = At> + '_ {
         self.items
             .iter()
@@ -140,15 +134,23 @@ impl Choices {
     }
 
     /// A key for the full row order goes to the engine that owns the list.
-    pub fn window_key(&self, key: &str, shift: bool, typed: &mut Typed) -> Option<(String, bool)> {
-        let owner = self.window?;
+    pub fn window_key(
+        &self,
+        focused: At,
+        key: &str,
+        shift: bool,
+        typed: &mut Typed,
+    ) -> Option<(String, bool)> {
+        if !self.item(focused.0)?.row_root {
+            return None;
+        }
         if !shift && matches!(key, "Home" | "End" | "PageUp" | "PageDown") {
             *typed = Typed::default();
             return Some((key.into(), false));
         }
         if letter(key) {
-            let text = typed.add(owner, key, Instant::now()).to_owned();
-            typed.at = Some(owner);
+            let text = typed.add(focused, key, Instant::now()).to_owned();
+            typed.follow(focused);
             return Some((text, true));
         }
         None
@@ -180,7 +182,7 @@ impl Choices {
         let text = typed.add(focused, key, Instant::now());
         let choice = choices::choose(self, self.keys, &stops, focused.0, text, true);
         if let Choice::Focus(next) = choice {
-            typed.at = self.item(next).map(|item| item.at);
+            typed.at = self.item(next).map(|item| Match::Here(item.at));
         }
         choice
     }
@@ -211,23 +213,57 @@ impl Items for Choices {
     }
 }
 
+enum Match {
+    Here(At),
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    Seeking(futures_channel::oneshot::Receiver<At>),
+}
+
 /// The start of a label, while a person types it without a pause.
 #[derive(Default)]
 pub(crate) struct Typed {
     /// The item that the text found. Another focus starts again.
-    at: Option<At>,
+    at: Option<Match>,
     text: String,
     time: Option<Instant>,
 }
 
 impl Typed {
+    pub fn follow(&mut self, at: At) {
+        self.at = Some(Match::Here(at));
+    }
+
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    pub fn seek(&mut self) -> futures_channel::oneshot::Sender<At> {
+        let (reply, result) = futures_channel::oneshot::channel();
+        self.at = Some(Match::Seeking(result));
+        reply
+    }
+
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    pub fn pending(&mut self) -> Option<futures_channel::oneshot::Receiver<At>> {
+        match self.at.take() {
+            Some(Match::Seeking(reply)) => Some(reply),
+            other => {
+                self.at = other;
+                None
+            }
+        }
+    }
+
     const PAUSE: Duration = Duration::from_millis(700);
 
     /// The same letter again goes to the next item that starts with it.
     fn add(&mut self, focused: At, letter: &str, now: Instant) -> &str {
         let letter = letter.to_lowercase();
         let soon = self.time.is_some_and(|time| now - time < Self::PAUSE);
-        if !soon || self.at != Some(focused) || self.text == letter {
+        let at = match self.at.as_mut() {
+            Some(Match::Here(at)) => Some(*at),
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            Some(Match::Seeking(reply)) => reply.try_recv().ok().flatten(),
+            None => None,
+        };
+        if !soon || at != Some(focused) || self.text == letter {
             self.text.clear();
         }
         self.text.push_str(&letter);

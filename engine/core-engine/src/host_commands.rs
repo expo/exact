@@ -77,6 +77,8 @@ pub(super) struct PickerActivation {
 pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     SetScheme(u8),
     Focus(Element),
+    #[cfg(all(exact_native, exact_choice_keys))]
+    ChoiceFocus(u32),
     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
     Frame(Element, FrameCommand),
     SelectText(Element),
@@ -514,6 +516,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
+                    #[cfg(all(
+                        exact_native,
+                        exact_choice_keys,
+                        exact_android_canvas,
+                        exact_field_commands
+                    ))]
+                    ChoiceFocus(_) => true,
                     #[cfg(exact_field_commands)]
                     ReplaceText(..) => cfg!(exact_set_range_text),
                     #[cfg(exact_field_commands)]
@@ -1174,6 +1183,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let node = |name: &ElementName| self.named(name).map(|t| t.node);
             let command = match cmd {
                 Focus(id) => node(&id).map(Focus),
+                #[cfg(all(exact_native, exact_choice_keys))]
+                ChoiceFocus(node) => Some(ChoiceFocus(node)),
                 #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                 Frame(id, command) => match &command {
                     #[cfg(exact_android_frames)]
@@ -1322,7 +1333,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             {
                                 let commands = &mut self.window.resolved_host_commands;
                                 commands.push(Reveal(node, position));
-                                commands.push(Focus(node));
+                                commands.push(ChoiceFocus(node));
                             }
                             continue;
                         }

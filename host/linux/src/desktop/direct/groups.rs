@@ -98,9 +98,12 @@ impl Model {
             return false;
         };
         let stops = recovery::read_direct(&self.frame.controls, owner).stops;
-        if let Some((text, typing)) = items.window_key(key, k.shift, &mut self.typed) {
+        if let Some((text, typing)) = items.window_key(node(focused), key, k.shift, &mut self.typed)
+        {
             self.keyboard_focus = true;
-            let _ = self.input.send(Action::Choice(focused, text, typing));
+            let _ = self
+                .input
+                .send(Action::Choice(focused, text, typing, self.typed.seek()));
             return true;
         }
         let at = stops.iter().map(|&t| node(t));

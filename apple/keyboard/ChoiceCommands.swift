@@ -56,5 +56,17 @@ extension SessionView {
   _ host: SessionView, _ scene: Snapshot, _ stop: FocusStop, _ value: String
 ) -> Bool {
   guard let target = scene.nativeTarget(stop.id) else { return false }
-  return host.nativeInput(target, .controlchange, value: value)
+  guard host.postNativeInput(target, .controlchange, value: value) else { return false }
+  // Finish mounting before UIKit routes the key to a surrounding listener.
+  host.runPosted(shown: true, activation: true, immediately: true)
+  // The keyboard look belongs to the focus command in the posted revision.
+  return false
+}
+
+@MainActor func focusChoiceCommand(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard windowChoices, let next = host.snapshot?.controlStop(id), host.focusControl(next)
+  else { return false }
+  followChoice(host, next)
+  showKeyboardLook(host)
+  return true
 }

@@ -196,7 +196,8 @@ fn virtual_choices_use_logical_order() {
                 // A page key can land on a row that is already in view.
                 engine.take_host_commands()
             };
-            let [HostCommand::Reveal(id, _), HostCommand::Focus(next)] = commands.as_slice() else {
+            let [HostCommand::Reveal(id, _), HostCommand::ChoiceFocus(next)] = commands.as_slice()
+            else {
                 panic!("{role} {key}: {commands:?}")
             };
             assert_eq!(id, next);
@@ -244,4 +245,107 @@ fn prefix_search_is_bounded_and_reads_only_the_row_name() {
     let next = find("n").unwrap();
     present(&mut engine, &mut scene);
     assert_eq!(scene.name(next).as_deref(), Some("Near"));
+}
+
+#[cfg(all(exact_native, exact_choice_keys))]
+#[test]
+fn window_keys_observe_the_destination_bindings() {
+    let plan = contract::compile(r#"component App:
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i > 495 ? "Zebra" : i.toString()) height=40 role=(i == 499 ? "separator" : "option") inert=(i == 498) aria-disabled=(i == 497) disabled=(i == 496)
+"#).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let first = scene
+        .reading_order()
+        .into_iter()
+        .find(|&n| scene.role(n) == Some(exact_scene::Role::Option))
+        .unwrap();
+    assert_eq!(
+        engine.seek_choice(first, "z", true, exact_scene::choices::starts),
+        None
+    );
+    let next = engine
+        .seek_choice(first, "End", false, exact_scene::choices::starts)
+        .unwrap();
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.name(next).as_deref(), Some("495"));
+}
+
+#[cfg(all(exact_native, exact_choice_keys))]
+#[test]
+fn virtual_pages_stop_at_the_ends() {
+    for count in [0, 1, 3] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    list virtualized=true role="listbox" height=20 estimated-item-height=40:
+      for i in range({count}) key=i:
+        button i.toString() height=40 role="option" disabled=(i > 0)
+"#
+        ))
+        .unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let first = scene
+            .reading_order()
+            .into_iter()
+            .find(|&n| scene.role(n) == Some(exact_scene::Role::Option));
+        assert_eq!(first.is_some(), count != 0);
+        for key in ["PageDown", "PageUp"] {
+            assert_eq!(
+                engine.seek_choice(first.unwrap_or(0), key, false, exact_scene::choices::starts),
+                None
+            );
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_choice_keys))]
+#[test]
+fn listener_after_list_seek() {
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  action hear(k: string, event: KeyboardEvent):
+    log = k + event.target
+  view:
+    column:
+      column keydown=hear:
+        text log
+        list virtualized=true role="listbox" height=120 estimated-item-height=40:
+          for i in range(500) key=i:
+            button i.toString() height=40 role="option" id=`item-${i}`
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let first = scene
+        .reading_order()
+        .into_iter()
+        .find(|&n| scene.role(n) == Some(exact_scene::Role::Option))
+        .unwrap();
+    let next = engine
+        .seek_choice(first, "End", false, exact_scene::choices::starts)
+        .unwrap();
+    let generation = engine.node_generation(next).unwrap();
+    present(&mut engine, &mut scene);
+    assert_eq!(engine.node_generation(next), Some(generation));
+    for target in [first, next] {
+        let heard =
+            engine.dispatch_display_key(Some(target), None, "End", Some(([false; 4], false)), 0);
+        assert_eq!(scene.item(target).is_some(), target == next);
+        assert_eq!(heard, Ok(target == next));
+    }
+    present(&mut engine, &mut scene);
+    text_row(&scene, "Enditem-499");
 }

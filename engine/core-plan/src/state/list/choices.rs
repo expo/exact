@@ -8,6 +8,7 @@ use exact_core_regions::template::Enclosing;
 const SEARCH_ROWS: usize = 4096;
 
 struct Choice {
+    role: Option<Vec<Step>>,
     blocked: Vec<Vec<Step>>,
     label: Option<Vec<Step>>,
     text: Option<Vec<Step>>,
@@ -15,6 +16,7 @@ struct Choice {
 
 impl Choice {
     fn read(p: &Plan, root: NodesId, typing: bool, skip_aria_disabled: bool) -> Option<Self> {
+        let mut role = None;
         let mut blocked = Vec::new();
         let mut label = None;
         let mut text = None;
@@ -28,6 +30,8 @@ impl Choice {
                 || b.is_style(StyleId::Visibility)
             {
                 blocked.push(steps()?);
+            } else if b.is_prop(PropId::AccessibilityRole) && b.direct_text(p).is_none() {
+                role = Some(steps()?);
             } else if typing && b.is_prop(PropId::AccessibilityLabel) {
                 label = Some(steps()?);
             } else if typing && b.is_prop(PropId::Text) {
@@ -46,6 +50,7 @@ impl Choice {
             }
         }
         Some(Self {
+            role,
             blocked,
             label,
             text,
@@ -54,9 +59,21 @@ impl Choice {
 
     fn accepts(
         &self,
+        member: Option<u32>,
         mut read: impl FnMut(&[Step]) -> Option<Value>,
         named: Option<&dyn Fn(&str) -> bool>,
     ) -> Option<bool> {
+        if let Some(role) = &self.role {
+            let value = read(role)?;
+            let bound = value.as_str()?.split_ascii_whitespace().find_map(|word| {
+                crate::catalog::ROLES
+                    .iter()
+                    .find(|(token, _)| token.eq_ignore_ascii_case(word))
+            })?;
+            if Some(bound.1) != member {
+                return Some(false);
+            }
+        }
         for test in &self.blocked {
             let value = read(test)?;
             if value == Value::Bool(true) || matches!(value.as_str(), Some("none" | "hidden")) {
@@ -96,6 +113,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let root = self.node_site(focused)?;
         let spec = Choice::read(&self.plan, root, typing, skip_aria_disabled)?;
+        let member = self.reader().get(focused)?.properties.role();
         let state = self.state.as_ref()?;
         let changes = BTreeMap::new();
         let mut image = Image::<DATA>::new(state, &changes);
@@ -112,7 +130,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     lazy: None,
                 };
                 within(&[row], scope, |scope| {
-                    spec.accepts(|steps| scratch.run(steps, &self.plan, scope).ok(), named)
+                    spec.accepts(
+                        member,
+                        |steps| scratch.run(steps, &self.plan, scope).ok(),
+                        named,
+                    )
                 }) == Some(true)
             };
             let len = list.len();

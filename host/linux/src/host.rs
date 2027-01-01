@@ -371,7 +371,7 @@ pub struct Host<
     aimed: Vec<Aim>,
     #[cfg(feature = "providers")]
     pub(crate) view_commands: Vec<crate::providers::ViewCommand>,
-    pub(crate) native_aim: Option<Vec<(u32, Aimed)>>,
+    native_aim: Option<Vec<(u32, Aimed)>>,
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
     /// What actions asked of an `iframe`, with its `id`.
@@ -1387,11 +1387,6 @@ impl<
     /// app. With none, or when it takes the app nowhere, the key reports [`After::Leave`].
     pub fn leave_with(&mut self, leave: Leave) {
         self.leave = Some(leave);
-    }
-
-    /// Transfer ordered focus, reveal and editor requests to the native presenter.
-    pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
-        std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

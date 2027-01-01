@@ -107,7 +107,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let mut choices = None;
         if item_role(owner_role).is_some() && !supplied {
             let rtl = self.engine.is_rtl(owner);
-            choices = Choices::read(&self.snapshot, &self.companion, owner, rtl);
+            choices = Choices::read(
+                &self.snapshot,
+                &self.companion,
+                owner,
+                rtl,
+                self.engine.list_rows(owner).is_some(),
+            );
             supplied = choices.is_none();
         }
         if let Some(choices) = &choices {
@@ -187,7 +193,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let mut typed = self.typed_label.take().unwrap_or_default();
         let choices = choices?;
         let at = self.mount(focus)?;
-        if let Some((text, typing)) = choices.window_key(key, held.shift, &mut typed) {
+        if let Some((text, typing)) = choices.window_key(at, key, held.shift, &mut typed) {
             if let Some(next) =
                 self.engine
                     .seek_choice(focus, &text, typing, exact_scene::choices::starts)
@@ -195,8 +201,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 if let Err(error) = self.settle() {
                     return Some(Err(error));
                 }
-                if self.mount(next).is_some() {
+                if let Some(mount) = self.mount(next) {
                     self.focus_by_key(next);
+                    if typing {
+                        typed.follow(mount);
+                    }
                 }
             }
             self.typed_label = Some(typed);

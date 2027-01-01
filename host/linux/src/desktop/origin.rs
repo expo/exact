@@ -1191,13 +1191,9 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
-            Action::Choice(target, text, typing) => {
-                if let Some(node) = engine.engine_mut().seek_choice(
-                    target.node,
-                    &text,
-                    typing,
-                    exact_scene::choices::starts,
-                ) {
+            Action::Choice(target, text, typing, reply) => {
+                if let Some(node) = groups::seek(engine.engine_mut(), target, &text, typing, reply)
+                {
                     self.aim.extend(groups::destination(node));
                     self.dirty = true;
                 }

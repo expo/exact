@@ -108,15 +108,26 @@ extension ExactMacAppDelegate {
       let actual = host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } ?? "none"
       if actual != pair.1 { failures.append("After \(pair.0) expected \(pair.1), got \(actual)") }
     }
+    focus("Red")
+    arrow(.end, 119, "Blue")
     focus("row0")
     for (chars, code, expected) in [
       ("\u{f72d}", 121, "row2"), ("\u{f72c}", 116, "row0"),
       ("\u{f72b}", 119, "row498"), ("\u{f729}", 115, "row0"), ("z", 6, "row401"),
+      ("e", 14, "row402"),
     ] {
       window.sendEvent(event(chars, UInt16(code)))
       wait("Expected \(expected)") {
         host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == expected
       }
+      if !hasKeyboardLook(host.views[id(expected)!]) {
+        failures.append("Missing keyboard look on \(expected)")
+      }
+    }
+    focus("row401")
+    window.sendEvent(event("e", 14))
+    wait("Fresh prefix after changing focus") {
+      host.activeFocusedMacNodeId().flatMap { host.testIds[$0] } == "row403"
     }
     if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
   }

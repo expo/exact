@@ -10,6 +10,19 @@ use gtk4::DirectionType;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(super) fn seek(
+    engine: &mut exact_core_engine::CoreEngine,
+    target: Target,
+    text: &str,
+    typing: bool,
+    reply: futures_channel::oneshot::Sender<Node>,
+) -> Option<u32> {
+    let next = engine.seek_choice(target.node, text, typing, exact_scene::choices::starts);
+    let at = next.and_then(|id| Some((id, engine.node_generation(id)?)));
+    let _ = reply.send(at.unwrap_or_else(|| node(target)));
+    next
+}
+
 pub(super) fn destination(node: u32) -> [(u32, crate::host::Aimed); 2] {
     use crate::host::{reveal::Align, Aimed};
     [(node, Aimed::Reveal(Align::NEAREST)), (node, Aimed::Focus)]
@@ -109,7 +122,7 @@ pub(super) struct Groups {
     pub(super) shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
-    typed: RefCell<Typed>,
+    pub(super) typed: RefCell<Typed>,
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
@@ -256,8 +269,10 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
-        if let Some((text, typing)) = items.window_key(name, shift, &mut self.typed.borrow_mut()) {
-            let _ = input.send(Action::Choice(stops[at], text, typing));
+        let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
+        if let Some((text, typing)) = seek {
+            let reply = self.typed.borrow_mut().seek();
+            let _ = input.send(Action::Choice(stops[at], text, typing, reply));
             window.set_focus_visible(true);
             return Some(true);
         }
@@ -500,15 +515,28 @@ pub(super) const RADIOS: &str = r#"component App:
 pub(super) mod choices {
     pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
     pub const FILES: &str = r#"component App:
+  state heard = ""
   state picked = 0
   action pick(i: number):
     picked = i
+  action hear(key: string, event: KeyboardEvent):
+    heard = key + event.target
   view:
-    list virtualized=true role="listbox" listStyle="none" height=120 estimated-item-height=40:
-      for i in range(500) key=i:
-        button (i == 401 ? "Zoom" : `File ${i}`) role="option" height=40 disabled=(i == 499) press=pick(i)
+    column:
+      column keydown=hear:
+        text heard
+        list virtualized=true role="listbox" listStyle="none" height=120 estimated-item-height=40:
+          for i in range(500) key=i:
+            button (i == 401 ? "Zoom" : i == 420 ? "Zebra" : `File ${i}`) role="option" id=`file-${i}` height=40 disabled=(i == 499) press=pick(i)
 "#;
-    pub const MOVES: [(&str, &str); 3] = [("End", "File 498"), ("Home", "File 0"), ("z", "Zoom")];
+    pub const MOVES: [(&str, &str); 6] = [
+        ("Page_Down", "File 2"),
+        ("Page_Up", "File 0"),
+        ("End", "File 498"),
+        ("Home", "File 0"),
+        ("z", "Zoom"),
+        ("e", "Zebra"),
+    ];
 
     pub fn steps() -> Vec<Vec<String>> {
         serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
@@ -711,6 +739,9 @@ mod tests {
             for (key, target) in choices::MOVES {
                 hand.key(key).await;
                 hand.focused(target).await;
+                if key == "End" {
+                    hand.shows("Endfile-498").await;
+                }
             }
             hand.0.close();
         });

@@ -16,6 +16,7 @@ private const val ROLE_TREE = 87
 private const val ROLE_TREEITEM = 89
 
 /** What the engine says of a listbox or a tree: both bits together leave the keys to the app. */
+private const val WINDOWED = FLAG_FIELD_READONLY
 private const val HORIZONTAL = FLAG_FIELD_BARE
 private const val RTL = 1 shl 8
 
@@ -55,12 +56,16 @@ internal open class ChoiceKeys {
     }
 
     fun follow(item: SceneNode) {
-        found = item.id to item.generation
+        if (found.first != 0) found = item.id to item.generation
     }
 
     fun endLabel() {
         found = 0 to 0
     }
+}
+
+internal fun ExactCanvasView.followChoice(id: Int) {
+    scene.nodes[id]?.let { stops.follow(it) }
 }
 
 /** The name of an arrow, Home or End, or a letter of a label. */
@@ -79,7 +84,7 @@ internal fun SceneState.choiceTakes(group: SceneNode, stops: List<Int>, focused:
     else key.typing || choose(group, stops, focused, key, key.text).first != IGNORE
 
 private fun SceneState.windowChoice(group: SceneNode, focused: SceneNode): Boolean {
-    if (!LIST_REVEALS || !FIELD_COMMANDS || !group.isScrollable) return false
+    if (!LIST_REVEALS || !FIELD_COMMANDS || !group.isScrollable || group.flags and WINDOWED == 0) return false
     val row = nodes[focused.parentId] ?: return false
     return row.role == ROLE_LISTITEM && row.parentId == group.id
 }
@@ -95,7 +100,7 @@ internal fun ChoiceKeys.choiceMove(
     if (!key.typing) endLabel()
     val page = key.text == "PageUp" || key.text == "PageDown"
     if ((key.typing || page || key.text == "Home" || key.text == "End") && canvas.scene.windowChoice(group, focused)) {
-        val move = if (key.typing) "type ${typed(group, key.text, now)}" else key.text
+        val move = if (key.typing) "type ${typed(focused, key.text, now)}" else key.text
         canvas.commitGesture(focused.id, CONTROL_CHANGE, "choice $move")
         return true
     }

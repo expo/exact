@@ -1201,7 +1201,9 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-On native hosts, put `role="listbox"` or `role="tree"` on the virtualized list and `role="option"` or `role="treeitem"` on a focusable button or pressable box at the root of each row. Home and End reach the first and last available rows. Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows, even outside the window. The list scrolls the destination into view before it takes focus.
+For a native virtualized list, put `role="listbox"` on the list and `role="option"` on the focusable button or pressable box at the root of each row. For a tree, use `role="tree"` and `role="treeitem"`. A choice nested inside another box participates only while mounted.
+
+With the choice at the row root, Home and End reach the first and last available rows. Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
 
 Typing searches from the next row and wraps once. The next letter of a longer prefix checks the current match first. Each key checks at most 4,096 rows. Give the item an `aria-label` or a plain text title. A row whose name needs a mounted subtree, such as a button containing several text elements, needs an explicit label to participate in this search.
 

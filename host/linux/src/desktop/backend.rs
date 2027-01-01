@@ -401,17 +401,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
-            Action::Choice(target, text, typing) => {
-                if let Some(node) = self.engine.seek_choice(
-                    target.node,
-                    &text,
-                    typing,
-                    exact_scene::choices::starts,
-                ) {
+            Action::Choice(target, text, typing, reply) => {
+                if let Some(node) = groups::seek(&mut self.engine, target, &text, typing, reply) {
                     self.settle()?;
-                    if let Some(requests) = &mut self.native_aim {
-                        requests.extend(groups::destination(node));
-                    }
+                    self.native_aim().extend(groups::destination(node));
                 }
                 Ok(())
             }

@@ -29,7 +29,7 @@ extension MacKeyGroups {
     _ event: NSEvent, _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop
   ) -> Bool {
     guard let input = choiceInput(event) else { return false }
-    if input == "PageUp" || input == "PageDown", choiceList(scene, group.id, stop) == nil {
+    if input == "PageUp" || input == "PageDown", !choiceList(scene, group.id, stop) {
       return false
     }
     return choiceMove(
@@ -50,4 +50,10 @@ extension MacKeyGroups {
     host.take()
   }
   return true
+}
+
+@MainActor func focusMacChoice(_ host: SessionView, _ id: UInt32) {
+  guard windowChoices, let node = host.snapshot?.node(id) else { return }
+  let stop = FocusStop(id: id, generation: node.generation)
+  if MacKeyGroups.focus(stop, host, reveal: false) { followChoice(host, stop) }
 }
