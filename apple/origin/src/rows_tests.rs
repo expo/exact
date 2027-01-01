@@ -35,12 +35,15 @@ fn collection() -> Collection<'static> {
     }
 }
 
-extern "C" fn ignore() {}
+extern "C" fn ignore(rows: *const Rows) {
+    unsafe { exact_rows_drop(rows) }
+}
 
 const LABELS: Labels = Labels {
     title: 1,
     detail: Some(2),
     changed: ignore,
+    search: true,
 };
 
 fn row(id: &str, name: &str, detail: &str, topic: &str) -> Row {
@@ -63,6 +66,7 @@ fn remove(id: &str) -> Write {
 /// The folder of one collection, and the index that takes its changes through the C entries.
 struct Mac {
     root: TempDir,
+    current: Option<Arc<Rows>>,
     index: BTreeMap<String, String>,
 }
 
@@ -94,6 +98,7 @@ impl Mac {
     fn new() -> Self {
         Self {
             root: tempfile::tempdir().unwrap(),
+            current: None,
             index: BTreeMap::new(),
         }
     }
@@ -102,11 +107,24 @@ impl Mac {
         self.root.path().canonicalize().unwrap().join("rooms")
     }
 
-    fn c_path(&self) -> std::ffi::CString {
-        std::ffi::CString::new(self.path().to_str().unwrap()).unwrap()
+    fn log(&self) -> PathBuf {
+        beside(&self.path(), ".rows.given")
     }
 
-    fn launch(&self, labels: Option<Labels>, edits: &[&[Write]]) {
+    fn current(&self) -> &Arc<Rows> {
+        self.current.as_ref().unwrap()
+    }
+
+    fn launch(&mut self, labels: Option<Labels>, edits: &[&[Write]]) {
+        self.run(labels, edits, |_, _| {});
+    }
+
+    fn run(
+        &mut self,
+        labels: Option<Labels>,
+        edits: &[&[Write]],
+        mut after: impl FnMut(&mut Self, usize),
+    ) {
         let schema = Descriptor {
             sources: &[],
             collections: &[collection()],
@@ -116,6 +134,7 @@ impl Mac {
             labels.map(|labels| (collection().id, labels)),
         );
         let (store, epoch) = directory.open_next(&self.path()).unwrap();
+        self.current = store.tracker.as_ref().map(|t| t.rows.clone());
         let mut engine = Engine::new_origin(&schema, store, APP, NAME).unwrap();
         let mut head = OriginPort::open(&mut engine, APP, NAME).unwrap();
         for (counter, writes) in edits.iter().enumerate() {
@@ -132,37 +151,49 @@ impl Mac {
                 EditDelivery::Answer(EditReply::Committed { head: next, .. }) => head = next,
                 other => panic!("{other:?}"),
             }
+            after(self, counter);
         }
     }
 
     fn rows(&self) -> Given {
         let mut given = Given::new();
         let context = ptr::from_mut(&mut given).cast();
-        unsafe { exact_rows_read(self.c_path().as_ptr(), context, receive) };
+        unsafe { exact_rows_read(Arc::as_ptr(self.current()), context, receive) };
         given
     }
 
-    fn owed(&self) -> (u64, bool, Given) {
+    fn prepare(&self) -> (*mut Delivery, bool, Given) {
         let (mut reset, mut given) = (false, Given::new());
         let context = ptr::from_mut(&mut given).cast();
-        let last = unsafe { exact_rows_owed(self.c_path().as_ptr(), &mut reset, context, receive) };
-        (last, reset, given)
+        let batch = unsafe {
+            exact_rows_owed(
+                Arc::as_ptr(self.current()),
+                false,
+                &mut reset,
+                context,
+                receive,
+            )
+        };
+        (batch, reset, given)
     }
 
-    /// Take what is owed, and return it.
-    fn take(&mut self) -> Given {
-        let (last, reset, given) = self.owed();
+    fn send(&mut self, reset: bool, given: &Given) {
         if reset {
             self.index.clear();
         }
-        for (id, label) in &given {
+        for (id, label) in given {
             match label {
                 Some(label) => self.index.insert(id.clone(), label.clone()),
                 None => self.index.remove(id),
             };
         }
-        if last > 0 {
-            assert!(unsafe { exact_rows_gave(self.c_path().as_ptr(), last) });
+    }
+
+    fn take(&mut self) -> Given {
+        let (batch, reset, given) = self.prepare();
+        self.send(reset, &given);
+        if !batch.is_null() {
+            assert!(unsafe { exact_rows_finish(batch, true) });
         }
         given
     }
@@ -186,7 +217,7 @@ fn inserts_changes_and_deletions_reach_the_index_once() {
         mac.take(),
         given(&[("a", Some("Alder")), ("b", Some("Birch"))])
     );
-    assert_eq!(mac.owed(), (0, false, Vec::new()));
+    assert!(mac.prepare().0.is_null());
 
     let named = Write::Put(row("a", "Ash", "First floor", ""));
     mac.launch(Some(LABELS), &[&[named], &[remove("b"), add("c", "Cedar")]]);
@@ -208,7 +239,8 @@ fn inserts_changes_and_deletions_reach_the_index_once() {
 #[test]
 fn a_write_that_keeps_the_label_offers_nothing() {
     static CHANGED: AtomicUsize = AtomicUsize::new(0);
-    extern "C" fn count() {
+    extern "C" fn count(rows: *const Rows) {
+        ignore(rows);
         CHANGED.fetch_add(1, Ordering::Relaxed);
     }
     let labels = Labels {
@@ -222,7 +254,7 @@ fn a_write_that_keeps_the_label_offers_nothing() {
     let topic = Write::Put(row("a", "Alder", "", "Plans"));
     mac.launch(Some(labels), &[&[topic], &[remove("absent")]]);
     assert_eq!(CHANGED.load(Ordering::Relaxed), 3, "the second launch");
-    assert_eq!(mac.owed(), (0, false, Vec::new()));
+    assert!(mac.prepare().0.is_null());
 }
 
 #[test]
@@ -251,63 +283,137 @@ fn a_relaunch_finds_rows_written_while_nothing_was_kept() {
 }
 
 #[test]
-fn a_torn_log_is_compared_with_the_collection() {
+fn every_interrupted_publication_recovers_the_store_on_launch() {
+    #[derive(Debug)]
+    enum Stop {
+        Store,
+        Log,
+        Sent,
+        Accepted,
+        Compact,
+        Torn,
+        Missing,
+    }
+    for stop in [
+        Stop::Store,
+        Stop::Log,
+        Stop::Sent,
+        Stop::Accepted,
+        Stop::Compact,
+        Stop::Torn,
+        Stop::Missing,
+    ] {
+        let mut mac = Mac::new();
+        mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+        mac.take();
+        let rename = Write::Put(row("b", "Beech", "", ""));
+        mac.launch(Some(LABELS), &[&[remove("a"), rename, add("c", "Cedar")]]);
+        if matches!(stop, Stop::Compact) {
+            mac.current().current.lock().unwrap().length = SLACK * 3;
+        }
+        if !matches!(stop, Stop::Store) {
+            let (batch, reset, delta) = mac.prepare();
+            assert!(!batch.is_null() && !reset);
+            if !matches!(stop, Stop::Log) {
+                mac.send(reset, &delta);
+            }
+            match stop {
+                Stop::Accepted | Stop::Missing => {
+                    assert!(unsafe { exact_rows_finish(batch, true) })
+                }
+                _ => drop(unsafe { Box::from_raw(batch) }),
+            }
+            if matches!(stop, Stop::Missing) {
+                fs::remove_file(mac.log()).unwrap();
+            }
+            if matches!(stop, Stop::Torn) {
+                let bytes = fs::read(mac.log()).unwrap();
+                fs::write(mac.log(), &bytes[..bytes.len() - 1]).unwrap();
+            }
+        }
+        // This delete also has to undo a batch that may have reached Spotlight.
+        mac.launch(None, &[&[remove("c")]]);
+        mac.launch(Some(LABELS), &[]);
+        mac.take();
+        assert_eq!(mac.indexed(), [("b", "Beech")], "{stop:?}");
+        assert!(mac.prepare().0.is_null());
+    }
+}
+
+#[test]
+fn a_failed_log_write_cannot_leave_shortcuts_with_stale_choices() {
     let mut mac = Mac::new();
     mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
     mac.take();
-    mac.launch(Some(LABELS), &[&[remove("a"), add("b", "Birch")]]);
-    let log = beside(&mac.path(), ".rows");
-    let bytes = fs::read(&log).unwrap();
-    fs::write(&log, &bytes[..bytes.len() - 1]).unwrap();
-    mac.launch(Some(LABELS), &[&[add("c", "Cedar")]]);
-    mac.take();
-    assert_eq!(mac.indexed(), [("b", "Birch"), ("c", "Cedar")]);
-
-    let mut bytes = fs::read(&log).unwrap();
-    bytes.push(1);
-    fs::write(&log, bytes).unwrap();
-    mac.launch(Some(LABELS), &[&[remove("b")]]);
-    mac.take();
-    assert_eq!(mac.indexed(), [("c", "Cedar")]);
-}
-
-#[test]
-fn a_lost_file_makes_the_index_start_again() {
-    let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
-    mac.take();
-
-    // Nothing tells the new log that the index still holds `a`.
-    mac.launch(None, &[&[remove("a")]]);
-    fs::remove_file(beside(&mac.path(), ".rows")).unwrap();
-    mac.launch(Some(LABELS), &[]);
-    assert!(mac.owed().1);
+    mac.run(
+        Some(LABELS),
+        &[&[remove("a")], &[add("b", "Birch")]],
+        |mac, step| {
+            if step == 0 {
+                let log = mac.log();
+                fs::remove_file(&log).unwrap();
+                fs::create_dir(&log).unwrap();
+                assert!(mac.current().prepare(false).is_err());
+                assert!(mac.rows().is_empty());
+                fs::remove_dir(&log).unwrap();
+            }
+        },
+    );
+    assert_eq!(mac.rows(), given(&[("b", Some("Birch"))]));
     mac.take();
     assert_eq!(mac.indexed(), [("b", "Birch")]);
-
-    fs::remove_file(beside(&mac.path(), ".rows.given")).unwrap();
-    mac.launch(Some(LABELS), &[]);
-    assert!(mac.owed().1);
-    assert_eq!(mac.take(), given(&[("b", Some("Birch"))]));
 }
 
 #[test]
-fn a_long_log_is_written_afresh_with_the_deletions_still_owed() {
+fn the_first_batch_marks_the_domain_before_delivery_and_excludes_a_second_writer() {
     let mut mac = Mac::new();
-    mac.launch(Some(LABELS), &[&[add("a", "Alder"), add("b", "Birch")]]);
+    mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
+    let (batch, reset, rows) = mac.prepare();
+    assert!(reset && mac.log().is_file());
+    assert!(published(&mac.log()).is_none());
+    assert!(mac.current().prepare(false).is_err());
+    assert_eq!(mac.rows(), rows);
+    assert!(!unsafe { exact_rows_finish(batch, false) });
     mac.take();
+    assert_eq!(mac.indexed(), [("a", "Alder")]);
+}
+
+#[test]
+fn a_compacted_deletion_does_not_hide_the_next_insert() {
+    let mut mac = Mac::new();
+    mac.launch(Some(LABELS), &[&[add("a", "Alder")]]);
+    mac.take();
+    mac.launch(Some(LABELS), &[&[remove("a")]]);
+    mac.current().current.lock().unwrap().length = SLACK * 3;
+    mac.take();
+    assert!(published(&mac.log()).unwrap().0.is_empty());
+    mac.launch(Some(LABELS), &[&[add("b", "Birch")]]);
+    mac.take();
+    assert_eq!(mac.indexed(), [("b", "Birch")]);
+}
+
+#[test]
+fn changes_during_a_send_survive_compaction_and_a_restart() {
+    let mut mac = Mac::new();
     let long = "n".repeat(SLACK as usize / 8);
-    let names: Vec<_> = (0..40)
+    let labels: Vec<_> = (0..40)
         .map(|at| [Write::Put(row("b", &format!("{at}{long}"), "", ""))])
         .collect();
-    let gone = [remove("a")];
-    let edits: Vec<&[Write]> = [&gone[..]]
-        .into_iter()
-        .chain(names.iter().map(|name| &name[..]))
-        .collect();
-    mac.launch(Some(LABELS), &edits);
-    let length = fs::metadata(beside(&mac.path(), ".rows")).unwrap().len();
+    let edits: Vec<_> = labels.iter().map(|write| &write[..]).collect();
+    let mut previous: *mut Delivery = ptr::null_mut();
+    mac.run(Some(LABELS), &edits, |mac, _| {
+        if !previous.is_null() {
+            assert!(unsafe { exact_rows_finish(previous, true) });
+        }
+        let (batch, reset, changes) = mac.prepare();
+        assert!(!batch.is_null());
+        mac.send(reset, &changes);
+        previous = batch;
+    });
+    assert!(unsafe { exact_rows_finish(previous, true) });
+    let length = fs::metadata(mac.log()).unwrap().len();
     assert!(length < 3 * SLACK, "{length}");
-    mac.take();
+    mac.launch(Some(LABELS), &[]);
+    assert!(mac.prepare().0.is_null());
     assert_eq!(mac.indexed(), [("b", &*format!("39{long}"))]);
 }

@@ -56,7 +56,9 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     let (mut header, mut swift) = Default::default();
     swift += "func appOriginLinks() {\n    return links\n}\n";
     rows.link(&mut header, &mut swift);
-    assert!(swift.contains("rows(links, 3, 2, collectionRowsChanged)\n    return links\n"));
+    assert!(swift.contains(
+        "rows(links, 3, 2, collectionRowsSearch, collectionRowsChanged)\n    return links\n"
+    ));
     let swift = rows.swift();
     for text in [
         r#"TypeDisplayRepresentation = "Room""#,
@@ -131,5 +133,64 @@ fn an_app_without_a_local_collection_refuses_its_keys() {
             errors.iter().any(|e| e.message.contains(&named)),
             "{errors:?}"
         );
+    }
+}
+
+#[test]
+fn account_rows_stay_out_of_search_and_shortcuts() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    fs::write(
+        &entry,
+        include_str!("../../../apps/notes/release/app.contract"),
+    )
+    .unwrap();
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("../../../apps/notes/release/app.json")).unwrap();
+    for (key, value) in [("url", json!("/notes/%s")), ("search", json!(true))] {
+        let mut note = json!({"title": "Note", "rows": "notes"});
+        note[key] = value;
+        manifest["intents"] = json!({"entities": {"note": note}});
+        fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+        let PortCompiled::Collection(compiled) =
+            contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+        else {
+            panic!()
+        };
+        assert!(crate::admit::collection_product(&compiled)
+            .unwrap()
+            .is_some());
+        let errors = crate::admit::check_macos_product(
+            compiled.plan.plan(),
+            dir.path(),
+            Some(&compiled.map),
+            true,
+            true,
+            false,
+            false,
+        )
+        .unwrap_err();
+        let named = format!("intents.entities.note.{key}");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains(&named) && e.message.contains("without an account")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shortcut_title_is_a_single_visible_line() {
+    let room = json!({"title": "OPEN", "rows": "rooms", "url": "/rooms/%s"});
+    let swift = rooms(ROOMS, json!({"room": room}))
+        .unwrap()
+        .unwrap()
+        .swift();
+    assert!(swift.contains(r#"@Parameter(title: "OPEN")"#));
+    for title in ["   ", "Room\n", "Room\u{2028}"] {
+        let room = json!({"title": title, "rows": "rooms", "url": "/rooms/%s"});
+        let error = rooms(ROOMS, json!({"room": room})).unwrap_err();
+        assert!(error.contains("intents.entities.room.title"), "{error}");
     }
 }

@@ -86,6 +86,7 @@ class MacOriginStartup {
   }
 
   func showRefusal(_ message: String, in hostView: SessionView) {
+    collectionRowsRefused(self)
     let label = NSTextField(wrappingLabelWithString: message)
     let bounds = hostView.bounds
     label.frame = bounds.insetBy(dx: min(20, bounds.width / 10), dy: min(20, bounds.height / 10))
@@ -118,3 +119,5 @@ class MacOriginStartup {
     }
   }
 }
+
+@inline(__always) private func collectionRowsRefused<T>(_ startup: T) {}

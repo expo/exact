@@ -27,63 +27,122 @@ private func receiveRows<Result>(
   return (result, rows)
 }
 
-func keptCollectionRows() -> [KeptRow] {
-  receiveRows { exact_rows_read(macOriginDirectory().path, $0, $1) }.1
+/// The writer transfers one reference. Its mutex protects the map during a read.
+private final class LiveRows: @unchecked Sendable {
+  let raw: UnsafeRawPointer
+  init(_ raw: UnsafeRawPointer) { self.raw = raw }
+  deinit { exact_rows_drop(raw) }
 }
 
-/// Called on the writer's thread after a commit that changed a row's label.
-func collectionRowsChanged() {
-  Task { @MainActor in
-    guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
-    await CollectionIndex.of(app)?.update()
+@MainActor private final class RowSource {
+  let directory = macOriginDirectory()
+  var live: LiveRows?
+  var refused = false
+  var waiting: [CheckedContinuation<LiveRows?, Never>] = []
+  var index: CollectionIndex?
+
+  static func of(_ app: ExactMacAppDelegate) -> RowSource {
+    let key = unsafeBitCast(RowSource.self, to: UnsafeRawPointer.self)
+    if let source = objc_getAssociatedObject(app, key) as? RowSource { return source }
+    let source = RowSource()
+    objc_setAssociatedObject(app, key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return source
+  }
+
+  func set(_ rows: LiveRows?) {
+    live = rows
+    refused = rows == nil
+    for request in waiting { request.resume(returning: rows) }
+    waiting.removeAll()
+  }
+
+  func ready() async -> LiveRows? {
+    if live != nil || refused { return live }
+    return await withCheckedContinuation { waiting.append($0) }
   }
 }
 
-/// Gives the kept rows to Spotlight, and starts again after the change that it took last.
+@MainActor func collectionRowsRefused(_ startup: MacOriginStartup) {
+  guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
+  RowSource.of(app).set(nil)
+}
+
+func keptCollectionRows() async -> [KeptRow] {
+  guard let app = await NSApp.delegate as? ExactMacAppDelegate,
+    let rows = await RowSource.of(app).ready()
+  else { return [] }
+  return receiveRows { exact_rows_read(rows.raw, $0, $1) }.1
+}
+
+/// The first call makes the store available even when only Shortcuts reads it.
+func collectionRowsChanged(_ raw: UnsafeRawPointer?) {
+  let rows = LiveRows(raw!)
+  DispatchQueue.main.async {
+    guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
+    let source = RowSource.of(app)
+    source.set(rows)
+    let directory = source.directory
+    guard directory.own else { return }
+    if collectionRowsSearch {
+      let index = source.index ?? CollectionIndex(rows)
+      source.index = index
+      Task { await index.update(rows) }
+    } else {
+      Task { await CollectionIndex.leave(directory.path) }
+    }
+  }
+}
+
 actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
   private static let domain = "exact.rows"
-  private let directory: String
   private let index = CSSearchableIndex.default()
+  private var live: LiveRows
   private var updating = false
-  private var lost = false
+  private var pending = false
+  private var requests: [() -> Void] = []
 
-  private init(_ directory: String) {
-    self.directory = directory
+  fileprivate init(_ rows: LiveRows) {
+    live = rows
     super.init()
     index.indexDelegate = self
   }
 
-  /// A run on another folder than the app's own shows other rows, which stay out of Spotlight.
-  @MainActor static func of(_ app: ExactMacAppDelegate) -> CollectionIndex? {
-    let key = unsafeBitCast(CollectionIndex.self, to: UnsafeRawPointer.self)
-    if let index = objc_getAssociatedObject(app, key) as? CollectionIndex { return index }
-    let directory = macOriginDirectory()
-    guard directory.own else { return nil }
-    let index = CollectionIndex(directory.path)
-    objc_setAssociatedObject(app, key, index, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    return index
+  func reindex(_ done: @escaping () -> Void) async {
+    requests.append(done)
+    await update(live)
   }
 
-  /// A change that arrives during an update is taken before it ends. After a failure, the next
-  /// change or launch offers the same rows again.
-  func update() async {
+  /// A request received during a suspended send needs its own pass, even if that send fails.
+  fileprivate func update(_ rows: LiveRows) async {
+    live = rows
+    pending = true
     guard !updating else { return }
     updating = true
     defer { updating = false }
-    do {
-      guard collectionRowsSearch else { return try await leave() }
-      while try await take() {}
-    } catch {
-      NSLog("Exact could not update the collection's rows in Spotlight: %@", "\(error)")
+    while pending {
+      pending = false
+      let requested = requests
+      requests.removeAll()
+      do {
+        if try await take(live, force: !requested.isEmpty) {
+          for done in requested { done() }
+          continue
+        }
+      } catch {
+        NSLog("Exact could not update the collection's rows in Spotlight: %@", "\(error)")
+      }
+      requests.append(contentsOf: requested)
     }
   }
 
-  private func take() async throws -> Bool {
+  private func take(_ rows: LiveRows, force: Bool) async throws -> Bool {
     var reset = false
-    let (last, rows) = receiveRows { exact_rows_owed(directory, &reset, $0, $1) }
-    guard last > 0 else { return false }
+    let (batch, changes) = receiveRows { exact_rows_owed(rows.raw, force, &reset, $0, $1) }
+    guard let batch else { return false }
+    var sent = false
+    defer { if !sent { _ = exact_rows_finish(batch, false) } }
     if reset { try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain]) }
-    let items = rows.compactMap { row in
+    let items = changes.compactMap { row in
       row.title.map { title in
         let attributes = CSSearchableItemAttributeSet(contentType: .item)
         attributes.title = title
@@ -92,48 +151,38 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
           uniqueIdentifier: row.id, domainIdentifier: Self.domain, attributeSet: attributes)
       }
     }
-    let gone = rows.filter { $0.title == nil }.map(\.id)
+    let gone = changes.filter { $0.title == nil }.map(\.id)
     if !items.isEmpty { try await index.indexSearchableItems(items) }
     if !gone.isEmpty { try await index.deleteSearchableItems(withIdentifiers: gone) }
-    let taken = exact_rows_gave(directory, lost ? 0 : last)
-    lost = false
-    return taken
+    sent = true
+    return exact_rows_finish(batch, true)
   }
 
-  /// An earlier version of the app can have put the rows into Spotlight.
-  private func leave() async throws {
+  /// An earlier version can have submitted a batch without seeing the acknowledgement.
+  static func leave(_ directory: String) async {
     let given = directory + ".rows.given"
     guard FileManager.default.fileExists(atPath: given) else { return }
-    try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain])
-    try FileManager.default.removeItem(atPath: given)
-  }
-
-  private func reindex() async {
-    if updating { lost = true } else { _ = exact_rows_gave(directory, 0) }
-    await update()
+    do {
+      // A stop after deletion must force a fresh publication if search returns.
+      try Data().write(to: URL(fileURLWithPath: given), options: .atomic)
+      try await CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain])
+      try FileManager.default.removeItem(atPath: given)
+    } catch {
+      NSLog("Exact could not remove the collection's rows from Spotlight: %@", "\(error)")
+    }
   }
 
   nonisolated func searchableIndex(
     _ index: CSSearchableIndex,
     reindexAllSearchableItemsWithAcknowledgementHandler done: @escaping () -> Void
   ) {
-    Task {
-      await reindex()
-      done()
-    }
+    Task { await reindex(done) }
   }
 
   nonisolated func searchableIndex(
     _ index: CSSearchableIndex, reindexSearchableItemsWithIdentifiers identifiers: [String],
     acknowledgementHandler done: @escaping () -> Void
   ) {
-    Task {
-      await reindex()
-      done()
-    }
+    Task { await reindex(done) }
   }
-}
-
-extension ExactMacAppDelegate {
-  @MainActor func openRow(_ id: String) { open(route: collectionRowRoute(id)) }
 }

@@ -1416,3 +1416,47 @@ component App:
     assert!(selected.origin && !selected.archive_plan.ibex_carrier);
     assert!(!selected.archive_plan.script_streams);
 }
+
+#[test]
+fn a_page_for_one_unshared_window_waits_for_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.contract"),
+        r#"use scheduleLocal from "@exact/notifications"
+routes nav:
+  home "/"
+  room "/rooms/:id"
+component App:
+  action remind:
+    scheduleLocal(id="general", title="General", daily="08:30", tapUrl="/rooms/general")
+  view:
+    button "Remind" press=remind
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        include_str!("../../../modules/packages/notifications/tests/rooms/app.json"),
+    )
+    .unwrap();
+    let app = super::super::compile_presented_app(root, None, false).unwrap();
+    for worker in [false, true] {
+        let mut config = super::super::MacosAppConfig::load(root).unwrap();
+        config.worker_engine = worker;
+        let selected = app.select(&mut config, true);
+        assert!(
+            selected.keep_running
+                && !selected.shared_app
+                && !selected.origin
+                && selected.protocol_handlers
+        );
+        let (header, swift) = super::super::emit_links(&selected);
+        assert!(swift.contains("view.protocolOpens.receive(route, view, 0)"));
+        assert!(swift.contains("showMacWindow(win)"));
+        assert_eq!(
+            header.contains("exact_worker_take_protocol"),
+            selected.worker_engine
+        );
+    }
+}

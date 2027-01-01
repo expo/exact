@@ -18,21 +18,21 @@ struct CollectionRow: AppEntity {
 /// Reads what the collection's writer keeps, so it needs no open window.
 struct CollectionRowQuery: EntityStringQuery {
   func entities(for identifiers: [String]) async throws -> [CollectionRow] {
-    let wanted = Set(identifiers)
-    return rows { wanted.contains($0.id) }
+    let wanted = Set(identifiers.map { Data($0.utf8) })
+    return await rows { wanted.contains(Data($0.id.utf8)) }
   }
 
   func entities(matching text: String) async throws -> [CollectionRow] {
-    rows {
+    await rows {
       $0.title.localizedStandardContains(text)
         || $0.detail?.localizedStandardContains(text) == true
     }
   }
 
-  func suggestedEntities() async throws -> [CollectionRow] { rows { _ in true } }
+  func suggestedEntities() async throws -> [CollectionRow] { await rows { _ in true } }
 
-  private func rows(_ included: (CollectionRow) -> Bool) -> [CollectionRow] {
-    keptCollectionRows().compactMap { row in
+  private func rows(_ included: (CollectionRow) -> Bool) async -> [CollectionRow] {
+    await keptCollectionRows().compactMap { row in
       row.title.map { CollectionRow(id: row.id, title: $0, detail: row.detail) }
     }
     .filter(included)
@@ -49,7 +49,7 @@ struct OpenCollectionRow: OpenIntent {
     guard try await !CollectionRowQuery().entities(for: [target.id]).isEmpty,
       let app = NSApp.delegate as? ExactMacAppDelegate
     else { throw MissingCollectionRow() }
-    app.openRow(target.id)
+    openMacProtocol(app, collectionRowRoute(target.id))
     return .result()
   }
 }

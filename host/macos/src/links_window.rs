@@ -242,7 +242,7 @@ struct MacPickerFocus {
         !selected.worker_engine && !selected.viewport && !selected.archive_plan.native_measure;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let local = selected.shared_app && local_origin;
-    let routes = selected.protocol_handlers && (windows || local_origin);
+    let routes = selected.protocol_handlers && selected.account.is_none();
     if (routes && selected.shared_app) || (windows && selected.embedded_routes) {
         let prefix = if local {
             "exact_origin_view"

@@ -23,8 +23,6 @@ pub struct Rows {
     search: bool,
     label: usize,
     detail: Option<usize>,
-    /// A module of the app maps Spotlight's selections instead.
-    mapped: bool,
 }
 
 /// Refuse what only a Mac app with a local collection can offer.
@@ -84,30 +82,47 @@ pub(crate) fn select(
         };
         let (before, after) = url.split_once("%s").expect("the schema requires %s");
         offered = Some(Rows {
-            title: entity["title"].as_str().unwrap_or_default().to_owned(),
+            title: manifest.entity_title(kind)?,
             url: (before.to_owned(), after.to_owned()),
             search,
             label,
             detail: text("description"),
-            mapped,
         });
     }
     Ok(offered)
 }
 
 const ROUTE: &str = r#"
-/// The page of a row that Spotlight shows. A row that is gone opens the app's first page.
-@MainActor func appSpotlightRoute(_ id: String) -> String {
-  keptCollectionRows().contains { $0.id == id } ? collectionRowRoute(id) : "/"
+import CoreSpotlight
+
+@MainActor func waitsForSpotlight(_ app: ExactMacAppDelegate) -> Bool { true }
+
+extension ExactMacAppDelegate {
+  @MainActor func application(
+    _ application: NSApplication, continue activity: NSUserActivity,
+    restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
+  ) -> Bool {
+    guard activity.activityType == CSSearchableItemActionType,
+      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
+    else { return false }
+    if !started { startIfNeeded() }
+    Task { @MainActor in
+      let rows = await keptCollectionRows()
+      let exists = rows.contains { $0.id.utf8.elementsEqual(id.utf8) }
+      openMacProtocol(self, exists ? collectionRowRoute(id) : defaultStartURL)
+    }
+    return true
+  }
 }
 "#;
 
 const HEADER: &str = "
 typedef void (*ExactRow)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
-void exact_origin_links_rows(void *, uint32_t, uint32_t, void (*)(void));
-void exact_rows_read(const char *, void *, ExactRow);
-uint64_t exact_rows_owed(const char *, bool *, void *, ExactRow);
-bool exact_rows_gave(const char *, uint64_t);
+void exact_origin_links_rows(void *, uint32_t, uint32_t, bool, void (*)(const void *));
+void exact_rows_read(const void *, void *, ExactRow);
+void exact_rows_drop(const void *);
+void *exact_rows_owed(const void *, bool, bool *, void *, ExactRow);
+bool exact_rows_finish(void *, bool);
 ";
 
 impl Rows {
@@ -116,7 +131,7 @@ impl Rows {
         header.push_str(HEADER);
         let detail = self.detail.map_or("UInt32.max".into(), |at| at.to_string());
         let call = format!(
-            "    exact_origin_links_rows(links, {}, {detail}, collectionRowsChanged)\n",
+            "    exact_origin_links_rows(links, {}, {detail}, collectionRowsSearch, collectionRowsChanged)\n",
             self.label
         );
         let end = swift
@@ -129,15 +144,10 @@ impl Rows {
     pub(crate) fn sources(&self, work: &Path) -> Result<Vec<PathBuf>, String> {
         let intents = work.join(INTENTS);
         fs::write(&intents, self.swift()).map_err(|e| format!("write {INTENTS}: {e}"))?;
-        let file = |path: &str| exact_apple_tool::root().join(path);
-        let mut sources = vec![intents, file("host/macos/swift/CollectionRows.swift")];
-        if !self.mapped {
-            sources.extend(
-                ["Spotlight", "MacSpotlight"]
-                    .map(|name| file(&format!("apple/spotlight/{name}.swift"))),
-            );
-        }
-        Ok(sources)
+        Ok(vec![
+            intents,
+            exact_apple_tool::root().join("host/macos/swift/CollectionRows.swift"),
+        ])
     }
 
     /// The declarations that need this app's names. The App Intents metadata takes literals only.
@@ -146,8 +156,8 @@ impl Rows {
         let open = format!("Open {title}");
         let (before, after) = &self.url;
         let mut swift = include_str!("../swift/RowIntents.swift")
-            .replace("\"ROW\"", &format!("{title:?}"))
-            .replace("\"OPEN\"", &format!("{open:?}"));
+            .replace("\"OPEN\"", &format!("{open:?}"))
+            .replace("\"ROW\"", &format!("{title:?}"));
         write!(
             swift,
             r#"
@@ -163,7 +173,7 @@ func collectionRowRoute(_ id: String) -> String {{
             self.search
         )
         .unwrap();
-        if !self.mapped {
+        if self.search {
             swift.push_str(ROUTE);
         }
         swift

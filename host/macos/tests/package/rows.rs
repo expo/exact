@@ -7,7 +7,8 @@ collection rooms: Room key id origin:
   order (id)
 
 routes nav:
-  home "/" Home:
+  root "/" Start
+  home "/inbox" Home:
     about "/about" About
     room "/rooms/:id" Detail
 
@@ -16,13 +17,20 @@ component App:
     main width="100%" height="100%":
       outlet
 
+component Start:
+  view:
+    text "Start" testId="start"
+
 component Home:
+  action addUnicode:
+    write rooms.put(Room(id="é", title="East", description="", visits=0))
   action add:
     write rooms.put(Room(id="general", title="General", description="", visits=0))
     write rooms.put(Room(id="a b", title="Library", description="Quiet, please", visits=0))
     write rooms.put(Room(id="old", title="Old", description="", visits=0))
   view:
     column:
+      button "Unicode" press=addUnicode testId="unicode"
       button "Add" press=add testId="add"
       a "About" href="/about" testId="about"
       list virtualized=true height=240 estimated-item-height=48:
@@ -65,8 +73,9 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     )
     .unwrap();
     fs::write(app.join("app.contract"), ROOMS).unwrap();
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "app": {"id": "org.example.rows", "name": "Rooms"},
+        "start_url": "/inbox",
         "launch": ["double"],
         "intents": {"entities": {
             "room": {"title": "Room", "rows": "rooms", "url": "/rooms/%s", "search": true}
@@ -94,7 +103,11 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     fs::create_dir(&home).unwrap();
     fs::create_dir(&index).unwrap();
     let refuses = dir.path().join("index.refuses");
-    for step in ["write", "refused", "read"] {
+    let mark = home.join("Library/Application Support/org.example.rows/Origin.rows.given");
+    for step in ["write", "refused", "read", "stop"] {
+        if step == "stop" {
+            fs::remove_file(&mark).unwrap();
+        }
         if step == "refused" {
             fs::write(&refuses, "").unwrap();
         } else if refuses.exists() {
@@ -112,9 +125,27 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
             run_probe_command(&built.executable, &mut cmd).success(),
             "{step}"
         );
-        assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
+        if step == "stop" {
+            assert!(mark.is_file());
+            assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
+        } else {
+            assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
+        }
     }
-    assert!(home
-        .join("Library/Application Support/org.example.rows/Origin.rows")
-        .is_file());
+    manifest["intents"]["entities"]["room"]["search"] = false.into();
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let quiet = build_app(
+        &app,
+        &release_in(workspace_root().join("target/macos-rows")),
+    )
+    .unwrap();
+    for step in ["quiet", "quietAgain"] {
+        let mut cmd = Command::new(&quiet.executable);
+        cmd.env("CFFIXED_USER_HOME", &home)
+            .env("INDEX", &index)
+            .env("STEP", step)
+            .arg("--exact-background");
+        assert!(run_probe_command(&quiet.executable, &mut cmd).success());
+        assert!(!mark.exists());
+    }
 }

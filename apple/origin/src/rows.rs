@@ -1,13 +1,7 @@
-//! The identifiers and labels of a local collection's rows, as Spotlight and Shortcuts see them.
-//!
-//! The store's directory is wrapped, so each committed write is seen on the writer's thread,
-//! whichever window made it and whether or not a list shows the row. A log beside the store,
-//! `<directory>.rows`, holds the head of the last commit it knows and the rows with their
-//! labels. A launch compares the heads and reads the collection again only when they differ.
-//!
-//! Each change has a sequence number. The index records the last one it took in
-//! `<directory>.rows.given`, so a change that it has not taken is offered again after a
-//! relaunch. Only the writer writes the log and only the index writes the other file.
+//! The writer projects every committed row into a map shared with Shortcuts and Spotlight.
+//! At launch the store supplies the map. Only Spotlight needs a log, of what it received.
+//! A batch goes in before publication and its final byte after acknowledgement. An unfinished
+//! batch leaves the domain's contents unknown, so the next pass replaces the entire domain.
 use exact_collection::storage::{collection_prefix, PrimaryRecord};
 use exact_collection_api::Value;
 use exact_store_api::{
@@ -15,17 +9,19 @@ use exact_store_api::{
 };
 use exact_store_file_host::NativeDirectory;
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_void, CStr, OsString};
+use std::ffi::{c_void, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::{fs, io, ptr};
 
-/// The fields that label a row, and who hears that the log has changes to take.
+/// Each notification transfers one reference to the live rows.
 #[derive(Clone, Copy)]
 pub(crate) struct Labels {
     pub title: usize,
     pub detail: Option<usize>,
-    pub changed: extern "C" fn(),
+    pub changed: extern "C" fn(*const Rows),
+    pub search: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -34,21 +30,8 @@ struct Label {
     detail: Option<String>,
 }
 
-/// A row's label, or none for a deleted row, and the sequence number of its last change.
-#[derive(Clone, Debug, PartialEq)]
-struct Entry {
-    seq: u64,
-    label: Option<Label>,
-}
-
-#[derive(Debug, Default, PartialEq)]
-struct Kept {
-    head: Vec<u8>,
-    /// An index that took nothing from here on holds rows this log never knew.
-    reset: u64,
-    last: u64,
-    rows: BTreeMap<String, Entry>,
-}
+type Live = BTreeMap<String, Label>;
+type Changes = BTreeMap<String, Option<Label>>;
 
 /// A log grows by this much beyond twice its rows before they are written afresh.
 const SLACK: u64 = 64 << 10;
@@ -64,20 +47,13 @@ fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
-fn frame<'a>(
-    head: &[u8],
-    reset: u64,
-    rows: impl IntoIterator<Item = (&'a String, &'a Entry)>,
-) -> Vec<u8> {
+fn frame<'a>(rows: impl IntoIterator<Item = (&'a String, Option<&'a Label>)>) -> Vec<u8> {
     let mut body = Vec::new();
-    put(&mut body, head);
-    body.extend(reset.to_le_bytes());
-    for (id, entry) in rows {
+    for (id, label) in rows {
         put(&mut body, id.as_bytes());
-        body.extend(entry.seq.to_le_bytes());
-        let detail = entry.label.as_ref().and_then(|l| l.detail.as_ref());
-        body.push(u8::from(entry.label.is_some()) + u8::from(detail.is_some()));
-        if let Some(label) = &entry.label {
+        let detail = label.and_then(|l| l.detail.as_ref());
+        body.push(u8::from(label.is_some()) + u8::from(detail.is_some()));
+        if let Some(label) = label {
             put(&mut body, label.title.as_bytes());
         }
         if let Some(detail) = detail {
@@ -114,65 +90,42 @@ impl<'a> Input<'a> {
     }
 }
 
-impl Kept {
-    fn add(&mut self, body: &[u8]) -> Option<()> {
-        let mut input = Input(body);
-        self.head = input.bytes()?.to_vec();
-        self.reset = input.number()?;
-        self.last = self.last.max(self.reset);
-        while !input.0.is_empty() {
-            let (id, seq) = (input.text()?, input.number()?);
-            let label = match input.take(1)? {
-                [0] => None,
-                [parts] => Some(Label {
-                    title: input.text()?,
-                    detail: if *parts == 2 {
-                        Some(input.text()?)
+const ACCEPTED: u8 = 1;
+
+/// A short read anywhere, including at the last acknowledgement, invalidates the whole log.
+fn published(path: &Path) -> Option<(Live, u64, u64)> {
+    let bytes = fs::read(path).ok()?;
+    let mut input = Input(&bytes);
+    let mut live = Live::new();
+    let mut first = None;
+    while !input.0.is_empty() {
+        let (count, sum) = (input.count()?, input.number()?);
+        let body = input.take(count)?;
+        if checksum(body) != sum || input.take(1)? != [ACCEPTED] {
+            return None;
+        }
+        first.get_or_insert(count as u64 + 13);
+        let mut body = Input(body);
+        while !body.0.is_empty() {
+            let id = body.text()?;
+            match body.take(1)? {
+                [0] => {
+                    live.remove(&id);
+                }
+                [parts @ (1 | 2)] => {
+                    let title = body.text()?;
+                    let detail = if *parts == 2 {
+                        Some(body.text()?)
                     } else {
                         None
-                    },
-                }),
+                    };
+                    live.insert(id, Label { title, detail });
+                }
                 _ => return None,
-            };
-            self.last = self.last.max(seq);
-            self.rows.insert(id, Entry { seq, label });
-        }
-        Some(())
-    }
-
-    /// The log's rows, and whether every byte of it was read. A crash can leave part of a frame.
-    fn read(log: &Path) -> Option<(Self, bool)> {
-        let bytes = fs::read(log).ok()?;
-        let mut input = Input(&bytes);
-        let mut kept = None;
-        loop {
-            if input.0.is_empty() {
-                return Some((kept?, true));
-            }
-            let body = (|| {
-                let (count, sum) = (input.count()?, input.number()?);
-                input.take(count).filter(|body| checksum(body) == sum)
-            })();
-            let whole = body.and_then(|body| kept.get_or_insert_with(Self::default).add(body));
-            if whole.is_none() {
-                return Some((kept?, false));
             }
         }
     }
-
-    fn owed(&self, given: u64) -> impl Iterator<Item = (&String, &Entry)> {
-        self.rows.iter().filter(move |(_, entry)| entry.seq > given)
-    }
-
-    /// Write the rows afresh, without the deletions that the index has taken.
-    fn write(&mut self, log: &Path) -> io::Result<u64> {
-        let given = given(log);
-        self.rows
-            .retain(|_, entry| entry.label.is_some() || entry.seq > given);
-        let bytes = frame(&self.head, self.reset, &self.rows);
-        replace(log, &bytes)?;
-        Ok(bytes.len() as u64)
-    }
+    Some((live, bytes.len() as u64, first?))
 }
 
 fn beside(path: &Path, suffix: &str) -> PathBuf {
@@ -181,39 +134,157 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let next = beside(path, ".next");
-    fs::write(&next, bytes)?;
-    fs::rename(next, path)
-}
-
-/// The last change that the index took.
-fn given(log: &Path) -> u64 {
-    fs::read_to_string(beside(log, ".given"))
-        .ok()
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(0)
-}
-
-/// An open log: its file, the last sequence number, its length and its length when last whole.
-struct Log {
-    file: fs::File,
-    reset: u64,
-    last: u64,
+struct Current {
+    live: Live,
+    pending: Changes,
+    reset: bool,
     length: u64,
     whole: u64,
+    sending: bool,
+}
+
+pub(crate) struct Rows {
+    path: PathBuf,
+    current: Mutex<Current>,
+}
+
+pub(crate) struct Delivery {
+    rows: Arc<Rows>,
+    file: fs::File,
+}
+
+impl Rows {
+    fn open(path: PathBuf, live: Live, search: bool) -> Self {
+        let read = search.then(|| published(&path)).flatten();
+        let reset = read.is_none();
+        let (mut given, length, whole) = read.unwrap_or_default();
+        let mut pending = Changes::new();
+        if !reset {
+            for (id, label) in &live {
+                if given.remove(id).as_ref() != Some(label) {
+                    pending.insert(id.clone(), Some(label.clone()));
+                }
+            }
+            pending.extend(given.into_keys().map(|id| (id, None)));
+        }
+        Self {
+            path,
+            current: Mutex::new(Current {
+                live,
+                pending,
+                reset,
+                length,
+                whole,
+                sending: false,
+            }),
+        }
+    }
+
+    fn apply(&self, changes: Changes, search: bool) {
+        let mut current = self.current.lock().unwrap();
+        for (id, label) in changes {
+            if search {
+                current.pending.insert(id.clone(), label.clone());
+            }
+            match label {
+                Some(label) => {
+                    current.live.insert(id, label);
+                }
+                None => {
+                    current.live.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// Reserve a batch under the writer's lock. File and Spotlight I/O run outside it.
+    fn prepare(self: &Arc<Self>, force: bool) -> io::Result<Option<(Delivery, bool, Changes)>> {
+        let (reset, changes, compact) = {
+            let mut current = self.current.lock().unwrap();
+            if current.sending {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let reset = force || current.reset;
+            if !reset && current.pending.is_empty() {
+                return Ok(None);
+            }
+            current.sending = true;
+            current.reset = true;
+            let mut changes = std::mem::take(&mut current.pending);
+            let compact = !reset && current.length > SLACK + 2 * current.whole;
+            if reset {
+                changes = current
+                    .live
+                    .iter()
+                    .map(|(id, label)| (id.clone(), Some(label.clone())))
+                    .collect();
+            }
+            (reset, changes, compact.then(|| current.live.clone()))
+        };
+        let replace = reset || compact.is_some();
+        let bytes = match compact {
+            Some(live) => frame(live.iter().map(|(id, label)| (id, Some(label)))),
+            None => frame(changes.iter().map(|(id, label)| (id, label.as_ref()))),
+        };
+        let write = || -> io::Result<fs::File> {
+            // A torn replacement forces a reset too. No file is removed during compaction.
+            let mut file = fs::OpenOptions::new()
+                .create(replace)
+                .write(true)
+                .truncate(replace)
+                .append(!replace)
+                .open(&self.path)?;
+            file.write_all(&bytes)?;
+            file.sync_data()?;
+            Ok(file)
+        };
+        let file = match write() {
+            Ok(file) => file,
+            Err(error) => {
+                self.current.lock().unwrap().sending = false;
+                return Err(error);
+            }
+        };
+        let mut current = self.current.lock().unwrap();
+        let size = bytes.len() as u64 + 1;
+        if replace {
+            current.whole = size;
+            current.length = size;
+        } else {
+            current.length += size;
+        }
+        Ok(Some((
+            Delivery {
+                rows: self.clone(),
+                file,
+            },
+            reset,
+            changes,
+        )))
+    }
+}
+
+impl Delivery {
+    fn finish(mut self, success: bool) -> io::Result<()> {
+        let result = if success {
+            self.file.write_all(&[ACCEPTED])
+        } else {
+            Ok(())
+        };
+        let mut current = self.rows.current.lock().unwrap();
+        current.reset = !success || result.is_err();
+        current.sending = false;
+        result
+    }
 }
 
 struct Tracker {
     primary: Vec<u8>,
-    head: Vec<u8>,
     labels: Labels,
-    path: PathBuf,
-    /// None after a failure. The next launch then finds another head and compares the rows.
-    log: Option<Log>,
+    rows: Arc<Rows>,
 }
 
-impl Tracker {
+impl Labels {
     /// The identifier and the label in a stored record.
     fn row(&self, record: &[u8]) -> Option<(String, Label)> {
         let record = PrimaryRecord::decode(record, None).ok()?;
@@ -225,138 +296,67 @@ impl Tracker {
             _ => None,
         };
         let label = Label {
-            title: text(self.labels.title)?,
-            detail: self.labels.detail.and_then(text).filter(|t| !t.is_empty()),
+            title: text(self.title)?,
+            detail: self.detail.and_then(text).filter(|t| !t.is_empty()),
         };
         Some((id.clone(), label))
     }
 
-    fn open(&mut self, store: &impl Store) {
-        self.log = match self.compare(store) {
-            Ok(log) => Some(log),
-            Err(error) => return eprintln!("Cannot keep the collection's search rows: {error}"),
+    fn read(&self, store: &impl Store, primary: &[u8]) -> Result<Live, Refusal> {
+        let mut live = Live::new();
+        let mut end = primary.to_vec();
+        *end.last_mut().expect("a key family") += 1;
+        let all = Range {
+            lo: Bound::Included(primary),
+            hi: Bound::Excluded(&end),
+            limit: usize::MAX,
+            reverse: false,
         };
-        (self.labels.changed)();
+        let mut damaged = false;
+        store.range(all, &mut |_, record| {
+            let Some((id, label)) = self.row(record) else {
+                damaged = true;
+                return false;
+            };
+            live.insert(id, label);
+            true
+        })?;
+        if damaged {
+            return Err(Refusal::CannotRecover("Unreadable collection row".into()));
+        }
+        Ok(live)
+    }
+}
+
+impl Tracker {
+    fn notify(&self) {
+        (self.labels.changed)(Arc::into_raw(self.rows.clone()));
     }
 
-    fn compare(&self, store: &impl Store) -> io::Result<Log> {
-        let refused = |why: Refusal| io::Error::other(why.to_string());
-        let head = store.get(&self.head).map_err(refused)?.unwrap_or_default();
-        let read = Kept::read(&self.path);
-        let known = read.is_some();
-        let (mut kept, whole) = read.unwrap_or_default();
-        let length = if known && whole && kept.head == head {
-            fs::metadata(&self.path)?.len()
-        } else {
-            kept.last = kept.last.max(given(&self.path));
-            let mut next = || {
-                kept.last += 1;
-                kept.last
-            };
-            if !known {
-                kept.reset = next();
-            }
-            kept.head = head;
-            let mut gone = std::mem::take(&mut kept.rows);
-            let mut damaged = false;
-            let mut end = self.primary.clone();
-            *end.last_mut().expect("a key family") += 1;
-            let all = Range {
-                lo: Bound::Included(&self.primary),
-                hi: Bound::Excluded(&end),
-                limit: usize::MAX,
-                reverse: false,
-            };
-            let visit = &mut |_: &[u8], record: &[u8]| {
-                let Some((id, label)) = self.row(record) else {
-                    damaged = true;
-                    return false;
-                };
-                let label = Some(label);
-                let same = gone.remove(&id).filter(|entry| entry.label == label);
-                let entry = same.unwrap_or_else(|| Entry { seq: next(), label });
-                kept.rows.insert(id, entry);
-                true
-            };
-            store.range(all, visit).map_err(refused)?;
-            if damaged {
-                return Err(io::Error::other("a stored row cannot be read"));
-            }
-            for (id, mut entry) in gone {
-                if entry.label.take().is_some() {
-                    entry.seq = next();
-                }
-                kept.rows.insert(id, entry);
-            }
-            kept.write(&self.path)?
+    fn changes(&self, store: &impl Store, batch: &Batch) -> Result<Changes, Refusal> {
+        let mut changes = Changes::new();
+        let decode = |record: &[u8]| {
+            self.labels
+                .row(record)
+                .ok_or_else(|| Refusal::CannotRecover("Unreadable collection row".into()))
         };
-        self.append_to(&kept, length)
-    }
-
-    fn append_to(&self, kept: &Kept, length: u64) -> io::Result<Log> {
-        Ok(Log {
-            file: fs::OpenOptions::new().append(true).open(&self.path)?,
-            reset: kept.reset,
-            last: kept.last,
-            length,
-            whole: length,
-        })
-    }
-
-    /// What `batch` does to the head and to the labels that the store holds now.
-    fn changes(&self, store: &impl Store, batch: &Batch) -> Option<Changes> {
-        let head = batch.entries().find(|(key, _)| *key == self.head)?.1?;
-        let mut rows = Vec::new();
         for (key, record) in batch
             .entries()
             .filter(|(k, _)| k.starts_with(&self.primary))
         {
-            let before = store.get(key).ok()?;
-            let before = match &before {
-                Some(record) => Some(self.row(record)?),
-                None => None,
-            };
-            let after = match record {
-                Some(record) => Some(self.row(record)?),
-                None => None,
-            };
+            let before = store.get(key)?.as_deref().map(decode).transpose()?;
+            let after = record.map(decode).transpose()?;
             if before != after {
-                rows.push(match after {
+                let (id, label) = match after {
                     Some((id, label)) => (id, Some(label)),
-                    None => (before?.0, None),
-                });
+                    None => (before.unwrap().0, None),
+                };
+                changes.insert(id, label);
             }
         }
-        Some((head.to_vec(), rows))
-    }
-
-    fn append(&mut self, (head, rows): Changes) -> io::Result<()> {
-        let Some(log) = &mut self.log else {
-            return Ok(());
-        };
-        let rows: BTreeMap<_, _> = (rows.into_iter())
-            .map(|(id, label)| {
-                log.last += 1;
-                let seq = log.last;
-                (id, Entry { seq, label })
-            })
-            .collect();
-        let bytes = frame(&head, log.reset, &rows);
-        log.file.write_all(&bytes)?;
-        log.length += bytes.len() as u64;
-        if log.length > SLACK + 2 * log.whole {
-            let (mut kept, _) = Kept::read(&self.path).ok_or(io::ErrorKind::InvalidData)?;
-            let length = kept.write(&self.path)?;
-            self.log = Some(self.append_to(&kept, length)?);
-        }
-        if !rows.is_empty() {
-            (self.labels.changed)();
-        }
-        Ok(())
+        Ok(changes)
     }
 }
-
-type Changes = (Vec<u8>, Vec<(String, Option<Label>)>);
 
 /// The store's directory. Without `labels` it only passes calls on.
 pub(crate) struct Directory {
@@ -369,20 +369,26 @@ impl Directory {
         Self { native, tracked }
     }
 
-    fn track(&self, store: <NativeDirectory as StoreDirectory>::Handle, dir: &Path) -> Handle {
-        let tracker = self.tracked.map(|(collection, labels)| {
-            let family = |last| [&collection_prefix(collection)[..], &[last]].concat();
-            let mut tracker = Tracker {
-                primary: family(1),
-                head: family(8),
+    fn track(
+        &self,
+        store: <NativeDirectory as StoreDirectory>::Handle,
+        dir: &Path,
+    ) -> Result<Handle, Refusal> {
+        let tracker = if let Some((collection, labels)) = self.tracked {
+            let primary = [&collection_prefix(collection)[..], &[1]].concat();
+            let live = labels.read(&store, &primary)?;
+            let rows = Arc::new(Rows::open(beside(dir, ".rows.given"), live, labels.search));
+            let tracker = Tracker {
+                primary,
                 labels,
-                path: beside(dir, ".rows"),
-                log: None,
+                rows,
             };
-            tracker.open(&store);
-            tracker
-        });
-        Handle { store, tracker }
+            tracker.notify();
+            Some(tracker)
+        } else {
+            None
+        };
+        Ok(Handle { store, tracker })
     }
 }
 
@@ -391,12 +397,12 @@ impl StoreDirectory for Directory {
 
     fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
         let store = self.native.open(dir, epoch)?;
-        Ok(self.track(store, dir))
+        self.track(store, dir)
     }
 
     fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
         let (store, epoch) = self.native.open_next(dir)?;
-        Ok((self.track(store, dir), epoch))
+        Ok((self.track(store, dir)?, epoch))
     }
 
     fn open_next_when(
@@ -405,7 +411,9 @@ impl StoreDirectory for Directory {
         admit: &mut Admission<'_>,
     ) -> Result<Option<(Handle, Epoch)>, Refusal> {
         let opened = self.native.open_next_when(dir, admit)?;
-        Ok(opened.map(|(store, epoch)| (self.track(store, dir), epoch)))
+        opened
+            .map(|(store, epoch)| Ok((self.track(store, dir)?, epoch)))
+            .transpose()
     }
 
     fn close(&self, handle: Handle) -> Result<(), Refusal> {
@@ -440,20 +448,16 @@ impl Store for Handle {
         self.store.range(range, visit)
     }
     fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
-        let Some(tracker) = self.tracker.as_mut().filter(|t| t.log.is_some()) else {
+        let Some(tracker) = &self.tracker else {
             return self.store.commit(batch, durability);
         };
-        let heads = batch.entries().any(|(key, _)| key == tracker.head);
-        let changes = tracker.changes(&self.store, batch);
+        let changes = tracker.changes(&self.store, batch)?;
         self.store.commit(batch, durability)?;
-        let kept = match changes {
-            Some(changes) => tracker.append(changes),
-            None if heads => Err(io::ErrorKind::InvalidData.into()),
-            None => Ok(()),
-        };
-        if let Err(error) = kept {
-            eprintln!("Cannot keep the collection's search rows: {error}");
-            tracker.log = None;
+        if !changes.is_empty() {
+            tracker.rows.apply(changes, tracker.labels.search);
+            if tracker.labels.search {
+                tracker.notify();
+            }
         }
         Ok(())
     }
@@ -470,77 +474,80 @@ pub type Emit =
     unsafe extern "C" fn(*mut c_void, *const u8, usize, *const u8, usize, *const u8, usize);
 
 unsafe fn emit<'a>(
-    rows: impl Iterator<Item = (&'a String, &'a Entry)>,
+    rows: impl Iterator<Item = (&'a String, Option<&'a Label>)>,
     context: *mut c_void,
     receive: Emit,
 ) {
     let part = |text: Option<&String>| text.map_or((ptr::null(), 0), |t| (t.as_ptr(), t.len()));
     for (id, entry) in rows {
-        let (title, title_len) = part(entry.label.as_ref().map(|l| &l.title));
-        let (detail, detail_len) = part(entry.label.as_ref().and_then(|l| l.detail.as_ref()));
+        let (title, title_len) = part(entry.map(|l| &l.title));
+        let (detail, detail_len) = part(entry.and_then(|l| l.detail.as_ref()));
         let (id, len) = (id.as_ptr(), id.len());
         receive(context, id, len, title, title_len, detail, detail_len);
     }
 }
 
-unsafe fn log(directory: *const c_char) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    let bytes = CStr::from_ptr(directory).to_bytes();
-    beside(Path::new(std::ffi::OsStr::from_bytes(bytes)), ".rows")
+/// # Safety
+/// Release one reference transferred by the writer.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn exact_rows_drop(rows: *const Rows) {
+    drop(Arc::from_raw(rows));
 }
 
-/// Emit the rows of the collection in `directory`, in the order of their identifiers.
-///
 /// # Safety
-/// The path is NUL-terminated. `receive` reads its arguments only during the call.
+/// The caller holds a reference from the writer. The receiver only borrows its arguments.
 #[no_mangle]
-pub unsafe extern "C" fn exact_rows_read(
-    directory: *const c_char,
+pub(crate) unsafe extern "C" fn exact_rows_read(
+    rows: *const Rows,
     context: *mut c_void,
     receive: Emit,
 ) {
-    if let Some((kept, _)) = Kept::read(&log(directory)) {
-        let live = kept.rows.iter().filter(|(_, entry)| entry.label.is_some());
-        emit(live, context, receive);
-    }
+    let current = (*rows).current.lock().unwrap();
+    emit(
+        current.live.iter().map(|(id, label)| (id, Some(label))),
+        context,
+        receive,
+    );
 }
 
-/// Emit the changes that the index has not taken. Return the last one, or 0 with none.
-/// With `reset`, the index first drops all its rows.
-///
 /// # Safety
-/// As [`exact_rows_read`], and `reset` is writable.
+/// As for exact_rows_read. The caller passes a writable reset flag and finishes each batch once.
 #[no_mangle]
-pub unsafe extern "C" fn exact_rows_owed(
-    directory: *const c_char,
+pub(crate) unsafe extern "C" fn exact_rows_owed(
+    rows: *const Rows,
+    force: bool,
     reset: *mut bool,
     context: *mut c_void,
     receive: Emit,
-) -> u64 {
-    let log = log(directory);
-    let Some((kept, _)) = Kept::read(&log) else {
-        return 0;
-    };
-    let given = given(&log);
-    if kept.last <= given {
-        return 0;
+) -> *mut Delivery {
+    let rows = std::mem::ManuallyDrop::new(Arc::from_raw(rows));
+    match rows.prepare(force) {
+        Ok(Some((delivery, clear, changes))) => {
+            *reset = clear;
+            emit(
+                changes.iter().map(|(id, label)| (id, label.as_ref())),
+                context,
+                receive,
+            );
+            Box::into_raw(Box::new(delivery))
+        }
+        Ok(None) => ptr::null_mut(),
+        Err(error) => {
+            eprintln!("Cannot record the rows offered to Spotlight: {error}");
+            ptr::null_mut()
+        }
     }
-    *reset = given < kept.reset;
-    emit(kept.owed(given), context, receive);
-    kept.last
 }
 
-/// Record that the index took every change through `last`, or with 0 that it lost them all.
-///
 /// # Safety
-/// The path is NUL-terminated.
+/// Consume the batch returned by exact_rows_owed exactly once.
 #[no_mangle]
-pub unsafe extern "C" fn exact_rows_gave(directory: *const c_char, last: u64) -> bool {
-    replace(
-        &beside(&log(directory), ".given"),
-        last.to_string().as_bytes(),
-    )
-    .is_ok()
+pub(crate) unsafe extern "C" fn exact_rows_finish(batch: *mut Delivery, success: bool) -> bool {
+    if let Err(error) = Box::from_raw(batch).finish(success) {
+        eprintln!("Cannot record Spotlight's acknowledgement: {error}");
+        return false;
+    }
+    success
 }
 
 /// Label the product's rows with these fields. `detail` is `u32::MAX` for none.
@@ -554,12 +561,14 @@ pub unsafe extern "C" fn exact_origin_links_rows(
     links: *mut c_void,
     title: u32,
     detail: u32,
-    changed: extern "C" fn(),
+    search: bool,
+    changed: extern "C" fn(*const Rows),
 ) {
     (*links.cast::<crate::Product>()).rows = Some(Labels {
         title: title as usize,
         detail: (detail != u32::MAX).then_some(detail as usize),
         changed,
+        search,
     });
 }
 

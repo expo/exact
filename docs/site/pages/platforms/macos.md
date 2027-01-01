@@ -649,12 +649,12 @@ component Detail(id: string):
       a "Rooms" href="/"
 ```
 
-- `rows` names the collection. Only one kind can name it.
+- `rows` names the collection. Only one kind can name it. Give the kind a nonblank, single-line `title`, such as `Room`.
 - Each row needs a string field `title` or `name`, which Spotlight and Shortcuts show. A string field `description` appears below it unless it is empty.
 - `url` is the path that opens a row. The percent-encoded key replaces `%s`. If a key can contain a slash, [put the key in a query](../navigation.md), as in `/room?id=%s`.
-- `search` puts the rows into Spotlight. Without it, only Shortcuts offers them.
+- `search` puts the rows into Spotlight. To remove them, keep the kind and set `search` to `false`. The next launch clears the collection from Spotlight and keeps the choices in Shortcuts.
 
-Each saved write updates the index, whether or not a list shows the row. There is no call to make: a write can come from any window, and a call at each of them is easy to miss. If the app quits before Spotlight has taken a change, such as a deletion, the next launch hands it over. A result for a deleted row opens the app's start page.
+Each saved write updates the index, even if no list shows the row. If the app quits during a change, the next launch brings Spotlight up to date with the collection. A result for a deleted row opens the app's `start_url`, which defaults to `/`.
 
 In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a deleted row, the action stops and asks the person to choose another.
 
