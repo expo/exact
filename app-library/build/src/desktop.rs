@@ -245,6 +245,11 @@ pub fn build_shared(
     let mut dependencies = std::collections::BTreeSet::new();
     let mut blood = None;
     let windows = target.contains("windows-msvc");
+    let many_kotlin = langs
+        .iter()
+        .filter(|&&lang| lang == Language::Kotlin)
+        .count()
+        > 1;
     let many_rust = langs.iter().filter(|&&lang| lang == Language::Rust).count() > 1;
     for ((lang, source), symbol) in found.iter().zip(&symbols) {
         if windows && *lang == Language::Blood {
@@ -289,7 +294,8 @@ pub fn build_shared(
         link_flags.extend(built.link_flags);
         if grouped && windows {
             rust_crates.push(built.library);
-        } else if grouped && target.contains("linux") {
+        } else if target.contains("linux") && (grouped || many_kotlin && *lang == Language::Kotlin)
+        {
             archives.push((*lang, isolate_elf(work, target, &built.library, symbol)?));
         } else {
             archives.push((*lang, built.library));
@@ -484,11 +490,11 @@ fn isolate_elf(work: &Path, target: &str, archive: &Path, symbol: &str) -> Resul
     .arg(archive)
     .arg("-o")
     .arg(&object);
-    run(link, "isolate app.rs")?;
+    run(link, "isolate app library")?;
     let mut copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
     copy.arg(format!("--keep-global-symbol={symbol}"))
         .arg(&object);
-    run(copy, "localize app.rs")?;
+    run(copy, "localize app library")?;
     Ok(object)
 }
 

@@ -43,6 +43,7 @@ mod kotlin_android_tests;
 mod kotlin_maven;
 pub mod kotlin_native;
 mod kotlin_native_desktop;
+mod kotlin_scope;
 mod laser;
 #[cfg(test)]
 mod random_tests;
@@ -91,6 +92,17 @@ pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
+/// The Android verifier checks the same class that the JNI shim opens for each library.
+pub fn kotlin_entry_class(source: &Path) -> String {
+    source
+        .parent()
+        .and_then(kotlin_scope::namespace)
+        .map_or_else(
+            || "ExactAppEntry".to_owned(),
+            |name| format!("{name}.ExactAppEntry"),
+        )
+}
+
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use kotlin_native::{
     build_kotlin_native_cdylib, check_kotlin_native_tools, KotlinNativeDevCompiler,
@@ -1029,7 +1041,7 @@ impl Package<'_> {
             Language::Laser => self.build_laser(source, release, symbol),
             Language::Blood => self.build_blood(source, release, symbol),
             Language::Swift => self.build_swift(release, source, symbol),
-            Language::Kotlin => self.build_kotlin(release, source),
+            Language::Kotlin => self.build_kotlin(release, source, symbol),
         }
     }
 
@@ -1049,7 +1061,7 @@ impl Package<'_> {
     pub fn build_all_with_compiler(
         &self,
         release: bool,
-        lock: &WorkLock,
+        _lock: &WorkLock,
         mut compiler: Option<&mut KotlinNativeDevCompiler>,
     ) -> Result<Vec<(Language, Built)>, String> {
         let langs = detect_for_target(self.app, self.target)?;
@@ -1067,7 +1079,9 @@ impl Package<'_> {
                 CrateType::Cdylib => lang.entry_symbol(),
             };
             let built = self.for_source(&source, |pkg| match (lang, compiler.as_deref_mut()) {
-                (Language::Kotlin, Some(dev)) if !release => pkg.build_kotlin_edit(dev, lock),
+                (Language::Kotlin, Some(dev)) if !release => {
+                    pkg.compile_native(false, &source, Some(dev), entry)
+                }
                 _ => pkg.build_entry(lang, &source, release, entry),
             })?;
             out.push((lang, built));

@@ -330,11 +330,23 @@ pub(crate) fn is_ident_byte(b: u8) -> bool {
 
 /// `source` with a space for each comment and string.
 pub(crate) fn strip_comments_and_strings(source: &str, language: Language) -> String {
+    strip(source, language, false)
+}
+
+/// Keep byte offsets so a package rewrite can edit just the code in the original file.
+pub(crate) fn kotlin_mask(source: &str) -> String {
+    strip(source, Language::Kotlin, true)
+}
+
+fn strip(source: &str, language: Language, preserve_offsets: bool) -> String {
     let nested = !matches!(language, Language::C | Language::Cpp | Language::Zig);
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
     while i < bytes.len() {
+        if preserve_offsets {
+            out.extend(std::iter::repeat_n(' ', i - out.len()));
+        }
         let rest = &bytes[i..];
         if rest.starts_with(b"//") || (language == Language::Zig && rest.starts_with(br"\\")) {
             i += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
@@ -399,6 +411,9 @@ pub(crate) fn strip_comments_and_strings(source: &str, language: Language) -> St
         let ch = source[i..].chars().next().unwrap_or(' ');
         out.push(ch);
         i += ch.len_utf8();
+    }
+    if preserve_offsets {
+        out.extend(std::iter::repeat_n(' ', source.len() - out.len()));
     }
     out
 }

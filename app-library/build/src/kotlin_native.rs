@@ -734,7 +734,11 @@ pub(crate) fn render_kotlin_native_generated(
     let app_ir = crate::ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, false);
     let entry_kt = codegen_kotlin_native::render_kotlin_native_entry_kt(&app_ir);
-    Ok((types_src, entry_kt, app_ir))
+    Ok((
+        crate::kotlin_scope::generated(app, types_src),
+        crate::kotlin_scope::generated(app, entry_kt),
+        app_ir,
+    ))
 }
 
 impl Package<'_> {
@@ -822,7 +826,11 @@ impl Package<'_> {
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&check_klib)
-            .args(&all_sources)
+            .args(crate::kotlin_scope::sources(
+                self.app,
+                &out_dir,
+                &all_sources,
+            )?)
             .arg(&entry_kt);
         run(cmd, "check app.kt (Kotlin/Native)")
     }
@@ -833,8 +841,9 @@ impl Package<'_> {
         &self,
         release: bool,
         source: &Path,
+        symbol: &str,
     ) -> Result<Built, String> {
-        self.compile_native(release, source, None)
+        self.compile_native(release, source, None, symbol)
     }
 
     /// Compile an edit with the current package's target, deployment minimum and plans.
@@ -847,14 +856,16 @@ impl Package<'_> {
             false,
             &self.app.join(Language::Kotlin.file_name()),
             Some(compiler),
+            Language::Kotlin.entry_symbol(),
         )
     }
 
-    fn compile_native(
+    pub(super) fn compile_native(
         &self,
         release: bool,
         source: &Path,
         worker: Option<&mut KotlinNativeDevCompiler>,
+        symbol: &str,
     ) -> Result<Built, String> {
         let plans = self
             .plans
@@ -961,7 +972,11 @@ impl Package<'_> {
         cmd.args(&cfg.flags)
             .arg("-o")
             .arg(&kn_base)
-            .args(&all_sources)
+            .args(crate::kotlin_scope::sources(
+                self.app,
+                &out_dir,
+                &all_sources,
+            )?)
             .arg(&entry_kt);
         if let Some(worker) = worker {
             let args: Vec<_> = cmd
@@ -984,6 +999,7 @@ impl Package<'_> {
         } else {
             crate::kotlin_native_desktop::desktop_kn_cc(self.target, &tools, self.env)?
         };
+        cc.arg(format!("-Dexact_library_kotlin={symbol}"));
         cc.args([
             "-std=c11",
             "-ffunction-sections",
@@ -1281,7 +1297,7 @@ pub fn build_kotlin_native_cdylib(
         env: &[],
         plans: Some(plans),
     };
-    pkg.build_kotlin_native(release, &source)
+    pkg.build_kotlin_native(release, &source, Language::Kotlin.entry_symbol())
 }
 
 #[cfg(test)]

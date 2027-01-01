@@ -897,7 +897,13 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         env: &[],
         plans: Some(&plans),
     };
-    let build = || pkg.build_kotlin_jvm(false, &app.path().join("app.kt"));
+    let build = || {
+        pkg.build_kotlin_jvm(
+            false,
+            &app.path().join("app.kt"),
+            Language::Kotlin.entry_symbol(),
+        )
+    };
     let first = build().unwrap();
     assert!(first.library.is_file());
     assert!(work.path().join("kotlin/exact-app.jar").is_file());

@@ -264,7 +264,11 @@ pub(crate) fn render_kotlin_generated(
     } else {
         codegen_kotlin::render_kotlin_wasm_entry(&app_ir)
     };
-    Ok((types_src, entry_src, app_ir))
+    Ok((
+        crate::kotlin_scope::generated(app, types_src),
+        crate::kotlin_scope::generated(app, entry_src),
+        app_ir,
+    ))
 }
 
 pub(crate) fn render_used_kotlin_packages(
@@ -276,7 +280,7 @@ pub(crate) fn render_used_kotlin_packages(
         return Ok(None);
     }
     let src = codegen_packages_kotlin::render_packages_kotlin(&used)?;
-    Ok(Some(src))
+    Ok(Some(crate::kotlin_scope::generated(app, src)))
 }
 
 /// Combined generated Kotlin source for cache-key stamping in `host_test.rs` and `web/`.
@@ -617,7 +621,7 @@ fn prepare_kotlin_jvm_inputs(
         watch_set.insert(w);
     }
     Ok(PreparedJvmInputs {
-        all_sources,
+        all_sources: crate::kotlin_scope::sources(app, &work.join("kotlin"), &all_sources)?,
         compile_cp: cp_parts.join(CP_SEP),
         extra_flags,
         runtime_jars,
@@ -754,17 +758,27 @@ impl Package<'_> {
         )
     }
 
-    pub(crate) fn build_kotlin(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(crate) fn build_kotlin(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         if self.target.starts_with("wasm32") {
             return self.build_kotlin_wasm(release, source);
         }
         if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
-            return self.build_kotlin_native(release, source);
+            return self.build_kotlin_native(release, source, symbol);
         }
-        self.build_kotlin_jvm(release, source)
+        self.build_kotlin_jvm(release, source, symbol)
     }
 
-    pub(super) fn build_kotlin_jvm(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(super) fn build_kotlin_jvm(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -947,6 +961,7 @@ impl Package<'_> {
             &app_ir,
             hostless_jars.as_deref(),
             libjvm.as_deref(),
+            crate::kotlin_scope::namespace(self.app).as_deref(),
         );
         let entry_c = out_dir.join("exact_kotlin_entry.c");
         write_changed(&entry_c, &entry_c_src)?;
@@ -958,6 +973,7 @@ impl Package<'_> {
 
         let shim_o = out_dir.join("exact_kotlin_entry.o");
         let mut cc = Command::new(cc_bin);
+        cc.arg(format!("-Dexact_library_kotlin={symbol}"));
         cc.args([
             "-std=c11",
             "-fPIC",
@@ -1069,7 +1085,11 @@ impl Package<'_> {
             .arg("-nopack")
             .args(&plugin_flags)
             .args(&cfg.flags)
-            .args(&all_sources)
+            .args(crate::kotlin_scope::sources(
+                self.app,
+                &out_dir,
+                &all_sources,
+            )?)
             .arg(&entry_path);
         run(compile, "compile app.kt")?;
 
