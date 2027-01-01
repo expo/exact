@@ -410,6 +410,18 @@ pub(super) const MUTATIONS: &[Mutation] = &[
         failure: "a derived name masked the title and subtitle",
     },
     Mutation {
+        file: "MenuPicture.swift",
+        anchor: "if name.suffix(4)",
+        replacement: "if !$active && name.suffix(4)",
+        failure: "the menu lost its baked SVG",
+    },
+    Mutation {
+        file: "MenuPicture.swift",
+        anchor: "forResource: name,",
+        replacement: r#"forResource: $active && name == "assets/missing.png" ? "assets/mark.png" : name,"#,
+        failure: "wrong menu row for a missing file",
+    },
+    Mutation {
         file: "MenuSymbol.swift",
         anchor: "image.withRenderingMode(.alwaysOriginal)",
         replacement: "image.withRenderingMode($active ? .alwaysTemplate : .alwaysOriginal)",

@@ -586,6 +586,13 @@ pub(super) fn link_menu() -> Probe {
     scene.hidden = [14]
     check(firstAction().image == nil, "a hidden picture reached the menu")
     scene.hidden = []
+    scene.symbol = "assets/mark.svg"
+    let baked = firstAction().image
+    check(baked?.size == CGSize(width: 10, height: 20) && baked?.renderingMode == .alwaysOriginal,
+          "the menu lost its baked SVG")
+    scene.symbol = "assets/missing.png"
+    let missing = firstAction()
+    check(missing.title == "Lake" && missing.image == nil, "wrong menu row for a missing file")
     for (source, alt, title) in [
       ("folder", "Folder", "Archive"), ("folder.badge.gearshape", "Smart folder", "Archive"),
       ("pencil", "", "Rename"), ("trash", nil, "Delete")
@@ -1248,5 +1255,18 @@ pub(super) fn link_menu() -> Probe {
         assets.join("other.png"),
     )
     .unwrap();
+    let bundle = probe.binaries.path();
+    fs::write(
+        assets.join("mark.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_source_mapped(
+        &bundle.join("app.contract"),
+        "component App:\n  view:\n    image \"assets/mark.svg\"\n",
+    )
+    .unwrap();
+    exact_apple_stamp::stamp::bake_svg_images(bundle, &plan, &map).unwrap();
+    fs::remove_file(assets.join("mark.svg")).unwrap();
     probe
 }

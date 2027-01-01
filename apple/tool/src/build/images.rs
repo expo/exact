@@ -8,7 +8,8 @@ pub fn menu_picture_swift(selected: bool) -> &'static str {
     if selected {
         include_str!("../../../scene/MenuPicture.swift")
     } else {
-        "@inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
     }
 }
 

@@ -1,6 +1,8 @@
 import Foundation
 import ImageIO
 
+let menuPicturesLinked = true
+
 /// Menus ask for their rows synchronously. Keep only small thumbnails, shared by repeated
 /// rows and by subsequent openings on the same host.
 private final class MenuPictures: NSCache<NSString, CGImage> {}

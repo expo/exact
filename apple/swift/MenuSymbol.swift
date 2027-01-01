@@ -11,6 +11,7 @@ func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bo
     let alt = state & SceneState.hidden == 0 ? menuTitle(scene, node) : ""
     let source = host.currentImageSource(scene, node)
     if row.kind == 1 {
+      guard menuPicturesLinked else { return (nil, nil, "") }
       let traits = host.traitCollection
       let scale = max(1, traits.displayScale)
       let key =
