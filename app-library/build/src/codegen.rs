@@ -59,6 +59,12 @@ impl ProviderSource {
 /// reachable on any host while dispatching only this host's active sources.
 #[derive(Clone, Debug)]
 pub struct ContractPlans {
+    /// Exact command names granted to local/process.
+    pub process_programs: Vec<String>,
+    /// Test builds can replace a provider's sources without changing its declared interface.
+    pub provider_entries: std::collections::BTreeMap<String, std::path::PathBuf>,
+    pub app_id: String,
+    pub screenshot_reads: String,
     /// Whole Contract compiled without host pruning.
     pub whole: Plan,
     /// Host-specific plan when platform conditions prune sources; `None` means `whole`.
@@ -80,6 +86,10 @@ impl ContractPlans {
     pub fn from_plan(plan: Plan) -> Self {
         Self {
             whole: plan,
+            process_programs: Vec::new(),
+            provider_entries: Default::default(),
+            app_id: String::new(),
+            screenshot_reads: String::new(),
             host: None,
             string_enums: Vec::new(),
             tagged_enums: Vec::new(),
@@ -163,6 +173,15 @@ pub(crate) fn render_rust_entry(ir: &AppIr, symbol: &str) -> Result<String, Stri
          #![allow(dead_code, unused_imports, unused_variables, clippy::all)]\n\n",
     );
 
+    if let Some(programs) = &ir.process_programs {
+        writeln!(out, "pub const PROCESS_PROGRAMS: &[&str] = &{programs:?};").unwrap();
+    }
+    if let Some(id) = &ir.app_id {
+        writeln!(out, "pub const APP_ID: &str = {id:?};").unwrap();
+    }
+    if let Some(reads) = &ir.screenshot_reads {
+        writeln!(out, "pub const SCREENSHOT_READS: &str = {reads:?};").unwrap();
+    }
     // 1. Declared string enums and aliases.
     for se in &ir.string_enums {
         let rname = type_name(&se.name);

@@ -255,6 +255,10 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
 
     let plans = ContractPlans {
         whole: whole.finish().unwrap(),
+        process_programs: Vec::new(),
+        provider_entries: Default::default(),
+        app_id: String::new(),
+        screenshot_reads: String::new(),
         host: Some(host.finish().unwrap()),
         string_enums: Vec::new(),
         tagged_enums: Vec::new(),

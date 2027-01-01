@@ -56,7 +56,8 @@ impl Loader<'_, '_> {
             by
         };
         let (bound_by, in_blocks_by) = (by_name(&bound), by_name(&in_blocks));
-        let providers = exact_library_build::provider_roots(self.app_root);
+        let providers =
+            exact_library_build::provider_roots_for(self.app_root, self.cx.page_target.as_deref());
         let called: Vec<&HashSet<String>> = owned_summaries.iter().map(|s| &s.called).collect();
         self.units
             .iter()

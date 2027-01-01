@@ -353,62 +353,9 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// App code can live beside the screen or beside an installed module's declaration.
-/// Only packages selected by the manifest participate in the build.
-pub fn provider_roots(app: &Path) -> Vec<(String, PathBuf)> {
-    let modules = app.join("modules");
-    if !modules.is_dir() {
-        return Vec::new();
-    }
-    let Some(manifest) = fs::read(app.join("app.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-    else {
-        return Vec::new();
-    };
-    let mut roots = Vec::new();
-    for name in manifest["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| p.as_str())
-    {
-        let Some(slug) = name.strip_prefix("local/") else {
-            continue;
-        };
-        if slug.is_empty()
-            || !slug
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            continue;
-        }
-        let root = modules.join(slug);
-        if root.join("module.contract").is_file()
-            && Language::ALL
-                .iter()
-                .any(|lang| root.join(lang.file_name()).is_file())
-        {
-            roots.push((name.to_owned(), root));
-        }
-    }
-    roots
-}
-
-pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
-    let mut found = Vec::new();
-    let providers = provider_roots(app);
-    for folder in std::iter::once(app).chain(providers.iter().map(|(_, dir)| dir.as_path())) {
-        for lang in Language::ALL {
-            let path = folder.join(lang.file_name());
-            if path.is_file() {
-                found.push((lang, path));
-            }
-        }
-    }
-    Language::check_large_runtimes(&found)?;
-    Ok(found)
-}
+mod providers;
+pub use providers::{detect_all, provider_roots, provider_roots_for};
+use providers::{detect_for_target, provider_package};
 
 /// Each static archive has one entry. The matching host and compiler walk the
 /// libraries in manifest order. A standalone dynamic library keeps the SDK name.
@@ -441,7 +388,7 @@ pub(crate) fn entry_path(app: &Path, lang: Language) -> PathBuf {
 
 /// Finds every compiled app code file in `app` and checks that `host` supports each one.
 pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
-    let found = detect_all(app)?;
+    let found = providers::detect(app, Some(host.id()))?;
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
@@ -481,20 +428,6 @@ pub fn file(app: &Path) -> Option<PathBuf> {
 /// The package is part of the wire name. Each library still implements its local method.
 pub fn qualified_source(package: &str, name: &str) -> String {
     format!("{package}.{name}")
-}
-
-fn provider_package(file: &Path) -> Option<String> {
-    let folder = file.parent()?;
-    if !folder.join("module.contract").is_file() {
-        return None;
-    }
-    let slug = folder.file_name()?.to_str()?;
-    let scope = if folder.parent()?.ends_with("packages") {
-        "@exact"
-    } else {
-        "local"
-    };
-    Some(format!("{scope}/{slug}"))
 }
 
 fn source_names(
@@ -1094,7 +1027,11 @@ impl Package<'_> {
         if app == self.app {
             return f(self);
         }
-        let work = self.work.join("modules").join(app.file_name().unwrap());
+        let name = providers::module_folder(app)
+            .unwrap_or(app)
+            .file_name()
+            .unwrap();
+        let work = self.work.join("modules").join(name);
         f(&Package {
             app,
             work: &work,
@@ -1165,7 +1102,7 @@ impl Package<'_> {
         lock: &WorkLock,
         mut compiler: Option<&mut KotlinNativeDevCompiler>,
     ) -> Result<Vec<(Language, Built)>, String> {
-        let langs = detect_all(self.app)?;
+        let langs = detect_for_target(self.app, self.target)?;
         if langs.is_empty() {
             return Err(format!(
                 "no compiled app code file in {}",
@@ -1191,7 +1128,7 @@ impl Package<'_> {
     /// Builds the single compiled language in `app` (used by single-language tests and tools).
     pub fn build(&self, release: bool) -> Result<Built, String> {
         let lock = lock_work(self.work)?;
-        let langs = detect_all(self.app)?;
+        let langs = detect_for_target(self.app, self.target)?;
         let (lang, _) = langs
             .into_iter()
             .next()
@@ -1207,7 +1144,7 @@ impl Package<'_> {
     }
 
     pub fn check_all_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<(), String> {
-        for (lang, source) in detect_all(self.app)? {
+        for (lang, source) in detect_for_target(self.app, self.target)? {
             self.for_source(&source, |pkg| {
                 match lang {
                     Language::Rust => {
@@ -1303,7 +1240,11 @@ impl Package<'_> {
         let app = source.parent().unwrap().to_owned();
         let author = cargo_toml::load(&app)?;
         author.sync_lock_before(&app, &package, release)?;
-        let deps_section = author.render_dependencies(&sdk_path)?;
+        let mut deps_section = author.render_dependencies(&sdk_path)?;
+        if ir.screenshot_reads.is_some() {
+            let fs = path_toml(&self.root.join("fs"))?;
+            deps_section.push_str(&format!("\n[dependencies.exact-fs]\npath = {fs}\n"));
+        }
 
         let manifest_text = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
@@ -1390,7 +1331,7 @@ impl Package<'_> {
     /// All files that the last builds across every compiled language in `app` were compiled from.
     pub fn built_files(&self, release: bool) -> Vec<PathBuf> {
         let mut all = BTreeSet::new();
-        if let Ok(langs) = detect_all(self.app) {
+        if let Ok(langs) = detect_for_target(self.app, self.target) {
             for (lang, source) in langs {
                 if let Ok(built) =
                     self.for_source(&source, |pkg| pkg.built_in(lang.work_subdir(), release))

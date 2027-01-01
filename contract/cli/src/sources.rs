@@ -412,7 +412,10 @@ impl Loader<'_, '_> {
                 let dial_words = crate::dials::named(&self.sources.texts);
                 let json = manifest.map(|m| &m.json);
                 let target = self.cx.page_target.as_deref();
-                let providers = exact_library_build::provider_roots(self.app_root);
+                let providers = exact_library_build::provider_roots_for(
+                    self.app_root,
+                    self.cx.page_target.as_deref(),
+                );
                 for m in &mut file.modules {
                     m.compiled_provider = providers.iter().any(|(pkg, _)| pkg == &m.package);
                 }

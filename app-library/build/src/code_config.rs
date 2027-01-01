@@ -36,11 +36,10 @@ pub struct CodeConfig {
 
 /// A provider owns its build settings. Grants always come from the app.
 pub fn manifest_path(folder: &Path) -> PathBuf {
-    folder.join(if folder.join("module.contract").is_file() {
-        "module.json"
-    } else {
-        "app.json"
-    })
+    match crate::providers::module_folder(folder) {
+        Some(root) => root.join("module.json"),
+        None => folder.join("app.json"),
+    }
 }
 
 /// Loads the language settings and the host override from this library’s folder.

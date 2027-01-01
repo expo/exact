@@ -772,7 +772,7 @@ pub fn app_code_plans(
     }
 
     // An export in another library must not satisfy this package's declaration.
-    for (package, root) in exact_library_build::provider_roots(&app_root) {
+    for (package, root) in exact_library_build::provider_roots_for(&app_root, target) {
         let exports = exact_library_build::sources(&root)?;
         for member in file.modules.iter().filter(|m| m.package == package) {
             if whole
@@ -786,7 +786,11 @@ pub fn app_code_plans(
                 ));
             }
         }
-        let schema = exact_module_schema::local::interface(&app_root, &package)?;
+        let schema = if package == exact_module_schema::local::login_item::PACKAGE_ID {
+            exact_module_schema::local::login_item::schema()
+        } else {
+            exact_module_schema::local::interface(&app_root, &package)?
+        };
         for export in exports {
             if !schema.operations.iter().any(|op| op.name == export)
                 && !schema.streams.iter().any(|stream| stream.name == export)
@@ -796,7 +800,40 @@ pub fn app_code_plans(
         }
     }
 
+    let grants = manifest
+        .as_ref()
+        .map(|m| exact_library_build::grants(&m.json))
+        .transpose()?
+        .unwrap_or_default();
+    let screenshot_reads = grants
+        .lines()
+        .filter(|g| g.starts_with("fs.read "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if file
+        .modules
+        .iter()
+        .any(|m| m.compiled_provider && m.package == "local/screenshots")
+    {
+        if !grants.lines().any(|g| g == "fs.write screenshots:/") {
+            return Err(
+                "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot.".into(),
+            );
+        }
+        if screenshot_reads.is_empty() {
+            return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
+        }
+    }
     Ok(exact_library_build::ContractPlans {
+        provider_entries: Default::default(),
+        app_id: manifest.as_ref().map(|m| m.id.clone()).unwrap_or_default(),
+        screenshot_reads,
+        process_programs: manifest
+            .as_ref()
+            .into_iter()
+            .flat_map(|m| exact_module_schema::local::programs(&m.json))
+            .map(str::to_owned)
+            .collect(),
         whole,
         host,
         string_enums,

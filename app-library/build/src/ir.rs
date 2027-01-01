@@ -15,6 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Language-neutral description of an app's Contract interface for one compiled library.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppIr {
+    pub process_programs: Option<Vec<String>>,
+    pub app_id: Option<String>,
+    pub screenshot_reads: Option<String>,
     /// Declared string-vocabulary enums in Contract declaration order.
     pub string_enums: Vec<StringEnumIr>,
     /// Declared Contract records reachable on any host, in deterministic Contract-name order.
@@ -599,6 +602,17 @@ pub fn build(
     }
 
     Ok(AppIr {
+        app_id: exported_set
+            .iter()
+            .any(|name| name.starts_with("@exact/login-item."))
+            .then(|| plans.app_id.clone()),
+        screenshot_reads: exported_set
+            .contains("local/screenshots.saveScreenshot")
+            .then(|| plans.screenshot_reads.clone()),
+        process_programs: exported_set
+            .iter()
+            .any(|name| name.starts_with("local/process."))
+            .then(|| plans.process_programs.clone()),
         string_enums,
         records,
         tagged_enums,

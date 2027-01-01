@@ -822,14 +822,19 @@ impl ModuleRequirements {
         }
         // The app library builder checks language support on the selected host.
         // A compiled operation has no second platform adapter to find.
-        let compiled = name.starts_with("local/")
-            && exact_library_build::provider_roots(app)
-                .iter()
-                .any(|(package, _)| package == name);
         let browser = name == local::webview::PACKAGE_ID
             && package.operations.contains_key(local::webview::VIEW);
+        let compiled = |target: &str| {
+            exact_library_build::provider_roots_for(app, Some(target))
+                .iter()
+                .any(|(package, _)| package == name)
+        };
         for target in targets {
-            if let Some(reason) = self.target_refusals.get(*target).filter(|_| !compiled) {
+            if let Some(reason) = self
+                .target_refusals
+                .get(*target)
+                .filter(|_| !compiled(target))
+            {
                 let mut remedy = if browser {
                     crate::module_targets::browser_refusal(target)
                 } else if name == local::media::PACKAGE_ID
@@ -916,8 +921,10 @@ impl ModuleRequirements {
                             || slice.target_refusals.contains_key(target)
                     };
                     for target in targets {
-                        if let Some(reason) =
-                            slice.target_refusals.get(*target).filter(|_| !compiled)
+                        if let Some(reason) = slice
+                            .target_refusals
+                            .get(*target)
+                            .filter(|_| !compiled(target))
                         {
                             let op = &operation.operation.name;
                             if crate::module_targets::call_refusal(name, op, target).is_some() {
@@ -947,9 +954,10 @@ impl ModuleRequirements {
                             });
                         }
                     }
-                    if !compiled
-                        && !targets.is_empty()
-                        && targets.iter().all(|target| refused(target))
+                    if !targets.is_empty()
+                        && targets
+                            .iter()
+                            .all(|target| !compiled(target) && refused(target))
                     {
                         refused_slices.insert(slice_name);
                     }
