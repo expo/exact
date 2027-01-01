@@ -1008,8 +1008,34 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
@@ -1549,17 +1575,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and the arguments of a mutation sent over HTTP. On the web, a mutation in
+`app.ts` can receive a non-finite argument, so check for one in the function. A
+non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
@@ -1672,6 +1700,8 @@ dimensions becomes a CSS rule, they need no resize listener.
 ## Uniform renderer trial
 
 Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+
+In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
 
 ## Lengths and paint
 
