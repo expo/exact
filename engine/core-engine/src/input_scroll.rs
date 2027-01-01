@@ -358,6 +358,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some((self.view.numbers.held(slot)?, row, edges))
     }
 
+    /// The same for the row that holds an item which [`Self::seek_choice`] found.
+    pub fn display_choice(&self, item: u32) -> Option<(u32, [f64; 2], [f64; 2])> {
+        let (session, slot) = self.mounted_node(item)?;
+        let (slot, row, edges) = session.choice_edges(slot)?;
+        Some((self.view.numbers.held(slot)?, row, edges))
+    }
+
     /// The furthest offset and the content width of a strip that starts at the right.
     pub fn leftward_strip(&self, node: u32) -> Option<[f64; 2]> {
         let (session, id) = self.mounted_node(node)?;

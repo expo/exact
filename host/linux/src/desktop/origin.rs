@@ -1194,7 +1194,8 @@ impl Display {
             Action::Choice(target, text, typing, reply) => {
                 if let Some(node) = groups::seek(engine.engine_mut(), target, &text, typing, reply)
                 {
-                    self.aim.extend(groups::destination(node));
+                    self.aim
+                        .extend(groups::destination(engine.engine_mut(), node));
                     self.dirty = true;
                 }
                 return Ok(());

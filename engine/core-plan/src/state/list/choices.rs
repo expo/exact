@@ -95,6 +95,17 @@ impl Choice {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// The list and the logical position of the row that holds an item.
+    pub(super) fn choice_row(&self, item: SlotId) -> Option<(SlotId, usize)> {
+        let wrapper = self.core.layout_output(item)?.parent?;
+        let id = self.core.layout_output(wrapper)?.parent?;
+        let mut rows = self.list(id)?.mounted.iter();
+        match rows.find(|m| m.slot == Some(wrapper))?.child {
+            Child::Row(at) => Some((id, at)),
+            _ => None,
+        }
+    }
+
     /// The list and logical position of a keyboard destination. Only the
     /// eligibility and name bindings run, in the enclosing row's lexical scope.
     pub fn choice_position(
@@ -105,12 +116,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         skip_aria_disabled: bool,
         starts: fn(&str, &str) -> bool,
     ) -> Option<(SlotId, usize)> {
-        let wrapper = self.core.layout_output(focused)?.parent?;
-        let id = self.core.layout_output(wrapper)?.parent?;
+        let (id, at) = self.choice_row(focused)?;
         let list = self.list(id)?;
-        let Child::Row(at) = list.mounted.iter().find(|m| m.slot == Some(wrapper))?.child else {
-            return None;
-        };
         let root = self.node_site(focused)?;
         let spec = Choice::read(&self.plan, root, typing, skip_aria_disabled)?;
         let member = self.reader().get(focused)?.properties.role();

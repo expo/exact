@@ -404,7 +404,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Choice(target, text, typing, reply) => {
                 if let Some(node) = groups::seek(&mut self.engine, target, &text, typing, reply) {
                     self.settle()?;
-                    self.native_aim().extend(groups::destination(node));
+                    let aims = groups::destination(&self.engine, node);
+                    self.native_aim().extend(aims);
                 }
                 Ok(())
             }

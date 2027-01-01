@@ -23,9 +23,16 @@ pub(super) fn seek(
     next
 }
 
-pub(super) fn destination(node: u32) -> [(u32, crate::host::Aimed); 2] {
-    use crate::host::{reveal::Align, Aimed};
-    [(node, Aimed::Reveal(Align::NEAREST)), (node, Aimed::Focus)]
+/// Focus the item and bring its row into view. A row that was just mounted has no widget at its
+/// place yet, so the list moves to where the engine has the row. The focus comes first, since
+/// taking it scrolls to the place that the widget has.
+pub(super) fn destination(
+    engine: &exact_core_engine::CoreEngine,
+    node: u32,
+) -> impl Iterator<Item = (u32, crate::host::Aimed)> {
+    use crate::host::{reveal::choice_aim, Aimed};
+    let row = choice_aim(engine, node).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)));
+    std::iter::once((node, Aimed::Focus)).chain(row)
 }
 
 /// What survives a change of page: the node and its generation.
