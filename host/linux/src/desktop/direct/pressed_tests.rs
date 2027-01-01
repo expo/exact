@@ -1,4 +1,4 @@
-//! A box with a `press` in a window that the host draws.
+//! A box or a text with a `press` in a window that the host draws.
 use super::*;
 
 #[test]
@@ -75,7 +75,7 @@ fn seeded_space_does_not_press_a_link() {
 }
 
 #[test]
-fn seeded_a_reader_gets_each_box_as_a_control_with_its_state() {
+fn seeded_a_reader_gets_each_box_or_text_as_a_control_with_its_state() {
     use accesskit::{Action, Role, Toggled};
     let checked = [
         "checkbox",
@@ -98,38 +98,42 @@ fn seeded_a_reader_gets_each_box_as_a_control_with_its_state() {
         ("menuitemcheckbox", Role::MenuItemCheckBox),
         ("menuitemradio", Role::MenuItemRadio),
     ];
-    let mut source = String::from(
-        "component App:\n  state on = false\n  action press:\n    on = !on\n  view:\n    column width=300:\n",
-    );
-    for (role, _) in roles {
-        let state = match role {
-            _ if checked.contains(&role) => "aria-checked=on",
-            _ if selected.contains(&role) => "aria-selected=on",
-            _ => "",
-        };
-        source += &format!(
-            "      row role=\"{role}\" {state} press=press height=20:\n        text \"The {role}\"\n"
+    let boxed =
+        |attributes: &str, name: &str| format!("row {attributes}:\n        text \"{name}\"");
+    let text = |attributes: &str, name: &str| format!("text \"{name}\" {attributes}");
+    for element in [&boxed as &dyn Fn(&str, &str) -> String, &text] {
+        let mut source = String::from(
+            "component App:\n  state on = false\n  action press:\n    on = !on\n  view:\n    column width=300:\n",
         );
-    }
-    let mut window = Window::open(&source, 1);
-    for on in [false, true] {
-        let mut shown = access::Shown::default();
-        let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
-        for (name, role) in roles {
-            let label = format!("The {name}");
-            let mut nodes = update.nodes.iter().map(|(_, n)| n);
-            let node = nodes
-                .find(|n| n.role() == role && n.label() == Some(&label))
-                .unwrap_or_else(|| panic!("no {name}"));
-            for action in [Action::Click, Action::Focus] {
-                assert!(node.supports_action(action), "{name}: {action:?}");
-            }
-            let toggled = checked.contains(&name).then(|| Toggled::from(on));
-            assert_eq!(node.toggled(), toggled, "{name}");
-            let says = selected.contains(&name).then_some(on);
-            assert_eq!(node.is_selected(), says, "{name}");
+        for (role, _) in roles {
+            let state = match role {
+                _ if checked.contains(&role) => "aria-checked=on",
+                _ if selected.contains(&role) => "aria-selected=on",
+                _ => "",
+            };
+            let attributes = format!("role=\"{role}\" {state} press=press height=20");
+            source += &format!("      {}\n", element(&attributes, &format!("The {role}")));
         }
-        window.click(10., 10.);
+        let mut window = Window::open(&source, 1);
+        for on in [false, true] {
+            let mut shown = access::Shown::default();
+            let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+            for (name, role) in roles {
+                let label = format!("The {name}");
+                let mut nodes = update.nodes.iter().map(|(_, n)| n);
+                let node = nodes
+                    .find(|n| n.role() == role && n.label() == Some(&label))
+                    .unwrap_or_else(|| panic!("no {name}"));
+                for action in [Action::Click, Action::Focus] {
+                    assert!(node.supports_action(action), "{name}: {action:?}");
+                }
+                let toggled = checked.contains(&name).then(|| Toggled::from(on));
+                assert_eq!(node.toggled(), toggled, "{name}");
+                let says = selected.contains(&name).then_some(on);
+                assert_eq!(node.is_selected(), says, "{name}");
+            }
+            window.click(10., 10.);
+        }
     }
 }
 

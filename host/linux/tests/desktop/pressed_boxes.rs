@@ -530,6 +530,75 @@ fn seeded_a_control_in_a_link_hears_space() {
 #[cfg(feature = "context-menus")]
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_link_leaves_a_shortcut_with_space_to_the_app() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  state found = 0
+  action press:
+    n = n + 1
+  action find:
+    found = found + 1
+  view:
+    column width=240 gap=8:
+      a "Site" href="https://example.com" height=30 press=press
+      button "Find" aria-keyshortcuts="Control+Space" press=find
+      text `${n} presses, ${found} found`
+"#;
+    let name =
+        "worker::tests::pressed_boxes::seeded_a_link_leaves_a_shortcut_with_space_to_the_app";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Site").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.focused("Site").await;
+        hand.key("ctrl+space").await;
+        hand.shows("0 presses, 1 found").await;
+        hand.key("space").await;
+        hand.key("Return").await;
+        hand.shows("1 presses, 1 found").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_keys_press_a_text_that_the_pointer_passes() {
+    use layers::tests::{in_window, Hand};
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=240 gap=8:
+      text "Song" role="option" pointer-events="none" height=30 press=press
+      button press=press height=40:
+        text "Inside" role="button" press=press
+      text `${n} presses`
+"#;
+    let name = "worker::tests::pressed_boxes::seeded_keys_press_a_text_that_the_pointer_passes";
+    in_window(name, contract::compile(APP).unwrap(), async {
+        let hand = Hand::opened("Song").await;
+        hand.0.child_focus(gtk4::DirectionType::TabForward);
+        hand.focused("Song").await;
+        hand.key("Return").await;
+        hand.shows("1 presses").await;
+        // A button around a text takes its presses.
+        hand.key("Tab").await;
+        let focus = |window: &Window| gtk4::prelude::GtkWindowExt::focus(window);
+        hand.eventually(|w| focus(w).is_some_and(|w| w.is::<Button>()))
+            .await;
+        hand.key("Return").await;
+        hand.shows("2 presses").await;
+        hand.key("Tab").await;
+        hand.focused("Song").await;
+        hand.0.close();
+    });
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_text_in_a_toolbar_leaves_the_focus_in_the_field() {
     use layers::tests::{in_window, Hand};
     const APP: &str = r#"component App:

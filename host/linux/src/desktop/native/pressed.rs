@@ -182,6 +182,11 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
     }
 }
 
+/// Whether a key belongs to a shortcut of the app or the desktop.
+fn modified(mods: gdk::ModifierType) -> bool {
+    mods.intersects(gtk4::accelerator_get_default_mod_mask())
+}
+
 /// Enter, and Space where it presses, while the box itself has the focus. A held key presses once.
 fn press_by_key(widget: &Widget, space: bool) {
     let keys = gtk4::EventControllerKey::new();
@@ -194,8 +199,7 @@ fn press_by_key(widget: &Widget, space: bool) {
         );
         let presses = enter || space && matches!(key, gdk::Key::space | gdk::Key::KP_Space);
         let widget = keys.widget().filter(|w| presses && w.is_focus());
-        let modified = mods.intersects(gtk4::accelerator_get_default_mod_mask());
-        let Some(widget) = widget.filter(|_| !modified) else {
+        let Some(widget) = widget.filter(|_| !modified(mods)) else {
             return glib::Propagation::Proceed;
         };
         if held.replace(Some(code)) != Some(code) {
@@ -220,8 +224,8 @@ fn press_by_key(widget: &Widget, space: bool) {
 pub(super) fn ignore_space(link: &Widget) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|keys, key, _, _| {
-        let space = matches!(key, gdk::Key::space | gdk::Key::KP_Space);
+    keys.connect_key_pressed(|keys, key, _, mods| {
+        let space = matches!(key, gdk::Key::space | gdk::Key::KP_Space) && !modified(mods);
         (space && keys.widget().is_some_and(|link| link.is_focus())).into()
     });
     link.add_controller(keys);

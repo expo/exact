@@ -88,15 +88,9 @@ impl Control {
         }
     }
 
-    /// A box or a text that takes a press itself, such as an `option` of the app. A button around a text
-    /// takes its presses.
+    /// A box or a text that takes a press itself, such as an `option` of the app.
     pub fn presses_itself(&self) -> bool {
-        let own = match self.kind {
-            Kind::Box => true,
-            Kind::Text => !self.meta.pointer_ignored,
-            _ => false,
-        };
-        own && self.meta.has_press
+        matches!(self.kind, Kind::Box | Kind::Text) && self.meta.has_press
     }
 }
 
@@ -953,6 +947,7 @@ pub(super) fn project<const MOTION: bool>(
             if inside == Within::Button || inside == Within::Box && !own {
                 in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
+                meta.has_press = false;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
                 }
