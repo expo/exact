@@ -949,6 +949,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
     pub app_modules: bool,
+    pub uniform: bool,
     pub opening_display: bool,
     pub app_socket: bool,
     pub app_code: bool,
@@ -1176,6 +1177,7 @@ fn archive_variant(
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
         ),
+        (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
         (
             account.is_some_and(|a| a.app_code && a.app_http),
@@ -1309,6 +1311,7 @@ fn archive_variant(
             (account.archive.list_selection, "exact_list_selection"),
             (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
+            (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
@@ -1322,6 +1325,7 @@ fn archive_variant(
             (account.app_modules, "account-modules"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
+            (account.uniform, origin_product::UNIFORM),
             (app.account_sources && !app.account_files, "app-sources"),
         ]) {
             args.extend(strings(&["--features", feature]));
