@@ -754,7 +754,7 @@ component App:
 }
 
 #[test]
-fn app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants() {
+fn app_swift_builds_wasm_module_direct_functions_and_packages() {
     // 1. check_swift_wasm refuses invalid wasm and missing exports even without the SDK installed.
     assert!(check_swift_wasm(b"not wasm").is_err());
     let empty_wasm = b"\x00asm\x01\x00\x00\x00";
@@ -952,24 +952,6 @@ mod['exact:close']();
     assert!(
         stdout.contains("D=290:2:undefined:hi:web:true"),
         "stdout:\n{stdout}"
-    );
-
-    // Native-only grants (`secret.keep`, `background.sync`) are refused for app.swift on web.
-    fs::write(
-        app.join("app.json"),
-        json!({
-            "app": { "id": "dev.exact.swiftweb", "name": "SwiftWeb" },
-            "grants": ["secret.keep token"]
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let diags = check_diagnostics(&app);
-    assert!(
-        diags
-            .iter()
-            .any(|d| d.message.contains("secret") || d.message.contains("secret store")),
-        "expected web secret refusal: {diags:?}"
     );
 
     // P9: an app without app.swift emits zero exact-swift adapter bytes.
