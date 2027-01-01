@@ -193,8 +193,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // An unnamed scroller keeps its place relative to the nearest id or keyed row.
             let id = loop {
                 let row = reader.get(at)?;
-                if let Some(id) = row.properties.string(StringProperty::Id) {
-                    break Some(id.try_string().ok()?);
+                let id = row.properties.owned(StringProperty::Id).ok()?;
+                if let Some(id) = id.filter(|id| !id.is_empty()) {
+                    break Some(id);
                 }
                 let Some(parent) = row.layout.and_then(|layout| layout.parent) else {
                     path.push(self.view.sites.roots.iter().position(|&root| root == at)?);

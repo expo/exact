@@ -147,11 +147,14 @@ func exact_live_scroll_pairs(
   _ visit: (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
 ) {{
   visit(context, 7, 9)
+  visit(context, 8, 10)
 }}
-func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {{ false }}
+func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {{ id == 8 || id == 10 }}
 
 final class SessionView: UIView {{
   var views: [UInt32: UIView] = [:]
+  var reportedOffset: CGPoint?
+  func flushReports() {{ reportedOffset = (views[9] as? UIScrollView)?.contentOffset }}
   var session = UnsafeMutableRawPointer(bitPattern: 1)
   var failure: String?
   var disposed = false
@@ -160,12 +163,15 @@ final class SessionView: UIView {{
   var transport = NSObject()
   func openInteractive(_ path: String, staging: Bool = false) {{
     if staging {{ removeFromSuperview() }}
-    for id: UInt32 in [7, 9] {{
+    for id: UInt32 in [7, 9, 10] {{
       let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+      scroll.contentInsetAdjustmentBehavior = .never
       scroll.contentInset = UIEdgeInsets(top: 12, left: 8, bottom: 0, right: 0)
       scroll.contentSize = CGSize(width: 500, height: 300)
       scroll.contentOffset = CGPoint(x: -8, y: -12)
       views[id] = scroll
+      if id == 10 {{ scroll.frame.size.height = 300 }}
+      else {{ addSubview(scroll) }}
     }}
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
@@ -262,6 +268,9 @@ struct LiveReloadCheck {{
     // 3. Switch server to rev-3 (complete pair). Must recover and commit rev-3.
     _ = try! await URLSession.shared.data(from: URL(string: "http://127.0.0.1:{port}/__test/set/rev-3")!)
     let screen = ScreenController()
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.addSubview(screen.view)
+    defer {{ screen.view.removeFromSuperview() }}
     var failures: [String] = []
     func check(_ ok: Bool, _ message: String) {{
       if !ok {{ failures.append(message) }}
@@ -278,6 +287,11 @@ struct LiveReloadCheck {{
     source.contentInset.top = 20
     source.contentOffset = CGPoint(x: 90, y: 720)
     old.views[7] = source
+    let rtl = UIScrollView(frame: old.bounds)
+    rtl.contentSize = CGSize(width: 800, height: 900)
+    rtl.contentInset.right = 20
+    rtl.contentOffset = CGPoint(x: 450, y: 180)
+    old.views[8] = rtl
     let transport = old.transport
     screen.sessions = [old]
     screen.view.addSubview(old)
@@ -325,6 +339,18 @@ struct LiveReloadCheck {{
           "lost the scroller or failed to clamp to the shorter page")
     check((views[7] as? UIScrollView)?.contentOffset == CGPoint(x: -8, y: -12),
           "a new scroller inherited a reused node number")
+    #if REPORTS
+    check(screen.sessions[0].reportedOffset == CGPoint(x: 82, y: 200),
+          "the virtual list still has its opening offset at commit")
+    #endif
+    // The sheet attaches after the replacement. Only its final height fits the saved offset.
+    let sheet = views[10] as! UIScrollView
+    sheet.frame.size.height = 100
+    sheet.contentInset.top = 20
+    screen.sessions[0].addSubview(sheet)
+    await withCheckedContinuation {{ done in DispatchQueue.main.async {{ done.resume() }} }}
+    check(sheet.contentOffset.x == 330, "lost the 70 points from the right edge")
+    check(sheet.contentOffset.y == 160, "clamped the sheet before its first layout")
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     precondition(ok3, "rev-3 should recover and commit")
     precondition(commits.count == 2, "expected 2 commits total after rev-3")
@@ -365,7 +391,7 @@ struct LiveReloadCheck {{
     let mut compiler = Command::new("xcrun");
     compiler.args(["--sdk", "iphonesimulator", "swiftc"]);
     if linked {
-        compiler.args(["-D", "LINKED_LIVE"]);
+        compiler.args(["-D", "LINKED_LIVE", "-D", "REPORTS"]);
     }
     let compile = compiler
         .args([
@@ -427,9 +453,10 @@ fn stamped_resident_host_live_reloads_refuses_partial_and_recovers() {
     use std::time::Duration;
 
     fn app_contract(origin: &str, seed: &str) -> String {
+        let start = if seed == "v0" { 2400 } else { 0 };
         let color = if seed == "v1" { "#00ff00" } else { "#ff0000" };
         format!(
-            r#"type Saved = {{
+            r##"type Saved = {{
   saved: string,
 }}
 api desk:
@@ -439,7 +466,7 @@ api desk:
     body json
 routes nav:
   home "/" Home:
-    sheet "/sheet" modal Sheet
+    sheet "/sheet" modal Sheet detents="medium large"
 component App:
   resource loud = shout("{seed}") as shape string
   mutation saved as shape Saved
@@ -455,9 +482,14 @@ component Home(visitId: string):
     text "Home"
 component Sheet(visitId: string):
   view:
-    view width=200 height=200 background-color="{color}":
-      text "Sheet {seed}"
-"#
+    column navigationKey=visitId navigationBar="auto" navigationScroll="feed" position="absolute" inset=0:
+      header:
+        h1 "Sheet {seed}"
+      list id="feed" width="100%" height="100%" virtualized=true listStyle="none" estimated-item-height=48 scrollTop={start}:
+        for i in range(100) key=i:
+          view height=48 background-color=(i == 50 ? "{color}" : "#ffffff"):
+            text `Row ${{i}}`
+"##
         )
     }
 

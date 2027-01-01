@@ -175,8 +175,8 @@ macro_rules! return_if {
 #[cfg(exact_ios_development)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_live_scroll_pairs(
-    old: *const Session<crate::CoreEngine>,
-    new: *const Session<crate::CoreEngine>,
+    old: *const crate::Session,
+    new: *const crate::Session,
     context: *mut core::ffi::c_void,
     visit: extern "C" fn(*mut core::ffi::c_void, u32, u32),
 ) {

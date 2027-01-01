@@ -359,15 +359,45 @@ extension SessionView {
 
   fileprivate func restoreScrollPositions(_ saved: [UInt32: CGPoint]) {
     guard !saved.isEmpty else { return }
-    layoutIfNeeded()
+    (window ?? self).layoutIfNeeded()
     for (id, position) in saved {
       guard let scroll = views[id] as? UIScrollView else { continue }
+      // A sheet can still have the full window's height until UIKit presents it.
+      if window != nil && scroll.window == nil {
+        let pending = LiveScrollAttachment()
+        pending.restore = { [weak self, weak scroll] in
+          guard let self, let scroll, self.views[id] === scroll, scroll.window != nil else {
+            return
+          }
+          self.restoreScrollPositions([id: position])
+        }
+        scroll.addSubview(pending)
+        continue
+      }
       let range = scroll.liveRange
       let x = min(position.x, range.width)
       let target = CGPoint(
         x: scrollsLeft(self, id) ? range.maxX - x : range.minX + x,
         y: range.minY + min(position.y, range.height))
       if target != scroll.contentOffset { scroll.setContentOffset(target, animated: false) }
+    }
+    #if REPORTS
+      // Materialize the rows at the new offset before committing the frame.
+      flushReports()
+    #endif
+  }
+}
+
+private final class LiveScrollAttachment: UIView {
+  var restore: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window != nil, let restore else { return }
+    self.restore = nil
+    DispatchQueue.main.async {
+      self.removeFromSuperview()
+      restore()
     }
   }
 }

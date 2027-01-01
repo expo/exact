@@ -1356,3 +1356,49 @@ fn live_scroll_pairs_follow_ids_keys_and_unnamed_places() {
     pairs.sort_unstable();
     assert_eq!(pairs, expected);
 }
+
+#[test]
+fn live_scroll_pairs_require_unique_places_and_the_same_kind() {
+    let page = |results: &str| {
+        open(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      scroll id="duplicate" height=40
+      {results}
+      column id="section":
+        scroll testId="reader" height=40
+"#
+            ),
+            false,
+        )
+    };
+    let (_before, mut old) = page(
+        r#"scroll id="duplicate" height=40
+      scroll id="results" height=40"#,
+    );
+    let (_after, mut new) = page(
+        r#"list id="results" height=40:
+        for i in range(4) key=i:
+          text `Row ${i}`"#,
+    );
+    let from = node(&mut old, "reader");
+    let to = node(&mut new, "reader");
+    assert_eq!(old.live_scroll_pairs(&new), [(from, to)]);
+    assert_eq!(new.live_scroll_pairs(&old), [(to, from)]);
+}
+
+#[test]
+fn live_scroll_pairs_treat_empty_ids_as_unnamed() {
+    let page = r#"component App:
+  view:
+    column:
+      scroll id="" testId="first" height=40
+      scroll id="" testId="second" height=40
+"#;
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&page.replace(" id=\"\"", ""), false);
+    let expected = ["first", "second"].map(|id| (node(&mut old, id), node(&mut new, id)));
+    assert_eq!(old.live_scroll_pairs(&new), expected);
+}
