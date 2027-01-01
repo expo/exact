@@ -174,6 +174,17 @@ pub struct MenuRequest {
     pub focus: Option<Node>,
 }
 
+/// Where an authored test asks for a context menu.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MenuAt {
+    /// A secondary click in the middle of the element.
+    Middle,
+    /// A secondary click at a point of its border box.
+    Point([f64; 2]),
+    /// The menu key, after the focus moves to the element.
+    Keyboard,
+}
+
 /// The mouse as it comes over an element or leaves it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Crossing {

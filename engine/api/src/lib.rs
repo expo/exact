@@ -230,9 +230,10 @@ pub enum Event {
     Enter {
         node: Node,
     },
-    /// An authored context gesture on the current test surface.
+    /// An authored request for a context menu on the current test surface.
     ContextMenu {
         node: Node,
+        at: MenuAt,
     },
     /// A resting keyboard measurement in an authored test, or release the override.
     KeyboardHeight {
@@ -280,6 +281,8 @@ pub enum Event {
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
         node: Node,
+        /// Bring it to the middle instead of just into view.
+        middle: bool,
     },
     /// Move a scroller's content along both axes, as a finger in an authored test does.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]

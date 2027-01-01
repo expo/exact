@@ -1,0 +1,236 @@
+//! A test's request for a context menu: where it lands, what hears it, and its record.
+use super::menus::names_menu;
+use super::*;
+use exact_core::scene_delta::TextNode;
+use exact_engine_api::{MenuAt, MenuRequest, MouseRelease, PointerType};
+use exact_scene::points::Points;
+
+/// Why a person could not ask for a menu there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuMiss {
+    /// A key needs an element that can have the focus.
+    Unfocusable,
+    /// The point is below or to the right of the window.
+    Outside,
+    /// Another element takes the pointer there, or a box clips the point away.
+    Covered,
+    /// The test ignores a style that can move the element.
+    Unmeasured(String),
+}
+
+/// A place in the window, and the innermost element of the one that was asked there.
+struct Asked {
+    client: [f64; 2],
+    hit: Result<SlotId, MenuMiss>,
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// Whether a test can ask for the menu of `node` at this place. Once the test has `scrolled`
+    /// to the node, a key reaches it also under another element.
+    pub fn menu_reach(&self, node: u32, at: MenuAt, scrolled: bool) -> Result<(), MenuMiss> {
+        // The input reports an element that is not there.
+        let Some((_, id)) = self.mounted_node(node) else {
+            return Ok(());
+        };
+        let key = at == MenuAt::Keyboard;
+        let id = if key {
+            self.key_owner(id).ok_or(MenuMiss::Unfocusable)?
+        } else {
+            id
+        };
+        let heard = self.menu_owners(self.menu_hit(id, at)).0;
+        let record = heard.is_some_and(|heard| self.takes_menu_record(heard));
+        if !record && !matches!(at, MenuAt::Point(_)) {
+            return Ok(());
+        }
+        if let Some(why) = self.unmeasured(node) {
+            return Err(MenuMiss::Unmeasured(why));
+        }
+        match self.menu_place(id, at).map(|asked| asked.hit) {
+            Some(Err(MenuMiss::Covered)) if key && scrolled => Ok(()),
+            Some(hit) => hit.map(|_| ()),
+            None => Err(MenuMiss::Covered),
+        }
+    }
+
+    /// The element that a key for `id` goes to: the one in it that has the focus, or itself.
+    fn key_owner(&self, id: SlotId) -> Option<SlotId> {
+        let reader = self.session.as_ref()?.reader();
+        let focused = self.authored_focus();
+        let focused = focused.and_then(|node| self.view.numbers.resolve(&reader, node));
+        focused
+            .filter(|&at| reader.ancestor(at, |slot| slot == id).is_some())
+            .or_else(|| self.focus_mount(id).map(|_| id))
+    }
+
+    fn takes_menu_record(&self, id: SlotId) -> bool {
+        let session = self.session.as_ref();
+        let handler = session.and_then(|s| s.handler_row(id, EventKind::Contextmenu));
+        handler.is_some_and(|h| self.plan.action(h.action).params.len > h.args.len)
+    }
+
+    /// The top left corner of an element in the window and its size. Like a browser, this takes
+    /// the upright box around an element that is turned or scaled.
+    fn shown_box(&self, points: &Points, row: &TextNode) -> Option<[[f64; 2]; 2]> {
+        let [_, _, width, height] = row.frame().map(f64::from);
+        let mut low = [f64::INFINITY; 2];
+        let mut high = [f64::NEG_INFINITY; 2];
+        for corner in [[0., 0.], [width, 0.], [0., height], [width, height]] {
+            let corner = points.placed(row.number, corner)?;
+            for i in 0..2 {
+                low[i] = low[i].min(corner[i]);
+                high[i] = high[i].max(corner[i]);
+            }
+        }
+        Some([low, [high[0] - low[0], high[1] - low[1]]])
+    }
+
+    fn menu_place(&self, id: SlotId, at: MenuAt) -> Option<Asked> {
+        let reader = self.session.as_ref()?.reader();
+        let points = self.points()?;
+        let [corner, size] = self.shown_box(&points, &reader.get(id)?)?;
+        let local = match at {
+            MenuAt::Point(point) => point,
+            MenuAt::Middle | MenuAt::Keyboard => size.map(|side| side / 2.),
+        };
+        let client = [corner[0] + local[0], corner[1] + local[1]];
+        let window = self.viewport_sample();
+        let window = [window.width, window.height].map(f64::from);
+        let hit = if (0..2).any(|i| client[i] >= window[i]) {
+            Err(MenuMiss::Outside)
+        } else {
+            // No page scrolls back past its start.
+            let hit = Some(client).filter(|at| at.iter().all(|&v| v >= 0.));
+            let hit = hit.and_then(|at| points.hit(at));
+            let hit = hit.and_then(|hit| self.view.numbers.resolve(&reader, hit));
+            hit.filter(|&hit| reader.ancestor(hit, |slot| slot == id).is_some())
+                .ok_or(MenuMiss::Covered)
+        };
+        // A browser rounds the place of a click down to whole pixels.
+        let client = client.map(f64::floor);
+        Some(Asked { client, hit })
+    }
+
+    /// The innermost element that is asked. A key asks the focused element itself, and so does a
+    /// click on a place that the test cannot reach.
+    pub(super) fn menu_hit(&self, id: SlotId, at: MenuAt) -> SlotId {
+        if at == MenuAt::Keyboard {
+            return id;
+        }
+        let asked = self.menu_place(id, at);
+        asked.and_then(|asked| asked.hit.ok()).unwrap_or(id)
+    }
+
+    /// The closest element with a `contextmenu` action, and the closest one that names a menu.
+    pub(super) fn menu_owners(&self, hit: SlotId) -> (Option<SlotId>, Option<SlotId>) {
+        let Some(session) = self.session.as_ref() else {
+            return (None, None);
+        };
+        let reader = session.reader();
+        let near = |wants: &dyn Fn(&TextNode) -> bool| {
+            reader.ancestor(hit, |slot| reader.get(slot).is_some_and(|row| wants(&row)))
+        };
+        (
+            near(&|row| session.handler(row.id, EventKind::Contextmenu).is_some()),
+            near(&|row| names_menu(&row.properties)),
+        )
+    }
+
+    /// Run the action that hears the request, then open the menu that it is for.
+    pub(super) fn authored_menu(
+        &mut self,
+        id: SlotId,
+        at: MenuAt,
+        writes: &mut Vec<Write>,
+    ) -> Option<Verdict> {
+        let kind = EventKind::Contextmenu;
+        let mut id = id;
+        if at == MenuAt::Keyboard {
+            let Some(owner) = self.key_owner(id) else {
+                return Some(Verdict::Dropped);
+            };
+            id = owner;
+            // A person would reach it with Tab.
+            let mount = self.focus_mount(id)?;
+            let verdict = self.transfer_focus(Some(mount), writes);
+            if verdict != Verdict::Accepted {
+                return Some(verdict);
+            }
+            // A `blur` or `focus` action can take the element away.
+            if self.focus_mount(id) != Some(mount) {
+                return Some(Verdict::Dropped);
+            }
+        }
+        let reader = self.session.as_ref()?.reader();
+        let hit = self.menu_hit(id, at);
+        let (heard, owner) = self.menu_owners(hit);
+        let menu = match owner {
+            Some(owner) => {
+                let root = self.context_root(&reader, owner)?;
+                if self.slot_inert(&reader, root.id) {
+                    return Some(Verdict::Dropped);
+                }
+                Some((owner, root))
+            }
+            None => None,
+        };
+        if let Some(heard) = heard {
+            let record = if self.takes_menu_record(heard) {
+                match self.authored_menu_record(id, heard, hit, at) {
+                    Some(record) => vec![record],
+                    None => return Some(Verdict::Dropped),
+                }
+            } else {
+                Vec::new()
+            };
+            let verdict = self.deliver_action_args(heard, kind, &record, writes);
+            if verdict != Verdict::Accepted {
+                return Some(verdict);
+            }
+        } else if menu.is_none() {
+            return Some(Verdict::CommitRefused);
+        }
+        let dev = self.inspect.dev.as_mut().expect("authored test");
+        dev.tracks_context = true;
+        Some(match menu {
+            Some((owner, root)) => self.show_popover(&root, Some(owner), true, writes),
+            None => {
+                let closed = self.close_popovers(&[Some(id)], (id, u32::MAX));
+                self.send_toggles(closed, writes)
+            }
+        })
+    }
+
+    /// The `PointerEvent` that a right click or a menu key gives in a browser on Linux, where the
+    /// menu is asked for while the button is down.
+    fn authored_menu_record(
+        &self,
+        id: SlotId,
+        heard: SlotId,
+        hit: SlotId,
+        at: MenuAt,
+    ) -> Option<Value> {
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let asked = self.menu_place(id, at)?;
+        let client = asked.client;
+        let [corner, _] = self.shown_box(&self.points()?, &reader.get(heard)?)?;
+        let edge = Self::styled_edge(session, Some(heard));
+        let offset = [0, 1].map(|i| client[i] - corner[i] - edge[i]);
+        let key = at == MenuAt::Keyboard;
+        let request = MenuRequest {
+            at: MouseRelease {
+                client: client.map(|v| v as f32),
+                border: None,
+                modifiers: 0,
+                detail: 1,
+            },
+            pointer: PointerType::Mouse,
+            buttons: if key { 0 } else { 2 },
+            focus: key.then_some(reader.number(id)?),
+        };
+        Some(self.menu_event(&request, offset, || Some(hit)))
+    }
+}

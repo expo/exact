@@ -632,7 +632,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         around.is_some()
     }
 
-    pub(crate) fn authored_reveal(&mut self, node: u32, writes: &mut Vec<Write>) -> Verdict {
+    /// Scroll to an element as far as it takes to show it, or until it is in the middle.
+    pub(crate) fn authored_reveal(
+        &mut self,
+        node: u32,
+        middle: bool,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
         if !self.authored_test() {
             return Verdict::AppRefused;
         }
@@ -644,7 +650,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         // Nearest alignment on both axes leaves an already visible target in place.
-        self.reveal_mount(id, 3, 3, writes)
+        let align = if middle { 1 } else { 3 };
+        self.reveal_mount(id, align, align, writes)
             .map_or_else(|v| v, |_| Verdict::Accepted)
     }
 

@@ -350,3 +350,87 @@ test "dialog":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+/// A browser is asked with a real right click or a real key, so what it reports is what the
+/// hostless driver must report.
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_context_menu_says_where_and_how_it_was_asked_for() {
+    let app = r#"component App:
+  state place = ""
+  state button = ""
+  state device = ""
+  state held = ""
+  state more = ""
+  state said = ""
+  action ask(name: string, e: PointerEvent):
+    said = `${name} ${e.target}`
+    place = `${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY}`
+    button = `${e.button} ${e.buttons} ${e.pressure}`
+    device = `${e.pointerType} ${e.pointerId} ${e.isPrimary} ${e.width}x${e.height}`
+    held = `${e.shiftKey} ${e.ctrlKey} ${e.altKey} ${e.metaKey} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")} ${e.getModifierState("ScrollLock")}`
+    more = `${e.movementX},${e.movementY} ${e.samples.length} ${e.characterRange?.start ?? -1}`
+  view:
+    column width=400 height=600 flex-shrink=0:
+      box height=20 flex-shrink=0
+      box id="card" testId="card" position="relative" width=101 height=60 flex-shrink=0 border-width=3 border-style="solid" border-color="black" contextmenu=ask("card"):
+        box id="chip" position="absolute" left=10 top=5 width=20 height=10
+        box id="own" position="absolute" left=60 top=5 width=20 height=10 contextmenu=ask("own")
+      scroll testId="port" width=200 height=60 flex-shrink=0:
+        column flex-shrink=0:
+          box height=30 flex-shrink=0
+          button "Half" id="half" testId="half" width=100 height=40 flex-shrink=0 appearance="none" contextmenu=ask("half")
+          box height=300 flex-shrink=0
+          box id="row" testId="row" width=100 height=40 flex-shrink=0 contextmenu=ask("row")
+          button "Far" id="far" testId="far" width=100 height=40 flex-shrink=0 appearance="none" contextmenu=ask("far")
+          box height=300 flex-shrink=0
+      box id="bar" testId="bar" width=200 height=50 flex-shrink=0 contextmenu=ask("bar"):
+        button "Off" id="off" disabled=true width=80 height=30 appearance="none"
+      box id="big" testId="big" width=100 height=20 margin-top=40 flex-shrink=0 transform="scale(2)" contextmenu=ask("big")
+"#;
+    let suite = r#"test "the middle":
+  tap "card" contextmenu
+  expect state said == "card card"
+  expect state place == "50,30 53,53"
+  expect state button == "2 2 0"
+  expect state device == "mouse 1 false 1x1"
+  expect state held == "false false false false false false false"
+  expect state more == "0,0 0 -1"
+  expect state place == "0,0 0,0" // wrong
+test "a place":
+  tap "card" contextmenu at 15 10
+  expect state said == "card chip"
+  expect state place == "12,7 15,30"
+  tap "card" contextmenu at 65 10
+  expect state said == "own own"
+  expect state place == "2,2 65,30"
+  tap "bar" contextmenu at 10 10
+  expect state said == "bar off"
+  tap "card" contextmenu at 150 10 // wrong
+test "a scaled box":
+  tap "big" contextmenu
+  expect state place == "100,20 50,246"
+test "a scrolled box":
+  tap "row" contextmenu
+  expect state said == "row row"
+  expect state place == "50,20 50,116"
+  tap "row" contextmenu at 30 5
+  expect state place == "30,5 30,101"
+  expect state button == "2 2 0"
+  tap "half" contextmenu at 5 5 // wrong
+test "a key":
+  tap "far" contextmenu keyboard
+  expect state said == "far far"
+  expect state place == "50,20 50,116"
+  expect state button == "-1 0 0"
+  expect state device == "mouse 1 false 1x1"
+  expect state held == "false false false false false false false"
+  expect state more == "0,0 0 -1"
+  expect focused "far"
+test "a key for an element that shows in part":
+  tap "half" contextmenu keyboard
+  expect state place == "50,20 50,126"
+  tap "card" contextmenu keyboard // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
