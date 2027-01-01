@@ -486,7 +486,7 @@ component Readout(label: string):
 }
 
 #[test]
-fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
+fn only_exclusive_windows_can_share_the_same_rows() {
     let calls = [true, false, true, false]
         .map(|end| format!("      Feed(end={end}):\n        for n in range(60) key=n:\n          text `${{n}}` height=30\n"))
         .concat();
@@ -505,10 +505,43 @@ fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
         children
 "#
     );
+    let together = source
+        .replace("if end:", "column:")
+        .replace("    else:\n", "");
+    for web in [true, false] {
+        assert_eq!(feed_copied(&source, web), None);
+        assert_eq!(
+            feed_copied(&together, web).as_deref(),
+            Some("virtual-list-children-in-multiple-places")
+        );
+    }
+}
+
+#[test]
+fn the_census_names_the_wrapper_that_forwards_virtual_rows() {
+    let call =
+        "      Feed():\n        for i in range(100) key=i:\n          text `${i}` height=30\n";
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{}component Feed:
+  slot
+  view:
+    Inner():
+      children
+component Inner:
+  slot
+  view:
+    list height=90 virtualized=true estimated-item-height=30 listStyle="none":
+      children
+"#,
+        call.repeat(4)
+    );
     for web in [true, false] {
         assert_eq!(
             feed_copied(&source, web).as_deref(),
-            Some("virtual-list-children-in-multiple-places")
+            Some("virtual-list-forwarded-children")
         );
     }
 }

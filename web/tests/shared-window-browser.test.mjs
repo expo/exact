@@ -130,11 +130,9 @@ const steps = [
   }],
 ];
 
-for (const [height, size] of [['its own height', 'height=150'], ['the height its parent leaves', 'flex=1 min-height=0']])
-for (const mode of ['release', 'development']) test(`${mode}: calls of one windowed list with ${height} act as their copies`, async () => {
-  const shared = page(size);
+async function compare(shared, mode, suffix, actions) {
   const sites = [['shared', shared], ['copied', apart(shared)]].map(([name, source]) =>
-    publish(`window-${name}-${size.length}`, source, ...(mode === 'development' ? ['--dev'] : [])).site);
+    publish(`window-${name}-${suffix}`, source, ...(mode === 'development' ? ['--dev'] : [])).site);
   const [one, own] = sites.map(site => readFileSync(join(site, 'index.html'), 'utf8'));
   if (mode === 'release') expect(one.length).toBeLessThan(own.length);
   const seen = [];
@@ -150,7 +148,7 @@ for (const mode of ['release', 'development']) test(`${mode}: calls of one windo
     try {
       await page.goto(server.url.href);
       const readings = [];
-      for (const [name, step] of steps) {
+      for (const [name, step] of actions) {
         await step(page);
         await settle(page);
         readings.push([name, await reading(page)]);
@@ -164,10 +162,53 @@ for (const mode of ['release', 'development']) test(`${mode}: calls of one windo
   }
   for (const [i, [name, shown]] of seen[0].entries()) {
     expect(shown, name).toEqual(seen[1][i][1]);
+    if (name === 'row state') expect(shown[1]).toBe('Count 30 1');
+    if (name === 'append' || name === 'append again') {
+      const atEnd = ({scroll: [top, height, port]}) => top + port === height;
+      expect(atEnd(shown[5])).toBe(name === 'append again');
+      if (name === 'append') expect(atEnd(shown[2])).toBe(true);
+    }
     // Every list holds the rows near its port only.
     for (const list of shown.slice(2)) {
       expect(list.rows.length, `${name} ${list.id}`).toBeGreaterThan(2);
       expect(list.rows.length, `${name} ${list.id}`).toBeLessThan(40);
     }
   }
-}, 120000);
+}
+
+for (const [height, size] of [['its own height', 'height=150'], ['the height its parent leaves', 'flex=1 min-height=0']])
+for (const mode of ['release', 'development']) test(`${mode}: calls of one windowed list with ${height} act as their copies`,
+  () => compare(page(size), mode, size.length, steps), 120000);
+
+const arms = page('height=150')
+  .replace('  state count', '  state tail = false\n  action turn:\n    tail = !tail\n  state count')
+  .replace('button "Add"', 'button "Turn" press=turn\n            button "Add"')
+  .replaceAll(/Feed\(id="(\w+)"\)/g, (_, id) => `Feed(id="${id}", end=${id === 'more' ? 'tail' : '!tail'})`)
+  .replace('Feed(id: string)', 'Feed(id: string, end: bool)')
+  .replace(/      (list testId=id .*):\n        children/, `      if end:
+        $1 scrollFollowEnd=true:
+          children
+      else:
+        $1:
+          children`);
+
+// Switch without taking focus from the half-visible row.
+const turn = page => page.getByRole('button', {name: 'Turn'}).evaluate(node => node.click());
+const switchSteps = [
+  ['the first rows', () => {}],
+  ['one end', scroll('more', 1e6)],
+  ['the other end', scroll('labels', 1e6)],
+  ['append', page => press(page, 'Add')],
+  ['half a row', scroll('more', 915)],
+  ['focus', focus('Count 30 0')],
+  ['row state', page => page.keyboard.press('Enter')],
+  ['change ends', turn],
+  ['the new end', scroll('more', 1e6)],
+  ['append again', page => press(page, 'Add')],
+  ['the same row', scroll('more', 915)],
+  ['focus again', focus('Count 30 0')],
+  ['change back', turn],
+  ['first arm again', scroll('more', 915)],
+];
+for (const mode of ['release', 'development']) test(`${mode}: switching the list around a supplied loop matches copies`,
+  () => compare(arms, mode, 'arms', switchSteps), 120000);

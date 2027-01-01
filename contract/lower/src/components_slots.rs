@@ -115,6 +115,16 @@ impl<'a> Scrolled<'a> {
         self.row_windows.contains(name)
     }
 
+    pub(crate) fn forwards_window(&self, name: &str) -> bool {
+        let Some(c) = self.file.components.iter().find(|c| c.name == name) else {
+            return false;
+        };
+        Node::walk(&c.view).any(|n| {
+            matches!(n, Node::Use { name, children, .. }
+                if self.in_window(name) && draws(children))
+        })
+    }
+
     /// Keep nested windows visible to the depth check in collection lowering.
     pub(crate) fn has_window(&self, name: &str) -> bool {
         self.windows
@@ -229,7 +239,7 @@ pub(crate) fn check_window(
     children: &[Node],
 ) -> Result<(), &'static str> {
     let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
-    if slots.count() > 1 {
+    if slots.count() > 1 && !contract_syntax::inline::switches_window_rows(c) {
         return Err("virtual-list-children-in-multiple-places");
     }
     let shared = matches!(children, [Node::Children { .. }])

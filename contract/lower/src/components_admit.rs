@@ -955,7 +955,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 census.as_deref_mut(),
                 &before,
                 &keep,
-                "nested-dag-pruned",
+                &around.scrolled,
             );
         }
     }
@@ -1347,7 +1347,7 @@ pub(crate) fn prepare_with_expanded_tier(
                     census.as_deref_mut(),
                     &before,
                     &next_keep,
-                    "nested-dag-pruned",
+                    &around.scrolled,
                 );
             }
         }
