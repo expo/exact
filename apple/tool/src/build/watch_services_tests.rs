@@ -142,9 +142,7 @@ const SERVICES: &[&str] = &[
 // delegate transitions, asset lookup, file notification and picker refusal.
 fn row_path(row: &str) -> PathBuf {
     if matches!(row, "supplement" | "shared" | "modules" | "providers") {
-        root()
-            .join("apple/tool/tests/fixtures")
-            .join(format!("watch-{row}"))
+        root().join("app-library/watch-check").join(row)
     } else {
         root().join("app-library/suite").join(row)
     }
@@ -253,7 +251,7 @@ fn watch_links_the_services_each_program_uses() {
 fn watch_names_a_package_it_cannot_link() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
-    let fixture = root().join("apple/tool/tests/fixtures/watch-shared");
+    let fixture = root().join("app-library/watch-check/shared");
     for name in ["app.json", "app.rs", "app.contract", "watch.contract"] {
         fs::copy(fixture.join(name), app.join(name)).unwrap();
     }
@@ -273,24 +271,13 @@ fn watch_names_a_package_it_cannot_link() {
         &app.join("out"),
     );
     assert!(bundle.join("Shared").is_file());
-    fs::write(
-        app.join("watch.contract"),
-        r#"use readText, ClipboardText from "@exact/clipboard"
-component App:
-  mutation pasted as shape ClipboardText
-  action paste:
-    send pasted = readText()
-  view:
-    button "Paste" press=paste
-"#,
-    )
-    .unwrap();
+    fs::copy(fixture.join("refused.contract"), app.join("watch.contract")).unwrap();
     let error = plan(app, &entry, false)
         .err()
         .expect("explicit Watch clipboard use");
     let why = error.to_string();
     assert!(
-        why.contains("@exact/clipboard") && why.contains("watchOS"),
+        why.contains("clipboard.readText") && why.contains("watchOS"),
         "{why}"
     );
     let tmp = tempfile::tempdir().unwrap();
