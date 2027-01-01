@@ -276,10 +276,21 @@ pub(crate) fn framed_candidate<'a>(
     if popover && has_status(c) {
         return Err("popover-part");
     }
-    let sections = !popover
-        && Node::walk(&c.view).any(|n| {
-            matches!(n, Node::Element { tag, attrs, children, .. } if grouped_list(tag, attrs, children))
-        });
+    // The sheet of a grouped list lowers these tags as plain boxes.
+    let in_sheet = |n: &&Node| matches!(n, Node::Element { tag, .. } if matches!(tag.as_str(), "section" | "header" | "footer"));
+    let sheet: BTreeSet<*const Node> = Node::walk(&c.view)
+        .filter_map(|n| match n {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } if !popover && grouped_list(c, tag, attrs, children) => Some(children),
+            _ => None,
+        })
+        .flat_map(|sections| Node::walk(sections).filter(in_sheet))
+        .map(std::ptr::from_ref)
+        .collect();
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -326,7 +337,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
-                    let grouped = !popover && grouped_list(tag, attrs, children);
+                    let grouped = !popover && grouped_list(c, tag, attrs, children);
                     framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         crate::components_slots::check_window(c, attrs, children)?;
@@ -338,7 +349,7 @@ pub(crate) fn framed_candidate<'a>(
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
                     element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
-                } else if sections && tag == "section" {
+                } else if sheet.contains(&std::ptr::from_ref(n)) {
                     element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
@@ -396,13 +407,18 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// Whether a shared body can hold the grouped list `tag`: with sections of text rows of its own, or
-/// around the `children` of a call, which lower there by the style of the list.
-fn grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
+/// Whether a shared body can hold the grouped list `tag`: with sections of its own that [`settled`]
+/// admits, or around the `children` of a call, which lower there by the style of the list.
+fn grouped_list(c: &Component, tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
     let Ok(Some(look)) = crate::grouped::looks(tag, attrs) else {
         return false;
     };
-    if look.sidebar {
+    // The background of a route depends on whether the list scrolls.
+    if look.sidebar
+        || attrs
+            .iter()
+            .any(|a| a.name.starts_with("overflow") && !literal(a))
+    {
         return false;
     }
     if matches!(children, [Node::Children { .. }]) {
@@ -411,19 +427,54 @@ fn grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
         let reads = ["class", "role", crate::grouped::CARD_INSET];
         return !look.compact && !attrs.iter().any(|a| reads.contains(&a.name.as_str()));
     }
-    children.iter().all(|n| {
-        matches!(n, Node::Element { tag, children, .. }
-            if tag == "section" && children.iter().all(|row| matches!(row,
-                Node::Element { tag, children, .. } if tag == "text" && children.is_empty())))
-    })
+    settled(c, children, 0)
 }
 
-/// Whether a list of `c` has a style. A route that takes its background from such a list needs the
-/// list in place.
-pub(crate) fn styled_list(c: &Component) -> bool {
-    Node::walk(&c.view).any(|n| {
-        matches!(n, Node::Element { tag, attrs, .. }
-            if matches!(crate::grouped::style(tag, attrs), Ok(Some(_))))
+fn literal(a: &Attr) -> bool {
+    matches!(a.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..))
+}
+
+/// Whether the sheet of a grouped list finds in `nodes` what it finds in a copy, where the values
+/// of the caller replace the props: a condition reads states alone, and only text, an action, an
+/// address or a test name is computed. A text that is a whole row can also compute its styles.
+/// `depth` counts the elements between `nodes` and the list.
+fn settled(c: &Component, nodes: &[Node], depth: usize) -> bool {
+    const ROWS: [&str; 11] = [
+        "header", "footer", "row", "column", "view", "box", "text", "span", "image", "button",
+        "link",
+    ];
+    nodes.iter().all(|n| match n {
+        Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            ..
+        } => {
+            let computed = |a: &Attr| matches!(a.name.as_str(), "press" | "href" | "testId");
+            let known = match depth {
+                0 => tag == "section",
+                1 if tag == "text" && children.is_empty() => return true,
+                _ => ROWS.contains(&tag.as_str()),
+            };
+            known
+                && attrs.iter().all(|a| literal(a) || computed(a))
+                && (tag != "image" || positional.iter().all(|e| matches!(e, Expr::Str(..))))
+                && settled(c, children, depth + 1)
+        }
+        Node::When {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => {
+            let names = crate::components_styles::free_names(cond);
+            (names.iter()).all(|name| c.states.iter().any(|state| state.name == *name))
+                && settled(c, then, depth)
+                && settled(c, otherwise, depth)
+        }
+        Node::Each { body, .. } => settled(c, body, depth),
+        _ => false,
     })
 }
 

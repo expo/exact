@@ -1,5 +1,5 @@
-// A component that draws its `children` as the sections of a grouped list, against a copy of it for
-// each call.
+// A component with a grouped list around its `children` or its own sections, against a copy of it
+// for each call.
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -34,6 +34,8 @@ const component = (id, days) => `            Feed(id="${id}"):
               for day in range(${days}) key=day:
                 Day(name="${id}", day=day, meals=meals)
 `;
+// A shared component that supplies the sections.
+const groups = ['first', 'second'].map(id => `            Group(id="${id}")\n`).join('');
 const page = (style, calls, size = '') => `component App:
   state meals = ["Breakfast", "Lunch", "Dinner"]
   state open = true
@@ -73,18 +75,93 @@ component Day(name: string, day: number, meals: string[]):
         text meal
       button press=look:
         text \`Seen \${name} \${day} \${seen}\`
+component Group(id: string):
+  state turns = 0
+  action turn:
+    turns = turns + 1
+  view:
+    column:
+      button \`Turn \${id}\` press=turn
+      Feed(id=id):
+        for day in range(2) key=day:
+          section:
+            header:
+              text \`\${id} \${day} \${turns}\`
+            row:
+              text id
+              text \`\${turns}\`
 `;
+// The list stands in a route, which takes its background from it.
+const form = style => `routes nav:
+  home "/"
+component App:
+  state picked = ""
+  state items = ["Alpha", "Beta", "Gamma"]
+  action pick(name: string):
+    picked = name
+    items = items.slice(1)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow width=400:
+      for e in stack(nav) key=e.id:
+        column navigationKey=\`\${e.id}\` height=1200:
+          text \`Picked \${picked}\` testId="picked"
+          Feed(name="one", items=items, pick=pick)
+          Feed(name="", items=items, pick=pick)
+          Feed(name=picked, items=items, pick=pick)
+component Feed(name: string, items: string[], pick: action(string)):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    list height=330 listStyle="${style}":
+      section:
+        header:
+          text name
+        button press=flip:
+          text \`More \${name}\`
+        row:
+          text "Name"
+          text name color="-exact-secondary-label"
+        if open:
+          row:
+            text "Open" color="red"
+            text \`\${items.length}\`
+        link "Calendar" href="https://example.com/"
+        footer:
+          text \`About \${name}\`
+      section:
+        for item in items key=item:
+          column:
+            text item
+            text name font-size=13
+        button press=pick(name):
+          text \`Pick \${name}\`
+component Day(name: string):
+  view:
+    text name
+`;
+const formSteps = [
+  ['the first sections', () => {}],
+  ['a row that opens', page => press(page, 'More one')],
+  ['a focused row', page => page.keyboard.press('Tab')],
+  ['a pressed row', page => press(page, 'Pick one')],
+  ['a computed name', page => press(page, 'Pick')],
+  ['the row closes', page => press(page, 'More one')],
+];
 const apart = source => {
   const [page, rest] = source.split('component Feed('), [feed, day] = rest.split('component Day(');
   let calls = 0;
-  return page.replace(/Feed\(/g, () => `Feed${calls++}(`)
-    + Array.from({length: calls}, (_, i) => `component Feed${i}(${feed}`).join('') + `component Day(${day}`;
+  const own = text => text.replace(/Feed\(/g, () => `Feed${calls++}(`), other = `component Day(${own(day)}`;
+  return own(page) + Array.from({length: calls}, (_, i) => `component Feed${i}(${feed}`).join('') + other;
 };
 
 // Every element of the lists with its role, name, box and paint, separators included.
 const reading = page => page.evaluate(() => [
   document.querySelector('[data-testid=picked]').textContent,
   document.activeElement === document.body ? null : document.activeElement?.textContent,
+  [...document.querySelectorAll('body, main, [data-nav], body > *')].map(node => getComputedStyle(node).backgroundColor).join(),
   ...[...document.querySelectorAll('[data-exact-list-style], [data-testid^=plain]')].map(list => {
     const paint = (node, part) => {
       const style = getComputedStyle(node, part);
@@ -118,7 +195,8 @@ const steps = [
   ['the middle', scroll('meals', 900)],
   ['the middle of the others', scroll('more', 700)],
 ];
-const windowSteps = [...steps,
+steps.push(['a shared caller', page => press(page, 'Turn second')]);
+const windowSteps = [...steps.slice(0, -1),
   ['a stateful section', page => press(page, 'Seen days 0 0')],
   ['its last', scroll('days', 1e6)],
   ['its first', scroll('days', 0)],
@@ -131,7 +209,7 @@ async function compare(name, source, actions) {
     const seen = [];
     for (const [i, site] of sites.entries()) {
       const html = readFileSync(join(site, 'index.html'), 'utf8');
-      if (!mode.length) expect(/function _c\d/.test(html)).toBe(i === 0);
+      if (!mode.length && !i) expect(html).toMatch(/function _c\d/);
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
         const {pathname} = new URL(request.url);
         return new Response(Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : 'index.html')));
@@ -163,18 +241,24 @@ async function compare(name, source, actions) {
       }
       expect(shown, name).toEqual(copied[i][1]);
     }
+    for (const [name, [, , , ...lists]] of shared) for (const list of lists) for (const [tag, , , , named] of list[3])
+      for (const [count] of named) expect(count, `${name}, ${tag} of ${list[0]}`).toBe(1);
     // A list of sections is read as such.
-    if (!name.startsWith('none')) expect(shared[0][1][2][3].filter(node => node[1] === 'listitem').length).toBeGreaterThan(5);
+    if (!name.startsWith('none')) expect(shared[0][1][3][3].filter(node => node[1] === 'listitem').length).toBeGreaterThan(5);
   }
 }
 
 for (const style of ['inset-grouped', 'grouped', 'plain']) {
   test(`fixed sections of a ${style} list act as their copies`, () =>
-    compare(style, page(style, meals('meals', 6) + optional('more', 8)), steps), 120000);
+    compare(style, page(style, meals('meals', 6) + optional('more', 8) + groups), steps), 120000);
 }
 for (const style of ['inset-grouped', 'plain', 'none']) {
   const others = style === 'none' ? meals('more', 30) : optional('more', 30);
   test(`windowed sections of a ${style} list act as their copies`, () =>
     compare(`${style}-window`, page(style, meals('meals', 30) + others + component('days', 30), 'virtualized=true estimated-item-height=160'),
       windowSteps), 120000);
+}
+for (const style of ['inset-grouped', 'grouped', 'plain']) {
+  test(`a ${style} list with sections of its own in a route acts as its copies`, () =>
+    compare(`${style}-own`, form(style), formSteps), 120000);
 }

@@ -757,7 +757,9 @@ impl Lowerer<'_> {
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
-        let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
+        let components = &self.file.components;
+        let page = &self.nav_place;
+        let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);

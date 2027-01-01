@@ -215,6 +215,33 @@ fn header_id(plan: &Plan, id: usize) -> String {
     direct(plan, id, PropId::Id).map_or_else(|| format!("{HEADER}{id}"), str::to_owned)
 }
 
+/// Whether each call of a shared component draws `site` again, in its body or in the children that
+/// the body supplies to another call.
+pub(crate) fn by_call(plan: &Plan, site: usize) -> bool {
+    let mut arm = plan.node(NodesId(site as u32)).arm;
+    while let Some((outer, _)) = plan.arm_path(arm).last() {
+        if plan.component_defs.iter().any(|def| def.arm == outer) {
+            return true;
+        }
+        let mut frames = plan.component_use_frames.iter();
+        let Some(frame) = frames.find(|f| f.slot_arm == Some(outer)) else {
+            return false;
+        };
+        arm = plan.component_use(frame.use_id).arm;
+    }
+    false
+}
+
+/// The id of the header `id`, as JavaScript at `from`. The key of a call holds those of its rows.
+fn live_id(plan: &Plan, from: usize, id: usize) -> String {
+    let name = header_id(plan, id);
+    if by_call(plan, id) {
+        let name = crate::resource::quote(&format!("{name}@"));
+        return format!("{name}+encodeURIComponent(k)");
+    }
+    idref::instance_id(plan, from, id, &name)
+}
+
 impl Part {
     pub(crate) fn html(
         mut self,
@@ -254,7 +281,7 @@ impl Part {
         }
         if let Some((attr, id)) = self.label {
             let mut name = header_id(plan, id);
-            if idref::repeated_site(plan, id) {
+            if idref::repeated_site(plan, id) || by_call(plan, id) {
                 let header = if id == site {
                     node
                 } else {
@@ -281,7 +308,7 @@ impl Part {
             attrs.push("'data-auto-top':''".into());
         }
         if let Some((attr, id)) = self.label {
-            let value = idref::instance_id(plan, site, id, &header_id(plan, id));
+            let value = live_id(plan, site, id);
             attrs.push(format!("'{attr}':{value}"));
         }
     }
@@ -323,7 +350,7 @@ impl Part {
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
         } else if let Some(id) = self.optional_header {
-            let name = idref::instance_id(plan, site, id, &header_id(plan, id));
+            let name = live_id(plan, site, id);
             format!("(s=>{{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
                 a[i]={{...c,attrs:{{...c.attrs,'aria-labelledby':i?{name}:null}}}};return s}})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {

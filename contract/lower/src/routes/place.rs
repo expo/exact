@@ -1,6 +1,7 @@
 //! Where a route may stand on the page, and which of its elements scrolls.
 
 use super::*;
+use contract_syntax::Component;
 use std::rc::Rc;
 
 /// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
@@ -91,12 +92,13 @@ impl NavPlace {
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
+        components: &[Component],
         span: Span,
     ) -> Option<Vec<Attr>> {
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
         if !self.is_route(attrs)
             || has("background-color")
-            || !scrolls_a_grouped_list(tag, attrs, children)
+            || !scrolls_a_grouped_list(tag, attrs, children, components)
         {
             return None;
         }
@@ -733,11 +735,24 @@ fn still_on_y(tag: &str, attrs: &[Attr]) -> bool {
 /// name or id, a class or a computed row on a box that may scroll): the
 /// platform's default is then not supplied, as a doubt is never the author's
 /// loss.
-fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
-    type El<'a> = (&'a str, &'a [Attr], &'a [Node]);
-    // The elements `nodes` hold, through `if`, `for` and `match` but not
+fn scrolls_a_grouped_list(
+    tag: &str,
+    attrs: &[Attr],
+    children: &[Node],
+    components: &[Component],
+) -> bool {
+    /// What a shared body draws at its `children`, and what its caller draws at its own.
+    struct Fill<'a>(&'a [Node], Supplied<'a>);
+    type Supplied<'a> = Option<Rc<Fill<'a>>>;
+    type El<'a> = (&'a str, &'a [Attr], &'a [Node], Supplied<'a>);
+    // The elements `nodes` hold, through `if`, `for`, `match` and shared calls but not
     // through an element, in order.
-    fn level<'a>(nodes: &'a [Node], out: &mut Vec<El<'a>>) {
+    fn level<'a>(
+        nodes: &'a [Node],
+        supplied: &Supplied<'a>,
+        components: &'a [Component],
+        out: &mut Vec<El<'a>>,
+    ) {
         for node in nodes {
             match node {
                 Node::Element {
@@ -745,17 +760,27 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
                     attrs,
                     children,
                     ..
-                } => out.push((tag, attrs, children)),
-                Node::Use { .. } => {}
+                } => out.push((tag, attrs, children, supplied.clone())),
+                Node::Use { name, children, .. } => {
+                    if let Some(c) = components.iter().find(|c| c.name == *name) {
+                        let fill = Some(Rc::new(Fill(children, supplied.clone())));
+                        level(&c.view, &fill, components, out);
+                    }
+                }
+                Node::Children { .. } => {
+                    if let Some(fill) = supplied {
+                        level(fill.0, &fill.1, components, out);
+                    }
+                }
                 node => {
                     for list in node.child_lists() {
-                        level(list, out);
+                        level(list, supplied, components, out);
                     }
                 }
             }
         }
     }
-    let grouped = |(tag, attrs, _): &El| {
+    let grouped = |(tag, attrs, ..): &El| {
         matches!(
             crate::grouped::style(tag, attrs),
             Ok(Some("inset-grouped" | "grouped"))
@@ -772,10 +797,10 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         // Every element of the route: the carriers of the id must all be
         // grouped lists, and a computed id may name another.
         let (mut carriers, mut all, mut stack) = (Vec::new(), Vec::new(), Vec::new());
-        level(children, &mut stack);
+        level(children, &None, components, &mut stack);
         while let Some(el) = stack.pop() {
+            level(el.2, &el.3, components, &mut stack);
             all.push(el);
-            level(el.2, &mut stack);
         }
         for el in all {
             match el.1.iter().rev().find(|a| a.name == "id").map(|a| &a.value) {
@@ -787,7 +812,7 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         return !carriers.is_empty() && carriers.iter().all(grouped);
     }
     // The route itself comes first, as the hosts' search starts at it.
-    let mut row: Vec<El> = vec![(tag, attrs, children)];
+    let mut row: Vec<El> = vec![(tag, attrs, children, None)];
     for _ in 0..8 {
         for el in &row {
             match scrolls_y(el.0, el.1) {
@@ -798,7 +823,7 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         }
         let mut next = Vec::new();
         for el in &row {
-            level(el.2, &mut next);
+            level(el.2, &el.3, components, &mut next);
         }
         if next.is_empty() {
             break;

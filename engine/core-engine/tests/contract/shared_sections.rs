@@ -112,12 +112,13 @@ component Day(name: string, day: number, meals: string[], pick: action(string)):
     )
 }
 
-/// The feeds of a page that share their body, and what a host shows after each step.
-fn compare(source: &str) {
+/// The calls of `Feed` in a page share its body, and a host shows after each step what it shows for
+/// copies.
+fn compare(source: &str, calls: usize, steps: &[(&'static str, Option<f64>)]) {
     let [shared, copied] = both_forms(source);
     let feeds = shared.component_uses.iter();
     let feeds = feeds.filter(|call| shared.component_name(call.def) == "Feed");
-    assert_eq!(feeds.count(), 2, "{source}");
+    assert_eq!(feeds.count(), calls, "{source}");
     assert!(
         shared.encode().len() < copied.encode().len() + 400,
         "{source}"
@@ -138,19 +139,7 @@ fn compare(source: &str) {
             let mut scene = Snapshot::default();
             present(&mut engine, &mut scene);
             let mut seen = vec![("open", shown(&scene), rows(&scene))];
-            for (id, offset) in [
-                ("pick-one-1", None),
-                ("look-two-1", None),
-                ("turn-two", None),
-                ("del-two-1-Lunch-delete", None),
-                ("flip", None),
-                ("list-two", Some(900.)),
-                ("pick-two-7", None),
-                ("flip", None),
-                ("list-one", Some(1500.)),
-                ("tap-one", None),
-                ("list-two", Some(0.)),
-            ] {
+            for &(id, offset) in steps {
                 let Some(node) = find(&mut engine, id) else {
                     continue;
                 };
@@ -175,7 +164,7 @@ fn compare(source: &str) {
             seen
         });
         assert_eq!(ours.len(), theirs.len());
-        assert!(ours.len() >= 6, "{source}");
+        assert!(ours.len() > steps.len() / 2, "{source}");
         for (ours, theirs) in ours.iter().zip(&theirs) {
             let differs = |a: &[String], b: &[String]| {
                 let found = a.iter().zip(b).find(|(a, b)| a != b);
@@ -198,6 +187,21 @@ fn compare(source: &str) {
     }
 }
 
+/// The presses and scrolls that a page can take. A page without an element skips its step.
+const STEPS: &[(&str, Option<f64>)] = &[
+    ("pick-one-1", None),
+    ("look-two-1", None),
+    ("turn-two", None),
+    ("del-two-1-Lunch-delete", None),
+    ("flip", None),
+    ("list-two", Some(900.)),
+    ("pick-two-7", None),
+    ("flip", None),
+    ("list-one", Some(1500.)),
+    ("tap-one", None),
+    ("list-two", Some(0.)),
+];
+
 #[test]
 fn supplied_sections_take_the_sheet_of_their_list() {
     for style in [
@@ -217,7 +221,123 @@ fn supplied_sections_take_the_sheet_of_their_list() {
                 if !windowed && (section == DAY || section == BARE) {
                     continue;
                 }
-                compare(&page(&format!("listStyle={style:?}"), section, windowed));
+                compare(
+                    &page(&format!("listStyle={style:?}"), section, windowed),
+                    2,
+                    STEPS,
+                );
+            }
+        }
+    }
+}
+
+/// A feed with sections of its own, called with text, with no text and with a state.
+fn own(list: &str, rows: &str, routed: bool) -> String {
+    let calls: String = (["\"one\"", "\"\"", "named"].iter())
+        .map(|name| format!("Feed(name={name}, items=items, pick=pick)\n"))
+        .collect();
+    let calls = match routed {
+        true => format!(
+            "for e in stack(nav) key=e.id:\n  column navigationKey=`${{e.id}}` height=700:\n    Shell():\n{}    Shell():\n      text \"End\"",
+            nest(&calls, 6)
+        ),
+        false => format!("column width=300 height=700:\n{}", nest(&calls, 2)),
+    };
+    let (routes, state, root) = match routed {
+        true => (
+            "routes nav:\n  home \"/\"\n",
+            "  action follow(url: string):\n    nav = go(nav, url)\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow width=300 height=700:\n",
+        ),
+        false => ("", "", "    column:\n"),
+    };
+    format!(
+        r#"{routes}component App:
+  state named = "three"
+  state items = ["a", "b", "c"]
+  state log = ""
+{state}  action pick(name: string):
+    log = `${{log}}${{name}}`
+    named = `${{named}}!`
+    items = items.slice(1)
+  view:
+{root}      text log testId="log"
+{}component Shell:
+  slot
+  view:
+    column:
+      children
+component Feed(name: string, items: string[], pick: action(string)):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    list testId=`list-${{name}}` height=200 {list}:
+{}"#,
+        nest(&calls, 6),
+        nest(rows, 6)
+    )
+}
+
+const FORM: &str = r#"section:
+  header:
+    text name
+  button "More" press=flip testId=`flip-${name}`
+  row:
+    image "symbol:calendar" width=20 height=20
+    text "Name"
+    text name
+  if open:
+    row:
+      text "Open" color="red"
+      text `${items.length}`
+  button press=pick(name) testId=`pick-${name}`:
+    text `Pick ${name}`
+  footer:
+    text `About ${name}`
+section:
+  for item in items key=item:
+    column:
+      text item
+      text name font-size=13
+  text name"#;
+const CHOSEN: &str = r#"if open:
+  section:
+    row:
+      text name
+      text "Now"
+section:
+  header:
+    if open:
+      text name
+  button "Flip" press=flip testId=`flip-${name}`
+  link "Home" href="/"
+  row:
+    column flex-grow=1:
+      text name
+      if open:
+        text "Second line"
+    button "Pick" press=pick(name) testId=`pick-${name}`"#;
+
+#[test]
+fn a_shared_list_draws_its_own_sections_as_a_copy_does() {
+    for style in ["plain", "grouped", "inset-grouped", "inset-grouped compact"] {
+        for rows in [FORM, CHOSEN] {
+            // A compact list cannot open with a section that a condition draws.
+            if style.ends_with("compact") && rows == CHOSEN {
+                continue;
+            }
+            for routed in [false, true] {
+                let source = own(&format!("listStyle={style:?}"), rows, routed);
+                let steps = [
+                    "flip-one",
+                    "pick-one",
+                    "pick-",
+                    "flip-",
+                    "pick-three!!",
+                    "flip-one",
+                ];
+                compare(&source, 3, &steps.map(|id| (id, None)));
             }
         }
     }

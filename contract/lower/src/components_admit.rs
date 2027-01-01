@@ -351,8 +351,7 @@ fn use_contexts<'a>(
                         || attrs.iter().any(|a| a.name == "class")
                             && crate::class::classed(attrs, &file.styles).iter().any(pin);
                 }
-                at.scroller |=
-                    !around.scrollers.is_empty() && places_scroller(n, styles, &around.grouped);
+                at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
             _ => {}
         }
@@ -415,7 +414,6 @@ struct Around<'a> {
     /// Those with a `scroll` (directly or through a callee), for `sized-children` call checks.
     scroll_holders: BTreeSet<&'a str>,
     scrolled: Scrolled<'a>,
-    grouped: BTreeSet<&'a str>,
     /// The native header counts a status readout as a bar item.
     readouts: BTreeSet<&'a str>,
     /// Those that can put an `image` where their call stands. In a paragraph the plan takes only a
@@ -461,7 +459,6 @@ impl<'a> Around<'a> {
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
             scrolled: Scrolled::new(file, web.is_none()),
-            grouped: holding(components, crate::components_frames::styled_list),
             readouts: holding(components, crate::components_frames::has_status),
             pictures: crate::components_frames::image_roots(components),
             ids: holding(components, ids),
