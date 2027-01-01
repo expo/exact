@@ -554,7 +554,9 @@ mod tests {
         assert_eq!(save("hidden", ""), (false, 4, 3));
         // A save during the build replaces it, so only the window of that save opens.
         assert_eq!(save("early", ""), (false, 5, 4));
-        assert_eq!(save("late", ""), (false, 6, 4));
+        // Identical bytes need no build. A whitespace edit builds the same product.
+        assert_eq!(save("late", ""), (false, 5, 4));
+        assert_eq!(save("late ", ""), (false, 6, 4));
         assert_eq!(save("three", "build"), (true, 6, 4));
         assert_eq!(save("fourth", "open"), (true, 6, 6));
         assert!(said.remove(0).contains("exact explain compile-budget"));
