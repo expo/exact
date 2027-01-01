@@ -772,17 +772,22 @@ component App:
     .unwrap();
     fs::write(
         app.join("app.rs"),
-        r#"use exact_app::{Error, Stream};
+        r#"mod streams;
 
 #[derive(Default)]
 struct Rooms {
-    feed: std::sync::Mutex<Option<Stream<String>>>,
+    feed: std::sync::Mutex<Option<exact_app::Stream <String>>>,
 }
 
 exact_app::export!(Rooms: transcript);
 
-impl Rooms {
-    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("streams.rs"),
+        r#"impl super::Rooms {
+    pub async fn transcript(&self, room: String, out: exact_app::Stream <String>) -> Result<(), exact_app::Error> {
         out.send(format!("{room}-draft")).await?;
         out.send(format!("{room}-done")).await?;
         *self.feed.lock().unwrap() = Some(out);
@@ -796,6 +801,7 @@ impl Rooms {
         app.join("app.swift"),
         r#"import ExactApp
 
+final class Helper { func updates() -> Double { 0 } }
 final class Counts {
   func updates(_ out: EveryStream<Double>) async throws {
     try await out.send(1)

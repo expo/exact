@@ -74,6 +74,11 @@ pub(super) fn keyed(key: impl Into<String>, message: impl Into<String>) -> Macos
     }
 }
 
+pub(crate) fn compiled_stream<'a>(dir: &Path, plan: &'a Plan) -> Result<Option<&'a str>, String> {
+    let streams = exact_apple_tool::build::app_code::stream_sources(dir, "aarch64-apple-darwin")?;
+    Ok(exact_core_plan::app_source_names(plan).find(|source| streams.contains(*source)))
+}
+
 pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), String> {
     collection_product(compiled).map(drop)
 }
@@ -128,9 +133,9 @@ pub(crate) fn collection_product(
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
         let own = exact_apple_tool::build::app_code::sources(dir)?;
-        let streams = exact_apple_tool::build::app_code::stream_sources(dir)?;
-        reject_if!(exact_core_plan::app_source_names(plan).any(|source| streams.contains(source)) =>
-            "A macOS account collection cannot receive compiled streams. Return a single value from each compiled source or stream from a TypeScript dataActor.");
+        if let Some(source) = compiled_stream(dir, plan)? {
+            return Err(format!("A macOS account collection cannot receive compiled streams such as `{source}`. Return a single value from each compiled source or stream from a TypeScript dataActor."));
+        }
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier

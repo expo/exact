@@ -617,15 +617,13 @@ fn select_session(
     release: bool,
     dir: &Path,
     manifest: &serde_json::Value,
-) -> SelectedPlan {
-    let mut services = config
-        .app_code
-        .then(|| app_code::services_need(dir, manifest))
-        .unwrap_or_default();
-    // Account admission has ruled out calls to streaming exports.
-    if app.account.is_some() {
-        services.streams = false;
-    }
+) -> Result<SelectedPlan, String> {
+    let services = if config.app_code {
+        let streams = crate::admit::compiled_stream(dir, &app.plan)?.is_some();
+        app_code::services_with_streams(dir, manifest, streams)
+    } else {
+        Default::default()
+    };
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
     if services.streams || services.refresh {
@@ -633,7 +631,7 @@ fn select_session(
     }
     let mut selected = app.select(config, release);
     selected.archive_plan.app_services = services;
-    selected
+    Ok(selected)
 }
 
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
@@ -735,7 +733,7 @@ fn build_compiled(
         options.release,
         app_dir,
         &manifest.json,
-    );
+    )?;
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));

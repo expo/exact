@@ -2570,8 +2570,9 @@ door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
 
-A local collection drains compiled streams on the worker of the window
-that opened them. Settle each sample through the collection engine.
+A local collection sends compiled calls to its window's worker once
+the initial read finishes. The first sample can then write a row.
+Settle each sample through the collection engine.
 An ordinary wake drains ordered samples. The display callback flushes
 the latest value through the same collection view (LLP 1279.000).
 
@@ -2579,10 +2580,13 @@ An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
 Refuse calls to compiled streams until the door can check every sample
-and the account host can pace it on a display frame. Match the plan's
-calls to the stream parameters of Rust, Swift and Kotlin exports.
+and the account host can pace it on a display frame.
+
+Use the same exports to check account calls and select the local
+frame pump. Match the plan's calls to the methods of the exported
+type that code generation reads across Rust, Swift and Kotlin files.
 For callback APIs that can open a stream at run time, check each
-library the plan calls.
+library the plan calls separately.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

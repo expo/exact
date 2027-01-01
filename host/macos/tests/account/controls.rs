@@ -357,32 +357,7 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
     }
 }
 
-#[test]
-fn account_collection_refuses_compiled_streams_in_check_and_build() {
-    check_account_export("transcript", "Stream<String>");
-    check_account_export("transcript", "Stream <String>");
-}
-
-#[test]
-fn account_collection_accepts_an_unused_compiled_stream() {
-    check_account_export("title", "Stream<String>");
-}
-
-fn check_account_export(call: &str, stream_type: &str) {
-    let app = account_app("controls");
-    let dir = app.path();
-    let entry = dir.join("app.contract");
-    let source = fs::read_to_string(&entry)
-        .unwrap()
-        .replace(
-            "  resource wall",
-            &format!("  resource label = {call}() as shape string else empty()\n  resource wall"),
-        )
-        .replace(r#"text "Alerts""#, "text label");
-    fs::write(entry, source).unwrap();
-    fs::write(
-        dir.join("app.rs"),
-        r#"#[derive(Default)]
+const RUST_SOURCES: &str = r#"#[derive(Default)]
 struct App;
 exact_app::export!(App: transcript, title);
 impl App {
@@ -393,10 +368,179 @@ impl App {
         out.send("general".into()).await
     }
 }
-"#
-        .replace("Stream <String>", stream_type),
+"#;
+
+#[test]
+fn account_collection_refuses_compiled_streams_in_check_and_build() {
+    check_account_export("transcript", &[("app.rs", RUST_SOURCES)]);
+}
+
+#[test]
+fn account_collection_accepts_an_unused_compiled_stream() {
+    check_account_export("title", &[("app.rs", RUST_SOURCES)]);
+}
+
+#[test]
+fn account_collection_checks_the_rust_module_implementing_the_export() {
+    check_account_export("transcript", &[
+        ("app.rs", "mod streams;\n#[derive(Default)]\nstruct App;\nexact_app::export!(App: transcript);\n"),
+        ("streams.rs", r#"impl super::App {
+    pub async fn transcript(&self, out: exact_app::Stream<String>) -> Result<(), exact_app::Error> {
+        out.send("general".into()).await
+    }
+}
+"#),
+    ]);
+}
+
+#[test]
+fn a_rust_module_can_define_its_own_type_with_the_same_name() {
+    let entry = format!("mod other;\n{RUST_SOURCES}");
+    check_account_export(
+        "title",
+        &[
+            ("app.rs", &entry),
+            (
+                "other.rs",
+                r#"struct App;
+impl App {
+    async fn title(&self, out: exact_app::Stream<String>) -> Result<(), exact_app::Error> {
+        out.send("Other".into()).await
+    }
+}
+"#,
+            ),
+        ],
+    );
+}
+
+const MIXED: &[(&str, &str)] = &[
+    (
+        "app.c",
+        r#"#include "exact_types.h"
+typedef struct { int unused; } Rooms;
+static void title(Rooms *app, exact_call *call) {
+    exact_answer_title(call, exact_str_lit("Room"));
+}
+EXACT_EXPORT(Rooms, title);
+"#,
+    ),
+    (
+        "app.cpp",
+        r#"#include "exact_types.hpp"
+struct Counts {
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+    }
+};
+EXACT_EXPORT(Counts, ticks);
+"#,
+    ),
+];
+
+#[test]
+fn account_collection_accepts_c_beside_a_cpp_stream() {
+    check_account_export("title", MIXED);
+}
+
+#[test]
+fn account_collection_refuses_the_cpp_stream_beside_c() {
+    check_account_export("ticks", MIXED);
+}
+
+#[test]
+fn account_collection_checks_only_the_exported_swift_class() {
+    check_account_export(
+        "title",
+        &[
+            (
+                "app.swift",
+                r#"import ExactApp
+final class Rooms {
+    func title() -> String { "Room" }
+}
+let exactApp = exactExport(Rooms.self, "title")
+"#,
+            ),
+            (
+                "Helper.swift",
+                "import ExactApp\nfinal class Helper { func title(_ out: Stream<String>) {} }",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn account_collection_finds_a_swift_stream_after_an_unrelated_method() {
+    check_account_export(
+        "transcript",
+        &[(
+            "app.swift",
+            r#"import ExactApp
+final class Helper { func transcript() -> String { "Room" } }
+final class Rooms {}
+extension Rooms {
+    func transcript(_ out: Stream<String>) async throws { try await out.send("general") }
+}
+let exactApp = exactExport(Rooms.self, "transcript")
+"#,
+        )],
+    );
+}
+
+#[test]
+fn local_collection_selects_the_frame_pump_from_the_rust_export() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.rooms","name":"Rooms"}}"#,
     )
     .unwrap();
+    fs::write(dir.join("app.rs"), RUST_SOURCES).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"type Room = { id: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource caption = transcript() as shape string else empty()
+  view:
+    column:
+      text caption
+      list virtualized=true height=160 estimated-item-height=40:
+        for room in rooms:
+          row height=40:
+            text room.id
+"#,
+    )
+    .unwrap();
+    let app = compile_presented_app(dir, None, true).unwrap();
+    let mut config = MacosAppConfig::load(dir).unwrap();
+    let manifest = contract::Manifest::read(dir).unwrap();
+    let selected = select_session(&app, &mut config, true, dir, &manifest.json).unwrap();
+    assert!(selected.archive_plan.app_services.streams);
+    assert!(emit_links(&selected)
+        .0
+        .contains("exact_origin_app_calls_pump_frame"));
+}
+
+fn check_account_export(call: &str, files: &[(&str, &str)]) {
+    let shape = if call == "ticks" { "number" } else { "string" };
+    let app = account_app("controls");
+    let dir = app.path();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry)
+        .unwrap()
+        .replace(
+            "  resource wall",
+            &format!("  resource label = {call}() as shape {shape} else empty()\n  resource wall"),
+        )
+        .replace(r#"text "Alerts""#, "text `${label}`");
+    fs::write(entry, source).unwrap();
+    for (name, text) in files {
+        fs::write(dir.join(name), text).unwrap();
+    }
     let contract::PortCompiled::Collection(compiled) =
         contract::compile_path_ported_for_target(&dir.join("app.contract"), "macos").unwrap()
     else {
@@ -407,14 +551,16 @@ impl App {
         let presented = compile_presented_app(dir, None, true).unwrap();
         let mut config = MacosAppConfig::load(dir).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
-        let selected = select_session(&presented, &mut config, true, dir, &manifest.json);
+        let selected = select_session(&presented, &mut config, true, dir, &manifest.json).unwrap();
         assert!(selected.archive_plan.app_code);
         assert!(!selected.archive_plan.app_services.streams);
         return;
     }
     let message = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(
-        message.contains("compiled streams") && message.contains("single value"),
+        message.contains("compiled streams")
+            && message.contains("single value")
+            && message.contains(call),
         "{message}"
     );
     let build = compile_presented_app(dir, None, true).err().unwrap();

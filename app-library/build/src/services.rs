@@ -580,34 +580,20 @@ fn uses_platform_code(code: &[CodeText]) -> bool {
 
 /// Sources that can open streams. A callback API can open a stream at run time
 /// from any exported handler, so the unit of detection there is one library.
-pub fn stream_sources(app: &Path) -> Result<BTreeSet<String>, String> {
-    let code = compiled_code(app);
+pub fn stream_sources(app: &Path, target: &str) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
-    for (lang, path) in crate::detect_all(app)? {
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut export = lang.exports_in(&text)?;
-        let library = code.iter().find(|c| c.language == lang);
-        let combined = library.map_or(text.as_str(), |c| c.text.as_str());
+    for (lang, _) in crate::detect_all(app)? {
+        let (decl, _) = lang.library_exports(app, target)?;
         match lang {
-            Language::Rust => {}
-            Language::Swift => {
-                export.stream_sources = crate::direct_swift::detect_swift_stream_sources(
-                    combined,
-                    export.app_type.as_deref(),
-                    &export.sources,
-                );
-            }
-            Language::Kotlin => {
-                crate::direct_kotlin::detect_kotlin_stream_sources(combined, &mut export)
+            Language::Rust | Language::Swift | Language::Kotlin => {
+                names.extend(decl.stream_sources.into_keys());
             }
             _ => {
-                if library.is_some_and(|c| uses_streams_code(std::slice::from_ref(c))) {
-                    names.extend(export.sources);
+                if uses_streams_code(&crate::code_text::callback_code(app, lang, target)?) {
+                    names.extend(decl.sources);
                 }
             }
         }
-        names.extend(export.stream_sources.into_keys());
     }
     Ok(names)
 }
@@ -615,9 +601,6 @@ pub fn stream_sources(app: &Path) -> Result<BTreeSet<String>, String> {
 fn uses_streams_code(code: &[CodeText]) -> bool {
     Names {
         any: &[
-            "Stream<",
-            "EveryStream<",
-            "exact_app::stream",
             "exact_stream_open(",
             "exact_stream_emit",
             "EXACT_STREAM_OPEN",
@@ -804,6 +787,19 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
+    services(app, manifest, None)
+}
+
+/// Use the stream exports called by the plan that this host is building.
+pub fn services_with_streams(
+    app: &Path,
+    manifest: &serde_json::Value,
+    streams: bool,
+) -> ServicesNeed {
+    services(app, manifest, Some(streams))
+}
+
+fn services(app: &Path, manifest: &serde_json::Value, streams: Option<bool>) -> ServicesNeed {
     let code = compiled_code(app);
     if code.is_empty() {
         return ServicesNeed::default();
@@ -820,7 +816,15 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         background,
         packages,
         platform: uses_platform_code(&code),
-        streams: uses_streams_code(&code),
+        streams: streams.unwrap_or_else(|| {
+            code.iter().any(|library| match library.language {
+                Language::Rust | Language::Swift | Language::Kotlin => library
+                    .language
+                    .library_exports(app, "")
+                    .is_ok_and(|(decl, _)| !decl.stream_sources.is_empty()),
+                _ => uses_streams_code(std::slice::from_ref(library)),
+            })
+        }),
         refresh: uses_refresh_code(&code),
         sockets: uses_sockets_code(&code),
         transfers: uses_background_transfer_code(&code),

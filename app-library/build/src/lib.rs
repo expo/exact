@@ -97,7 +97,9 @@ pub use kotlin_native::{
     REQUIRED_KOTLIN_NATIVE_VERSION,
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{check_service_grants, services_need, stream_sources, ServicesNeed};
+pub use services::{
+    check_service_grants, services_need, services_with_streams, stream_sources, ServicesNeed,
+};
 pub use swift::swift_types_source;
 pub use swift_sdk::{
     check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
@@ -276,6 +278,48 @@ impl Language {
     /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
         Ok(self.exports_in(text)?.sources)
+    }
+
+    /// The same declaration and source text drive admission and the generated entry points.
+    fn library_exports(
+        self,
+        app: &Path,
+        target: &str,
+    ) -> Result<(direct::ExportDecl, String), String> {
+        let path = app.join(self.file_name());
+        let read = |p: &Path| fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
+        let mut text = read(&path)?;
+        if self == Self::Rust {
+            return Ok((direct::rust_exports(&text, Some(app))?, text));
+        }
+        let mut decl = self.exports_in(&text)?;
+        let files = match self {
+            Self::Swift => swift::collect_swift_sources(
+                app,
+                &path,
+                &swift_pkg::load_swift_config(app, target)?,
+            )?,
+            Self::Kotlin => kotlin::collect_kotlin_sources(
+                app,
+                &path,
+                &kotlin_maven::load_kotlin_config(app, target)?,
+            )?,
+            _ => return Ok((decl, text)),
+        };
+        for extra in files.iter().skip(1) {
+            text.push('\n');
+            text.push_str(&read(extra)?);
+        }
+        if self == Self::Swift {
+            decl.stream_sources = direct_swift::detect_swift_stream_sources(
+                &text,
+                decl.app_type.as_deref(),
+                &decl.sources,
+            );
+        } else {
+            direct_kotlin::detect_kotlin_stream_sources(&text, &mut decl);
+        }
+        Ok((decl, text))
     }
 
     fn exports_in(self, text: &str) -> Result<direct::ExportDecl, String> {
@@ -1064,11 +1108,6 @@ impl Package<'_> {
         let plans = self
             .plans
             .ok_or_else(|| "app.rs requires compiled Contract plans for exact_types.".to_owned())?;
-        let rs_text = fs::read_to_string(app.join(FILE))
-            .map_err(|e| format!("{}: {e}", app.join(FILE).display()))?;
-        let decl = direct::parse_export_header(&rs_text)?;
-        let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
-
         // Generate `package/types` (`exact_types` crate).
         let types_dir = package.join("types");
         fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
@@ -1080,7 +1119,7 @@ impl Package<'_> {
                  [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
             ),
         )?;
-        let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
+        let types_src = codegen::types_source(&app, plans)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
         codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 

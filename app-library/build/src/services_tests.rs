@@ -446,7 +446,7 @@ final class App {
     )
     .unwrap();
     assert_eq!(
-        stream_sources(sw.path()).unwrap(),
+        stream_sources(sw.path(), "").unwrap(),
         BTreeSet::from(["run".into()])
     );
     assert_eq!(
@@ -480,6 +480,7 @@ final class App {
         r#"import exact.app.*
 import exact.packages.Device
 val exactApp = exactExport(::App, "run")
+class Helper { fun run(): Double = 1.0 }
 class App {
   suspend fun run(out: Stream<Double>) {
     Http.backgroundDownload("https://a.test/f", "f").start()
@@ -494,7 +495,7 @@ class App {
     )
     .unwrap();
     assert_eq!(
-        stream_sources(kt.path()).unwrap(),
+        stream_sources(kt.path(), "").unwrap(),
         BTreeSet::from(["run".into()])
     );
     assert_eq!(

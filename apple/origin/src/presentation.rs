@@ -555,22 +555,26 @@ unsafe fn pump_calls(worker: *mut c_void, raw: *mut c_void, flush_latest: bool) 
                 let _ = engine.engine_mut().deliver(&cap, reply);
             }
             settle(s, before);
-            #[cfg(feature = "app-modules")]
-            {
-                if s.started.engine.0.collection_opening() {
-                    return Ok(Vec::new());
-                }
-                Ok(s.modules.pending.take_ordinary())
-            }
-            #[cfg(not(feature = "app-modules"))]
-            {
-                Ok(exact_engine_api::Calls::take_calls(
-                    s.started.engine.0.engine_mut(),
-                ))
-            }
+            Ok(s.take_worker_calls())
         },
     );
     result.is_ok()
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
+impl Presentation {
+    fn take_worker_calls(
+        &mut self,
+    ) -> Vec<exact_engine_api::Call<<exact_apple_session::CoreEngine as Engine>::Capability>> {
+        // The first sample can write a row as soon as the worker receives the call.
+        if self.started.engine.0.collection_opening() {
+            return Vec::new();
+        }
+        #[cfg(feature = "app-modules")]
+        return self.modules.pending.take_ordinary();
+        #[cfg(not(feature = "app-modules"))]
+        exact_engine_api::Calls::take_calls(self.started.engine.0.engine_mut())
+    }
 }
 
 include!("../../src/origin_view.rs");
