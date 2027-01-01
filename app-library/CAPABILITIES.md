@@ -31,7 +31,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
 | Background tasks and live activities | Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine. | `none` | **iOS BGTaskScheduler:** Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks. |
 | Modules and Rust query crates | Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources. | `none` | **Single owner per source:** Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused. |
-| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it. |
+| Data actor beside app code | Keep state in app.ts across calls beside compiled app code. Reset the actor on a change of login. | `none` | **Host support for dataActor:** Session actors run in exact test, on the web, on macOS, iOS and Linux, and in standalone Android APKs built from source. Android actors can share a screen with compiled sources but cannot import exact:app or exact:table. |
 | Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 | Device packages and package events | Call every shipped device package operation and receive package events, several at once, through generated typed bindings. | `package grants declared in app.json` | **Browser user activation on the web:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action. |
 | Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
@@ -488,7 +488,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 
 ### Modules and Rust query crates
 
@@ -508,15 +508,15 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C (`app.c`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C++ (`app.cpp`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Zig (`app.zig`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Laser S (`app.lsr`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Refused |
+| Swift (`app.swift`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
 
 ### Build-time web rendering
 
@@ -530,7 +530,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 
 ### Device packages and package events
 
