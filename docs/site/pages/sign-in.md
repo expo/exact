@@ -500,9 +500,9 @@ source addNote(text: string) -> Note:
 
 - The token goes only into `Authorization`, as `Bearer {secret:<auth.secret>}`, and only to an address at `auth.issuer`. `exact check linux` names a source that sends it elsewhere. A request without the token can go to any HTTPS address. Nothing follows a redirect, so the app gets its status.
 - One refresh of an expired token serves every request that waits for it.
-- At most four reads are sent at once, and writes go one at a time. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
+- At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If its connection fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
-- A `GET` with the token and no argument whose answer type has a `subject` field reads the profile. Its `subject` must be the signed-in person, or the request fails. Give an unrelated field another name.
+- The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
 - The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
 
 ### Sign in to two APIs on Apple hosts

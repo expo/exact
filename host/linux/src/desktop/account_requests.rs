@@ -2,11 +2,18 @@
 //! (LLP 1231.000 D24).
 use super::*;
 use exact_auth_door::DoorWork;
-use exact_core_engine::HttpOwner;
+use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use std::collections::VecDeque;
 
 /// How many reads are on the wire at once. Writes go one at a time, in the order of the app.
 const READS: usize = 4;
+
+/// The write whose turn it is. The turn lasts from its first attempt to leave until the app has
+/// its answer, through a 401, the renewal and the retry.
+struct Turn {
+    write: Capability,
+    out: bool,
+}
 
 /// What one login has on the wire, and what waits for its turn with its token still sealed.
 /// Work that waits when the person signs out is never sent.
@@ -14,14 +21,18 @@ const READS: usize = 4;
 pub(super) struct Lanes {
     generation: u64,
     reads: usize,
-    writing: bool,
+    turn: Option<Turn>,
     waiting: VecDeque<DoorWork>,
     /// The writes that have left, also those of an earlier login.
     writes: Vec<std::thread::JoinHandle<()>>,
+    /// Hears when a closing window begins to wait for `writes`.
+    #[cfg(test)]
+    pub(super) finishes: Option<Sender<()>>,
 }
 
 impl Lanes {
-    fn follow(&mut self, generation: u64) {
+    /// Begin again for a new login. What waited for the last one is never sent.
+    pub(super) fn follow(&mut self, generation: u64) {
         if self.generation != generation {
             *self = Self {
                 generation,
@@ -33,21 +44,32 @@ impl Lanes {
 
     /// Let each write that has left end before the app does.
     pub(super) fn finish(self) {
+        #[cfg(test)]
+        self.finishes.iter().for_each(|test| test.send(()).unwrap());
         for write in self.writes {
             let _ = write.join();
         }
     }
 
     pub(super) fn push(&mut self, work: DoorWork) {
-        self.waiting.push_back(work);
+        // The login can have changed since the door handed this out.
+        if work.capability().generation() == self.generation {
+            self.waiting.push_back(work);
+        }
     }
 
-    fn has_room(&self, writes: bool) -> bool {
-        if writes {
-            !self.writing
-        } else {
-            self.reads < READS
-        }
+    /// Whether `write` may leave: it has the turn, or the app has the answer to the one that had.
+    fn may_write(&self, engine: &CoreEngine, write: &Capability) -> bool {
+        self.turn.as_ref().is_none_or(|turn| {
+            let same = turn.write.ticket() == write.ticket();
+            !turn.out && (same || engine.http_owner(&turn.write).is_none())
+        })
+    }
+
+    /// The reads and the writes of this login that are on the wire.
+    #[cfg(test)]
+    pub(super) fn out(&self) -> (usize, usize) {
+        (self.reads, self.turn.iter().filter(|turn| turn.out).count())
     }
 
     pub(super) fn landed(&mut self, capability: &DoorCapability, wrote: bool) {
@@ -55,7 +77,7 @@ impl Lanes {
             return;
         }
         if wrote {
-            self.writing = false;
+            self.turn.iter_mut().for_each(|turn| turn.out = false);
         } else {
             self.reads -= 1;
         }
@@ -112,26 +134,28 @@ pub(super) fn may_sign(work: &DoorWork, issuer: &str) -> Option<&'static str> {
 impl<B: LeasedBackend + 'static> Session<'_, B> {
     /// Hand over what has room. True means the door has more to hand out.
     pub(super) fn send_waiting(&mut self) -> bool {
-        self.lanes.follow(self.door.generation());
         let mut again = false;
         let mut kept = VecDeque::new();
         while let Some(work) = self.lanes.waiting.pop_front() {
             let engine = self.door.engine_ref().map(|engine| engine.engine());
-            let owner = match (engine, work.engine_capability()) {
-                (Some(engine), Some(capability)) => engine.http_owner(capability),
-                _ => None,
+            let (Some(engine), Some(capability)) = (engine, work.engine_capability()) else {
+                continue;
             };
             // The app has cancelled it, or its page has ended.
-            let Some(owner) = owner else { continue };
+            let Some(owner) = engine.http_owner(capability) else {
+                continue;
+            };
             let wrote = matches!(owner, HttpOwner::Mutation(_));
-            if !self.lanes.has_room(wrote) {
+            let room = match wrote {
+                true => self.lanes.may_write(engine, capability),
+                false => self.lanes.reads < READS,
+            };
+            if !room {
                 kept.push_back(work);
                 continue;
             }
-            let (HttpOwner::Resource(name) | HttpOwner::Mutation(name)) = owner;
-            let engine = engine.expect("the engine named the owner");
-            let asks = api::account::asks_profile(engine.plan(), name);
-            let limit = engine.request_limit(work.engine_capability().unwrap());
+            let limit = engine.request_limit(capability);
+            let write = wrote.then(|| capability.clone());
             if let Some(why) = refusal(&work, &self.issuer) {
                 self.door.deliver(work.capability(), reads::refused(why));
                 again = true;
@@ -150,17 +174,17 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                     limit,
                 }
             });
+            // The door hands out again what the store or a renewal holds up.
+            use exact_engine_api::Verdict::{Delayed, Queued};
+            if let (Some(write), Ok(_) | Err(Delayed | Queued)) = (write, &sent) {
+                let out = sent.is_ok();
+                self.lanes.turn = Some(Turn { write, out });
+            }
             match sent {
-                // The door hands it out again.
-                Err(exact_engine_api::Verdict::Delayed) => {}
+                Err(Delayed) => {}
                 Err(_) => again = true,
                 Ok(outbound) => {
-                    if wrote {
-                        self.lanes.writing = true;
-                    } else {
-                        self.lanes.reads += 1;
-                    }
-                    let subject = asks.then(|| self.door.snapshot().subject.clone());
+                    self.lanes.reads += usize::from(!wrote);
                     // A write makes one attempt on a connection of its own.
                     let agent = match wrote {
                         true => reads::agent(),
@@ -168,10 +192,6 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                     };
                     let task = self.task(move || {
                         let reply = outbound.send(&agent).unwrap_or_else(reads::failure);
-                        let reply = match subject {
-                            Some(subject) => profile(reply, &subject),
-                            None => reply,
-                        };
                         Answer::Reply(work.capability().clone(), wrote, reply)
                     });
                     self.lanes.writes.retain(|write| !write.is_finished());

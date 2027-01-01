@@ -63,8 +63,6 @@ fn an_account_app_asks_and_sends_with_its_token() {
         let (app, plan) = notes(&source, state, "").unwrap_or_else(|e| panic!("{source}{e}"));
         assert_eq!(app.provider(&plan), Provider::Account, "{source}");
         package::decode(&encode(&app, &plan).unwrap()).unwrap();
-        assert!(!package::asks_profile(&plan, "ask"), "{source}");
-        assert!(package::asks_profile(&plan, "whoAmI"));
     }
 }
 
@@ -108,6 +106,15 @@ fn an_account_app_names_the_request_that_its_window_refuses() {
             ask("GET", HOME, "  header \"Accept\" \"text/csv\"\n"),
             ASKS,
             "`ask` cannot send this `Accept`",
+        ),
+        (
+            ask(
+                "POST",
+                HOME,
+                "  header \"Content-Type\" \"application/json\"\n",
+            ),
+            SENDS,
+            "only with a body",
         ),
     ] {
         let why = notes(&source, state, "").unwrap_err();

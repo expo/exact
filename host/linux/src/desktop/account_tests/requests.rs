@@ -1,13 +1,14 @@
 //! The reads, writes, pictures and motion of an app beside its account (LLP 1231.000 D24).
 use super::*;
-use exact_auth_test_idp::Call;
+use exact_auth_test_idp::{Call, FaultConfig};
+use exact_plan::Value;
+use std::net::TcpListener;
+use std::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(8);
-/// Long enough to see a request that must not come, if the window sends one.
-const QUIET: Duration = Duration::from_millis(150);
 const READS: usize = 6;
 
-/// Notes with six reads of a page, two writes, six pictures, and a read that no sign-in guards.
+/// Notes with six reads of a page, three writes, six pictures, and a read that no sign-in guards.
 fn source() -> String {
     fixture::NOTES
         .replacen(
@@ -18,8 +19,17 @@ source item(id: string) -> Item:
   url "http://127.0.0.1:8787/api/app/items/{id}"
   header "Authorization" "Bearer {secret:auth.access_token}"
 
+source always() -> Item:
+  url "http://127.0.0.1:8787/api/app/always"
+
 source add(name: string) -> Item:
   method "POST"
+  url "http://127.0.0.1:8787/api/app/items"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+  body json
+
+source rename(name: string) -> Item:
+  method "PATCH"
   url "http://127.0.0.1:8787/api/app/items"
   header "Authorization" "Bearer {secret:auth.access_token}"
   body json
@@ -34,37 +44,39 @@ collection notes"#,
         .replacen(
             "  resource wall",
             r#"  state page = "a"
-  state seen = ""
   derive ids = ["1", "2", "3", "4", "5", "6"].map(n => page + n)
-  derive shown = account.state == "signed-in" && page != "p" ? ids : []
-  derive pictured = account.state == "signed-in" && page == "p" ? ids : []
+  derive shown = signedIn && page != "p" ? ids : []
+  derive pictured = signedIn && page == "p" ? ids : []
   resource items = item(id) for id in shown
   resource photos = photo(id) for id in pictured
-  resource always = item("always")
+  resource anyone = always()
+  derive alwaysSaid = anyone.name
   mutation first as shape Item
   mutation second as shape Item
+  mutation third as shape Item
   derive firstSaid = match first { case some(r) => r.name, case none => "" }
   derive secondSaid = match second { case some(r) => r.name, case none => "" }
+  derive thirdSaid = match third { case some(r) => r.name, case none => "" }
   derive firstWhy = match failure(first) { case some(f) => "failed", case none => "" }
+  derive secondWhy = match failure(second) { case some(f) => "failed", case none => "" }
   derive said = ids.map((id, i) => items.at(i)?.name ?? "").join("|")
   action turn:
-    page = "b"
+    page = page == "a" ? "b" : "c"
   action picture:
     page = "p"
   action sendFirst:
     send first = add("one")
   action sendSecond:
     send second = add("two")
+  action sendThird:
+    send third = rename("three")
   resource wall"#,
             1,
         )
         .replacen(
             "    column gap=8:\n",
             r#"    column gap=8:
-      button `Items ${said}` press=turn
-      button "Pictures" press=picture
-      button `First ${firstSaid}${firstWhy}` press=sendFirst
-      button `Second ${secondSaid}` press=sendSecond
+      text `${said}${alwaysSaid}${firstSaid}${firstWhy}${secondSaid}${secondWhy}${thirdSaid}`
       for id, i in pictured key=id:
         image (photos.at(i)?.src ?? "") alt=id width=16 height=16
 "#,
@@ -72,186 +84,319 @@ collection notes"#,
         )
 }
 
-/// What the provider passes on of the app's own requests.
-struct Calls(Receiver<Call>);
-
 struct App {
     fixture: fixture::Notebook,
-    calls: Calls,
-    store: Arc<SharedStore<OAuthMemoryStore>>,
+    /// What the provider passes on of the app's own requests.
+    calls: Receiver<Call>,
+    store: SharedStore<OAuthMemoryStore>,
 }
 
 fn app() -> App {
+    app_of(&source())
+}
+
+fn app_of(source: &str) -> App {
     let (service, calls) = mpsc::channel();
     let manifest = include_str!("../../../../../apps/notes/release/app.json");
     App {
-        fixture: fixture::notebook_serving(service, &source(), manifest, &[]).unwrap(),
-        calls: Calls(calls),
-        store: Arc::new(SharedStore::new(OAuthMemoryStore::new())),
+        fixture: fixture::notebook_serving(service, source, manifest, &[]).unwrap(),
+        calls,
+        store: SharedStore::new(OAuthMemoryStore::new()),
     }
 }
 
-type Join = Box<dyn FnOnce() -> Result<(), String>>;
-
 impl App {
     /// A window whose sign-ins choose `accounts` in turn.
-    fn open(&self, accounts: &[&'static str]) -> (Window, Frame) {
+    fn open(&self, accounts: &[&'static str]) -> Window<'_> {
         let accounts = Mutex::new(accounts.to_vec());
         let authorize: Authorize = Arc::new(move |step, _| {
             let account = accounts.lock().unwrap().remove(0);
             granted(step, account)
         });
+        let (mut channels, _) = origin::tests::channels(
+            Default::default(),
+            #[cfg(feature = "commands")]
+            true,
+        );
         let answers = Answers {
             pictures: Some(Box::new(reads::Reads::open)),
             ..Default::default()
         };
-        let (input, mut pages, join) = answering::<false>(
-            &self.fixture,
+        let session = start(
+            config(&self.fixture),
             &self.store,
             authorize,
+            crate::desktop::screen::tests::facts::font(),
+            &mut channels,
+            (540, 480),
             false,
-            |_| {},
             answers,
         );
-        let outside = page(&mut pages);
-        let join = Box::new(join);
-        (Window { input, pages, join }, outside)
+        Window {
+            app: self,
+            session: session.unwrap(),
+            events: channels.events,
+        }
+    }
+
+    /// The next of the app's requests that has come.
+    fn next(&self, wait: Duration) -> Option<Call> {
+        let call = self.calls.recv_timeout(wait).ok()?;
+        let open = call.path == "/api/app/always";
+        assert_eq!(call.account.is_none(), open, "{}", call.path);
+        Some(call)
+    }
+
+    /// How many requests of `method` the provider refused for their token.
+    fn refused(&self, method: &str) -> usize {
+        let served = self.fixture.provider.served();
+        let of = |r: &&exact_auth_test_idp::Served| r.method == method && r.status == 401;
+        served.iter().filter(of).count()
     }
 }
 
-impl Calls {
-    /// The next request but the read that no sign-in guards, which this answers.
-    fn next(&self, wait: Duration) -> Option<Call> {
+/// The session of a window, which the test runs itself. What it sends it has sent when `settle`
+/// returns, and `Lanes::out` counts it.
+struct Window<'a> {
+    app: &'a App,
+    session: Session<'a, OAuthMemoryStore>,
+    events: Receiver<Action>,
+}
+
+impl Window<'_> {
+    fn act(&mut self, action: &str) {
+        let engine = self.session.door.engine().unwrap();
+        engine.engine_mut().act_by_name(action, &[]).unwrap();
+        self.session.settle().unwrap();
+    }
+
+    /// Run the session until `ready` finds what it waits for.
+    #[track_caller]
+    fn until<T>(&mut self, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
+        let end = Instant::now() + WAIT;
         loop {
-            let call = self.0.recv_timeout(wait).ok()?;
-            assert!(
-                call.account.is_some(),
-                "{} left without an account",
-                call.path
-            );
-            if call.path != "/api/app/items/always" {
-                return Some(call);
+            self.session.settle().unwrap();
+            if let Some(found) = ready(self) {
+                return found;
             }
-            call.answer("200 OK", "", r#"{"name":"always"}"#);
+            assert!(Instant::now() < end, "nothing came");
+            let _ = self.events.recv_timeout(Duration::from_millis(20));
         }
+    }
+
+    /// The shown box of this name.
+    fn node(&self, name: &str) -> Option<u32> {
+        let view = self.session.surface().view;
+        let mut nodes = view.companion.nodes.keys().copied();
+        nodes.find(|node| view.snapshot.name(*node).as_deref() == Some(name))
+    }
+
+    fn derived(&self, name: &str) -> Option<Value> {
+        let engine = self.session.door.engine_ref()?.engine();
+        engine.derive_by_name(name).cloned()
     }
 
     #[track_caller]
-    fn call(&self) -> Call {
-        self.next(WAIT).expect("a request")
+    fn says(&mut self, name: &str, text: &str) {
+        let is = |w: &mut Self| (w.derived(name)?.as_str()? == text).then_some(());
+        self.until(is);
     }
 
-    fn quiet(&self) {
-        if let Some(call) = self.next(QUIET) {
-            panic!("{} {} was sent", call.method, call.path);
-        }
+    #[track_caller]
+    fn call(&mut self) -> Call {
+        self.until(|w| w.app.next(Duration::ZERO))
     }
 
-    /// Answer the reads of `page` with their own names.
-    fn answer_page(&self, page: &str, account: &str) {
-        let mut asked: Vec<_> = (0..READS)
+    /// The reads and writes on the wire now. The session has sent what it can send.
+    #[track_caller]
+    fn sends(&mut self, out: (usize, usize)) {
+        self.session.settle().unwrap();
+        assert_eq!(self.session.lanes.out(), out);
+    }
+
+    /// Wait until each request has its answer, also the profile's, which the provider gives.
+    #[track_caller]
+    fn rests(&mut self) {
+        self.until(|w| (w.session.lanes.out() == (0, 0)).then_some(()));
+    }
+
+    /// The read that no sign-in guards, which every page makes.
+    #[track_caller]
+    fn always(&mut self) {
+        let call = self.call();
+        assert_eq!(call.path, "/api/app/always");
+        call.answer("200 OK", "", r#"{"name":"always"}"#);
+    }
+
+    /// [`Self::sign_in`] from the page that a new window shows.
+    #[track_caller]
+    fn sign_in_first(&mut self, account: &str) {
+        self.always();
+        self.sign_in(account);
+    }
+
+    #[track_caller]
+    fn sign_in(&mut self, account: &str) {
+        self.until(|w| matches!(w.derived("signedIn"), Some(Value::Bool(false))).then_some(()));
+        self.act("signIn");
+        self.page("a", account, READS + 1);
+    }
+
+    /// Answer the `count` reads of `page` with their own names.
+    #[track_caller]
+    fn page(&mut self, page: &str, account: &str, count: usize) {
+        let mut asked: Vec<_> = (0..count)
             .map(|_| {
                 let call = self.call();
-                assert_eq!(
-                    (call.method.as_str(), call.account.as_deref()),
-                    ("GET", Some(account))
-                );
                 let id = call.path.rsplit('/').next().unwrap().to_owned();
+                let token = (id != "always").then_some(account);
+                let asks = (call.method.as_str(), call.account.as_deref());
+                assert_eq!(asks, ("GET", token));
                 call.answer("200 OK", "", &format!(r#"{{"name":"{id}"}}"#));
                 id
             })
             .collect();
         asked.sort();
-        let expected: Vec<_> = (1..=READS).map(|n| format!("{page}{n}")).collect();
-        assert_eq!(asked, expected);
-    }
-}
-
-struct Window {
-    input: Sender<Action>,
-    pages: Pages,
-    join: Join,
-}
-
-impl Window {
-    fn press(&mut self, frame: &Frame, name: &str) {
-        self.input
-            .send(Action::Presented(frame.receipt.id))
-            .unwrap();
-        self.input
-            .send(Action::Press(target(frame, name).unwrap()))
-            .unwrap();
+        let ids: Vec<_> = (1..=READS).map(|n| format!("{page}{n}")).collect();
+        assert_eq!(asked[..READS], ids);
+        assert!(asked[READS..].iter().all(|id| id == "always"));
+        self.says("said", &ids.join("|"));
+        self.rests();
     }
 
-    fn until(&mut self, name: &str) -> Frame {
-        wait_for(&self.input, &mut self.pages, |f| target(f, name).is_some())
+    fn finish(self) -> (Result<(), String>, Receiver<Action>) {
+        #[cfg(feature = "commands")]
+        let ticket = crate::desktop::windows::Ticket::for_port(None);
+        let Self {
+            session, events, ..
+        } = self;
+        let closed = session.finish(
+            &events,
+            #[cfg(feature = "commands")]
+            &ticket,
+        );
+        (closed, events)
     }
 
-    /// The page of `account` once its first reads are all on it.
-    fn account(&mut self, account: &str) -> Frame {
-        let profile = format!("Profile {account}");
-        wait_for(&self.input, &mut self.pages, |f| {
-            target(f, PAGE_A).is_some() && target(f, &profile).is_some()
-        })
-    }
-
+    /// Close the window. Each request holds a sender of `events` until it has its answer, so
+    /// one that the test does not expect shows here at the latest.
+    #[track_caller]
     fn end(self) {
-        self.input.send(Action::End).unwrap();
-        (self.join)().unwrap();
+        let app = self.app;
+        let (closed, events) = self.finish();
+        closed.unwrap();
+        let end = Instant::now() + WAIT;
+        while !matches!(events.recv_timeout(Duration::from_millis(20)), Err(ENDED)) {
+            if let Some(call) = app.next(Duration::ZERO) {
+                panic!("{} {} was sent", call.method, call.path);
+            }
+            assert!(Instant::now() < end, "a request goes on");
+        }
+        assert!(app.next(Duration::ZERO).is_none());
     }
 }
+
+const ENDED: mpsc::RecvTimeoutError = mpsc::RecvTimeoutError::Disconnected;
 
 fn posted(call: &Call, account: &str, name: &str) {
+    let method = if name == "three" { "PATCH" } else { "POST" };
     assert_eq!(
         (call.method.as_str(), call.path.as_str()),
-        ("POST", "/api/app/items")
+        (method, "/api/app/items")
     );
     assert_eq!(call.account.as_deref(), Some(account));
     let body: serde_json::Value = serde_json::from_slice(&call.body).unwrap();
     assert_eq!(body, serde_json::json!({ "name": name }));
 }
 
-const PAGE_A: &str = "Items a1|a2|a3|a4|a5|a6";
-const PAGE_B: &str = "Items b1|b2|b3|b4|b5|b6";
-
 /// The app's reads and writes carry the token of the account. Writes go one at a time, and one
 /// refresh serves every request that the provider answered with 401.
 #[test]
 fn an_account_reads_and_writes_and_refreshes_once() {
     let app = app();
-    let (mut window, outside) = app.open(&["north"]);
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "north");
-    let shown = window.account("north");
+    let mut window = app.open(&["north"]);
+    window.sign_in_first("north");
 
-    window.press(&shown, "First ");
-    window.press(&shown, "Second ");
-    let first = app.calls.call();
-    posted(&first, "north", "one");
-    app.calls.quiet();
-    first.answer("200 OK", "", r#"{"name":"saved one"}"#);
-    let second = app.calls.call();
-    posted(&second, "north", "two");
-    second.answer("200 OK", "", r#"{"name":"saved two"}"#);
-    let shown = wait_for(&window.input, &mut window.pages, |f| {
-        target(f, "First saved one").is_some() && target(f, "Second saved two").is_some()
-    });
+    for action in ["sendFirst", "sendSecond", "sendThird"] {
+        window.act(action);
+    }
+    for (said, name) in [
+        ("firstSaid", "one"),
+        ("secondSaid", "two"),
+        ("thirdSaid", "three"),
+    ] {
+        window.sends((0, 1));
+        let call = window.call();
+        posted(&call, "north", name);
+        call.answer("200 OK", "", &format!(r#"{{"name":"saved {name}"}}"#));
+        window.says(said, &format!("saved {name}"));
+    }
+    window.sends((0, 0));
 
+    window.act("turn");
+    window.sends((4, 0));
+    window.page("b", "north", READS);
     app.fixture.provider.expire_access();
-    window.press(&shown, PAGE_A);
-    app.calls.answer_page("b", "north");
-    let shown = window.until(PAGE_B);
+    window.act("turn");
+    window.page("c", "north", READS);
     assert_eq!(app.fixture.provider.refreshes(), 1);
+    window.end();
+}
 
-    // A write that the provider refused for its token is sent once more, after one refresh.
-    app.fixture.provider.expire_access();
-    window.press(&shown, "First saved one");
-    let again = app.calls.call();
-    posted(&again, "north", "one");
-    again.answer("200 OK", "", r#"{"name":"again"}"#);
-    window.until("First again");
-    assert_eq!(app.fixture.provider.refreshes(), 2);
-    app.calls.quiet();
+/// A write keeps its turn through a 401, the renewal and the retry. The next leaves after it.
+#[test]
+fn a_write_keeps_its_turn_while_its_token_is_renewed() {
+    let app = app();
+    let provider = &app.fixture.provider;
+    let mut window = app.open(&["north"]);
+    window.sign_in_first("north");
+    provider.expire_access();
+    provider.hold_refresh();
+    window.act("sendFirst");
+    window.act("sendSecond");
+    window.until(|_| provider.wait_refresh_held(Duration::ZERO).then_some(()));
+    window.sends((0, 0));
+    provider.release_refresh();
+    let first = window.call();
+    posted(&first, "north", "one");
+    window.sends((0, 1));
+    first.answer("200 OK", "", r#"{"name":"one"}"#);
+    let second = window.call();
+    posted(&second, "north", "two");
+    second.answer("200 OK", "", r#"{"name":"two"}"#);
+    window.says("secondSaid", "two");
+    assert_eq!((app.refused("POST"), provider.refreshes()), (1, 1));
+
+    // A renewal that fails gives the turn to the next write.
+    provider.set_faults(FaultConfig {
+        http_500_token: true,
+        ..Default::default()
+    });
+    provider.expire_access();
+    window.act("sendFirst");
+    window.act("sendSecond");
+    window.says("firstWhy", "failed");
+    window.says("secondWhy", "failed");
+    assert_eq!(app.refused("POST"), 3);
+    window.end();
+}
+
+/// The page that a change of login opens can ask at once, before the window has run again.
+#[test]
+fn a_new_login_sends_what_its_page_asks_for_at_once() {
+    let app = app();
+    let mut window = app.open(&["north"]);
+    window.always();
+    window.says("alwaysSaid", "always");
+    // Another program locks the keyring and opens it again.
+    app.store.backend().set_locked(true);
+    window.sends((0, 0));
+    let locked = window.session.door.generation();
+    app.store.backend().set_locked(false);
+    window.sends((1, 0));
+    assert_ne!(window.session.door.generation(), locked);
+    window.always();
+    window.says("alwaysSaid", "always");
     window.end();
 }
 
@@ -260,56 +405,72 @@ fn an_account_reads_and_writes_and_refreshes_once() {
 #[test]
 fn signing_out_in_the_middle_of_a_write_sends_nothing_more() {
     let app = app();
-    let (mut window, outside) = app.open(&["north", "south"]);
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "north");
-    let shown = window.account("north");
-    window.press(&shown, "First ");
-    window.press(&shown, "Second ");
-    let held = app.calls.call();
+    let mut window = app.open(&["north", "south"]);
+    window.sign_in_first("north");
+    window.act("sendFirst");
+    window.act("sendSecond");
+    let held = window.call();
     posted(&held, "north", "one");
 
-    window.press(&shown, "Sign out");
-    let outside = window.until("Sign in");
-    app.calls.quiet();
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "south");
-    let shown = window.account("south");
-    window.press(&shown, "Second ");
-    let next = app.calls.call();
+    window.act("signOut");
+    window.always();
+    window.sign_in("south");
+    window.act("sendSecond");
+    let next = window.call();
     posted(&next, "south", "two");
     held.answer("200 OK", "", r#"{"name":"of north"}"#);
     next.answer("200 OK", "", r#"{"name":"of south"}"#);
-    let shown = window.until("Second of south");
-    assert!(
-        target(&shown, "First ").is_some(),
-        "an answer of the last account"
-    );
-    app.calls.quiet();
+    window.says("secondSaid", "of south");
+    window.says("firstSaid", "");
+    window.sends((0, 0));
     window.end();
 }
 
-/// The window closes once the write on the wire has its answer.
+/// The window closes once the write on the wire has its answer, also when the collection could
+/// not save an edit, which it then reports.
 #[test]
 fn closing_lets_a_write_end() {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-    let app = app();
-    let (mut window, outside) = app.open(&["north"]);
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "north");
-    let shown = window.account("north");
-    window.press(&shown, "First ");
-    let call = app.calls.call();
-    let answered = Arc::new(AtomicBool::new(false));
-    let seen = answered.clone();
-    let server = std::thread::spawn(move || {
-        std::thread::sleep(QUIET);
-        seen.store(true, SeqCst);
-        call.answer("200 OK", "", r#"{"name":"late"}"#);
-    });
-    window.end();
-    assert!(answered.load(SeqCst), "the window left its write");
-    server.join().unwrap();
+    for saves in [true, false] {
+        let app = app();
+        let mut window = app.open(&["north"]);
+        window.sign_in_first("north");
+        window.act("sendFirst");
+        let call = window.call();
+        if !saves {
+            let engine = window.session.door.engine().unwrap();
+            let text = Value::from("Unsaved");
+            engine
+                .engine_mut()
+                .act_by_name("typeDraft", &[text])
+                .unwrap();
+            window.sends((0, 1));
+            let node = window.node("Add note").unwrap();
+            let engine = window.session.door.engine().unwrap();
+            engine.post(exact_engine_api::Event::Press { node });
+            while engine.run() != exact_engine_api::Verdict::Idle {}
+            assert_eq!(engine.unsaved(), 1);
+            app.store.backend().set_locked(true);
+        }
+        let (finishes, finishing) = mpsc::channel();
+        window.session.lanes.finishes = Some(finishes);
+        let answered = &AtomicBool::new(false);
+        let closed = std::thread::scope(|all| {
+            all.spawn(move || {
+                // The window drops its sender if it closes without waiting.
+                finishing.recv().expect("the window left its write");
+                answered.store(true, SeqCst);
+                call.answer("200 OK", "", r#"{"name":"late"}"#);
+            });
+            let (closed, _events) = window.finish();
+            assert!(answered.load(SeqCst), "the window did not wait");
+            closed
+        });
+        match saves {
+            true => closed.unwrap(),
+            false => assert!(closed.unwrap_err().contains("Some edits may be missing")),
+        }
+    }
 }
 
 /// Four pictures are on the wire when the person signs out. The two in the queue hold a token
@@ -317,54 +478,51 @@ fn closing_lets_a_write_end() {
 #[test]
 fn signing_out_drops_the_pictures_that_wait() {
     let app = app();
-    let (mut window, outside) = app.open(&["north", "south"]);
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "north");
-    let shown = window.account("north");
-    window.press(&shown, "Pictures");
-    let held: Vec<_> = (0..4).map(|_| app.calls.call()).collect();
+    let mut window = app.open(&["north", "south"]);
+    window.sign_in_first("north");
+    window.act("picture");
+    let held: Vec<_> = (0..4).map(|_| window.call()).collect();
     assert!(held
         .iter()
         .all(|call| call.path.starts_with("/api/app/photos/p")));
-    window.press(&shown, "Sign out");
-    let outside = window.until("Sign in");
+    window.act("signOut");
+    window.always();
     for call in held {
         call.answer("404 Not Found", "", "");
     }
-    app.calls.quiet();
-    window.press(&outside, "Sign in");
-    let south = app.calls.call();
-    assert_eq!(south.account.as_deref(), Some("south"));
-    drop(south);
+    window.sign_in("south");
+    window.act("picture");
+    for _ in 0..READS {
+        let call = window.call();
+        assert_eq!(call.account.as_deref(), Some("south"));
+        call.answer("404 Not Found", "", "");
+    }
     window.end();
 }
 
 /// A redirect is an answer like any other status. Nothing follows it, with or without the token.
 #[test]
 fn a_redirect_takes_no_token_to_another_origin() {
-    let elsewhere = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let elsewhere = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     elsewhere.set_nonblocking(true).unwrap();
     let address = elsewhere.local_addr().unwrap();
     for (status, asks) in [
-        ("302 Found", PAGE_A),
-        ("307 Temporary Redirect", PAGE_A),
-        ("302 Found", "Pictures"),
-        ("307 Temporary Redirect", "Pictures"),
+        ("302 Found", "turn"),
+        ("307 Temporary Redirect", "turn"),
+        ("302 Found", "picture"),
+        ("307 Temporary Redirect", "picture"),
     ] {
         let app = app();
         let location = format!("Location: http://{address}/taken\r\n");
-        let (mut window, outside) = app.open(&["north"]);
-        window.press(&outside, "Sign in");
-        app.calls.answer_page("a", "north");
-        let shown = window.account("north");
-        window.press(&shown, "First ");
-        app.calls.call().answer(status, &location, "");
-        let shown = window.until("First failed");
-        window.press(&shown, asks);
+        let mut window = app.open(&["north"]);
+        window.sign_in_first("north");
+        window.act("sendFirst");
+        window.call().answer(status, &location, "");
+        window.says("firstWhy", "failed");
+        window.act(asks);
         for _ in 0..READS {
-            app.calls.call().answer(status, &location, "");
+            window.call().answer(status, &location, "");
         }
-        app.calls.quiet();
         window.end();
         let visit = elsewhere.accept().map(|_| ()).map_err(|e| e.kind());
         assert_eq!(visit, Err(std::io::ErrorKind::WouldBlock), "{status}");
@@ -375,48 +533,159 @@ fn a_redirect_takes_no_token_to_another_origin() {
 #[test]
 fn a_token_leaves_only_for_the_issuer() {
     let app = app();
-    let (mut window, outside) = app.open(&["north"]);
-    window.press(&outside, "Sign in");
-    app.calls.answer_page("a", "north");
-    window.account("north");
-    window.end();
-
-    let (mut channels, _pages) = origin::tests::channels(
-        Default::default(),
-        #[cfg(feature = "commands")]
-        true,
-    );
-    let mut session = start(
-        app.fixture.config,
-        &app.store,
-        Arc::new(|_, _| panic!("the account is signed in")),
-        crate::desktop::screen::tests::facts::font(),
-        &mut channels,
-        (540, 480),
-        false,
-        Answers {
-            pictures: Some(Box::new(reads::Reads::open)),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    // The provider's next requests are those of page "a" again, then those after the change.
-    let mut answered = 0;
-    while session.born.is_none() || answered < READS {
-        while let Some(call) = app.calls.next(Duration::ZERO) {
-            call.answer("200 OK", "", r#"{"name":"a"}"#);
-            answered += 1;
-        }
-        let _ = channels.events.recv_timeout(Duration::from_millis(20));
-        session.settle().unwrap();
-    }
-    "http://127.0.0.1:1".clone_into(&mut session.issuer);
+    let mut window = app.open(&["north"]);
+    window.sign_in_first("north");
+    "http://127.0.0.1:1".clone_into(&mut window.session.issuer);
     for action in ["sendFirst", "turn", "picture"] {
-        let engine = session.door.engine().unwrap();
-        engine.engine_mut().act_by_name(action, &[]).unwrap();
-        session.settle().unwrap();
-        session.settle().unwrap();
-        app.calls.quiet();
+        window.act(action);
+        window.sends((0, 0));
+    }
+    window.says("firstWhy", "failed");
+    window.end();
+}
+
+/// The head and body of the next request at `server`, answered with `reply`.
+#[track_caller]
+fn served(window: &mut Window, server: &TcpListener, reply: &str) -> String {
+    use std::io::{Read, Write};
+    let (mut stream, _) = window.until(|_| server.accept().ok());
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let whole = |text: &str| {
+        let (head, body) = text.split_once("\r\n\r\n")?;
+        let size = head.lines().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            let length = name.eq_ignore_ascii_case("content-length");
+            length.then(|| value.parse::<usize>().unwrap())
+        });
+        (body.len() >= size.unwrap_or(0)).then_some(())
+    };
+    let mut text = String::new();
+    while whole(&text).is_none() {
+        let mut bytes = [0; 1024];
+        let read = stream.read(&mut bytes).unwrap();
+        assert!(read > 0, "{text}");
+        text.push_str(std::str::from_utf8(&bytes[..read]).unwrap());
+    }
+    let length = reply.len();
+    let head = "HTTP/1.1 200 OK\r\nConnection: close";
+    write!(stream, "{head}\r\nContent-Length: {length}\r\n\r\n{reply}").unwrap();
+    text
+}
+
+/// A request without the token goes to another address, with the headers that it declares.
+#[test]
+fn an_account_app_asks_another_address_without_its_token() {
+    let elsewhere = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let address = elsewhere.local_addr().unwrap();
+    let open = format!(
+        r#"source open() -> Item:
+  url "http://{address}/open"
+  header "Content-Type" "text/plain"
+
+source tell(name: string) -> Item:
+  method "POST"
+  url "http://{address}/tell"
+  header "apikey" "public"
+  body json
+
+collection notes"#
+    );
+    let source = source()
+        .replacen("collection notes", &open, 1)
+        .replacen("resource anyone = always()", "resource anyone = open()", 1)
+        .replacen("send first = add(\"one\")", "send first = tell(\"one\")", 1);
+    let app = app_of(&source);
+    let mut window = app.open(&["north"]);
+    let bare = |request: &str, first: &str| {
+        assert!(request.starts_with(first), "{request}");
+        assert!(
+            !request.to_lowercase().contains("authorization"),
+            "{request}"
+        );
+    };
+    let read = served(&mut window, &elsewhere, r#"{"name":"open"}"#);
+    bare(&read, "GET /open ");
+    assert!(read.to_lowercase().contains("content-type: text/plain"));
+    window.says("alwaysSaid", "open");
+    window.act("signIn");
+    bare(
+        &served(&mut window, &elsewhere, r#"{"name":"open"}"#),
+        "GET /open ",
+    );
+    window.page("a", "north", READS);
+    window.act("sendFirst");
+    let told = served(&mut window, &elsewhere, r#"{"name":"told"}"#);
+    bare(&told, "POST /tell ");
+    assert!(
+        told.contains("apikey: public") && told.ends_with(r#"{"name":"one"}"#),
+        "{told}"
+    );
+    window.says("firstSaid", "told");
+    window.end();
+}
+
+/// No field of an answer has a meaning for the window: `subject` can be the one of a mail. An
+/// app that shows a profile compares it with its account, as Notes does.
+#[test]
+fn an_answer_can_have_any_subject() {
+    for (ty, pointer, reply, subject) in [
+        ("string", "", r#"{"subject":"Picnic"}"#, "Picnic"),
+        (
+            "string",
+            "/data",
+            r#"{"subject":"no","data":{"subject":"Picnic"}}"#,
+            "Picnic",
+        ),
+        ("number", "", r#"{"subject":7}"#, "7"),
+        ("string?", "", r#"{"subject":null}"#, "none"),
+    ] {
+        let mail = format!(
+            r#"type Mail = {{ subject: {ty} }}
+
+source latest() -> Mail:
+  url "http://127.0.0.1:8787/api/app/latest"
+  header "Authorization" "Bearer {{secret:auth.access_token}}"
+{}
+collection notes"#,
+            match pointer {
+                "" => String::new(),
+                at => format!("  pointer \"{at}\"\n"),
+            }
+        );
+        let text = match ty {
+            "string?" => "mail.subject ?? \"none\"",
+            _ => "`${mail.subject}`",
+        };
+        let source = fixture::NOTES
+            .replacen("http://127.0.0.1:8787/api/me", "http://127.0.0.1:8787/api/app/me", 1)
+            .replacen("collection notes", &mail, 1)
+            .replacen(
+                "  resource wall",
+                &format!(
+                    "  resource mail = latest() when account.state == \"signed-in\"\n  derive mailSaid = current(mail) ? {text} : \"\"\n  resource wall"
+                ),
+                1,
+            )
+            .replacen("    column gap=8:\n", "    column gap=8:\n      text mailSaid\n", 1);
+        let app = app_of(&source);
+        let mut window = app.open(&["north"]);
+        window.act("signIn");
+        for _ in 0..2 {
+            let call = window.call();
+            assert_eq!(call.account.as_deref(), Some("north"));
+            let body = match call.path.as_str() {
+                "/api/app/me" => r#"{"subject":"south"}"#,
+                _ => reply,
+            };
+            call.answer("200 OK", "", body);
+        }
+        window.says("mailSaid", subject);
+        window.rests();
+        assert!(window.node("Signed in as north").is_some());
+        assert!(window.node("Profile south").is_none());
+        window.end();
     }
 }
 
@@ -468,34 +737,4 @@ fn an_account_window_shows_packaged_pictures_and_motion() {
     });
     input.send(Action::End).unwrap();
     ended().unwrap();
-}
-
-#[test]
-fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
-    let reply = |status, body: &str| {
-        profile(
-            Reply::Response {
-                status,
-                headers: Vec::new(),
-                body: body.as_bytes().to_vec(),
-            },
-            "first",
-        )
-    };
-    assert!(matches!(
-        reply(401, ""),
-        Reply::Response { status: 401, .. }
-    ));
-    assert!(matches!(
-        reply(200, r#"{"subject":"first"}"#),
-        Reply::Response { status: 200, .. }
-    ));
-    for body in [
-        r#"{"subject":"other"}"#,
-        r#"{"subject":"first","subject":"other"}"#,
-        "{}",
-        "",
-    ] {
-        assert!(matches!(reply(200, body), Reply::Failed { .. }));
-    }
 }

@@ -1267,6 +1267,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     for wanted in [
         ("exact-linux-account", "translation"),
         ("exact-linux-account-motion", "fade"),
+        ("exact-linux-account-script-motion", "fade"),
         ("exact-linux-activities", "sidebar"),
         ("exact-linux-activity-queries", "sidebar"),
         ("exact-linux-activities", "ranges"),

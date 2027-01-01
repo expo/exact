@@ -43,15 +43,6 @@ pub fn at_issuer(issuer: &str, address: &str) -> bool {
         && parse_endpoint(address).is_some_and(|url| url.origin().ascii_serialization() == issuer)
 }
 
-pub fn profile_matches(body: &[u8], expected: &str) -> bool {
-    #[derive(Deserialize)]
-    struct Profile {
-        subject: String,
-    }
-    !expected.is_empty()
-        && serde_json::from_slice::<Profile>(body).is_ok_and(|profile| profile.subject == expected)
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {
@@ -195,7 +186,7 @@ impl Account {
                 let kept = format!("{{secret:{}}}", auth.access_secret);
                 let secret = |value: &str| value.contains("{secret:");
                 let mut values = plan.fetch_parts(request.headers).map(|(_, value)| value);
-                let home = plan.str(request.url).starts_with(&format!("{issuer}/"));
+                let home = at_issuer(issuer, plan.str(request.url));
                 if values.any(|v| secret(v) && !home || secret(&v.replace(&kept, ""))) {
                     return Err("A Linux stream sends only auth.secret, and only to an address at the declared issuer.".into());
                 }
@@ -266,7 +257,7 @@ impl Account {
 /// Whether an account's window can fetch the pictures of `request`.
 fn shows(plan: &Plan, request: &exact_plan::FetchesRow, issuer: &str, bearer: &str) -> bool {
     let url = plan.str(request.url);
-    let home = url.strip_prefix(issuer).is_some_and(|p| p.starts_with('/'));
+    let home = at_issuer(issuer, url);
     let mut signed = false;
     plan.str(request.method) == "GET"
         && plan.str(request.body).is_empty()
@@ -317,28 +308,10 @@ fn sends(
         let set = ["accept", "content-type", super::LOOPBACK_CLIENT_HEADER];
         let set = set.iter().any(|known| header.eq_ignore_ascii_case(known));
         if set && !super::remote::request_header(plan, request, header, value) {
-            return Err(format!("In a Linux app with sign-in, `{name}` cannot send this `{header}`. Omit `Accept` and give a request with a body no other `Content-Type` than `application/json`. {CLIENT} needs numeric loopback HTTP and a fixed value of 1 to 64 letters, digits, dots, hyphens or underscores.", CLIENT = super::LOOPBACK_CLIENT_HEADER));
+            return Err(format!("In a Linux app with sign-in, `{name}` cannot send this `{header}`. Omit `Accept`. A POST or PATCH takes only the `Content-Type` `application/json`, and only with a body. {CLIENT} needs numeric loopback HTTP and a fixed value of 1 to 64 letters, digits, dots, hyphens or underscores.", CLIENT = super::LOOPBACK_CLIENT_HEADER));
         }
     }
     Ok(())
-}
-
-/// Whether `source` asks the service who is signed in: a GET with auth.secret and no argument,
-/// whose answer has a text `subject`. Its window then refuses the answer about another account.
-pub fn asks_profile(plan: &Plan, source: &str) -> bool {
-    let Some(request) = plan.fetch_named(source) else {
-        return false;
-    };
-    let answer = plan.sources[request.source.0 as usize].ty;
-    plan.str(request.method) == "GET"
-        && request.params.is_empty()
-        && plan
-            .fetch_parts(request.headers)
-            .any(|(_, value)| value.contains("{secret:"))
-        && plan.type_(answer).fields.iter().any(|id| {
-            let field = plan.field(id);
-            plan.str(field.name) == "subject"
-        })
 }
 
 fn check(app: &App, project: Option<&str>) -> Result<(), String> {

@@ -85,21 +85,6 @@ enum Answer {
     Unkept(exact_auth_door::DoorWork),
 }
 
-fn profile(reply: Reply, subject: &str) -> Reply {
-    // A 401 belongs to the account door, which can refresh and resend once.
-    if let Reply::Response {
-        status: 200..=299,
-        body,
-        ..
-    } = &reply
-    {
-        if !api::account::profile_matches(body, subject) {
-            return reads::refused("Profile does not match the signed-in account");
-        }
-    }
-    reply
-}
-
 /// What answers the calls of the app.
 #[derive(Default)]
 struct Answers {
@@ -437,6 +422,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             });
         }
         let mut again = false;
+        self.lanes.follow(self.door.generation());
         for work in outbound.requests {
             if work.picture().is_some() {
                 again |= !self.show(work);
@@ -719,11 +705,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         drop(self.calls);
         #[cfg(feature = "event-streams")]
         drop(self.streams);
-        if let Some(closing) = self.door.begin_close() {
-            origin::drain(closing, events)?;
-        }
+        let closing = self.door.begin_close();
+        let closed = closing.map_or(Ok(()), |closing| origin::drain(closing, events));
         self.lanes.finish();
-        Ok(())
+        closed
     }
 }
 

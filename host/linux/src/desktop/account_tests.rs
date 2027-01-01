@@ -351,7 +351,8 @@ collection notes"#,
         let profile = agent.get(format!("{issuer}/api/me"));
         let reply = profile.header("Authorization", bearer.unwrap()).call();
         let body = reply.unwrap().body_mut().read_to_vec().unwrap();
-        assert!(api::account::profile_matches(&body, account), "{account}");
+        let profile: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(profile["subject"], account);
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
         stream.write_all(head.as_bytes()).unwrap();
         stream
@@ -1356,6 +1357,20 @@ fn window_of(
     answering::<false>(fixture, store, authorize, dev, prepare, Answers::default())
 }
 
+fn config(fixture: &fixture::Notebook) -> DoorConfig {
+    let config = &fixture.config;
+    DoorConfig {
+        second_client: None,
+        auth: config.auth.clone(),
+        envelope: config.envelope.clone(),
+        read: config.read,
+        base: config.base.clone(),
+        grants: config.grants.clone(),
+        url: config.url.clone(),
+        silent: config.silent,
+    }
+}
+
 fn answering<const MOTION: bool>(
     fixture: &fixture::Notebook,
     store: &Arc<SharedStore<OAuthMemoryStore>>,
@@ -1364,17 +1379,7 @@ fn answering<const MOTION: bool>(
     prepare: impl FnOnce(&mut worker::Channels),
     answers: Answers,
 ) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
-    let cfg = &fixture.config;
-    let config = DoorConfig {
-        second_client: None,
-        auth: cfg.auth.clone(),
-        envelope: cfg.envelope.clone(),
-        read: cfg.read,
-        base: cfg.base.clone(),
-        grants: cfg.grants.clone(),
-        url: cfg.url.clone(),
-        silent: cfg.silent,
-    };
+    let config = config(fixture);
     let (mut channels, pages) = origin::tests::channels(
         Default::default(),
         #[cfg(feature = "commands")]
