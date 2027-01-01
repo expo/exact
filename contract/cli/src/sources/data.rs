@@ -520,14 +520,16 @@ impl Loader<'_, '_> {
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
+            let shared = imported.is_some_and(|b| b.shared_session);
+            let android_actor = shared && target == Some("android");
             if let Some(m) = file
                 .modules
                 .iter()
-                .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
+                .find(|m| (android_actor || streams(m)) && (read(&m.declared) || read(WHOLE)))
             {
-                if imported.is_some_and(|b| b.shared_session) {
+                if shared {
                     let message = if target == Some("android") {
-                        format!("To read the stream `{}` from `{name}` in app.ts on Android, use an app without dataActor.", m.declared)
+                        format!("To call `{}` from `{name}` on Android, use Contract or remove dataActor from app.json.", m.declared)
                     } else {
                         format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.", m.declared)
                     };
@@ -821,6 +823,7 @@ fn imported(
             .map(|(name, _)| name.to_owned())
             .collect(),
     });
+    let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let mut next = vec![module.to_path_buf()];
     while let Some(file) = next.pop() {
         if !seen.insert(file.clone()) || file.components().any(|c| c.as_os_str() == "node_modules")
@@ -839,6 +842,15 @@ fn imported(
                 if let Ok(Some(mut export)) =
                     exact_js_admit::app_grant_export(program, &mut Default::default())
                 {
+                    if actor
+                        && target == Some("android")
+                        && (!export.sockets.is_empty() || !export.secrets.is_empty())
+                    {
+                        let at =
+                            oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
+                        refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
+                        return;
+                    }
                     secret_lines = std::mem::take(&mut export.secrets);
                     *grants = crate::grants::FetchGrants::read(export, &text);
                 }
@@ -925,7 +937,6 @@ fn imported(
         let mut collections = loader.units.iter().flat_map(|u| u.file.collections());
         let collection = collections.clone().next().is_some();
         let account = collections.any(|c| c.partition.is_some());
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         if let Some(error) = secret_refusal(
             module,
             &walked,

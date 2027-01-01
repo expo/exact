@@ -237,7 +237,24 @@ fn seeded_data_actor_admission() {
     manifest(json!({"scope":"session-reset","sources":["count","count"]}));
     refused(dir, "ios", "duplicate");
     manifest(actor.clone());
-    refused(dir, "android", "standalone");
+    write(
+        "app.ts",
+        r#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function count() {
+  return (await fetch("https://api.example.test/", { method: "GET" })).status;
+}"#,
+    );
+    assert_eq!(findings(dir, &["check", "android"]), [""; 0]);
+    write(
+        "app.ts",
+        r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+    );
+    assert!(findings(dir, &["check", "android"])
+        .iter()
+        .any(|s| s.contains("net.websocket")));
+    write("app.ts", "export function count() { return 1 }");
     assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
     // Another system refuses a release build before it reads the app.
     if cfg!(all(target_os = "linux", target_arch = "x86_64")) {

@@ -69,6 +69,14 @@ fn open(
     sources: &[&str],
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let code = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+    open_bytes(plan, code.bytes, sources)
+}
+
+fn open_bytes(
+    plan: &exact_plan::Plan,
+    bytes: Vec<u8>,
+    sources: &[&str],
+) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
     let mut session = Session::boot_with_inputs(
         &plan.encode(),
@@ -81,7 +89,7 @@ fn open(
         SafeAreaInsets::default(),
         FixedMeasure,
         BootInputs {
-            ibc: Some(code.bytes),
+            ibc: Some(bytes),
             data_actor: Some((
                 sources.iter().map(|s| s.to_string()).collect(),
                 Arc::new(move || {
@@ -334,4 +342,103 @@ fn with_timers(source: &str) -> String {
         .rsplit_once("export {")
         .unwrap();
     format!("{names}{source}")
+}
+
+#[cfg(exact_app_http)]
+#[test]
+fn retained_http_reads_obey_grants_and_reset() {
+    use exact_android::{app_http::Step, encode_http_headers};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let plan = contract::compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  resource first = notes("https://127.0.0.1/a") as shape string else empty()
+  resource second = notes("https://127.0.0.1/b") as shape string else empty()
+  resource denied = notes("https://127.0.0.1:444/c") as shape string else empty()
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text first
+      text second
+      text denied
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap();
+    let source = r#"import {fetch} from "exact:http";
+let count = 0;
+async function notes(url) {
+  try {
+    const reply = await fetch(url, {method:"GET"});
+    return reply.status + ":" + ++count;
+  } catch (e) { return "denied"; }
+}
+export {notes};"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let bindings = [("notes".into(), "notes".into())];
+    let input = BundleInput::admit(source, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let code = compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://127.0.0.1".into()])
+        .confined_actor();
+    let (mut session, mut mirror, rx) = open_bytes(&plan, code.bytes, &["notes"]);
+    let (send, heads) = mpsc::channel();
+    let (close, closed) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    session.install_app_http(
+        Arc::new(move |step, id, _| match step {
+            Step::Head => {
+                send.send(id).unwrap();
+                if id <= 2 {
+                    wait.lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                }
+                let status = if id <= 2 { "201" } else { "200" };
+                Some(encode_http_headers(&[(":status".into(), status.into())]).unwrap())
+            }
+            Step::Read => Some(vec![]),
+            Step::Close if id <= 2 => {
+                let _ = close.send(id);
+                None
+            }
+            _ => None,
+        }),
+        Arc::new(|| {}),
+    );
+    for _ in 0..2 {
+        heads
+            .recv_timeout(Duration::from_secs(10))
+            .expect("actor must dispatch both reads");
+    }
+    press(&mut session, &mut mirror, "reset", 1);
+    let mut cancelled = closed.try_iter().collect::<Vec<_>>();
+    cancelled.sort_unstable();
+    assert_eq!(cancelled, [1, 2]);
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    for now in 2..12 {
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        session.wake_data_actor(now);
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let labels = mirror.texts_under(mirror.roots[0]);
+        assert!(!labels.iter().any(|s| s.starts_with("201")), "{labels:?}");
+        if ["200:1", "200:2", "denied"]
+            .iter()
+            .all(|s| labels.iter().any(|v| v == *s))
+        {
+            assert_eq!(heads.try_iter().count(), 2);
+            return;
+        }
+    }
+    panic!("missing actor replies");
 }
