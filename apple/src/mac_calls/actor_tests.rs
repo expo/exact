@@ -95,7 +95,7 @@ fn host_sharing(session: u64, source: &str, sources: &'static str) -> Host {
     assert_eq!(batch.len(), 2);
     let scope = actor::Scope::default();
     let actor = actor::Actor::new(
-        actor::Sources(sources),
+        actor::Sources::new(sources),
         scope.clone(),
         &code,
         mpsc::channel().0,
@@ -224,11 +224,11 @@ fn seeded_data_actor_sources_share_one_realm() {
     h.scope.advance(1);
 
     // Each caller learns its own source, whether its call was queued or already answered.
-    let mut issued = actor::Issued::new(actor::Sources(SOURCES), mpsc::channel().1);
+    let mut issued = actor::Issued::new(actor::Sources::new(SOURCES), mpsc::channel().1);
     for call in &batch {
         issued.read(
             call.capability.ticket(),
-            actor::Sources(SOURCES).find(&call.source).unwrap(),
+            actor::Sources::new(SOURCES).find(&call.source).unwrap(),
         );
     }
     assert_eq!(h.engine.reset("/"), exact_engine_api::Verdict::Accepted);
@@ -278,7 +278,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
             bytes,
             String::new(),
             wake,
-            actor::Sources("count"),
+            actor::Sources::new("count"),
         )
         .unwrap();
         if let Some(nested) = late.take() {
@@ -497,7 +497,7 @@ fn http_worker() -> (Worker, mpsc::Receiver<bool>) {
         http_code(),
         String::new(),
         wake,
-        actor::Sources("count"),
+        actor::Sources::new("count"),
     )
     .unwrap();
     assert!(unsafe {
@@ -611,7 +611,7 @@ fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
     };
     let actor = &mut h.jobs.actor;
     *actor = actor::Actor::new(
-        actor::Sources("count"),
+        actor::Sources::new("count"),
         h.scope.clone(),
         &[],
         mpsc::channel().0,
@@ -689,7 +689,7 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
         compile_module("app.ts", TIMERS).unwrap().bytes,
         String::new(),
         wake,
-        actor::Sources("count"),
+        actor::Sources::new("count"),
     )
     .unwrap();
     let limit = Duration::from_secs(10);
@@ -728,7 +728,7 @@ fn actor_worker(plan: &[u8], bytes: Vec<u8>) -> (Session, Worker, mpsc::Receiver
         bytes,
         String::new(),
         wake,
-        actor::Sources("notes"),
+        actor::Sources::new("notes"),
     )
     .unwrap();
     (session, worker, rx)
@@ -1070,7 +1070,7 @@ export function __exactLocalPump() { return false; }
         module.bytes,
         String::new(),
         wake,
-        actor::Sources("notes\nadd"),
+        actor::Sources::new("notes\nadd"),
     )
     .unwrap();
     worker.pump(&mut session, false).unwrap();

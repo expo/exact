@@ -51,12 +51,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map_or(cap.ticket() >= ticket, |id| id > sent)
     }
 
-    pub fn old_actor_send(&self, row: &mut usize, sources: &str) -> Option<(Capability, &str)> {
+    pub fn old_actor_send(
+        &self,
+        row: &mut usize,
+        actor: &dyn Fn(&str) -> bool,
+    ) -> Option<(Capability, &str)> {
         let state = self.state.as_ref()?;
         let &(_, through) = state.reset_at.as_deref()?;
-        let (cap, source) = self.data()?.old_actor_send(row, through, &|id| {
-            sources.lines().any(|name| name == self.plan.str(id))
-        })?;
+        let actor = |id| actor(self.plan.str(id));
+        let (cap, source) = self.data()?.old_actor_send(row, through, &actor)?;
         Some((cap, self.plan.str(source)))
     }
 
