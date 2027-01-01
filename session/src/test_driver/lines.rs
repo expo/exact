@@ -102,6 +102,7 @@ pub(super) fn run_lines(
                 break;
             }
             table.active_step = step.span();
+            table.calling_tool = matches!(step, Step::CallTool { .. });
             if table.arm(step) {
                 drop(table);
                 // A socket that is open hears the new schedule from now on.
@@ -399,7 +400,7 @@ pub(super) fn run_lines(
                 }
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
-                let (label, request) = crate::test_value::request(step)?;
+                let (label, request) = crate::test_value::request(step, faults)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };
