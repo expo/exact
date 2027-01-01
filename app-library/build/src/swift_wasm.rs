@@ -392,15 +392,10 @@ impl Package<'_> {
         }
         run(cmd, "compile app.swift for WebAssembly")?;
 
-        if let Ok(meta) = fs::metadata(&library) {
-            if meta.len() > 20 * 1024 * 1024 {
-                let mb = meta.len() as f64 / (1024.0 * 1024.0);
-                eprintln!(
-                    "note: app.swift on WebAssembly ({mode}): {} is {mb:.1} MB raw (links Foundation + ICU; import FoundationEssentials to avoid ICU).",
-                    library.display()
-                );
-            }
-        }
+        let size = fs::metadata(&library)
+            .map_err(|e| format!("{}: {e}", library.display()))?
+            .len();
+        eprintln!("note: Swift WebAssembly module ({mode}) is {size} bytes before compression.");
 
         let work_canon = self
             .work
