@@ -9,15 +9,14 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
-/// Removing the grip alone can leave a right-to-left strip that Android and Linux do not window.
+/// Explain how to keep a horizontal strip on a target without drag reordering.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
         id: "lower-collection-reorder",
         span,
         message: format!(
             "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
-             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
-             On Android and Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
+             To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`."
         ),
     }
 }
@@ -981,6 +980,19 @@ impl Lowerer<'_> {
         self.fold_margin_templates(&mut own);
         self.collection_inset(&own, row, scope)?;
         self.collection_flow(&own, attrs.len(), Some(row), [None; 2])?;
+        // Each call of a shared body checks the rows that it supplies.
+        if self.components.active_def.is_some() && matches!(children, [Node::Children { .. }]) {
+            return Ok(());
+        }
+        self.check_window_rows(children, span)
+    }
+
+    /// Check what a virtualized list draws: one loop of one element in normal flow.
+    pub(super) fn check_window_rows(
+        &self,
+        children: &[Node],
+        span: Span,
+    ) -> Result<(), LowerError> {
         let [Node::Each {
             var, index, body, ..
         }] = children

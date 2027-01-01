@@ -2,6 +2,49 @@ use super::*;
 
 #[path = "list_recipe_tests.rs"]
 mod lists;
+#[path = "stream_recipe_tests.rs"]
+mod streams;
+
+#[test]
+fn kept_folders_select_an_own_archive_and_clock() {
+    for kept in [false, true] {
+        let plan = contract::compile(&format!(
+            "component App:\n  mutation bought as shape string{}\n  view:\n    text \"Ready\"\n",
+            if kept { " keep 5m" } else { "" }
+        ))
+        .unwrap();
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        let mut header = String::new();
+        let mut registry = String::new();
+        selected
+            .register(
+                &plan,
+                None,
+                false,
+                false,
+                false,
+                false,
+                &mut header,
+                &mut registry,
+            )
+            .unwrap();
+        assert_eq!(selected.config.kept_mutations, kept);
+        assert_eq!(registry.contains("exact_kept_protect"), kept);
+        assert_eq!(crate::selection::clock(&plan), kept);
+        if kept {
+            assert_eq!(selected.own, Some(Own::Core));
+        }
+        let archive = selected.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+        assert_eq!(archive.uses_no_std(), !kept);
+        let args = core_archive_recipe("out", &archive, Some("links.rs"))
+            .unwrap()
+            .join(" ");
+        assert_eq!(args.contains("exact_kept_mutations"), kept, "{args}");
+    }
+}
 
 #[test]
 fn open_find_admission_matches_the_archive() {
@@ -904,57 +947,6 @@ fn only_an_app_with_the_systems_gap_links_its_distances() {
 }
 
 #[test]
-fn stream_delivery_flags_follow_the_live_stream_kind() {
-    let source = "component App:\n  resource v = weight() as shape number\n  state total = 0\n  task collect when current(v) key=v:\n    change(add)\n  action add:\n    total = total + v\n  view:\n    text v\n";
-    for (stream, links) in [("", false), ("lossless", false), ("latest-value", true)] {
-        let plan = contract::compile(source).unwrap();
-        let mut plan = exact_plan::builder::PlanBuilder::from_plan(plan);
-        let kind = format!(r#"{{"other":{{"kind":"lossless"}},"stream":{{"kind":"{stream}"}}}}"#);
-        let (live, name) = (!stream.is_empty(), ("scale", "local/scale"));
-        plan.module(
-            exact_plan::SourcesId(0),
-            name,
-            "weight",
-            false,
-            live,
-            "",
-            "",
-            &kind,
-        );
-        let target = ("rust-native", "aarch64-apple-ios", "session");
-        let mut core =
-            Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
-        core.app_modules = true;
-        let plan = plan.finish().unwrap();
-        assert_eq!(
-            exact_core_plan::lossless_stream(&plan, &plan.modules[0]),
-            stream == "lossless"
-        );
-        core.lossless_changes = exact_core_plan::lossless_changes(&plan);
-        core.shared_streams = exact_core_plan::shares_streams(&plan);
-        let omits = |core: &CoreArchivePlan, flag: &str| {
-            let args = core_archive_recipe("rust-core", core, Some("links.rs")).unwrap();
-            args.iter().any(|a| a.contains(flag))
-        };
-        assert_eq!(
-            omits(&core, "exact_no_lossless_changes"),
-            stream != "lossless"
-        );
-        assert_eq!(omits(&core, "exact_no_shared_streams"), !links, "{stream}");
-        // A stream of compiled app code is known only when it opens, and stays open as an
-        // iterator of `app.ts` does.
-        core.app_services.streams = true;
-        assert!(!omits(&core, "exact_no_lossless_changes"));
-        assert!(omits(&core, "exact_data_actor"));
-        core.app_services.streams = false;
-        assert!(!omits(&core, "exact_data_actor"));
-        core.development = true;
-        assert!(!omits(&core, "exact_no_shared_streams"));
-        assert!(!omits(&core, "exact_no_lossless_changes"));
-    }
-}
-
-#[test]
 fn rust_queries_keep_the_features_of_the_captured_archive() {
     for (piece, package) in [
         ("session", "exact-apple-session"),
@@ -1293,6 +1285,92 @@ fn only_large_ios_release_plans_build_the_reader_for_speed() {
                     .any(|pair| pair
                         == ["--config", "profile.release.package.exact-plan.opt-level=3"]),
                 speed
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "checks the dynamic engine with real Cargo; run alone"]
+pub(in crate::build) fn dynamic_recipe_compiles_the_engine_on_the_host() {
+    let selected = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    let recipe = core_archive::ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "session"),
+        &selected,
+    );
+    let flags = recipe
+        .iter()
+        .find_map(|arg| arg.strip_prefix("build.rustflags=['"))
+        .unwrap()
+        .strip_suffix("']")
+        .unwrap()
+        .split("','")
+        .collect::<Vec<_>>()
+        .join(" ");
+    let inherited = std::env::var("RUSTFLAGS").unwrap_or_default();
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "-p",
+            "exact-core-engine",
+            "--lib",
+        ])
+        .env("RUSTFLAGS", format!("{inherited} {flags}"))
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("EXACT_CORE_LINKS")
+        .env_remove("EXACT_ORIGIN_CODE")
+        .status()
+        .unwrap();
+    assert!(status.success(), "dynamic recipe: {status}");
+}
+
+#[test]
+fn native_measurement_selects_only_the_necessary_ios_archive_hooks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let provider = root.join("modules/apple");
+    std::fs::create_dir_all(&provider).unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.wrap","name":"Wrap"},"modules":["wrap-field"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    std::fs::write(
+        &entry,
+        "component App:\n  view:\n    wrap-field width=130\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    for (source, measure) in [
+        (
+            "Field.factory(measureAtWidth: fit) { _, events in Field(events) }",
+            true,
+        ),
+        ("Field.factory { _, events in Field(events) }", false),
+    ] {
+        std::fs::write(provider.join("Field.swift"), source).unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        assert!(own.supports_worker());
+        own.packages = native_views::local::ios(&plan, root).unwrap();
+        own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        assert!(!own.supports_worker());
+        let target = "aarch64-apple-ios";
+        let archive = own.ios_plan(false, ("rust-native", target, "session"), false);
+        for args in [
+            core_archive_recipe("out", &archive, Some("links.rs")).unwrap(),
+            core_archive::ios_dynamic_recipe("out", target, ("rust-typography", "inputs"), &own),
+        ] {
+            assert_eq!(
+                args.join(" ").contains("exact_native_measure"),
+                measure,
+                "{source}"
             );
         }
     }

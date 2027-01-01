@@ -103,8 +103,7 @@ impl Gen<'_> {
         quote(self.rng.pick(LOCATIONS))
     }
 
-    /// A `path` parameter: a string or a number (printed by `toString`);
-    /// an empty or dot-only one is refused.
+    /// A `path` parameter is a string or a number printed by `toString`.
     fn path_arg(&mut self, env: &Env) -> String {
         let t = if self.rng.chance(1, 3) {
             Ty::Num
@@ -114,13 +113,12 @@ impl Gen<'_> {
         if self.rng.chance(1, 2) {
             match t {
                 Ty::Num => self.num_lit(),
-                // An empty or dot-only literal is the compiler's refusal;
-                // computed, it is the runner's.
+                // Compute invalid segments to exercise refusal in the runner.
                 _ => match *self
                     .rng
                     .pick(&["a", "x y", "ü/€", "7", "..", "", "q?r", "."])
                 {
-                    s @ (".." | "" | ".") => format!("({}).trim()", quote(s)),
+                    s @ (".." | "" | "." | "ü/€") => format!("({}).trim()", quote(s)),
                     s => quote(s),
                 },
             }

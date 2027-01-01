@@ -16,6 +16,7 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -213,12 +214,17 @@ object LibraryHttpRepairTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        check(validWsText("typing".toByteArray()))
+        check(validWsText("café".toByteArray()))
+        check(!validWsText("typing".toByteArray() + 0xc3.toByte()))
         val checks = listOf(
             "item6_zero_los_slice_and_slow_reader" to ::testItem6ZeroLosAndSlowReader,
             "item9_duplicate_running_transfer" to ::testItem9DuplicateRunningTransfer,
             "item10_transfer_forget_and_pruning" to ::testItem10ForgetAndPruning,
             "item11_upload_reply_and_404_download" to ::testItem11UploadReplyAnd404Download,
             "item13_transfer_stop_and_range_resume" to ::testItem13StopAndRangeResume,
+            "job_waits_for_the_run_of_the_app" to ::testJobWaitsForTheRunOfTheApp,
+            "managers_of_one_store_keep_each_others_records" to ::testManagersOfOneStoreKeepEachOthersRecords,
             "item14_monotonic_job_ids" to ::testItem14MonotonicJobIds,
             "item16_transfer_manual_redirect_strips_auth_and_enforces_grants" to ::testItem16TransferManualRedirect,
             "item18_ws_close_handshake_drains_5_msgs" to ::testItem18WsCloseHandshake,
@@ -230,6 +236,7 @@ object LibraryHttpRepairTest {
             "item23_foreground_upload_and_download_progress" to ::testItem23ForegroundProgress,
             "audit_foreground_404_save_to_file_preserves_dest" to ::testAuditForeground404File,
             "audit_http_worker_interrupt_not_poisoned" to ::testAuditWorkerInterruptNotPoisoned,
+            "audit_sibling_close_preserves_active_transfer_manager" to ::testAuditSiblingClosePreservesActiveManager,
         )
         val failures = ArrayList<String>()
         val selected = if (args.isEmpty()) checks else args.map { arg -> checks.single { it.first == arg } }
@@ -1004,6 +1011,103 @@ object LibraryHttpRepairTest {
         }
     }
 
+    private fun testJobWaitsForTheRunOfTheApp() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-job-${System.nanoTime()}").apply { mkdirs() }
+        val server = ServerSocket(0)
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val t = thread(isDaemon = true) {
+            runCatching {
+                while (true) server.accept().use { s ->
+                    readReq(BufferedInputStream(s.getInputStream()))
+                    requests.incrementAndGet()
+                    asked.countDown()
+                    answer.await()
+                    s.getOutputStream().write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray(),
+                    )
+                }
+            }
+        }
+        val dest = File(dir, "once.bin")
+        val mgr = LibraryTransferManager(dir, null, 131L, { _, _ -> }, {})
+        try {
+            val url = "http://127.0.0.1:${server.localPort}/file"
+            val started = mgr.start(encodeTransferSpec("once", "download", "GET", url, dest.absolutePath))
+            check(started[0] == 1.toByte())
+            check(asked.await(5, TimeUnit.SECONDS))
+            val run = LibraryTransferManager.RunningTask("once", byJob = true)
+            val again = FutureTask { mgr.executeTransferSync("once", run) }
+            val job = thread(isDaemon = true) { again.run() }
+            while (job.state == Thread.State.NEW || job.state == Thread.State.RUNNABLE) {
+                check(requests.get() == 1) { "the job asked a second time" }
+                Thread.sleep(1)
+            }
+            // The system stops the job. The app goes on with its own run, also when its window closes.
+            mgr.stopForReschedule("once", run)
+            mgr.close()
+            answer.countDown()
+            check(!again.get(5, TimeUnit.SECONDS)) { "a finished transfer needs no other job" }
+            check(requests.get() == 1) { "the job asked a second time" }
+            check(dest.readText() == "ok")
+        } finally {
+            answer.countDown()
+            mgr.close()
+            server.close()
+            t.join(2000)
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun testManagersOfOneStoreKeepEachOthersRecords() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-store-${System.nanoTime()}").apply { mkdirs() }
+        val server = ServerSocket(0)
+        val t = thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    val s = server.accept()
+                    thread(isDaemon = true) {
+                        s.use {
+                            readReq(BufferedInputStream(it.getInputStream()))
+                            it.getOutputStream().write(
+                                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".toByteArray(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val url = "http://127.0.0.1:${server.localPort}/file"
+        try {
+            val libraries = (0 until 4).map { n ->
+                val done = LinkedBlockingQueue<String>()
+                val mgr = LibraryTransferManager(dir, null, 140L + n, { _, ev -> done.add(String(ev)) }, {})
+                FutureTask {
+                    repeat(20) { turn ->
+                        val id = "lib$n-$turn"
+                        val dest = File(dir, id)
+                        check(mgr.start(encodeTransferSpec(id, "download", "GET", url, dest.absolutePath))[0] == 1.toByte())
+                        while (true) {
+                            val ev = checkNotNull(done.poll(5, TimeUnit.SECONDS)) { "$id never ends" }
+                            if (ev.contains("\"id\":\"$id\"") && ev.contains("\"kind\":\"completed\"")) break
+                        }
+                        check(mgr.forget(id)) { "$id is not known to have ended: ${String(mgr.status(id))}" }
+                    }
+                    mgr
+                }.also { work -> thread(isDaemon = true) { work.run() } }
+            }
+            val managers = libraries.map { it.get(60, TimeUnit.SECONDS) }
+            val left = String(managers[0].list())
+            check(left == "[]") { "forgotten transfers came back: $left" }
+            managers.forEach { it.close() }
+        } finally {
+            server.close()
+            t.join(2000)
+            dir.deleteRecursively()
+        }
+    }
+
     private fun testItem14MonotonicJobIds() {
         val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-i14-${System.nanoTime()}").apply { mkdirs() }
         val mgr = LibraryTransferManager(dir, null, 140L, { _, _ -> }, {})
@@ -1266,5 +1370,94 @@ object LibraryHttpRepairTest {
             check(!acceptor.isAlive && released.await(15, TimeUnit.SECONDS)) { "HTTP workers did not stop" }
         }
         check(results.isEmpty()) { "unexpected reply ${results.peek()}" }
+    }
+
+    private fun testAuditSiblingClosePreservesActiveManager() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-and-sib-${System.nanoTime()}").apply { mkdirs() }
+        val server = ServerSocket(0, 4, loopback)
+        val port = server.localPort
+        val srvThread = thread(isDaemon = true) {
+            runCatching {
+                server.soTimeout = 5000
+                server.accept().use { s ->
+                    readReq(BufferedInputStream(s.getInputStream()))
+                    val body = "sibling-safe-body"
+                    s.getOutputStream().write(
+                        "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray(),
+                    )
+                    s.getOutputStream().flush()
+                }
+            }
+        }
+        val fgEvents = LinkedBlockingQueue<String>()
+        val fg = LibraryTransferManager(dir, null, 701L, { _, b -> fgEvents.offer(String(b, StandardCharsets.UTF_8)) }, {})
+        val bg = LibraryTransferManager(dir, null, 702L, { _, _ -> }, {})
+        try {
+            // Closing a short-lived sibling session (e.g. LibraryBackgroundService wake) must not
+            // evict the live foreground LibraryTransferManager from activeManagers.
+            bg.close()
+            val storePath = File(dir, "exact-bg-transfers.json").absolutePath
+            val dest = File(dir, "out.bin")
+            val started = fg.start(encodeTransferSpec("sib-1", "download", "GET", "http://127.0.0.1:$port/f", dest.absolutePath))
+            check(started.isNotEmpty() && started[0] == 1.toByte()) { "fg.start failed" }
+            // Drain the direct run started by fg.start, then also simulate a JobService executing
+            // on the same storeDir via a headless manager (mgrCtx = 0) when fg is still live.
+            var gotDirect = false
+            val dl = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < dl) {
+                val ev = fgEvents.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                if (ev.contains("\"kind\":\"completed\"") && ev.contains("\"id\":\"sib-1\"")) {
+                    gotDirect = true
+                    break
+                }
+            }
+            check(gotDirect) { "fg missed direct completion event" }
+            val active = LibraryTransferManager.managerFor(storePath, "any")
+            check(active === fg) { "closing sibling manager evicted active foreground manager for $storePath" }
+            // Verify headless JobService execution also fans out completion to live managers.
+            val headless = LibraryTransferManager(dir, null, 0L)
+            try {
+                val dest2 = File(dir, "out2.bin")
+                val server2 = ServerSocket(0, 4, loopback)
+                val p2 = server2.localPort
+                val t2 = thread(isDaemon = true) {
+                    runCatching {
+                        server2.soTimeout = 5000
+                        server2.accept().use { s ->
+                            readReq(BufferedInputStream(s.getInputStream()))
+                            val body = "headless-fanout"
+                            s.getOutputStream().write(
+                                "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray(),
+                            )
+                            s.getOutputStream().flush()
+                        }
+                    }
+                }
+                try {
+                    val s2 = headless.start(encodeTransferSpec("sib-2", "download", "GET", "http://127.0.0.1:$p2/f", dest2.absolutePath))
+                    check(s2.isNotEmpty() && s2[0] == 1.toByte()) { "headless.start failed" }
+                    var gotFanout = false
+                    val dl2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (System.nanoTime() < dl2) {
+                        val ev = fgEvents.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                        if (ev.contains("\"kind\":\"completed\"") && ev.contains("\"id\":\"sib-2\"")) {
+                            gotFanout = true
+                            break
+                        }
+                    }
+                    check(gotFanout) { "fg missed completion fanned out from headless manager" }
+                } finally {
+                    server2.close()
+                    t2.join(2000)
+                }
+            } finally {
+                headless.close()
+            }
+        } finally {
+            fg.close()
+            server.close()
+            srvThread.join(2000)
+            dir.deleteRecursively()
+        }
     }
 }

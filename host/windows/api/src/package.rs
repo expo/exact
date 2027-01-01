@@ -154,12 +154,7 @@ struct Header {
 
 impl App {
     #[cfg(feature = "picture-cache")]
-    pub(crate) fn check_picture_cache(
-        &self,
-        plan: &Plan,
-        calls: bool,
-        frames: bool,
-    ) -> Result<(), String> {
+    pub(crate) fn check_picture_cache(&self, plan: &Plan) -> Result<(), String> {
         let Some(cache) = &self.picture_cache else {
             return Ok(());
         };
@@ -167,15 +162,8 @@ impl App {
             return Err("Set a unique dotted app.id in app.json for pictureCache.".into());
         }
         cache.check(plan)?;
-        if calls
-            || frames
-            || !self.streams.is_empty()
-            || self.local.is_some()
-            || crate::writes(plan)
-            || crate::needs_modules(plan)
-            || !plan.surfaces.is_empty()
-        {
-            return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
+        if self.local.is_some() {
+            return Err("Remove `local` or `pictureCache` under `host.windows`. Sample rows answer every declared source, so the app downloads no picture to keep.".into());
         }
         Ok(())
     }
@@ -248,17 +236,16 @@ impl App {
 
     /// The app's own folder under LOCALAPPDATA.
     pub fn data_dir(&self, base: &Path) -> std::path::PathBuf {
-        let space = if self.dev { "dev" } else { "apps" };
-        base.join("Exact").join(space).join(&self.id)
+        exact_linux_api::app_dir(&base.join("Exact"), &self.id, self.dev)
     }
 }
 
 /// The id of an app without an `app.json`. Many apps can have it.
 pub(crate) const UNNAMED: &str = "local.exact.app";
 
-/// Starts [`App::providers`] when `share` is the only reason for a program of the app's own.
+/// Marks a program built only for sharing or refresh. Neither needs a data folder.
 #[cfg(feature = "modules")]
-pub const SHARES: &str = "share:";
+pub const WINDOW_ONLY: &str = "share:";
 
 /// Read the app's identity and window from `app.json`.
 pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
@@ -359,6 +346,11 @@ fn downloads(module: &[u8]) -> bool {
 /// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
 /// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
+    plan.has_kept_mutations() || keeps_state(app, plan)
+}
+
+/// Whether the app needs the saved-state folder as well as its instance lease.
+pub fn keeps_state(app: &App, plan: &Plan) -> bool {
     #[cfg(feature = "picture-cache")]
     if app.picture_cache.is_some() {
         return true;
@@ -376,7 +368,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     let modules = app
         .providers
         .as_deref()
-        .is_some_and(|id| !id.starts_with(SHARES));
+        .is_some_and(|id| !id.starts_with(WINDOW_ONLY));
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running
@@ -387,7 +379,10 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
         || plan.root_settings_required()
         || exact_core_plan::show_file_required(plan)
         || exact_core_plan::uses_canvas_capture(plan)
-        || writes(plan)
+        || plan.fetches.iter().any(|request| {
+            !matches!(plan.str(request.method), "GET" | "socket")
+                && !plan.fetch_uses_operation(&request)
+        })
 }
 
 /// Whether the plan sends anything that a server could act on.
@@ -414,6 +409,8 @@ pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
     #[cfg(feature = "video")]
     art.check_video(plan)?;
+    #[cfg(feature = "sounds")]
+    art.check_sounds(plan)?;
     if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
         return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
     }
@@ -491,5 +488,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
     }
     #[cfg(feature = "video")]
     art.check_video(&plan)?;
+    #[cfg(feature = "sounds")]
+    art.check_sounds(&plan)?;
     Ok((header.app, plan, art))
 }

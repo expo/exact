@@ -716,7 +716,7 @@ impl Lowerer<'_> {
                 if !checks::names_scroll_target(&a.value) {
                     return err(
                         "lower-attr-value",
-                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with the sibling list or scroll ID and an optional nonnegative px gap."##,
+                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique ID on a list or scroll under the bar’s parent and an optional nonnegative px gap."##,
                         a.span,
                     );
                 }
@@ -1214,6 +1214,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     let first = match prop {
                         PropId::Lang => Some(&mut sites.text_language),
+                        PropId::NavigationBarStyle => Some(&mut sites.navigation_icons),
                         PropId::ScrollerStyle => Some(&mut sites.scroller_style),
                         PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
                         PropId::MaxZoom => Some(&mut sites.max_zoom),

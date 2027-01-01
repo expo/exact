@@ -253,6 +253,26 @@ fn seeded_a_field_of_a_press_requires_a_presenter_that_sends_it() {
 }
 
 #[test]
+fn seeded_the_pointer_of_a_context_menu_requires_a_presenter_that_sends_it() {
+    use exact_linux_api::describe;
+    let root = tempfile::tempdir().unwrap();
+    let protocol = |params: &str| {
+        let source = format!(
+            "component App\n  state seen = false\n  action ask{params}\n    seen = true\n  view\n    box contextmenu=ask\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let bytes =
+            exact_linux_api::encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        exact_linux_api::decode(&bytes).unwrap();
+        let header = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+        header["protocol"].as_str().unwrap().to_owned()
+    };
+    // An older presenter runs the action without a place, so the package must not name its protocol.
+    assert_ne!(protocol("(e: PointerEvent)"), protocol(""));
+}
+
+#[test]
 fn seeded_field_groups_require_a_capable_presenter() {
     use exact_linux_api::{decode, describe, encode};
     use sha2::{Digest, Sha256};
@@ -415,6 +435,33 @@ fn seeded_maxlength_reaches_the_native_editor() {
     host.press(host.find("widen").unwrap()).unwrap();
     host.frame().unwrap();
     assert_eq!(limit(&host, "field"), Some(9));
+}
+
+/// The size of a hint is in the dataset, where most of the names that start with `exact-` ask for
+/// something that a Linux window does not do.
+#[test]
+fn a_field_with_a_sized_hint_is_admitted() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    for tag in ["input", "textarea"] {
+        let source = format!(
+            r#"component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    {tag} value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+"#
+        );
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::compile_path_ported_for_target(&path, "linux").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = plan else {
+            panic!("no collection is declared")
+        };
+        exact_linux_api::describe(root.path(), &plan, false).unwrap();
+    }
 }
 
 /// GTK paints ranges in its editors. A `text` has no place for them.

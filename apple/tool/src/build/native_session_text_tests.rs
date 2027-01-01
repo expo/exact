@@ -352,3 +352,176 @@ component App:
         }
     }
 }
+
+#[test]
+fn only_keyboard_controls_with_a_listener_link_the_focus_observer() {
+    use crate::build::captured_inputs::CapturedInputs;
+    for (view, observes) in [
+        (r#"button "Open""#, false),
+        (r#"button "Open" focusin=go"#, true),
+        (
+            r#"column focusout=go:
+      button "Open" appearance="none""#,
+            true,
+        ),
+        (
+            r#"column focusin=go:
+      input aria-label="Name""#,
+            false,
+        ),
+        (
+            r#"column:
+      input aria-label="Name" focusin=go
+      button "Open""#,
+            false,
+        ),
+    ] {
+        let plan = plan(view);
+        let bindings = host_without("").emit(&plan).unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(linked("ControlEvents.swift"), observes, "{view}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_control_events"),
+            observes,
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("didUpdateFocus"),
+            observes,
+            "{view}"
+        );
+        if observes {
+            assert!(linked("NativeInput.swift"));
+            assert!(
+                CapturedInputs::for_plan(&plan, false, false, false, false)
+                    .unwrap()
+                    .shown
+            );
+        }
+    }
+}
+
+#[test]
+fn a_button_can_name_a_key_box_as_the_other_element_without_an_editor() {
+    for (other, pairs) in [
+        ("text \"Note\"", false),
+        ("view tabindex=0 keydown=hear", true),
+    ] {
+        let page = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = e.relatedTarget ?? ""
+  action hear(key: string):
+    last = key
+  view:
+    column focusout=left:
+      button "Open"
+      {other}
+"#
+        ))
+        .unwrap();
+        let bindings = super::Host::default()
+            .heading()
+            .button()
+            .native_hints()
+            .accessibility()
+            .field_keys()
+            .command_drain()
+            .emit(&page)
+            .unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert!(linked("ControlEvents.swift"));
+        assert_eq!(linked("KeySurface.swift"), pairs);
+        assert_eq!(linked("FocusPairs.swift"), pairs);
+    }
+}
+
+#[test]
+fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
+    let field = || {
+        super::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+    };
+    let fixed = r#"textarea aria-label="Note" height=24"#;
+    for (view, host, supply, named) in [
+        (fixed, field().textarea(), true, false),
+        (fixed, field().textarea().growing_textarea(), false, false),
+        (
+            r#"textarea aria-label="Note" field-sizing="content""#,
+            field().textarea().growing_textarea(),
+            false,
+            false,
+        ),
+        (
+            r#"textarea aria-label="Note" font-family="Georgia, serif""#,
+            field().textarea().growing_textarea(),
+            false,
+            true,
+        ),
+    ] {
+        let plan = plan(view);
+        let bindings = host.emit(&plan).unwrap();
+        let copies = |file: &str| {
+            bindings
+                .required_sources
+                .iter()
+                .filter(|path| path.ends_with(file))
+                .count()
+        };
+        for name in ["NormalBox.swift", "LayoutLines.swift", "EditorLines.swift"] {
+            assert_eq!(copies(name), 1, "{view} {name}");
+        }
+        // Styled measurement already supplies the width helpers.
+        assert_eq!(copies("FittingWidth.swift"), 0, "{view}");
+        assert_eq!(copies("GrowingTextArea.swift"), usize::from(supply));
+        assert_eq!(copies("NormalLine.swift"), usize::from(named));
+        assert!(bindings.swift.contains("return GrowingTextArea.self"));
+        assert!(host_without("typography").emit(&plan).is_err());
+    }
+    let input = field()
+        .textarea()
+        .growing_textarea()
+        .emit(&plan(r#"input aria-label="Name""#))
+        .unwrap();
+    assert!(!input
+        .required_sources
+        .iter()
+        .any(|path| path.ends_with("EditorLines.swift")));
+}
+
+#[test]
+fn embedded_reader_without_an_editor_uses_the_fonts_of_its_lines() {
+    let page = plan(r#"text "Read" user-select="text" font-family="Georgia, serif""#);
+    let files = host_without("").emit(&page).unwrap().required_sources;
+    let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+    assert!(linked("ReaderLayout.swift") && linked("LayoutLines.swift"));
+    assert!(!linked("EditorLines.swift"));
+}
+
+#[test]
+fn embedded_reader_and_editor_share_the_line_layout() {
+    let page = plan(
+        r#"column:
+      textarea aria-label="Note" height=24
+      text "Read" user-select="text" font-family="Georgia, serif""#,
+    );
+    let files = host_without("").emit(&page).unwrap().required_sources;
+    for name in [
+        "SelectableParagraph.swift",
+        "ReaderLayout.swift",
+        "NormalLine.swift",
+        "LayoutLines.swift",
+        "EditorLines.swift",
+    ] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
+        );
+    }
+}

@@ -463,6 +463,66 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
         ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
         "{ent_xml}"
     );
+
+    // Overlapping `code.swift.{infoPlist, entitlements}` must never emit duplicate `<key>`s.
+    write(
+        "app.json",
+        r#"{
+            "app":{"id":"dev.exact.macswift","name":"MacSwift"},
+            "host":{"macos":{"appTransportSecurity":{"allowsLocalNetworking":true}}},
+            "code":{
+                "swift":{
+                    "infoPlist":{
+                        "NSAppTransportSecurity":{"NSAllowsArbitraryLoads":true}
+                    },
+                    "entitlements":{
+                        "com.apple.security.application-groups":["group.dev.exact.extra"],
+                        "keychain-access-groups":["$(AppIdentifierPrefix)dev.exact.shared"]
+                    }
+                }
+            }
+        }"#,
+    );
+    let overlap_cfg = MacosAppConfig::load(dir.path()).unwrap();
+    let overlap_plist = crate::plist::render_info_plist(&overlap_cfg).unwrap();
+    assert_eq!(
+        overlap_plist
+            .matches("<key>NSAppTransportSecurity</key>")
+            .count(),
+        1,
+        "duplicate NSAppTransportSecurity key:\n{overlap_plist}"
+    );
+    let overlap_ent = crate::plist::bundle_entitlements_with_extra(
+        &Default::default(),
+        &overlap_cfg.bundle_id,
+        false,
+        &["group.dev.exact.base"],
+        Some(&overlap_cfg.bundle_id),
+        &overlap_cfg.swift_entitlements,
+    );
+    assert_eq!(
+        overlap_ent
+            .matches("<key>com.apple.security.application-groups</key>")
+            .count(),
+        1,
+        "duplicate application-groups key:\n{overlap_ent}"
+    );
+    assert_eq!(
+        overlap_ent
+            .matches("<key>keychain-access-groups</key>")
+            .count(),
+        1,
+        "duplicate keychain-access-groups key:\n{overlap_ent}"
+    );
+    assert!(
+        overlap_ent.contains("group.dev.exact.base"),
+        "{overlap_ent}"
+    );
+    assert!(
+        overlap_ent.contains("group.dev.exact.extra"),
+        "{overlap_ent}"
+    );
+    assert!(overlap_ent.contains("dev.exact.shared"), "{overlap_ent}");
 }
 
 #[test]
@@ -601,6 +661,8 @@ fn macos_background_op_emits_unified_background_runner_with_plan_budget_cancel_f
     selected.archive_plan.app_services.timers = true;
     selected.archive_plan.app_services.secrets = true;
     selected.archive_plan.app_services.files = true;
+    selected.archive_plan.app_services.transfers = true;
+    selected.archive_plan.app_services.sockets = true;
     let (header, swift) = crate::build::emit_links(&selected);
     assert!(
         header
@@ -615,17 +677,34 @@ fn macos_background_op_emits_unified_background_runner_with_plan_budget_cancel_f
         swift.contains("exactMacBundledPlan(&planLen)")
             && swift.contains("exactWithAppleFolders(appGroupId: exactLibraryAppGroupId())")
             && swift.contains("cancel.pointer")
-            && swift.contains("ExactAppleHttpHooks(")
+            && swift.contains("makeLibraryHttpHooks()")
+            && swift.contains("makeLibraryTransferHooks()")
+            && swift.contains("makeLibrarySocketsHooks()")
+            && !swift.contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }")
             && swift.contains("exact_library_background_run("),
-        "macOS background op must wire plan, folders, cancel, and HTTP hooks: {swift}"
+        "macOS background op must wire plan, folders, cancel, HTTP, transfers, and WebSockets: {swift}"
     );
 
-    // Without net.fetch, no HTTP hooks are passed (P9).
+    // P9: HTTP without transfers keeps the nil transfer stub and omits sockets when unused.
+    selected.archive_plan.app_services.transfers = false;
+    selected.archive_plan.app_services.sockets = false;
+    let (_header, http_only_swift) = crate::build::emit_links(&selected);
+    assert!(
+        http_only_swift.contains("makeLibraryHttpHooks()")
+            && http_only_swift
+                .contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }")
+            && !http_only_swift.contains("makeLibrarySocketsHooks()"),
+        "macOS background op without transfers/sockets must stub transfers and omit sockets (P9): {http_only_swift}"
+    );
+
+    // Without net.fetch or sockets, neither HTTP nor WebSocket hooks are passed (P9).
     selected.archive_plan.app_http = false;
     let (_header, plain_swift) = crate::build::emit_links(&selected);
     assert!(
         plain_swift.contains("exact_library_background_run(")
-            && !plain_swift.contains("ExactAppleHttpHooks("),
-        "macOS background op without net.fetch must omit HTTP hooks: {plain_swift}"
+            && !plain_swift.contains("makeLibraryHttpHooks()")
+            && !plain_swift.contains("makeLibraryTransferHooks()")
+            && !plain_swift.contains("makeLibrarySocketsHooks()"),
+        "macOS background op without net.fetch or sockets must omit network hooks (P9): {plain_swift}"
     );
 }

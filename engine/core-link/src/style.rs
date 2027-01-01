@@ -380,6 +380,16 @@ fn set(
     };
     use exact_kernel_style::{style::relative::Unit, RowValue, StyleId as K};
     let id = K::from_bit(u32::from(binding.id))?;
+    if matches!(
+        id,
+        K::TextColor | K::BackgroundColor | K::TextDecorationColor
+    ) {
+        if let Some(css) = value.as_str().and_then(|name| {
+            theme_batch::platform(plan, name).filter(|_| !allow_roles.keeps_name(plan, name))
+        }) {
+            return accents::platform_paint(plan, binding, css, allow_roles);
+        }
+    }
     if id == K::RotateAxis {
         return None;
     }
@@ -479,7 +489,7 @@ fn set(
         let mut patch = StyleProps::default();
         set_binding_style(&mut patch, binding, value, plan).ok()?;
         if id == K::BackgroundImage {
-            return paint_values::gradient(&patch.background_image, || {
+            return paint_values::gradient(&patch.background_image, allow_roles, || {
                 value
                     .as_str()
                     .and_then(|text| plan.strings.iter().position(|s| s == text))
@@ -1181,8 +1191,9 @@ pub(super) fn set_binding_style(
     });
     let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
         .then(|| bind_profiles(plan));
-    let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
+    let _theme = (!plan.theme.is_empty() && value.is_str())
+        .then(|| theme_batch::bind_paint(plan, style == StyleId::BackgroundImage));
     let input = match value {
         Value::Number(n) => {
             if style == StyleId::FontFamily

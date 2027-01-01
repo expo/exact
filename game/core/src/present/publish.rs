@@ -84,6 +84,9 @@ impl Present<'_> {
             self.judge_publish_retained();
             return;
         }
+        // Two globals changing membership can transfer an instance or claim
+        // different looks of it. Judge both sets together in that case.
+        let single_edit = self.global_edits == 1;
         let (judging, kept) = self.scopes.staging.ordered(
             &self.scopes.active,
             |run| run.used,
@@ -94,18 +97,20 @@ impl Present<'_> {
                     .set(self.scopes.ordering_reads.get() + 1);
                 &run.rows[r].0
             },
-            |run, r| reuse && run.retains_keys() && run.rows[r].2.same.is_some(),
+            |run, r| {
+                reuse
+                    && (run.retains_keys() || single_edit && run.scope.1 == u32::MAX && run.aligned)
+                    && run.rows[r].2.same.is_some()
+            },
             retain,
         );
         let (retained_rows, sorted) = judging.split_at(kept);
         let late = self.scopes.fault(PresentFault::CloneDuringPublish);
         for &(i, r) in retained_rows {
             let run = &mut self.scopes.staging[i];
-            self.looks.prepare_retained(
-                &mut run.rows[r].2,
-                late,
-                (!sorted.is_empty()).then_some(run.scope),
-            );
+            let claim = !sorted.is_empty() || !run.retains_keys();
+            self.looks
+                .prepare_retained(&mut run.rows[r].2, late, claim.then_some(run.scope));
         }
         let matched = self.looks.dense_arrival(sorted.len())
             && self.prejudges()
@@ -240,16 +245,25 @@ impl Present<'_> {
                 g.scopes.get(run.scope.1)
             }
             .unwrap();
-            let same = run.same && run.used == run.declared || assume_same;
-            if !same
-                && !old
+            let same = run.retains_keys() || assume_same;
+            run.keys.clear();
+            if !same {
+                run.keys
+                    .extend(run.rows[..run.used].iter().map(|row| row.0.clone()));
+                let prefix = old
                     .rows
                     .iter()
-                    .eq(run.rows[..run.used].iter().map(|(key, _, _)| key))
-            {
-                run.keys
-                    .extend(run.rows[..run.used].iter().map(|(key, _, _)| key.clone()));
-                for key in &old.rows {
+                    .zip(&run.keys)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                let before = &old.rows[prefix..];
+                let suffix = before
+                    .iter()
+                    .rev()
+                    .zip(run.keys[prefix..].iter().rev())
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                for key in &before[..before.len() - suffix] {
                     self.looks.remove(key, Some(run.scope), &mut delta);
                 }
             }

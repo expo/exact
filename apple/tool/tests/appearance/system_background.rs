@@ -32,6 +32,17 @@ fn a_system_background_follows_the_contrast_and_refuses_the_seed() {
             [
                 BOX_HOST,
                 runs,
+                include_str!("../../../controls/TextControl.swift"),
+                include_str!("../../../swift/Control.swift"),
+                include_str!("../../../swift/Button.swift"),
+                include_str!("../../../swift/ButtonCaption.swift"),
+                include_str!("../../../glass/ButtonConfiguration.swift"),
+                include_str!("../../../glass/ButtonSubtitle.swift"),
+                include_str!("../../../fonts/InlinePill.swift"),
+                include_str!("../../../colours/PlatformPaint.swift"),
+                include_str!("../../../colours/DetailPaint.swift"),
+                include_str!("../../../colours/UIKitPaint.swift"),
+                include_str!("../../../colours/ScopedTint.swift"),
                 include_str!("../../../swift/ChromeBadge.swift"),
                 include_str!("SystemBackgroundProbe.swift"),
             ]
@@ -43,6 +54,8 @@ fn a_system_background_follows_the_contrast_and_refuses_the_seed() {
             &[
                 &path,
                 &wire,
+                &root().join("apple/fonts/PillShape.swift"),
+                &root().join("apple/swift/TextSelectionLayout.swift"),
                 &harness,
                 &root().join("apple/selection/GlyphInks.swift"),
                 &root().join("apple/selection/GlyphLayout.swift"),
@@ -51,7 +64,7 @@ fn a_system_background_follows_the_contrast_and_refuses_the_seed() {
             &bin,
             true,
             true,
-            &["TIER2"],
+            &["TIER2", "HREFS"],
         );
         let run = Command::new(bin).output().unwrap();
         let error = String::from_utf8_lossy(&run.stderr);

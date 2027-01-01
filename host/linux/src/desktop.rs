@@ -1,4 +1,15 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
+#[cfg(feature = "app-code-background")]
+pub fn try_headless_background() -> Result<bool, String> {
+    entry::try_headless_background()
+}
+
+#[cfg(not(feature = "app-code-background"))]
+#[inline(always)]
+pub fn try_headless_background() -> Result<bool, String> {
+    Ok(false)
+}
+
 #[cfg(feature = "account")]
 pub mod account;
 #[cfg(any(
@@ -21,6 +32,7 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod actions;
+mod active;
 #[cfg(feature = "activities")]
 pub mod activity;
 mod announce;
@@ -78,10 +90,14 @@ mod native;
 #[cfg(feature = "commands")]
 mod pads;
 mod photo;
+#[cfg(feature = "popover-commands")]
+mod popover_commands;
 mod present;
 mod raster;
 #[cfg(feature = "reader")]
 pub mod reader;
+#[cfg(feature = "gtk-refresh")]
+mod refresh;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
@@ -127,8 +143,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
-#[cfg(all(feature = "reads", feature = "picture-cache"))]
-pub use folders::cached_reads;
+#[cfg(feature = "reads")]
+pub use folders::reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
@@ -199,6 +215,7 @@ struct WindowState {
     parked: Widgets,
     details: details::Details,
     actions: actions::Offered,
+    active: active::Shown,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -215,11 +232,15 @@ pub use origin::run_product as run_origin;
 #[cfg(all(feature = "origin", feature = "script"))]
 pub use origin::run_script_product as run_origin_script;
 
+#[cfg(feature = "sounds")]
+mod sound;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
 #[cfg(feature = "videos")]
 mod video;
+#[cfg(all(feature = "providers", feature = "commands"))]
+pub use start::run_provider_windows;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(all(feature = "query-clock", feature = "commands"))]
@@ -258,6 +279,9 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
+    // GTK asks the last controller of a window first, so a shortcut of the app comes before it.
+    #[cfg(feature = "gtk-refresh")]
+    refresh::hear_key(&window);
     #[cfg(feature = "providers")]
     if let Some((width, height)) = options.size {
         window.set_default_size(width, height);
@@ -410,12 +434,30 @@ async fn session(
         source.attach(None);
         source
     });
-    #[cfg(feature = "commands")]
-    if page {
-        let tx = input.clone();
-        window.connect_is_active_notify(move |w| {
-            let _ = tx.send(Action::Active(w.is_active()));
-        });
+    #[cfg(any(feature = "commands", feature = "app-code-life"))]
+    {
+        #[cfg(feature = "commands")]
+        let watch_active = page;
+        #[cfg(not(feature = "commands"))]
+        let watch_active = false;
+        if watch_active || cfg!(feature = "app-code-life") {
+            let tx = input.clone();
+            window.connect_is_active_notify(move |w| {
+                let active = if cfg!(feature = "app-code-life") {
+                    w.is_active() && w.is_visible()
+                } else {
+                    w.is_active()
+                };
+                let _ = tx.send(Action::Active(active));
+            });
+            #[cfg(feature = "app-code-life")]
+            {
+                let tx = input.clone();
+                window.connect_visible_notify(move |w| {
+                    let _ = tx.send(Action::Active(w.is_active() && w.is_visible()));
+                });
+            }
+        }
     }
     #[cfg(all(feature = "commands", not(feature = "tray")))]
     drop(kept);
@@ -494,6 +536,8 @@ async fn session(
         input: input.clone(),
         events,
         frames: send.clone(),
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     let worker = thread::spawn(move || {
         if let Err(e) = launch(font, channels) {
@@ -547,7 +591,13 @@ async fn session(
         game_output,
         fixed,
         pins: scroll::Pins::watch(&scroll),
-        layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
+        layers: layers::Display::new(
+            &root,
+            &window,
+            input.clone(),
+            options.hint_delays,
+            editors.clone(),
+        ),
         editors,
         groups,
         body: scroll,
@@ -566,6 +616,7 @@ async fn session(
         parked: Widgets::new(),
         details: Default::default(),
         actions: Default::default(),
+        active: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

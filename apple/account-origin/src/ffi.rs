@@ -96,6 +96,19 @@ fn wake_of(host: &Arc<Host>) -> Arc<dyn Fn() + Send + Sync> {
 }
 
 impl Carrier for Host {
+    #[cfg(exact_picture_cache)]
+    fn observe_pictures(&self, account: &exact_auth_oauth::AccountSnapshot) {
+        // SAFETY: the host retains the carrier context until drop.
+        unsafe {
+            exact_apple_session::picture_cache::observe(
+                self.0.context,
+                &account.account_key,
+                account.generation,
+                account.state == AccountState::SignedOut,
+            )
+        }
+    }
+
     fn authorize(&self, url: &str, callback: &str, done: SheetDone) {
         let done = Box::into_raw(Box::new(done)).cast();
         let (u, c) = (url.as_bytes(), callback.as_bytes());
@@ -493,6 +506,7 @@ pub unsafe extern "C" fn exact_account_origin_answered(
         },
         (Err(_), _) => Answer::Failed {
             kind: match status {
+                -5 => FailureKind::Unsent,
                 -4 => FailureKind::Decode,
                 -2 => FailureKind::Timeout,
                 -3 => FailureKind::Refused,

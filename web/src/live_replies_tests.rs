@@ -415,3 +415,131 @@ component App:
     assert!(js.contains("__BESIDE+") && js.contains("assets/face."));
     assert!(!js.contains("/{beside}/"));
 }
+
+/// Every release with several views shares one reader file. A document asks for it in its head only
+/// if it opens with live Markdown, and a client shell leaves that to its script.
+#[test]
+fn only_a_document_that_opens_with_live_markdown_preloads_the_reader() {
+    let publish = |client_shell: bool, routes: &str| {
+        let source = format!(
+            r#"routes nav:
+{routes}
+component App:
+  state draft = "**hello**"
+  state shown = false
+  action edit(v: string):
+    draft = v
+  action show:
+    shown = true
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Show" press=show
+        if shown:
+          text draft markup="markdown"
+      if top(nav).name == "note":
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown"
+      if top(nav).name == "write":
+        textarea bind=draft markup="markdown" aria-label="Source"
+"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let manifest = serde_json::json!({
+            "name": "Test", "app": {"id": "dev.exact.test", "name": "Test"},
+            "web_live_markdown": true, "web_routes": {"client_shell": client_shell},
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        crate::prepare(&request).unwrap().files
+    };
+    let reader = |files: &std::collections::BTreeMap<String, Vec<u8>>| {
+        let mut readers = files
+            .keys()
+            .filter(|name| name.starts_with("assets/reader."));
+        let reader = readers.next().unwrap().clone();
+        assert!(readers.next().is_none());
+        reader
+    };
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+
+    let files = publish(
+        false,
+        "  home \"/\" render=build\n  note \"/note\" render=build\n  write \"/write\" render=build",
+    );
+    let path = reader(&files);
+    for (document, opens) in [
+        ("index.html", false),
+        ("note/index.html", true),
+        ("write/index.html", true),
+    ] {
+        let html = text(&files[document]);
+        assert!(html.contains(&format!("fetch('/{path}'")), "{document}");
+        let link = format!(r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#);
+        assert_eq!(html.contains(&link), opens, "{document}");
+    }
+
+    let files = publish(
+        true,
+        "  home \"/\"\n    note \"/note\"\n    write \"/write\"",
+    );
+    let path = reader(&files);
+    let mut scripts = files.iter().filter(|(name, _)| name.ends_with(".js"));
+    assert!(scripts.any(|(_, js)| text(js).contains(&format!("fetch('/{path}'"))));
+    assert!((files.iter()).all(|(_, bytes)| !String::from_utf8_lossy(bytes).contains("atob(")));
+    assert!(!text(&files["index.html"]).contains(r#"rel="preload" as="fetch""#));
+}
+
+/// The page below another may itself be the Markdown text or the field. A list that a wide window shows
+/// beside its detail is in view.
+#[test]
+fn a_document_does_not_preload_the_reader_for_a_page_that_another_covers() {
+    for (shape, page) in [
+        (
+            "column",
+            "column navigationKey=`${visit.id}`:\n            text draft markup=\"markdown\"",
+        ),
+        (
+            "split",
+            "column navigationKey=`${visit.id}` navigationSplit=280:\n            text draft markup=\"markdown\"",
+        ),
+        ("text", "text draft navigationKey=`${visit.id}` markup=\"markdown\""),
+        (
+            "field",
+            "textarea bind=draft navigationKey=`${visit.id}` markup=\"markdown\" aria-label=\"Source\"",
+        ),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+    about "/about"
+component App:
+  state draft = "**hello**"
+  action edit(v: string):
+    draft = v
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          {page}
+        if visit.name == "about":
+          column navigationKey=`${{visit.id}}`:
+            input value=draft input=edit aria-label="Draft"
+"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let manifest = serde_json::json!({
+            "name": "Test", "app": {"id": "dev.exact.test", "name": "Test"},
+            "web_live_markdown": true,
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let files = crate::prepare(&request).unwrap().files;
+        for (document, preloads) in [("index.html", true), ("about/index.html", false)] {
+            let html = std::str::from_utf8(&files[document]).unwrap();
+            let link = r#"<link rel="preload" as="fetch" href="/assets/reader."#;
+            let expected = preloads || shape == "split";
+            assert_eq!(html.contains(link), expected, "{shape}: {document}");
+        }
+    }
+}

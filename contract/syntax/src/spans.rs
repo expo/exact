@@ -36,6 +36,14 @@ impl<T: VisitSpans> VisitSpans for Vec<T> {
     }
 }
 
+impl VisitSpans for crate::Nodes {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for item in self {
+            item.visit_spans(visit);
+        }
+    }
+}
+
 impl<T: VisitSpans> VisitSpans for Option<T> {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         if let Some(item) = self {
@@ -85,6 +93,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketAnswer,
     crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
@@ -224,7 +233,7 @@ macro_rules! structs {
 }
 structs! {
     FetchAssertion { prefix, method, check }
-    NameSpans { extents, names, sources, margin_values, expressions, collections, vnext }
+    NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
@@ -290,7 +299,9 @@ structs! {
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
-    MutationDecl { name, shape, mode, refreshes, then, failed, span }
+    MutationDecl { name, shape, mode, keep, closes, refreshes, then, failed, span }
+    MutationKeep { ms, owner, span }
+    MutationClose { source, ms, span }
     Param { name, ty, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }
@@ -333,7 +344,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
-        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
@@ -379,8 +390,8 @@ impl VisitSpans for crate::MidiStep {
 record_variants! {
     Stmt {
         Let { name, expr, span }, Assign { target, expr, span }, Command { name, args, span },
-        Send { target, source, args, key, span }, Refresh { target, span },
-        More { target, span }, Retry { target, span },
+        Send { target, source, args, key, span }, Refresh { target, all, visit, span },
+        More { target, span }, Retry { target, visit, span },
         If { cond, then, otherwise, span }, Match { subject, some, none, span },
         MatchArms { subject, outcome, arms, span },
         Call { action, args, body, authored, curried, binding, span },

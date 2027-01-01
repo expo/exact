@@ -11,10 +11,13 @@ use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 mod bounds;
 pub use bounds::Size as ValueSize;
 mod callback;
+mod equality;
 #[cfg(exact_send_keys)]
 mod keys;
 mod pixels;
 mod row_number;
+use equality::{any_number, normalize};
+pub use equality::{equal, equivalent, one_nan, same};
 pub use pixels::{Pixels, MOST_BYTES as PIXELS_BYTES};
 pub use row_number::{row_number, RowNumber};
 pub mod calls;
@@ -31,6 +34,7 @@ pub mod format;
 pub use format::formatting;
 pub mod lists;
 pub use exact_core_route as routes;
+pub use exact_route::PATH_PARAMETER_ERROR;
 mod shared;
 mod steps;
 pub mod strings;
@@ -92,6 +96,8 @@ macro_rules! instruction_traps {
             Constraint(&'static str),
             /// The evaluator's reason for refusing a body on first entry to an arm.
             ArmBindings(String),
+            /// The language whose message table failed on first lookup.
+            InvalidCatalog(String),
             /// A row's initializer left its slot a value the slot does not hold: a number that
             /// is not finite when the value is otherwise of the slot's type, else another kind.
             SlotValue {
@@ -240,6 +246,9 @@ impl Trap {
         match self {
             Self::Question { cause, .. } => cause.message(plan),
             Self::Constraint(message) => (*message).to_owned(),
+            Self::InvalidCatalog(tag) => {
+                format!("Invalid language table `{tag}`. Rebuild the plan.")
+            }
             Self::ArmBindings(reason) => format!(
                 "regions.arm-bindings. Rebuild the plan and its evaluator together ({reason})."
             ),
@@ -272,7 +281,7 @@ impl Trap {
                 format!("the row key contains a non-finite number at byte {pc}")
             }
             Self::PathParameter { pc } => {
-                format!("the path parameter is empty, a dot segment or reserved at byte {pc}")
+                format!("invalid or reserved path at byte {pc}. {PATH_PARAMETER_ERROR}")
             }
             Self::SlotValue { slot, typed } => {
                 let name = plan.str(plan.slots[*slot].name);
@@ -593,6 +602,8 @@ pub enum Demand {
     More,
     Retry,
     MoreOrRetry,
+    /// Ask again for the member whose key is the number with these bits.
+    Visit(u64),
     Refresh,
     /// Forget every answer, show the first value and ask again. The answers can be the last person's.
     Restart,
@@ -605,6 +616,8 @@ impl Demand {
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,
+            // One action runs for one visit. More requests than asked for keep every answer fresh.
+            (Self::Visit(_), _) | (_, Self::Visit(_)) => Self::Refresh,
             _ => Self::MoreOrRetry,
         }
     }
@@ -1412,85 +1425,4 @@ handlers! {
     #[cfg(exact_send_keys)] {
         SendKey => send_key, PendingKey => pending_key,
     }
-}
-
-/// Canonical `Opcode::Eq` value equality (`LLP 1223.002` D1): IEEE-754 numbers
-/// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
-/// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
-pub fn equal(a: &Value, b: &Value) -> Option<bool> {
-    expressions::compare::<false>(a, b)
-}
-
-/// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
-/// or one shared allocation (O(1)).
-#[inline]
-pub fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(a), Value::Number(b)) => a.to_bits() == b.to_bits(),
-        (Value::Bool(a), Value::Bool(b)) => a == b,
-        (Value::Unit, Value::Unit) | (Value::Option(None), Value::Option(None)) => true,
-        (exact_plan::str_value!(), _) => Value::same_str(a, b),
-        (Value::List(a), Value::List(b)) | (Value::Record(a), Value::Record(b)) => {
-            exact_plan::Items::ptr_eq(a, b)
-        }
-        (Value::Option(Some(a)), Value::Option(Some(b))) => alloc::rc::Rc::ptr_eq(a, b),
-        _ => false,
-    }
-}
-
-/// Substitution preserves the sign of zero, including within records and lists.
-pub fn equivalent(a: &Value, b: &Value) -> bool {
-    expressions::compare::<true>(a, b) == Some(true)
-}
-
-fn any_number(value: &Value, test: impl Fn(f64) -> bool + Copy) -> bool {
-    match value {
-        Value::Number(n) => test(*n),
-        Value::List(items) | Value::Record(items) => items.iter().any(|v| any_number(v, test)),
-        Value::Option(Some(inner)) => any_number(inner, test),
-        _ => false,
-    }
-}
-
-/// A value as the core retains it: every NaN in it is the one NaN (LLP 1190 C10). A
-/// value that holds no other NaN is returned as it is, without a copy, after one scan.
-/// One that does is made again along the way to each such NaN alone: the number, and
-/// each list, record and option that holds it. Every value beside that way is the
-/// allocation it was, so an item of a list is the kept item still when another item of
-/// the list holds a NaN.
-pub fn one_nan(value: Value) -> Value {
-    normalize(value, None)
-}
-
-fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
-    // Keep the scalar cases in the collection loop. Only containers recurse.
-    #[inline(always)]
-    fn changed(value: &Value, clean: Option<&exact_plan::Items>) -> Option<Value> {
-        match value {
-            Value::Number(n) if n.is_nan() && n.to_bits() != ONE_NAN => {
-                Some(Value::Number(f64::from_bits(ONE_NAN)))
-            }
-            Value::List(items) => update(items, clean).map(Value::list),
-            Value::Record(items) => update(items, clean).map(Value::record),
-            Value::Option(Some(inner)) => in_option(inner, clean),
-            _ => None,
-        }
-    }
-    fn in_option(v: &Value, clean: Option<&exact_plan::Items>) -> Option<Value> {
-        changed(v, clean).map(Value::some)
-    }
-    fn update(items: &exact_plan::Items, clean: Option<&exact_plan::Items>) -> Option<Vec<Value>> {
-        if clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items)) {
-            return None;
-        }
-        let mut rest = items.iter();
-        let first = rest.find_map(|item| changed(item, clean))?;
-        // No allocation until the first replacement. Keep the clean prefix intact.
-        let mut out = Vec::with_capacity(items.len());
-        out.extend_from_slice(&items[..items.len() - rest.len() - 1]);
-        out.push(first);
-        out.extend(rest.map(|item| changed(item, clean).unwrap_or_else(|| item.clone())));
-        Some(out)
-    }
-    changed(&value, clean).unwrap_or(value)
 }

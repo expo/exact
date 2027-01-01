@@ -110,7 +110,82 @@ static void watchNetwork(EventsApp *app, exact_call *call) {
 EXACT_EXPORT(EventsApp, watchNetwork);
 "#;
 
-    for (file, body) in [("app.rs", app_rs), ("app.c", app_c)] {
+    let app_swift = r#"import ExactApp
+import ExactPackages
+
+final class EventsApp {
+  func watchNetwork() async throws -> String {
+    let stream = try ExactPackages.Device.networkChanges()
+    for try await ev in stream {
+      return "event:\(ev.connection.rawValue):\(Int64(ev.revision))"
+    }
+    throw ExactError.code("E_EOF", "stream ended")
+  }
+}
+
+let exactApp = exactExport(EventsApp.self, "watchNetwork")
+"#;
+    let app_kt = r#"import exact.app.*
+import exact.packages.Device
+
+class EventsApp {
+    suspend fun watchNetwork(): String {
+        Device.networkChanges().use { sub ->
+            val ev = sub.next() ?: throw ExactError.code("E_EOF", "stream ended")
+            return "event:${ev.connection.rawValue}:${ev.revision.toLong()}"
+        }
+    }
+}
+
+val exactApp = exactExport(::EventsApp, "watchNetwork")
+"#;
+    let app_aln = r#"(import exact_app)
+(import exact_packages)
+
+(def exact-sources () -> str "watchNetwork")
+
+(def watch-network () -> Task
+  (task-do
+    (sub <- (pkg-device-network-changes))
+    (res <- (pkg-device-network-changes-next sub))
+    (pkg-unsubscribe sub)
+    (match res
+      ((Err e) (task-fail (AppError-code e) (AppError-message e)))
+      ((Ok opt)
+       (match opt
+         ((None) (task-fail "E_EOF" "stream ended"))
+         ((Some ev)
+          (task-ok (cat "event:" (Device-NetworkState-connection ev) ":"
+                        (number-to-string (f64->int (Device-NetworkState-revision ev)))))))))))
+"#;
+
+    for (file, lang_opt, body, run_web) in [
+        ("app.rs", None, app_rs, true),
+        ("app.c", None, app_c, true),
+        (
+            "app.swift",
+            Some(exact_library_build::Language::Swift),
+            app_swift,
+            false,
+        ),
+        (
+            "app.kt",
+            Some(exact_library_build::Language::Kotlin),
+            app_kt,
+            true,
+        ),
+        (
+            "app.aln",
+            Some(exact_library_build::Language::Alien),
+            app_aln,
+            true,
+        ),
+    ] {
+        if let Some(lang) = lang_opt {
+            if !exact_library_build::test_compiler(lang) {
+                continue;
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("app.json"), app_json).unwrap();
         fs::write(dir.path().join("app.contract"), contract).unwrap();
@@ -123,12 +198,14 @@ EXACT_EXPORT(EventsApp, watchNetwork);
             "{file} hostless package event stream failed: {:?}",
             hostless.findings
         );
-        let web = exact(&["test", "web"], dir.path());
-        assert_eq!(
-            web.exit_code, 0,
-            "{file} web package event stream failed: {:?}",
-            web.findings
-        );
+        if run_web {
+            let web = exact(&["test", "web"], dir.path());
+            assert_eq!(
+                web.exit_code, 0,
+                "{file} web package event stream failed: {:?}",
+                web.findings
+            );
+        }
     }
 }
 
@@ -193,5 +270,129 @@ fn step5c_suite_rows_refuse_seeded_mistakes() {
             0,
             "seeded refresh mutation must fail"
         );
+    }
+
+    // 5. C++, Zig, Laser S, and Blood W1 seeded checks for packages, platform, streams, refresh.
+    let lang_cases: &[(&str, exact_library_build::Language, &str, &str)] = &[
+        (
+            "packages",
+            exact_library_build::Language::Cpp,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Zig,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Laser,
+            "refused:",
+            "bad:",
+        ),
+        (
+            "packages",
+            exact_library_build::Language::Blood,
+            "refused:",
+            "bad:",
+        ),
+        ("platform", exact_library_build::Language::Cpp, "42", "99"),
+        ("platform", exact_library_build::Language::Zig, "42", "99"),
+        ("platform", exact_library_build::Language::Laser, "42", "99"),
+        ("platform", exact_library_build::Language::Blood, "42", "99"),
+        (
+            "streams",
+            exact_library_build::Language::Cpp,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Zig,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Laser,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "streams",
+            exact_library_build::Language::Blood,
+            "30.0",
+            "25.0",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Cpp,
+            "exact::refresh(\"readCounter\");",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Zig,
+            "exact.refresh(call.runtime(), \"readCounter\");",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Laser,
+            "refresh(call_rt(call), \"readCounter\")",
+            "",
+        ),
+        (
+            "refresh",
+            exact_library_build::Language::Blood,
+            "exact.refresh(exact.call_rt(call), \"readCounter\")",
+            "",
+        ),
+    ];
+    for &(cap, lang, from, to) in lang_cases {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let file = lang.file_name();
+        let dir = copy_suite_case(cap, file);
+        let path = dir.path().join(file);
+        let orig = fs::read_to_string(&path).unwrap();
+        assert!(orig.contains(from), "seed `{from}` missing in {cap}/{file}");
+        fs::write(&path, orig.replacen(from, to, 1)).unwrap();
+        assert_ne!(
+            exact(&["test"], dir.path()).exit_code,
+            0,
+            "seeded {cap}/{file} mutation ({from} -> {to}) must fail"
+        );
+    }
+
+    if exact_library_build::test_compiler(exact_library_build::Language::Alien) {
+        // 6. Alien packages, platform, streams, and refresh refuse seeded mistakes (W1).
+        for (cap, from, to) in [
+            (
+                "packages",
+                "(cat \"refused:\" (AppError-code e))",
+                "\"refused:E_WRONG\"",
+            ),
+            ("platform", "\":42\"", "\":99\""),
+            ("streams", "30.0", "25.0"),
+            ("refresh", "(refresh \"readCounter\")", ""),
+        ] {
+            let dir = copy_suite_case(cap, "app.aln");
+            let path = dir.path().join("app.aln");
+            let orig = fs::read_to_string(&path).unwrap();
+            assert!(
+                orig.contains(from),
+                "seed `{from}` missing in {cap}/app.aln"
+            );
+            fs::write(&path, orig.replacen(from, to, 1)).unwrap();
+            assert_ne!(
+                exact(&["test"], dir.path()).exit_code,
+                0,
+                "seeded {cap}/app.aln mutation must fail"
+            );
+        }
     }
 }

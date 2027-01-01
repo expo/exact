@@ -155,10 +155,11 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
+        P::NavigationBarStyle => NotYet("Remove `-exact-navigation-bar-style` outside Android."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
-        P::KeyboardContext => NotYet("Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
+        P::KeyboardContext => Inert("the browser controls keyboard choice for each editor"),
         P::WritingTools => NotYet("Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."),
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
@@ -333,6 +334,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ReturnPresses => Inert("Return already activates the focused control"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
@@ -352,10 +355,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
+        P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
@@ -380,10 +383,12 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
+                || binding.id == PropId::ReturnPresses as u16
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
                 || binding.id == PropId::HidesNavigationBar as u16
+                || binding.id == PropId::KeyboardContext as u16
                 || binding.id == PropId::KeyboardDismissMode as u16
                 || binding.id == PropId::ScrollRestoration as u16
                 || binding.id == PropId::ScrollStart as u16
@@ -558,11 +563,6 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
-/// HTML has no `rel` on a button. The compiler accepts one there only with `role="tab"`.
-fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
-    id == PropId::Rel && tag == "button" && exact_core_plan::rel_search(rel)
-}
-
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -579,9 +579,12 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::relation(value.as_str());
+    }
     if unprinted(id, tag)
+        || id == PropId::Wakelock && value.as_str() == Some("none")
         || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || value.as_str().is_some_and(|rel| search_tab(id, tag, rel))
     {
         return Ok(String::new());
     }
@@ -690,10 +693,7 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if unprinted(id, tag)
-        || id == PropId::ScrollDocument && value == "false"
-        || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
-    {
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
         return Ok(String::new());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
@@ -870,8 +870,8 @@ pub(crate) fn password_type(plan: &Plan, site: usize) -> Result<bool, String> {
     let Some(binding) = binding(plan, site, PropId::Type) else {
         return Ok(false);
     };
-    if let Some(value) = literal(plan, site, PropId::Type) {
-        return Ok(value.eq_ignore_ascii_case("password"));
+    if let Some(types) = crate::control::fixed_input_types(plan, site) {
+        return Ok(types.password);
     }
     let probe = plan.unselected();
     let mut scope = Scope::at_arm(&probe, plan.node(exact_plan::NodesId(site as u32)).arm);
@@ -932,6 +932,9 @@ pub(crate) fn expression_scoped(
     census: &mut crate::census::Census,
     keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::live_relation(plan, code, scope, value);
+    }
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         if value.is_empty() {
@@ -1021,6 +1024,9 @@ pub(crate) fn expression_scoped(
         if let Some(name) = idref::repeated_id(plan, site) {
             return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
         }
+        if let Some(copy) = crate::svg_refs::own_id(plan, site) {
+            return Ok(script_attribute("id", &crate::resource::quote(&copy)));
+        }
     }
     if id == PropId::AlertPart {
         let part: String =
@@ -1036,7 +1042,12 @@ pub(crate) fn expression_scoped(
     {
         return Ok(String::new());
     }
-    let mut value = if inert(id) {
+    let copy = (id == PropId::Href && ns == super::nodes::SVG)
+        .then(|| crate::svg_refs::live_href(plan, site, code, scope))
+        .flatten();
+    let mut value = if let Some(href) = copy {
+        href
+    } else if inert(id) {
         value.to_owned()
     } else {
         retained()?
@@ -1045,6 +1056,9 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::Wakelock {
+        return Ok(crate::wakelock::live(plan, site, value));
+    }
     if id == PropId::AccessibilityKeyShortcuts {
         if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
             return Ok(script_attribute("aria-keyshortcuts", &keys));
@@ -1268,22 +1282,10 @@ pub(crate) fn attribute_at(
         return Err(RASTER_TINT.into());
     }
     let target_id = |target: usize, name: &str| -> Result<String, String> {
-        if idref::repeated_id(plan, target).is_none() || idref::linked_part(plan, target) {
+        if idref::repeated_id(plan, target).is_none() || idref::plain_part(plan, target) {
             return Ok(name.into());
         }
-        let by_site = ids.by_site.get_or_init(|| {
-            let mut index = std::collections::BTreeMap::<_, Vec<_>>::new();
-            for (view, site, path) in runner.view_sites_all() {
-                index.entry(site.0 as usize).or_default().push((view, path));
-            }
-            index
-        });
-        let found: Vec<_> = by_site
-            .get(&target)
-            .into_iter()
-            .flatten()
-            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
-            .collect();
+        let found = ids.views.around(runner, &path, target);
         if found.len() != 1 {
             return Err(format!("id reference {name:?} from site {site} matches {} instances of target site {target}; keep exactly one in this row",found.len()));
         }
@@ -1318,6 +1320,17 @@ pub(crate) fn attribute_at(
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(html_attribute(name, &resolved.join(" ")));
     }
+    if id == PropId::Href && ns == super::nodes::SVG {
+        let copy = crate::svg_refs::published_href(
+            plan,
+            site,
+            value.as_str().unwrap_or_default(),
+            |targets, name| ids.views.row_copy(plan, runner, node.id, targets, name),
+        );
+        if let Some(href) = copy {
+            return Ok(html_attribute("href", &href));
+        }
+    }
     // Keep the first copy's fragment target. Both the dialog and its direct
     // child know the dialog's view ID, so later copies need no row search.
     let mut alert_id = |part, dialog| -> Result<String, String> {
@@ -1342,10 +1355,10 @@ pub(crate) fn attribute_at(
         } else {
             let name = value.as_str().ok_or("id needs text")?;
             // A browser looks for the plain name. The opening document shows one visit.
-            if idref::repeated_id(plan, site).is_some() && !idref::linked_part(plan, site) {
+            if idref::repeated_id(plan, site).is_some() && !idref::plain_part(plan, site) {
                 format!("{name}@{:?}", node.id)
             } else {
-                name.to_owned()
+                crate::svg_refs::own_id(plan, site).unwrap_or_else(|| name.to_owned())
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));

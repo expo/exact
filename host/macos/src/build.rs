@@ -32,9 +32,8 @@ use crate::{plist::render_plan_plist, select, MacosAppConfig, MacosBuildOptions,
 use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
-        app_code, build_target_core_archive,
-        build_target_origin_archive_with_options as build_origin,
-        build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
+        app_code, build_macos_world_archive as build_world, build_target_core_archive,
+        build_target_origin_archive_with_options as build_origin, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
@@ -281,8 +280,13 @@ pub fn embedded_swift_mapped(
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
         "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
+    if let Some((_, message)) = delivery::check_mac(plan, app, false) {
+        return Err(message);
+    }
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
+    reject_if!(config.picture_cache.is_some() =>
+        "Remove host.macos.pictureCache or build a standalone app. An embedded session supplies its own transport.");
     config.validate_workspace(plan)?;
     reject_if!(config.workspace.as_ref().is_some_and(|w| w.save_button.is_some()) =>
         "An embedded session owns its app calls. Remove host.macos.workspace.saveButton or build a standalone app so the Mac can track the save.");
@@ -605,6 +609,27 @@ enum Product {
     Update,
 }
 
+fn select_session(
+    app: &PresentedApp,
+    config: &mut MacosAppConfig,
+    release: bool,
+    dir: &Path,
+    manifest: &serde_json::Value,
+) -> SelectedPlan {
+    let services = config
+        .app_code
+        .then(|| app_code::services_need(dir, manifest))
+        .unwrap_or_default();
+    // The display callback and refresh handler both enter Session directly.
+    // A list worker owns a different session type on its engine thread.
+    if services.streams || services.refresh {
+        config.worker_engine = false;
+    }
+    let mut selected = app.select(config, release);
+    selected.archive_plan.app_services = services;
+    selected
+}
+
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
     selected.archive_plan.mac_updates = updates;
     selected.worlds = worlds;
@@ -640,7 +665,9 @@ fn build_compiled(
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
     let standalone = !use_pack && origin.is_none();
     let admitted = config.workspace_columns(plan);
-    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan, standalone)) {
+    if let Err(refusal) =
+        admitted.and_then(|_| config.admit_document(plan, origin.is_some(), use_pack))
+    {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
@@ -696,7 +723,13 @@ fn build_compiled(
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
         && contract::delivery_file(app_dir).is_file();
-    let mut selected = compiled.select(&mut config, options.release);
+    let mut selected = select_session(
+        &compiled,
+        &mut config,
+        options.release,
+        app_dir,
+        &manifest.json,
+    );
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
@@ -707,7 +740,6 @@ fn build_compiled(
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
-        selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = (compiled.account.is_none()
@@ -831,7 +863,10 @@ fn build_compiled(
     } else {
         given.read_shaders(plan, app_dir, standalone)?;
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
+        build_world(
+            app_dir, &given, macos_target_triple(), &work_dir,
+            options.release, packages, config.app_code,
+        ));
         if let Some((archive, rows)) = world {
             if let Some(folders) =
                 exact_apple_tool::build::capture_folders(plan, &manifest.json, &rows)?
@@ -862,6 +897,7 @@ fn build_compiled(
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release
+        && selected.picture_cache.is_none()
         && packages.declared_widgets().is_none()
         && ordinary_core
         && manifest.data_actor().is_empty()
@@ -1100,9 +1136,16 @@ fn build_compiled(
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        let (objs, flags) = code.objects_with_flags(true)?;
-        swift_args.extend(path_args(objs));
-        swift_args.extend(flags);
+        let linked = code.objects_with_assets(true)?;
+        swift_args.extend(path_args(linked.objects));
+        swift_args.extend(linked.link_flags);
+        code.stage_assets(
+            &linked.resource_bundles,
+            &linked.frameworks,
+            &stage_bundle,
+            &swift_triple,
+            &mut swift_args,
+        )?;
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));

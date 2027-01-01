@@ -42,6 +42,12 @@ impl Viewport {
             Input::Wheel(..) if message.version >= self.wheel_since => message.input,
             #[cfg(feature = "shell")]
             Input::Pan(..) if message.version < self.wheel_since => Input::Tick,
+            #[cfg(feature = "pull-refresh")]
+            Input::Pull(.., puller)
+                if puller != Puller::Lifted && message.version < self.wheel_since =>
+            {
+                Input::Tick
+            }
             // A key goes to the focus, wherever that is now.
             #[cfg(feature = "shell")]
             Input::Stroke(..) if message.version != 0 => message.input,
@@ -166,7 +172,23 @@ impl Targets {
         press: Option<u64>,
         told: display::host::pages::Told,
     ) -> Option<Message> {
-        let first = self.reports.add(document, press, told);
+        self.asked(document, press, told, None)
+    }
+
+    /// The same for a step that waits under a number. `Ask::Answer` says whether it may go on.
+    pub fn asked(
+        &self,
+        document: u64,
+        press: Option<u64>,
+        told: display::host::pages::Told,
+        step: Option<u64>,
+    ) -> Option<Message> {
+        let first = self.reports.add(crate::frames::Report {
+            document,
+            press,
+            told,
+            step,
+        });
         first.then(|| self.capture(Input::Tick))
     }
 

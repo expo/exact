@@ -235,6 +235,22 @@ pub struct LocalCall {
     late: std::collections::VecDeque<(u64, Result<Vec<u8>, CallFailure>)>,
 }
 
+/// Installing the adapter is the only reference to generator cleanup. Hosts that never
+/// call `with_local_streams` leave that code out of the binary.
+#[derive(Clone, Copy)]
+pub(super) struct Streams(fn(&mut Invocation));
+
+impl Streams {
+    pub(super) fn new() -> Self {
+        Self(|call| {
+            // A cleanup that ran out of time or memory leaves a VM that no later call can use.
+            if let Err(fault) = call.close_reader() {
+                call.engine.finalize_fault(fault);
+            }
+        })
+    }
+}
+
 struct Invocation {
     engine: IbexEngine,
     host: Rc<RefCell<Host>>,
@@ -243,14 +259,18 @@ struct Invocation {
     result: Option<Shape>,
     exports: usize,
     promise: usize,
-    /// Whether an async iterator answers with each of its values.
-    streams: bool,
+    streams: Option<Streams>,
     reader: Option<values::Reader>,
     shell_pool: Weak<RefCell<Option<Vm>>>,
 }
 
 impl Drop for Invocation {
     fn drop(&mut self) {
+        if let Some(Streams(close)) = self.streams {
+            if self.reader.is_some() && !self.engine.is_retired() {
+                close(self);
+            }
+        }
         if self.engine.is_retired() || !self.engine.last_used_template() {
             return;
         }
@@ -273,6 +293,27 @@ impl Drop for Invocation {
 }
 
 impl IbexAppCarrier {
+    /// The generated iterator passes the stream prefix and operation separately or
+    /// as one constant. A Contract subscription leaves neither in the script.
+    pub fn reads_local_streams(bytes: &[u8]) -> bool {
+        let Ok(module) = crate::verified_module(bytes) else {
+            return false;
+        };
+        let Ok(view) = ibex_bc::verify_module_header(module.ibc) else {
+            return false;
+        };
+        let mut host = false;
+        let mut stream = false;
+        for i in 0..view.header.num_strings {
+            match view.string_entry(i).map(|entry| entry.raw) {
+                Some(name) if name == crate::TURN_HOST_GLOBAL.as_bytes() => host = true,
+                Some(op) if op.starts_with(STREAM.as_bytes()) => stream = true,
+                _ => {}
+            }
+        }
+        host && stream
+    }
+
     pub fn start_local_call(&self, source: &str, args: &[u8]) -> LocalCall {
         self.start_issued(None, source, args, None, |_| {})
     }
@@ -397,7 +438,8 @@ impl LocalCall {
                 .to_call_failure(&state.source)),
         };
         self.reply = Some(Reply::Called(result));
-        if state.streams {
+        if state.streams.is_some() {
+            state.reader = None;
             self.left = std::mem::take(&mut state.host.borrow_mut().requests);
         }
         self.running = None;
@@ -459,7 +501,7 @@ impl Host {
             Some(cached) => cached.clone(),
             None => {
                 let built = Rc::new(
-                    Host::build_allowed(&carrier.plan, carrier.streams)
+                    Host::build_allowed(&carrier.plan, carrier.streams.is_some())
                         .map_err(|detail| RuntimeFault::BadArguments { detail })?,
                 );
                 let _ = carrier.local_allowed.set(built.clone());
@@ -1234,6 +1276,55 @@ mod tests {
             !carrier.release_idle_vm(),
             "a call returned its VM to a different engine"
         );
+    }
+
+    /// `run(0)` waits for a module and `run(1)` holds a value until `cleanup` runs.
+    fn open_reader(cleanup: &str, runaway_timeout_ms: u64) -> IbexAppCarrier {
+        let source = r#"
+            let reject;
+            export async function* run(id) {
+                try {
+                    if (id) yield id;
+                    __exact_turn_host("local/probe#wait", "{}");
+                    await new Promise((_, no) => { reject = no; });
+                } finally {
+                    CLEANUP
+                }
+            }
+            export function __exactLocalPump() {
+                const reply = __exact_turn_host("poll", "");
+                if (reply) reject(Error(reply));
+                return !!reply;
+            }
+        "#;
+        let config = EngineConfig {
+            runaway_timeout_ms,
+            ..EngineConfig::default()
+        };
+        open_with(&source.replace("CLEANUP", cleanup), config).with_local_streams()
+    }
+
+    #[test]
+    fn retiring_a_reader_runs_finally_once_at_await_and_yield() {
+        let limit = EngineConfig::default().runaway_timeout_ms;
+        let carrier = open_reader(r#"console.log("finally", id);"#, limit);
+        for id in [0., 1.] {
+            let mut call = start(&carrier, id);
+            assert_eq!(call.take_requests().len(), usize::from(id == 0.));
+            assert_eq!(call.take_value().is_some(), id == 1.);
+            let host = call.running.as_ref().unwrap().engine.host_state.clone();
+            drop(call);
+            assert_eq!(host.borrow().console_lines, [format!("[log] finally {id}")]);
+        }
+    }
+
+    #[test]
+    fn a_runaway_finally_does_not_return_its_vm() {
+        let mut carrier = open_reader("while (true) {}", 200);
+        for id in [0., 1.] {
+            drop(start(&carrier, id));
+            assert!(!carrier.release_idle_vm(), "run({id}) kept its VM");
+        }
     }
 
     /// An iterator gives one value for each pull, and a reply that comes in between waits.

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use contract_syntax::Span;
+use contract_syntax::{inline::Refusal, Span};
 
 use crate::holes::HoleInfo;
 use crate::surface_arguments::SurfaceArguments;
@@ -35,6 +35,12 @@ impl TypeError {
     pub(crate) fn dependent_if(mut self, dependent: bool) -> Self {
         self.dependent = dependent;
         self
+    }
+}
+
+impl Refusal for TypeError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
     }
 }
 

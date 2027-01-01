@@ -4,6 +4,15 @@ use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_plan::BindingKey;
 use exact_schema::StyleId;
 
+pub fn menu_picture_swift(selected: bool) -> &'static str {
+    if selected {
+        include_str!("../../../scene/MenuPicture.swift")
+    } else {
+        "let menuPicturesLinked = false\n\
+         @inline(__always) func menuPicture(_: AnyObject, _: String, pixels: CGFloat) -> CGImage? { nil }\n"
+    }
+}
+
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
     image_readers(data, cache_only, false)
@@ -39,6 +48,112 @@ struct SourcePictures {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PictureCache {
+    account: Option<String>,
+    sources: Vec<String>,
+    #[serde(skip)]
+    secret: String,
+}
+
+impl PictureCache {
+    pub(crate) const LOCAL_IOS: &str = "Remove host.ios.pictureCache from this collection. It needs an account partition or an app without a collection.";
+
+    pub(crate) fn check_ios(
+        &self,
+        plan: &exact_plan::Plan,
+        is_origin: bool,
+        account: bool,
+    ) -> std::result::Result<(), String> {
+        if is_origin && !account {
+            return Err(Self::LOCAL_IOS.into());
+        }
+        self.check(plan, account)
+    }
+
+    pub fn read(
+        manifest: &serde_json::Value,
+        host: &str,
+    ) -> std::result::Result<Option<Self>, String> {
+        let Some(raw) = manifest["host"][host].get("pictureCache") else {
+            return Ok(None);
+        };
+        if manifest["app"]["id"].as_str().is_none_or(str::is_empty) {
+            return Err(format!("Set a unique app.id for host.{host}.pictureCache."));
+        }
+        let mut setting: Self = serde::Deserialize::deserialize(raw)
+            .map_err(|why| format!("host.{host}.pictureCache: {why}"))?;
+        setting.secret = manifest["auth"]["secret"]
+            .as_str()
+            .unwrap_or_default()
+            .into();
+        Ok(Some(setting))
+    }
+
+    pub fn check(&self, plan: &exact_plan::Plan, signed: bool) -> std::result::Result<(), String> {
+        if signed {
+            if self.account.is_some() {
+                return Err(
+                    "Remove pictureCache.account. The account partition supplies the signed-in ID."
+                        .into(),
+                );
+            }
+            exact_core_plan::picture_cache::check_partition(plan, &self.sources, &self.secret)
+        } else {
+            exact_core_plan::picture_cache::check(
+                plan,
+                self.account.as_deref().unwrap_or(""),
+                &self.sources,
+            )
+            .map(drop)
+        }
+    }
+
+    fn link(&self, header: &mut String, swift: &mut String, mac: bool, account: bool) {
+        *header += "void exact_request_picture_source(const void *, void *, void (*)(void *, const uint8_t *, size_t, bool, uint64_t));\n";
+        let owner = if account {
+            "AccountOriginCarrier"
+        } else {
+            "URLCarrier"
+        };
+        let observe = if account {
+            "entries.keptPictures.observeLogin"
+        } else {
+            "keptPictures.observe"
+        };
+        if !mac {
+            if account {
+                *swift += include_str!("../../../transport/KeptPictures.swift");
+            } else {
+                *swift += "import ExactTransport\n";
+            }
+        }
+        let state = self.account.as_deref().unwrap_or("");
+        let sources = &self.sources;
+        *swift += &format!(
+            r#"
+@_cdecl("exact_picture_state")
+func pictureState(_ length: UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8> {{
+  let name: StaticString = {state:?}
+  length.pointee = name.utf8CodeUnitCount
+  return name.utf8Start
+}}
+@_cdecl("exact_picture_observe")
+func observePictures(_ context: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int, _ version: UInt64, _ clear: Bool) {{
+  let owner = Unmanaged<{owner}>.fromOpaque(context).takeUnretainedValue()
+  owner.{observe}(Data(bytes: bytes, count: count), version: version, clear: clear)
+}}
+func keptSourcePictures() -> KeptPictures {{
+  KeptPictures(sources: {sources:?}) {{ request, context, read in
+    exact_request_picture_source(request, context, read)
+  }}
+}}
+"#
+        );
+    }
+}
+
 /// Select the same ImageIO reader on both hosts, including for a resource whose
 /// view reads only its dimensions.
 pub fn link_source_pictures(
@@ -47,12 +162,16 @@ pub fn link_source_pictures(
     mac: bool,
     images: bool,
     account: bool,
+    cache: Option<&PictureCache>,
 ) {
     *header += "bool exact_request_picture(const void *, void *, void (*)(void *));\n";
     if !images {
         *swift += include_str!("../../../image-pipeline/ImagePixels.swift");
     }
     *swift += include_str!("../../../image-pipeline/SourcePictures.swift");
+    if let Some(cache) = cache {
+        cache.link(header, swift, mac, account);
+    }
     let loader = if mac {
         "macWindowImages(host).loader"
     } else {
@@ -63,6 +182,9 @@ pub fn link_source_pictures(
   let store = SourcePictures()
   entries.picture = store.receive
 "#;
+        if cache.is_some() {
+            *swift += "  entries.keptPictures = keptSourcePictures()\n";
+        }
         if images {
             *swift += &format!("  entries.showPictures = {{ view in if let host = view as? SessionView {{ {loader}.pictures = store }} }}\n");
         }
@@ -78,7 +200,12 @@ pub fn link_source_pictures(
         } else {
             "SourcePictures()".into()
         };
-        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive }}\n");
+        let keep = if cache.is_some() {
+            "\n  owner.carrier.keptPictures = keptSourcePictures()\n"
+        } else {
+            ""
+        };
+        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive{keep} }}\n");
     }
 }
 
@@ -147,6 +274,24 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 }
 
 impl swift_hooks::SwiftHooks {
+    pub(super) fn link_source_pictures(
+        &self,
+        header: &mut String,
+        swift: &mut String,
+        account: bool,
+    ) {
+        if self.source_pictures {
+            link_source_pictures(
+                header,
+                swift,
+                false,
+                self.images,
+                account,
+                self.picture_cache.as_ref(),
+            );
+        }
+    }
+
     pub(super) fn needs_app_files(&self, config: &CoreArchivePlan) -> bool {
         self.images
             || self.video
@@ -202,6 +347,7 @@ impl swift_hooks::SwiftHooks {
                 config.modal_panels,
                 config.shared_labels,
                 config.backdrop_colour,
+                config.platform_paint,
             )?;
             if config.uniform {
                 // The renderer calls this from C, for which an untyped alias is a closure.
@@ -364,7 +510,7 @@ const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 /// The image consumer has the same C surface, selected by its generated host registry.
 #[cfg(test)]
 pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission, modal_panels, false, false)
+    image_api_from(SESSION_HEADER, admission, modal_panels, false, false, false)
 }
 fn image_api_from(
     source: &str,
@@ -372,7 +518,11 @@ fn image_api_from(
     modal_panels: bool,
     shared_labels: bool,
     backdrop: bool,
+    platform: bool,
 ) -> Result<(String, String)> {
+    // Only the shared snapshot and revision exports are declared in Session.h.
+    let shared =
+        |name: &str| name.starts_with("exact_snapshot_") || name.starts_with("exact_revision_");
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -381,9 +531,16 @@ fn image_api_from(
         for line in implementation.lines() {
             if let Some(declaration) = line.strip_prefix("pub unsafe extern \"C\" fn ") {
                 let name = declaration.split('(').next().unwrap();
-                let count = source.matches(&format!("{name}(")).count();
+                if !shared(name) {
+                    continue;
+                }
+                // `host_hooks` adds the optional choice declarations.
+                let count = [source, selection::CHOICE_HEADER]
+                    .iter()
+                    .map(|header| header.matches(&format!("{name}(")).count())
+                    .sum::<usize>();
                 reject_if!(count != 1 =>
-                    "image export {name} has {count} declarations; restore exactly one in Session.h");
+                    "image export {name} has {count} declarations; restore exactly one in Session.h or CHOICE_HEADER");
             }
         }
     }
@@ -407,11 +564,14 @@ fn image_api_from(
             .ok_or("C image export has no parameters; restore its declaration")?
             + start;
         let name = &line[start..end];
-        if !name.starts_with("exact_snapshot_") && !name.starts_with("exact_revision_") {
+        if !shared(name) {
             continue;
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>
             "image export {name} must have one declaration; restore Session.h");
+        if !platform && name.ends_with("_platform_paint") {
+            continue;
+        }
         if !backdrop && name == "exact_snapshot_backdrop_colour" {
             continue;
         }

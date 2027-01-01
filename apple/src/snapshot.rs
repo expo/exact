@@ -8,6 +8,55 @@ use exact_scene::{Authored, Entry, Font, Node, Role, Side, Snapshot, Table, Text
 use std::collections::BTreeSet;
 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
 pub mod ahead;
+
+/// # Safety
+/// The snapshot is live and unchanged for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_controlled(raw: *const c_void, root: u32) -> bool {
+    exact_scene::choices::controlled(&(*raw.cast::<Held>()).scene, root)
+}
+
+/// # Safety
+/// The revision is live and unchanged for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_references_changed(raw: *const c_void) -> bool {
+    let revision = &*raw.cast::<exact_scene::Revision>();
+    !revision.combo_references.is_empty()
+        || revision
+            .removals
+            .iter()
+            .any(|r| r.table == Table::ComboReference as u32)
+}
+
+/// An item id, -1 to leave the key alone, or -2 to press the focused item.
+///
+/// # Safety
+/// The snapshot stays live and unchanged. Both slices are readable for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_key(
+    raw: *const c_void,
+    root: u32,
+    ids: *const u32,
+    count: usize,
+    focused: u32,
+    bytes: *const u8,
+    len: usize,
+    typing: bool,
+) -> i64 {
+    use exact_scene::choices::{choice_key, Choice};
+    let Ok(key) = read(bytes, len) else { return -1 };
+    let scene = &(*raw.cast::<Held>()).scene;
+    let stops = core::slice::from_raw_parts(ids, count);
+    match choice_key(scene, root, stops, focused, key, typing) {
+        Choice::Focus(id) => i64::from(id),
+        Choice::Ignore => -1,
+        Choice::Press => -2,
+    }
+}
+
 #[derive(Default)]
 pub struct Held {
     pub(crate) scene: Snapshot,
@@ -966,6 +1015,21 @@ pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut us
     title.map_or(ptr::null(), str::as_ptr)
 }
 
+/// # Safety
+/// Consumer and count are live. The title is borrowed until apply. Null means absent.
+#[cfg(all(exact_host_appkit, exact_scene_admission, exact_mac_presenter_title))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_presenter_title(
+    raw: *const c_void,
+    page: u32,
+    count: *mut usize,
+) -> *const u8 {
+    let h = &*raw.cast::<Held>();
+    let title = h.scene.presenter_title(page, || h.ensure_all());
+    *count = title.map_or(0, str::len);
+    title.map_or(ptr::null(), str::as_ptr)
+}
+
 #[cfg(not(exact_text_root))]
 #[test]
 fn reading_orders_survive_moves_but_follow_inert_nodes_and_roots() {
@@ -1162,4 +1226,74 @@ pub unsafe extern "C" fn exact_snapshot_backdrop_colour(
     };
     *count = name.len();
     name.as_ptr()
+}
+
+/// # Safety
+/// The snapshot and count are live. The name is borrowed until the next apply.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_platform_paint(
+    raw: *const c_void,
+    node: u32,
+    ink: bool,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let name = if ink {
+        scene.row::<exact_scene::PlatformInk>(node).map(|(_, s)| s)
+    } else {
+        scene
+            .row::<exact_scene::PlatformBackground>(node)
+            .map(|(_, s)| s)
+    };
+    *count = name.map_or(0, String::len);
+    name.map_or(ptr::null(), |s| s.as_ptr())
+}
+
+/// # Safety
+/// The snapshot must stay live while the caller borrows the names.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_detail_platform_paint(
+    raw: *const c_void,
+    node: u32,
+    lines: bool,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let names = if lines {
+        scene
+            .row::<exact_scene::PlatformLines>(node)
+            .map(|(_, s)| s)
+    } else {
+        scene
+            .row::<exact_scene::PlatformStops>(node)
+            .map(|(_, s)| s)
+    };
+    *count = names.map_or(0, String::len);
+    names.map_or(ptr::null(), |s| s.as_ptr())
+}
+
+/// # Safety
+/// The revision and context must remain live for the visit.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_revision_platform_paint(
+    raw: *const c_void,
+    context: *mut c_void,
+    visit: extern "C" fn(*mut c_void, u32),
+) {
+    let revision = &*raw.cast::<Revision>();
+    for row in &revision.platform_lines {
+        visit(context, row.node);
+    }
+    for row in &revision.platform_stops {
+        visit(context, row.node);
+    }
+    for row in &revision.platform_inks {
+        visit(context, row.node);
+    }
+    for row in &revision.platform_backgrounds {
+        visit(context, row.node);
+    }
 }

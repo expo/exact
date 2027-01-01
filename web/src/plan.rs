@@ -281,6 +281,7 @@ pub(crate) struct Facts {
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
+    pub(crate) svg_definitions: OnceCell<crate::svg_refs::Definitions>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
@@ -419,6 +420,8 @@ pub(crate) struct Facts {
     pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
+    /// The `host.web.pictureCache` of the app.
+    pub(crate) kept_pictures: Option<Arc<crate::kept_pictures::KeptPictures>>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
@@ -432,7 +435,7 @@ pub(crate) struct Facts {
     pub(crate) mode_literals: RefCell<BTreeMap<(u32, u32), Option<String>>>,
     pub(crate) mode_tuples: RefCell<BTreeMap<u32, crate::mode::Tuples>>,
     pub(crate) window_pins: OnceCell<bool>,
-    pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
+    pub(crate) list_windows: OnceCell<crate::list_window::Windows>,
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Arc<Vec<crate::mode::Ink>>, String>>,
@@ -561,6 +564,7 @@ impl Facts {
             tab_keys,
             route_options,
             app_id,
+            kept_pictures,
             tx_split,
             release_single_session,
             asset_dims,
@@ -583,6 +587,7 @@ impl Facts {
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.app_id.clone_from(&self.app_id);
+        target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {
@@ -1200,12 +1205,13 @@ impl<'p> Plan<'p> {
         &self,
         url: &str,
         locale: &exact_plan::LocalesRow,
+        ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let locale = exact_plan::Value::str(self.str(locale.name));
         let slots: Vec<_> = crate::texts::writes(self)
             .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
             .collect();
-        self.settle(url, &slots, false)
+        self.settle(url, &slots, ordinals)
     }
 
     fn settle(

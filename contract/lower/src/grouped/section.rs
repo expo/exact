@@ -1,4 +1,5 @@
 use super::*;
+use contract_syntax::Nodes;
 
 /// Whether a section's `display` only shows or hides it: `"block"` or
 /// `"none"`, written or chosen between, or unset (the side of a class choice
@@ -84,7 +85,7 @@ pub(super) fn section(
             tag: "view".into(),
             positional: Vec::new(),
             attrs: vec![m("margin-bottom", metric, span)],
-            children: Vec::new(),
+            children: Nodes::new(),
             span,
             instance: *instance,
         })
@@ -228,10 +229,31 @@ pub(super) fn section(
         }
     }
     if cardless {
-        if let Some(c) = own.iter().find(|a| a.name == "class") {
+        // The section's own `background-color` goes, so it hides none of its class's.
+        let rest = own.iter().filter(|a| a.name != "background-color");
+        let rest: Vec<_> = rest.cloned().collect();
+        let paints = |a: &Attr| {
+            let rows = crate::anatomy::rows_of(a);
+            let background = a.name == "backgroundMaterial"
+                || rows.contains(&StyleId::BackgroundColor)
+                || rows.contains(&StyleId::BackgroundImage);
+            let mut values = Vec::new();
+            crate::theme::leaves(&a.value, &mut Vec::new(), &mut values);
+            background
+                && !values.iter().all(|v| match v {
+                    Expr::None(_) => true,
+                    Expr::Str(v, _) => v == "transparent" || v == "none",
+                    _ => false,
+                })
+        };
+        let painted = class.classed(&rest).into_iter().find(paints);
+        if let (Some(a), Some(c)) = (painted, own.iter().find(|a| a.name == "class")) {
             return err(
                 "lower-grouped-list",
-                "a section without its card takes no `class`: a class's background would show through",
+                format!(
+                    "a section without its card takes no `{}` from its `class`: the background would show through",
+                    a.name
+                ),
                 c.span,
             );
         }
@@ -443,6 +465,9 @@ pub(super) fn section(
     if !cardless {
         group.push(m("row-gap", "separator-gap", span));
     }
+    if cardless {
+        group.push(crate::system_spacing::wrapper(span));
+    }
     group.push(s("overflow", "hidden", span));
     // The card casts the shadow; the section also contains its header and footer.
     if !shadows.is_empty() {
@@ -457,7 +482,12 @@ pub(super) fn section(
         },
         ..class
     };
-    let mut styled = |n: &Node| Ok(swipe_rows::grouped(n, &|n| row(n, !cardless, class)));
+    let classed = |attrs: &[Attr]| class.classed(attrs);
+    let mut styled = |n: &Node| {
+        Ok(swipe_rows::grouped(n, &classed, &|n| {
+            row(n, !cardless, class)
+        }))
+    };
     let body = rows
         .iter()
         .map(|r| over(r, &mut styled))
@@ -470,7 +500,7 @@ pub(super) fn section(
         tag: "column".into(),
         positional: Vec::new(),
         attrs: group,
-        children: body,
+        children: body.into(),
         span,
         instance: *instance,
     });
@@ -481,7 +511,7 @@ pub(super) fn section(
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: sheet,
-        children: out,
+        children: out.into(),
         span,
         instance: *instance,
     })

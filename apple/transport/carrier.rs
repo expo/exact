@@ -36,6 +36,10 @@ macro_rules! session_transport {
             let e = s
                 .engine()
                 .expect("transport session did not boot; recreate it with a valid plan");
+            #[cfg(exact_picture_cache)]
+            if let Some(account) = exact_apple_session::picture_cache::account(&e.engine) {
+                exact_apple_session::picture_cache::observe(context, account, 0, false);
+            }
             for ticket in e.take_cancelled() {
                 abort(context, ticket);
             }
@@ -363,4 +367,23 @@ mod registry {
         };
     }
     apple_links!(request_exports);
+}
+
+#[test]
+fn failure_codes_keep_their_meanings() {
+    for (code, expected) in [
+        (0, FailureKind::Network),
+        (1, FailureKind::Refused),
+        (2, FailureKind::Timeout),
+        (3, FailureKind::Decode),
+        (4, FailureKind::Unsent),
+    ] {
+        // SAFETY: the box is made by the first call and taken once.
+        let reply =
+            unsafe { Box::from_raw(exact_carrier_failure(c"x".as_ptr(), code).cast::<Reply>()) };
+        assert!(
+            matches!(*reply, Reply::Failed { kind, .. } if kind == expected),
+            "{code}"
+        );
+    }
 }

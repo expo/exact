@@ -5,6 +5,7 @@ pub(super) fn link(
     mut action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
     let BuildInputs {
+        products,
         options,
         app,
         source,
@@ -232,6 +233,8 @@ pub(super) fn link(
             &own,
         )?;
         hooks.images = images;
+        hooks.picture_cache =
+            images::PictureCache::read(&manifest.json, "ios").map_err(Failure::check)?;
         hooks.image_events = image_events;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident, &mut sources);
@@ -431,15 +434,26 @@ pub(super) fn link(
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
-        sources.swift(
-            hooks.focus_pairs && hooks.field && origin.is_none(),
-            "focus/FocusPairs",
-        );
-        let native_input = captured_inputs::add_event_sources(
+        let observe_fields = origin.is_none() || hooks.control_events;
+        if observe_fields {
+            hooks.link_focus_pairs(&mut sources, key_surface);
+        }
+        let mut delivery_header = String::new();
+        let secrets =
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
+        delivery_json = delivery::prepare_ios(
+            (&bundle, app_dir),
+            (&plan, &manifest),
+            &own.packages,
+            (secrets, app_code),
+            (&mut delivery_header, &mut sources),
+        )?;
+        own.config.uikit.delivery_check = delivery_json.is_some();
+        let other_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
-            hooks.field && origin.is_none(),
-            reloadable || canvas_field_events,
+            hooks.field && observe_fields,
+            reloadable || canvas_field_events || hooks.control_events,
             hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
@@ -449,7 +463,6 @@ pub(super) fn link(
                 || own.config.composition
                 || own.config.selection_events
                 || canvas_field_events
-                || image_events.any()
                 || own.config.playback.reports()
                 || own.config.reader
                 || own.config.reveal_results
@@ -458,6 +471,8 @@ pub(super) fn link(
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
+        sources.swift(image_events.any() && !other_input, "swift/NativeInput");
+        let native_input = other_input || image_events.any();
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
         let main_thread_host = hooks.reads_native_rows()
@@ -467,7 +482,7 @@ pub(super) fn link(
             || flags.nav_chrome
             || flags.field_policy
             || media
-            || image_events.any();
+            || image_events.any() && (other_input || !own.separate_image_events(origin.is_some()));
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
             || own.config.uniform
@@ -523,7 +538,7 @@ pub(super) fn link(
             let lists = is_resident || selection::reports(&plan);
             prebuilt::registry(every_row, lists, &bytes)?
         };
-        let navigation = router || dynamic_core;
+        let navigation = router || dynamic_core || plan.has_kept_mutations();
         let late_bar = navigation && (reloadable || selection::late_bar(&plan));
         sources.swift(late_bar, "system-bars/FirstBar");
         sources.swift(
@@ -541,20 +556,12 @@ pub(super) fn link(
             sources.sdk_swift(owner.sidebar, "panes/TabSidebar", &sdk)?;
             sources.sidebar_delegate(owner.sidebar);
         }
-        let mut delivery_header = String::new();
-        let secrets =
-            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
-        delivery_json = delivery::prepare_ios(
-            (&bundle, app_dir),
-            (&plan, &manifest),
-            &own.packages,
-            (secrets, app_code),
-            (&mut delivery_header, &mut sources),
-        )?;
-        own.config.uikit.delivery_check = delivery_json.is_some();
-        own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
+        // The dynamic archive always takes the full status record across the C boundary.
+        own.config.update_refusals =
+            dynamic_core || exact_core_plan::host_facts::reads_delivery_refusal(&plan);
         if let Some(archive) = &mut session_archive {
             archive.update_script = ibex_carrier && delivery_json.is_some();
+            archive.code_shapes |= delivery_json.is_some();
         }
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -755,20 +762,20 @@ pub(super) fn link(
             && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
-                own.is_core() && !own.has_companions(),
+                own.supports_worker(),
                 own.config.uikit.button_metrics,
                 simulator,
             )
             && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !image_events.any()
             && !own.config.uikit.push_wakes
             && !flags.nav_chrome
             && !own.config.confirm_leave
             && !owner.element_scroll
             && !canvas
             && !companion
-            && !own.packages.selected()
             && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
@@ -851,7 +858,7 @@ pub(super) fn link(
             own.config.hover_look,
             own.config.focus_look,
             companion,
-            hooks.scene_content,
+            &hooks,
             &mut sources,
             &mut header,
             &mut registry,
@@ -880,6 +887,7 @@ pub(super) fn link(
                 captured_inputs::LinkSelection {
                     motion: hooks.motion,
                     native: own.native_inputs(native_hints, worker_engine),
+                    image_events: image_events.any(),
                     reports,
                     development,
                     inspect: simulator,
@@ -1024,7 +1032,8 @@ pub(super) fn link(
         );
         if hooks.field {
             sources.swift(own.config.field_length, "controls/FieldLength");
-            let refuses = own.config.field_length || enabled(selection::field_refuses);
+            let refuses =
+                hooks.field_atoms || own.config.field_length || enabled(selection::field_refuses);
             sources.swift(refuses, "controls/FieldPaste");
             sources.swift(refuses, "controls/FieldLimit");
             sources.swift(own.config.field_graphemes, "controls/FieldGraphemes");
@@ -1235,15 +1244,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            if worker_engine || canvas {
-                header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-                let kinds = if canvas {
-                    exact_core_link::kinds(&plan)?.join(" ")
-                } else {
-                    String::new()
-                };
-                registry += &format!("private let deliveryCanvasKinds = {kinds:?}\n");
-            }
+            hooks.link_update_check(&plan, &own, &mut header, &mut registry)?;
             own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
@@ -1295,9 +1296,7 @@ pub(super) fn link(
         );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
-        if hooks.source_pictures {
-            images::link_source_pictures(&mut header, &mut registry, false, images, account);
-        }
+        hooks.link_source_pictures(&mut header, &mut registry, account);
         launch_marks = development && launch_transport;
         if !embedded {
             registry += &swift_hooks::launch_hooks(
@@ -1410,7 +1409,7 @@ pub(super) fn link(
                 development,
                 carrier_prefix,
                 live_reads,
-                hooks.source_pictures,
+                (hooks.source_pictures, hooks.picture_cache.is_some()),
                 &mut sources,
             )?;
         }
@@ -1427,12 +1426,14 @@ pub(super) fn link(
         );
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
-    let keep_world = keeps && own.packages.selected();
+    let world_options = world::ArchiveOptions::ios(&own, keeps);
     let packages = keeps
         .then(|| linked::packages(&mut own.packages, app_dir, &out))
         .transpose()?;
+    let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            staged: &staged,
             share_code: share_code.as_ref(),
             flags,
             shared_host,
@@ -1468,7 +1469,7 @@ pub(super) fn link(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            world_archive: world::prepare(app_dir, drawing, &out, target, world_options)?,
             uniform: own.uniform_archive(
                 &out,
                 options,

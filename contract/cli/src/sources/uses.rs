@@ -829,8 +829,25 @@ impl Loader<'_, '_> {
         }
         let refused = self.check_namespaces(index, &uses, unique)?;
         let mut names = unique[index].clone();
+        let table = self.units[index]
+            .file
+            .routes
+            .as_ref()
+            .map(|r| r.span.source_id as usize);
         for (line, (u, &target)) in uses.iter().zip(&targets).enumerate() {
             if refused.contains(&line) {
+                continue;
+            }
+            // The router already occupies the root slot. It has no module binding.
+            if table == Some(target) {
+                if targets[..line].contains(&target) {
+                    return Err(name_error(
+                        "analyze-routes-not-root",
+                        "The app root already imports this route table. Remove the repeated import"
+                            .into(),
+                        u.span,
+                    ));
+                }
                 continue;
             }
             // These imports read direct shape declarations, so reciprocal
@@ -900,7 +917,7 @@ impl Loader<'_, '_> {
                         let error = if m.substitute.contains(r#""bytes":true"#) {
                             let name = format!("`{}` of `{}`", m.declared, m.package);
                             let message = match contract_only(m) {
-                                Some(_) if streams(m) => format!("{name} carries bytes, which Contract has none of: on Linux, Windows and the web read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
+                                Some(_) if streams(m) => format!("{name} carries bytes, which Contract has none of: on iOS, macOS, Android, Linux, Windows and the web read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
                                 Some(uses) => format!("{name} carries bytes, which Contract has none of, and `app.ts` cannot {uses}: change the provider to give Contract a type it can read, such as the path of a file with the bytes"),
                                 None => format!("{name} carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs"),
                             };

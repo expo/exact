@@ -2,6 +2,8 @@
 
 use super::derives::expr_mentions_free;
 use super::*;
+use crate::normalize_vnext::fallback;
+use crate::Nodes;
 use std::borrow::Cow;
 
 mod refusals;
@@ -275,8 +277,8 @@ pub(super) fn inline_use(
             body = vec![Node::When {
                 tag,
                 cond,
-                then: body,
-                otherwise: Vec::new(),
+                then: body.into(),
+                otherwise: Nodes::new(),
                 span: node.span(),
             }];
         }
@@ -405,7 +407,7 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
                     tag: 0,
                     cond: cond.clone(),
                     then: body.clone(),
-                    otherwise: Vec::new(),
+                    otherwise: Nodes::new(),
                     span: *span,
                 }),
                 None => fill.extend_from_slice(body),
@@ -548,7 +550,7 @@ fn prepare_use<'a>(
             Expr::Typed(..) if ctx.file.prop_default(&c.name, &prop.name).is_none() => true,
             _ => computed(expr),
         };
-        if share {
+        if share && ctx.records_thunks() {
             ctx.thunks.push(Thunk {
                 name: format!("@argument:{}#{n}", prop.name),
                 expr: expr.clone(),
@@ -694,6 +696,7 @@ fn prepare_use<'a>(
     // request lifecycles and cross-entity `replace`/Back retire them cleanly.
     let mut lifted_resources = subst::Resources::default();
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
+    let mut action_visits = BTreeMap::new();
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -711,7 +714,17 @@ fn prepare_use<'a>(
                 .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
-    let routed = route.is_some();
+    let read = if data_resources.is_empty() {
+        None
+    } else if let Some((routes, visit, _)) = route {
+        Some((
+            routes::route_visits_expr(ctx.file, routes, &visit.routes, *span),
+            visit.entry.clone(),
+        ))
+    } else {
+        ctx.stack_read(*span)
+    };
+    let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
@@ -745,10 +758,7 @@ fn prepare_use<'a>(
         }
     }
     let file = ctx.file;
-    if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
-        let entry_var = visit.entry.clone();
-        let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
+    if let Some((visits_expr, entry_var)) = read {
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);
@@ -772,22 +782,30 @@ fn prepare_use<'a>(
             }
             id
         };
+        // A request reads the status of another one as the view does, for the visit that asks.
+        let mut asked = subst::Resources::default();
         for r in &data_resources {
+            let asking = Expr::Member(
+                Box::new(Expr::Ident("@rv".into(), r.span)),
+                "id".into(),
+                r.span,
+            );
             let answer = super::routes::route_resource_lookup_expr(
                 &visits_expr,
                 &visit_name(&r.name),
-                Expr::Member(
-                    Box::new(Expr::Ident("@rv".into(), r.span)),
-                    "id".into(),
-                    r.span,
-                ),
+                asking.clone(),
+                &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
             visit_subst.insert(r.name.clone(), answer);
+            asked.names.insert(r.name.clone(), visit_name(&r.name));
+            asked.visits.insert(r.name.clone(), asking);
         }
         for (d, dexpr) in derives.iter() {
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let resolved = subst_expr(dexpr, &mut vs);
             visit_subst.insert(d.name.clone(), resolved);
         }
@@ -815,13 +833,22 @@ fn prepare_use<'a>(
                 continue;
             }
             let lifted_name = visit_name(&r.name);
-            let mut vs = Subst::new(&visit_subst, records).with_value_only(&value_names);
+            let mut vs = Subst::new(&visit_subst, records)
+                .with_value_only(&value_names)
+                .with_resources(&asked);
             let r_args: Vec<_> = r.args.iter().map(|a| subst_expr(a, &mut vs)).collect();
             let r_gate = r.gate.as_ref().map(|g| subst_expr(g, &mut vs));
             if r.keep || r.each.is_some() {
                 ctx.refuse("syntax-child-request-place", format!(
                     "route resource `{}` owns one request per visit: declare it without `keep` or a second `for`", r.name
                 ), r.span);
+                continue;
+            }
+            let second = r.placeholder.as_ref().filter(|p| p.source != "empty");
+            if let Some(p) = second.filter(|_| !fallback::left_whole(r, file)) {
+                ctx.refuse("syntax-child-request-place", format!(
+                    "`{}` on a route screen can show the answer of `{}` first only if `{}` is a declared `source` with one plain reply. Declare it, or write `else empty()`.", r.name, p.source, r.source
+                ), p.span);
                 continue;
             }
             ctx.visits
@@ -860,32 +887,40 @@ fn prepare_use<'a>(
                 ctx.file,
                 r.span,
             );
+            let entry_id = Expr::Member(
+                Box::new(Expr::Ident(entry_var.clone(), r.span)),
+                "id".into(),
+                r.span,
+            );
             let view_lookup = super::routes::route_resource_lookup_expr(
                 &visits_expr,
                 &lifted_name,
-                Expr::Member(
-                    Box::new(Expr::Ident(entry_var.clone(), r.span)),
-                    "id".into(),
-                    r.span,
-                ),
+                entry_id.clone(),
+                &r.shape,
                 fallback.clone(),
                 r.span,
             );
+            let captured_id = Expr::Ident(visit_capture.clone(), r.span);
             let action_lookup = super::routes::route_resource_lookup_expr(
                 &visits_expr,
                 &lifted_name,
-                Expr::Ident(visit_capture.clone(), r.span),
+                captured_id.clone(),
+                &r.shape,
                 fallback,
                 r.span,
             );
-            ctx.thunks.push(Thunk {
-                name: format!("@route_res:{}#{n}", r.name),
-                expr: view_lookup.clone(),
-                owner,
-                instance,
-                span: r.span,
-            });
+            if ctx.records_thunks() {
+                ctx.thunks.push(Thunk {
+                    name: format!("@route_res:{}#{n}", r.name),
+                    expr: view_lookup.clone(),
+                    owner,
+                    instance,
+                    span: r.span,
+                });
+            }
             lifted_resources.names.insert(r.name.clone(), lifted_name);
+            lifted_resources.visits.insert(r.name.clone(), entry_id);
+            action_visits.insert(r.name.clone(), captured_id);
             child_subst.insert(r.name.clone(), view_lookup);
             action_bindings.push((r.name.clone(), action_lookup));
         }
@@ -893,7 +928,7 @@ fn prepare_use<'a>(
         lifted_resources.row_operation = Some(Default::default());
         for r in &data_resources {
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
-            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);
             child_subst.insert(r.name.clone(), answer.clone());
             captures.push((
                 Param {
@@ -914,10 +949,20 @@ fn prepare_use<'a>(
         .map(String::as_str)
         .collect();
     let mut placed = true;
+    // An action runs outside the view and takes the visit as an argument.
+    let action_resources = subst::Resources {
+        visits: action_visits,
+        ..lifted_resources.clone()
+    };
     let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
+        let resources = if view {
+            &lifted_resources
+        } else {
+            &action_resources
+        };
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
-            .with_resources(&lifted_resources);
+            .with_resources(resources);
         derives
             .iter()
             .map(|(d, expr)| {
@@ -976,7 +1021,7 @@ fn prepare_use<'a>(
         }
         let mut shared = Subst::new(&scope, records)
             .with_value_only(&value_names)
-            .with_resources(&lifted_resources)
+            .with_resources(&action_resources)
             .into_calls(&scope);
         let mut held = BTreeMap::new();
         // An action that names a sibling for later supplies its captures too.
@@ -990,7 +1035,7 @@ fn prepare_use<'a>(
                 }
                 let mut caller = Subst::new(&local, records)
                     .with_value_only(&value_names)
-                    .with_resources(&lifted_resources)
+                    .with_resources(&action_resources)
                     .into_calls(&scope);
                 subst_stmts(&a.body, &mut caller, &names)
             } else {
@@ -1043,13 +1088,15 @@ fn prepare_use<'a>(
         }
     }
     for (derive, expr) in resolve(&child_subst, true) {
-        ctx.thunks.push(Thunk {
-            name: lifted(&derive.name, n),
-            expr: expr.clone(),
-            owner,
-            instance,
-            span: derive.span,
-        });
+        if ctx.records_thunks() {
+            ctx.thunks.push(Thunk {
+                name: lifted(&derive.name, n),
+                expr: expr.clone(),
+                owner,
+                instance,
+                span: derive.span,
+            });
+        }
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
@@ -1162,10 +1209,12 @@ fn prepare_use<'a>(
     // `children` node (or named `@slot` placeholder) of the child's view.
     let fill = (c.slot && !ctx.discarded_slots.contains(name)).then(|| {
         let (default_nodes, named) = split_slot_children(children);
+        let local_ids =
+            Node::has_local_id_calls(children) || ctx.fill.as_ref().is_some_and(|f| f.local_ids);
         Rc::new(Fill {
             unknown,
-            local_ids: Node::has_local_id_calls(children)
-                || ctx.fill.as_ref().is_some_and(|f| f.local_ids),
+            local_ids,
+            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),

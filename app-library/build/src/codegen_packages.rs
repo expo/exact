@@ -2,10 +2,21 @@
 //! device package declarations in `modules/registry/declarations/*.json`, emitting code ONLY for
 //! packages that the app uses (LLP 1279 step 5c, P9, P11).
 
+#[path = "codegen_packages_langs.rs"]
+mod langs;
+#[path = "codegen_packages_script.rs"]
+mod script;
+
+pub use langs::{render_packages_cpp, render_packages_zig, render_zig_packages_c};
+pub use script::{
+    render_blood_package_host_methods, render_blood_packages_c, render_laser_packages_c,
+    render_packages_blood, render_packages_laser,
+};
+
+use crate::code_text::{compiled_code, CodeText};
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{collect_c_sources, collect_rust_sources, strip_comments_and_strings_for};
-use crate::{detect_all, Language};
+use crate::Language;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -24,6 +35,7 @@ macro_rules! package_declarations {
 
 /// Every shipped `@exact/*` package declaration (`(@exact/<slug>, <slug>, json)`).
 pub const PACKAGE_DECLARATIONS: &[(&str, &str, &str)] = package_declarations![
+    "age-range",
     "app-icon",
     "auth-session",
     "background",
@@ -81,7 +93,20 @@ fn rust_mod_name(slug: &str) -> String {
     slug.replace('-', "_")
 }
 
-fn upper_camel_name(name: &str) -> String {
+/// UpperCamel type/namespace name for a package slug (`local-auth` -> `LocalAuth`).
+pub(crate) fn package_type_name(slug: &str) -> String {
+    let mut out = String::with_capacity(slug.len());
+    for part in slug.split(['-', '_']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+pub(crate) fn upper_camel_name(name: &str) -> String {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return String::new();
@@ -94,10 +119,10 @@ fn upper_camel_name(name: &str) -> String {
 
 /// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
 /// tracked only on Contract calls and omitted from imperative app-code options structs.
-fn contract_only_option(package: &str, option: &str) -> bool {
+pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
     match package {
         "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
-        "@exact/notifications" => matches!(option, "tapUrl" | "actions" | "at" | "daily"),
+        "@exact/notifications" => matches!(option, "tapUrl" | "at" | "daily"),
         _ => false,
     }
 }
@@ -143,50 +168,160 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
     used
 }
 
-/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp` and the files beside them) for references
-/// to `exact_packages::<mod>` or `exact_pkg_<mod>_<op>`, returning `(package_id, op_or_stream_names)`
-/// where an empty `BTreeSet` means the whole package module was referenced.
+/// Among the names found in a package: the code may use any of its operations.
+const WHOLE_PACKAGE: &str = "*";
+
+/// Scans compiled source files (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`
+/// and the files beside them) for references to generated package bindings, returning
+/// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
+/// was referenced.
 pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let Ok(entries) = detect_all(app) else {
-        return out;
-    };
-    let mut rust_code = String::new();
-    let mut c_code = String::new();
-    let mut has_rust = false;
-    let mut has_c = false;
-    for (lang, path) in entries {
-        if let Ok(raw) = fs::read_to_string(&path) {
-            let nested_block = !matches!(lang, Language::C | Language::Cpp);
-            let stripped = strip_comments_and_strings_for(&raw, nested_block);
-            match lang {
-                Language::Rust => {
-                    has_rust = true;
-                    rust_code.push('\n');
-                    rust_code.push_str(&stripped);
-                }
-                Language::C | Language::Cpp => {
-                    has_c = true;
-                    c_code.push('\n');
-                    c_code.push_str(&stripped);
-                }
-                _ => {}
+    for CodeText { language, text } in compiled_code(app) {
+        match language {
+            Language::Rust => scan_rust_exact_packages(&text, &mut out),
+            Language::C | Language::Cpp => {
+                scan_c_exact_packages(&text, &mut out);
+                langs::scan_cpp_exact_packages(&text, &mut out);
+            }
+            Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
+            Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
+            Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
+            Language::Alien => {
+                crate::codegen_alien_packages::scan_alien_exact_packages(&text, &mut out);
+            }
+            Language::Swift => scan_swift_exact_packages(&text, &mut out),
+            Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
+        }
+    }
+    for names in out.values_mut() {
+        if names.contains(WHOLE_PACKAGE) {
+            names.clear();
+        }
+    }
+    out
+}
+
+fn package_for_type_ident(ident: &str) -> Option<&'static str> {
+    PACKAGE_DECLARATIONS
+        .iter()
+        .find_map(|&(pkg, slug, _)| (package_type_name(slug) == ident).then_some(pkg))
+}
+
+fn map_camel_member_to_declared(pkg: &str, camel: &str) -> Option<String> {
+    if pkg == "@exact/location" && camel == "current" {
+        return Some("getCurrentPosition".to_owned());
+    }
+    let text = declaration_json(pkg)?;
+    let doc: Json = serde_json::from_str(text).ok()?;
+    for op in doc["operations"].as_array().into_iter().flatten() {
+        if let Some(name) = op["name"].as_str() {
+            if name == camel {
+                return Some(name.to_owned());
             }
         }
     }
-    if has_rust {
-        collect_rust_sources(app, app, &mut rust_code);
+    if let Some(streams) = doc["streams"].as_object() {
+        for name in streams.keys() {
+            if name == camel {
+                return Some(name.clone());
+            }
+        }
     }
-    if has_c {
-        collect_c_sources(app, app, &mut c_code);
+    None
+}
+
+fn scan_dot_package_refs(
+    code: &str,
+    prefix: &str,
+    allow_unqualified: bool,
+    out: &mut BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let hit = pos + rel;
+        if hit > 0 && is_ident_char(code.as_bytes()[hit - 1]) {
+            pos = hit + prefix.len();
+            continue;
+        }
+        let after = hit + prefix.len();
+        if let Some((ty_ident, next)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let tail = code[next..].trim_start();
+                if let Some(after_dot) = tail.strip_prefix('.') {
+                    if let Some((member, _)) = read_ident(after_dot, 0) {
+                        if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                            set.insert(decl);
+                        }
+                    }
+                }
+            }
+        }
+        pos = after;
     }
-    if !rust_code.is_empty() {
-        scan_rust_exact_packages(&rust_code, &mut out);
+
+    if !allow_unqualified {
+        return;
     }
-    if !c_code.is_empty() {
-        scan_c_exact_packages(&c_code, &mut out);
+    for &(pkg, slug, _) in PACKAGE_DECLARATIONS {
+        let ty = package_type_name(slug);
+        let needle = format!("{ty}.");
+        let mut p = 0;
+        while let Some(rel) = code[p..].find(&needle) {
+            let hit = p + rel;
+            let prev_ok = hit == 0
+                || (!is_ident_char(code.as_bytes()[hit - 1]) && code.as_bytes()[hit - 1] != b'.');
+            let after = hit + needle.len();
+            if prev_ok {
+                if let Some((member, _)) = read_ident(code, after) {
+                    if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                        out.entry(pkg.to_owned()).or_default().insert(decl);
+                    }
+                }
+            }
+            p = after;
+        }
     }
-    out
+}
+
+fn scan_swift_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let imports_pkg = code.contains("import ExactPackages");
+    scan_dot_package_refs(code, "ExactPackages.", imports_pkg, out);
+}
+
+fn scan_kotlin_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    let wildcard = code.contains("import exact.packages.*");
+    scan_dot_package_refs(code, "exact.packages.", wildcard, out);
+    // Also scan explicit single-package imports (`import exact.packages.Device` + `Device.getInfo()`).
+    let prefix = "import exact.packages.";
+    let mut pos = 0;
+    while let Some(rel) = code[pos..].find(prefix) {
+        let after = pos + rel + prefix.len();
+        if let Some((ty_ident, _)) = read_ident(code, after) {
+            if let Some(pkg) = package_for_type_ident(ty_ident) {
+                let set = out.entry(pkg.to_owned()).or_default();
+                let needle = format!("{ty_ident}.");
+                let mut p = 0;
+                while let Some(r2) = code[p..].find(&needle) {
+                    let hit = p + r2;
+                    let prev_ok = hit == 0
+                        || (!is_ident_char(code.as_bytes()[hit - 1])
+                            && code.as_bytes()[hit - 1] != b'.');
+                    let after2 = hit + needle.len();
+                    if prev_ok {
+                        if let Some((member, _)) = read_ident(code, after2) {
+                            if let Some(decl) = map_camel_member_to_declared(pkg, member) {
+                                set.insert(decl);
+                            }
+                        }
+                    }
+                    p = after2;
+                }
+            }
+        }
+        pos = after;
+    }
 }
 
 fn is_ident_char(b: u8) -> bool {
@@ -206,7 +341,7 @@ fn read_ident(s: &str, start: usize) -> Option<(&str, usize)> {
     (i > id_start).then_some((&s[id_start..i], i))
 }
 
-fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
+pub(crate) fn map_snake_member_to_declared(pkg: &str, snake: &str) -> Option<String> {
     if pkg == "@exact/location" && snake == "current" {
         return Some("getCurrentPosition".to_owned());
     }
@@ -360,7 +495,7 @@ fn scan_c_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>
 }
 
 #[derive(Clone, Debug)]
-enum WireType {
+pub(crate) enum WireType {
     Unit,
     Bool,
     Number,
@@ -404,32 +539,32 @@ impl WireType {
 }
 
 #[derive(Clone, Debug)]
-struct PkgField {
-    wire_name: String,
-    ty: WireType,
+pub(crate) struct PkgField {
+    pub(crate) wire_name: String,
+    pub(crate) ty: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgOp {
-    wire_name: String,
-    options: Vec<PkgField>,
-    result: WireType,
+pub(crate) struct PkgOp {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) result: WireType,
 }
 
 #[derive(Clone, Debug)]
-struct PkgStream {
-    wire_name: String,
-    options: Vec<PkgField>,
-    item: WireType,
+pub(crate) struct PkgStream {
+    pub(crate) wire_name: String,
+    pub(crate) options: Vec<PkgField>,
+    pub(crate) item: WireType,
 }
 
-struct ParsedPackage {
-    package_id: String,
-    slug: String,
-    enums: BTreeMap<String, Vec<String>>,
-    shapes: BTreeMap<String, Vec<PkgField>>,
-    operations: Vec<PkgOp>,
-    streams: Vec<PkgStream>,
+pub(crate) struct ParsedPackage {
+    pub(crate) package_id: String,
+    pub(crate) slug: String,
+    pub(crate) enums: BTreeMap<String, Vec<String>>,
+    pub(crate) shapes: BTreeMap<String, Vec<PkgField>>,
+    pub(crate) operations: Vec<PkgOp>,
+    pub(crate) streams: Vec<PkgStream>,
 }
 
 fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
@@ -447,7 +582,11 @@ fn parse_fields(obj: &Json) -> Result<Vec<PkgField>, String> {
     Ok(out)
 }
 
-fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPackage, String> {
+pub(crate) fn parse_package(
+    package_id: &str,
+    slug: &str,
+    text: &str,
+) -> Result<ParsedPackage, String> {
     let doc: Json = serde_json::from_str(text).map_err(|e| format!("{package_id}: {e}"))?;
     let mut enums = BTreeMap::new();
     if let Some(map) = doc["enums"].as_object() {
@@ -473,7 +612,12 @@ fn parse_package(package_id: &str, slug: &str, text: &str) -> Result<ParsedPacka
             .as_str()
             .ok_or_else(|| format!("{package_id}: operation missing name"))?
             .to_owned();
-        let options = parse_fields(&op["options"])?;
+        let mut options = parse_fields(&op["options"])?;
+        // The plain reminder provider omits the entire actions field (see
+        // modules/schema::local::reminder_provider). Other optional fields keep their slots.
+        if package_id == "@exact/notifications" && wire_name == "scheduleLocal" {
+            options.retain(|field| field.wire_name != "actions");
+        }
         let result = WireType::from_json(&op["result"])?;
         operations.push(PkgOp {
             wire_name,
@@ -1047,163 +1191,5 @@ pub(crate) fn prepare_rust_crate(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
-        let empty = BTreeSet::new();
-        let empty_rs = render_packages_rust(&empty).unwrap();
-        assert!(
-            !empty_rs.contains("pub mod "),
-            "P9: empty used set emits zero modules"
-        );
-        let empty_c = render_packages_c(&empty).unwrap();
-        assert!(
-            !empty_c.contains("exact_pkg_"),
-            "P9: empty used set emits zero C wrappers"
-        );
-
-        let only_loc: BTreeSet<String> = ["@exact/location".to_owned()].into_iter().collect();
-        let loc_rs = render_packages_rust(&only_loc).unwrap();
-        assert!(loc_rs.contains("pub mod location"));
-        assert!(loc_rs.contains("pub async fn get_current_position"));
-        assert!(loc_rs.contains("pub async fn current"));
-        assert!(
-            !loc_rs.contains("pub mod device"),
-            "P9: unused packages omitted"
-        );
-
-        let all: BTreeSet<String> = PACKAGE_DECLARATIONS
-            .iter()
-            .map(|&(pkg, _, _)| pkg.to_owned())
-            .collect();
-        let all_rs = render_packages_rust(&all).unwrap();
-        assert!(all_rs.contains("pub mod bluetooth"));
-        assert!(all_rs.contains("pub mod clipboard"));
-        assert!(all_rs.contains("pub fn network_changes"));
-        let all_c = render_packages_c(&all).unwrap();
-        assert!(all_c.contains("exact_pkg_location_get_current_position"));
-        assert!(all_c.contains("exact_pkg_bluetooth_scan"));
-
-        // Verify the generated Rust crate for ALL 31 packages compiles cleanly with zero errors.
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let pkg_dir = tmp.path().join("packages");
-        fs::create_dir_all(pkg_dir.join("src")).unwrap();
-        let sdk_toml = toml::Value::try_from(root.join("app-library/sdk")).unwrap();
-        fs::write(
-            pkg_dir.join("Cargo.toml"),
-            format!(
-                "[package]\nname = \"exact-packages\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
-                 [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n\n[workspace]\n"
-            ),
-        )
-        .unwrap();
-        fs::write(pkg_dir.join("src/lib.rs"), &all_rs).unwrap();
-        let status = std::process::Command::new("cargo")
-            .current_dir(root)
-            .args(["check", "--offline", "--quiet", "--manifest-path"])
-            .arg(pkg_dir.join("Cargo.toml"))
-            .arg("--target-dir")
-            .arg(tmp.path().join("target"))
-            .env("CARGO_ENCODED_RUSTFLAGS", "")
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "generated exact-packages for all 31 packages failed to compile"
-        );
-
-        // Verify the generated C header for ALL 31 packages passes clang -std=c11 -Werror.
-        let c_header = tmp.path().join("exact_packages.h");
-        fs::write(&c_header, &all_c).unwrap();
-        let c_probe = tmp.path().join("probe.c");
-        fs::write(&c_probe, "#include \"exact_packages.h\"\n").unwrap();
-        let c_status = std::process::Command::new("clang")
-            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
-            .arg("-I")
-            .arg(tmp.path())
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg(&c_probe)
-            .status()
-            .unwrap();
-        assert!(
-            c_status.success(),
-            "generated exact_packages.h for all 31 packages failed clang"
-        );
-    }
-
-    #[test]
-    fn scans_rust_and_c_package_references() {
-        let mut refs = BTreeMap::new();
-        scan_rust_exact_packages(
-            "use exact_packages::location::current;\nlet x = exact_packages::device::get_info().await?;",
-            &mut refs,
-        );
-        assert!(refs["@exact/location"].contains("getCurrentPosition"));
-        assert!(refs["@exact/device"].contains("getInfo"));
-
-        let mut crefs = BTreeMap::new();
-        scan_c_exact_packages(
-            "exact_pkg_local_auth_can_authenticate(call, cb, NULL, ud);",
-            &mut crefs,
-        );
-        assert!(crefs["@exact/local-auth"].contains("canAuthenticate"));
-    }
-
-    #[test]
-    fn generates_activation_operations_in_rust_and_c() {
-        let pkgs: BTreeSet<String> = [
-            "@exact/clipboard",
-            "@exact/photos",
-            "@exact/local-auth",
-            "@exact/notifications",
-            "@exact/passkeys",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-        let rs = render_packages_rust(&pkgs).unwrap();
-        assert!(
-            rs.contains("pub async fn read_text"),
-            "clipboard::read_text must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn pick_media"),
-            "photos::pick_media must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn authenticate"),
-            "local_auth::authenticate must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn request_notification_permission"),
-            "notifications::request_notification_permission must be generated for Rust"
-        );
-        assert!(
-            rs.contains("pub async fn create") && rs.contains("pub async fn get"),
-            "passkeys::create/get must be generated for Rust"
-        );
-        let c = render_packages_c(&pkgs).unwrap();
-        assert!(
-            c.contains("exact_pkg_clipboard_read_text"),
-            "clipboard read_text must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_photos_pick_media"),
-            "photos pick_media must be generated for C"
-        );
-        assert!(
-            c.contains("exact_pkg_local_auth_authenticate"),
-            "local_auth authenticate must be generated for C"
-        );
-    }
-}
+#[path = "codegen_packages_tests.rs"]
+mod tests;

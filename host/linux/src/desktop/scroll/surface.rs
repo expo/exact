@@ -108,6 +108,7 @@ fn plain(c: &Control) -> bool {
         && c.sticky.is_none()
         && c.handle.is_none()
         && c.menu.is_none()
+        && !c.acts
         && c.material.is_none()
         && c.port.is_none()
         && c.meta.opacity == 1.

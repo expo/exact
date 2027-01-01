@@ -1,0 +1,26 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+# To regenerate this file, run: ./gradlew :dependencies --write-locks
+androidx.activity:activity:1.0.0=runtimeClasspath
+androidx.annotation:annotation:1.1.0=runtimeClasspath
+androidx.arch.core:core-common:2.1.0=runtimeClasspath
+androidx.arch.core:core-runtime:2.0.0=runtimeClasspath
+androidx.collection:collection:1.1.0=runtimeClasspath
+androidx.core:core:1.2.0=runtimeClasspath
+androidx.customview:customview:1.0.0=runtimeClasspath
+androidx.fragment:fragment:1.1.0=runtimeClasspath
+androidx.lifecycle:lifecycle-common:2.1.0=runtimeClasspath
+androidx.lifecycle:lifecycle-livedata-core:2.0.0=runtimeClasspath
+androidx.lifecycle:lifecycle-livedata:2.0.0=runtimeClasspath
+androidx.lifecycle:lifecycle-runtime:2.1.0=runtimeClasspath
+androidx.lifecycle:lifecycle-viewmodel:2.1.0=runtimeClasspath
+androidx.loader:loader:1.0.0=runtimeClasspath
+androidx.savedstate:savedstate:1.0.0=runtimeClasspath
+androidx.versionedparcelable:versionedparcelable:1.1.0=runtimeClasspath
+androidx.viewpager:viewpager:1.0.0=runtimeClasspath
+com.google.android.gms:play-services-basement:18.9.0=runtimeClasspath
+com.google.android.gms:play-services-tasks:18.4.0=runtimeClasspath
+com.google.android.play:age-signals:0.0.6=runtimeClasspath
+com.google.android.play:core-common:2.0.4=runtimeClasspath
+empty=

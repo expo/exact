@@ -55,48 +55,23 @@ function mediaCuts(el, st, props, srcChanged) {
 }
 
 function mediaTurns(el, st) {
-  const player = new EventTarget(), stage = document.createElement('div'), waiting = new Map();
-  const types = ['play', 'playing', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'emptied', 'seeking', 'seeked', 'error', 'ratechange', 'canplay', 'waiting', 'volumechange'];
+  const player = new EventTarget(), waiting = new Map();
   // What the box said since it last started, waited or moved.
   const told = new Set();
   // The seconds that the next element runs before its cut.
   const lead = 0.5;
   let now, look, timer, tick, hushed, alone;
   let muted = el.hasAttribute('muted'), volume = 1, rate = 1, pitch = true, heard = String([muted, volume]);
-  stage.style.cssText = 'display:grid;isolation:isolate;width:100%;height:100%;object-fit:inherit;object-position:inherit';
-  el.attachShadow({ mode: 'open' }).append(stage);
-
-  const dress = video => {
-    for (const name of ['src', 'crossorigin', 'poster', 'aria-label', 'disableremoteplayback']) {
-      const value = el.getAttribute(name);
-      if (value === video.getAttribute(name)) continue;
-      if (value === null) video.removeAttribute(name);
-      else video.setAttribute(name, value);
-    }
-  };
-  const make = () => {
-    const video = document.createElement('video');
-    video.style.cssText = 'grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0;object-fit:inherit;object-position:inherit';
-    video.playsInline = video.disablePictureInPicture = true;
-    video.preservesPitch = pitch;
-    video.preload = el.getAttribute('preload') ?? 'auto';
-    for (const type of types) video.addEventListener(type, () => {
-      if (video === now) player.dispatchEvent(new Event(type));
-      else if (type === 'seeked') plan();
-    });
-    const frame = (time, data) => {
-      if (st.retired) return;
-      // The browser picks a picture for the moment when the screen will show it, ahead of the clock.
-      // Firefox can name one that is much further ahead.
-      const skew = data.mediaTime - video.currentTime;
-      if (skew < 0.05) video.skew = Math.max(skew, (video.skew ?? 0) - 0.001);
-      if (video === now) look(time, data);
-      video.requestVideoFrameCallback(frame);
-    };
-    video.requestVideoFrameCallback?.(frame);
-    stage.append(video);
-    return video;
-  };
+  const { layer: stage, types, dress, make } = mediaStage(el, st, (video, type) => {
+    if (video === now) player.dispatchEvent(new Event(type));
+    else if (type === 'seeked') plan();
+  }, (video, time, data) => {
+    // The browser picks a picture for the moment when the screen will show it, ahead of the clock.
+    // Firefox can name one that is much further ahead.
+    const skew = data.mediaTime - video.currentTime;
+    if (skew < 0.05) video.skew = Math.max(skew, (video.skew ?? 0) - 0.001);
+    if (video === now) look(time, data);
+  });
   const show = video => {
     now = video;
     video.style.opacity = video.style.zIndex = 1;
@@ -137,6 +112,7 @@ function mediaTurns(el, st) {
       if (!video) {
         video = [...stage.children].find(video => video !== now && video.start === undefined) ?? make();
         free(video);
+        video.preservesPitch = pitch;
         dress(video);
         video.start = start;
         waiting.set(start, video);
@@ -199,7 +175,7 @@ function mediaTurns(el, st) {
   player.ran = () => told.has('ended');
   // Whether the next element takes over at the end of this cut. A hidden or busy page draws too
   // late, so a time after the end calls it at once.
-  player.turns = time => {
+  st.turn = time => {
     if (!st.next || !ready(waiting.get(st.next[0]))) return false;
     if (time >= st.part[1]) join();
     return !alone;

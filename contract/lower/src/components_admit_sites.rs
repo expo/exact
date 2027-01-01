@@ -197,6 +197,23 @@ pub(crate) fn propagate_dimension_props(
 
 pub(crate) type Selection = (contract_syntax::Expanded, Vec<Component>);
 
+/// Whether at least half of the calls of the checked view are repeats. Only then are passes that
+/// share nodes worth the expansion of every place that has to follow them.
+pub(crate) fn mostly_repeats(ex: &contract_syntax::Expanded) -> bool {
+    // The first instance is the page itself.
+    let held = ex.instances.len() - 1;
+    let places: usize = (1..=held).map(|at| ex.times(at)).sum();
+    ex.repeats && places >= 2 * held
+}
+
+/// The largest selection, in nodes, that stays in memory beside another to save its expansion.
+const KEPT_NODES: usize = 16_384;
+
+/// Whether a selection is small enough to stay beside the next, and has the nodes of each place.
+pub(crate) fn keeps(ex: &contract_syntax::Expanded) -> bool {
+    !ex.repeats && Node::walk(&ex.root.view).nth(KEPT_NODES).is_none()
+}
+
 /// A removed element tree adds no calls, declarations or region tags. Keep the
 /// expanded calls and their argument substitutions, then check their contexts again.
 pub(crate) fn prune_elements(
@@ -261,6 +278,42 @@ pub(crate) fn prune_elements(
     ex.decided_arms = false;
     ex.owning_arms = false;
     Some((ex, called))
+}
+
+#[test]
+fn half_of_the_calls_being_repeats_is_enough() {
+    for (others, shares) in [(0, true), (1, false)] {
+        let others = "      Leaf()\n".repeat(others);
+        let source = format!(
+            "component App
+  state n = 0
+  view
+    column
+      Three(n=n)
+        Leaf()
+{others}component Three(n: number)
+  slot
+  view
+    if n > 0
+      if n == 1
+        children
+      else
+        children
+    else
+      children
+component Leaf
+  view
+    text \"leaf\"
+"
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let none = BTreeSet::new();
+        let (checked, errors) =
+            contract_syntax::inline::expand_checked_selective(&file, true, &none, true);
+        assert!(errors.is_empty() && checked.repeats, "{errors:?}");
+        // Four calls with two repeats, then five.
+        assert_eq!(mostly_repeats(&checked), shares);
+    }
 }
 
 #[test]
@@ -349,7 +402,11 @@ pub(crate) fn holding(
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
 /// scroller of its route, or decides with a grouped list the ground of its route.
-pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+pub(crate) fn places_scroller(
+    n: &Node,
+    styles: &BTreeMap<&str, &[Attr]>,
+    grouped_calls: &BTreeSet<&str>,
+) -> bool {
     let Node::Element {
         attrs, children, ..
     } = n
@@ -361,7 +418,8 @@ pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> boo
             || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
     };
     let grouped = |n: &Node| {
-        matches!(n, Node::Element { tag, attrs, .. }
+        matches!(n, Node::Use { name, .. } if grouped_calls.contains(name.as_str()))
+            || matches!(n, Node::Element { tag, attrs, .. }
             if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
                 && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
     };

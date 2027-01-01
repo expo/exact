@@ -6,7 +6,7 @@ pub use crate::test_steps::{
     DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
     TestDecl,
 };
-use crate::Span;
+use crate::{Nodes, Span};
 use std::collections::{BTreeMap, HashMap};
 
 pub mod vnext;
@@ -36,6 +36,8 @@ pub const LOCAL_ID_PATH: &str = "@mount";
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NameSpans {
+    /// The app's root when an assertion adds a separate execution root.
+    pub authored_root: Option<Span>,
     /// Whole declarations beside their diagnostic token positions.
     pub extents: BTreeMap<Span, Span>,
     /// Declaration, local binding, or target name, keyed by its construct.
@@ -228,6 +230,14 @@ pub struct File {
     pub deferred: Vec<crate::members::Deferred>,
 }
 impl File {
+    /// The app's declared root, including while a component scenario runs.
+    pub fn authored_root(&self) -> &Component {
+        self.names
+            .authored_root
+            .and_then(|span| self.components.iter().find(|c| c.span == span))
+            .unwrap_or(&self.components[0])
+    }
+
     /// Rewrite every span's `source_id` across this parsed file (used to instantiate a
     /// normalized content-addressed cached AST at a new `source_id`, `LLP 1243.003` D2).
     pub fn remap_source_id(&mut self, source_id: u32) {
@@ -739,6 +749,10 @@ pub struct MutationDecl {
     /// How its sends overlap: the newest wins, they wait their turn
     /// (`queue`), or they run together (`parallel`).
     pub mode: MutationMode,
+    /// The sending lifetime and optional account owner.
+    pub keep: Option<MutationKeep>,
+    /// The source that closes the operation and its retention time.
+    pub closes: Option<MutationClose>,
     /// `refreshes a, b`: resources the runner re-asks, forced, when a send
     /// to this mutation runs and when its reply lands (LLP 1054.000.000 D1).
     pub refreshes: Vec<(String, Span)>,
@@ -755,6 +769,36 @@ impl MutationDecl {
         self.then.iter().chain(&self.failed)
     }
 }
+
+/// A kept mutation's sending lifetime.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MutationKeep {
+    /// Whole milliseconds.
+    pub ms: f64,
+    /// Account identity evaluated at send time.
+    pub owner: Option<Expr>,
+    /// Where.
+    pub span: Span,
+}
+
+/// A declared closing request, built at send time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MutationClose {
+    /// A declared source, without arguments.
+    pub source: String,
+    /// Whole milliseconds the server remembers the operation.
+    pub ms: f64,
+    /// Where.
+    pub span: Span,
+}
+
+/// The engine writes this ordinary slot; authored expressions only read it.
+pub fn operation_slot(mutation: &str) -> String {
+    format!("@operation:{mutation}")
+}
+
+/// The private record read by `operation(mutation)`.
+pub const OPERATION_SHAPE: &str = "@Operation";
 
 /// How a mutation's sends overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -925,6 +969,10 @@ pub enum Stmt {
     Refresh {
         /// The resource.
         target: String,
+        /// `refresh all target`, which asks for every open visit of a route's screen.
+        all: bool,
+        /// The visit that asks, once inlining has lifted the resource of a route's screen.
+        visit: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -939,6 +987,8 @@ pub enum Stmt {
     Retry {
         /// The resource.
         target: String,
+        /// The visit that asks, as on [`Stmt::Refresh`].
+        visit: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -1095,7 +1145,7 @@ pub enum Node {
         /// Named attributes.
         attrs: Vec<Attr>,
         /// Children.
-        children: Vec<Node>,
+        children: Nodes,
         /// Where.
         span: Span,
         /// The inliner's (LLP 1035.005 D3): the index into
@@ -1113,7 +1163,7 @@ pub enum Node {
         /// Named arguments.
         args: Vec<Attr>,
         /// The slot's fill; empty when nothing is indented under the use.
-        children: Vec<Node>,
+        children: Nodes,
         /// Where.
         span: Span,
     },
@@ -1131,9 +1181,9 @@ pub enum Node {
         /// Condition.
         cond: Expr,
         /// Then-branch.
-        then: Vec<Node>,
+        then: Nodes,
         /// Else-branch (possibly empty).
-        otherwise: Vec<Node>,
+        otherwise: Nodes,
         /// Where.
         span: Span,
     },
@@ -1154,7 +1204,7 @@ pub enum Node {
         /// The key expression (may name `var`).
         key: Expr,
         /// Body.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1166,9 +1216,9 @@ pub enum Node {
         /// The subject.
         subject: Expr,
         /// The bound name and body of `case some(x)`.
-        some: (String, Vec<Node>),
+        some: (String, Nodes),
         /// The body of `case none`.
-        none: Vec<Node>,
+        none: Nodes,
         /// Where.
         span: Span,
     },
@@ -1196,7 +1246,7 @@ pub enum Node {
         /// Bound value expression.
         value: Expr,
         /// Trailing sibling nodes in scope of `name`.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1205,7 +1255,7 @@ pub enum Node {
         /// Inherited/contextual style rows.
         attrs: Vec<Attr>,
         /// Child nodes inheriting these defaults.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1218,7 +1268,7 @@ pub enum Node {
         /// Optional `when cond` guard.
         when: Option<Expr>,
         /// Section body nodes.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },

@@ -17,6 +17,8 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
+#[cfg(any(exact_list_selection, exact_list_text))]
+mod evaluate;
 mod feedback;
 pub(crate) use feedback::WindowReader;
 pub(in crate::state) mod forest;
@@ -25,6 +27,8 @@ mod generations;
 mod invalidation;
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
+#[cfg(exact_list_text)]
+pub use words::{HeldRows, RowText};
 mod nodes;
 mod place;
 mod placement;
@@ -35,6 +39,8 @@ mod section;
 mod selection;
 mod tall;
 mod visible;
+#[cfg(exact_list_text)]
+mod words;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -543,9 +549,8 @@ impl List {
         live: &mut Instances<Value>,
         limit: usize,
     ) -> Result<(Vec<Node<Value>>, Self), Trap> {
-        let parent = p.regions[site.region as usize]
-            .parent
-            .ok_or(Trap::Malformed { pc: 0 })?;
+        let region = &p.regions[site.region as usize];
+        let parent = crate::lists::loop_list(p, region).ok_or(Trap::Malformed { pc: 0 })?;
         let mut options = Options::read(
             p,
             parent,
@@ -553,6 +558,7 @@ impl List {
             crate::lists::Follow::Mount(program.bodies),
         )
         .map_err(|_| Trap::Malformed { pc: 0 })?;
+        options.read_rows(p, site.region);
         options.read_policy(&site, p, scope)?;
         if options.initial == 0 {
             options.initial =

@@ -161,7 +161,14 @@ fn check_build(
     census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));
-    let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));
+    let mut installed = None;
+    let prepared = crate::build_prepare::prepare_mapped(
+        &options,
+        &mut census,
+        Some(&compiled),
+        &mut installed,
+    );
+    let map = installed.as_ref().unwrap_or(&compiled.1);
     *app_code = census.app_code.unwrap_or_default();
     let mut findings = match prepared {
         Err(errors) => errors,
@@ -195,7 +202,7 @@ fn check_build(
     }
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
     if !findings.iter().any(refused) {
-        findings.extend(inert_notes(&compiled.0, &compiled.1, &root));
+        findings.extend(inert_notes(&compiled.0, map, &root));
     }
     if findings.is_empty() {
         return findings;
@@ -204,8 +211,7 @@ fn check_build(
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
     let parent = root.parent().unwrap_or(&root);
-    let sources: std::collections::BTreeMap<_, _> = compiled
-        .1
+    let sources: std::collections::BTreeMap<_, _> = map
         .compiled_sources()
         .filter_map(|(file, _)| {
             Some((
@@ -373,6 +379,7 @@ fn authored_nodes(
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
     let ids = crate::expr::Scope::proof_scan();
+    let mut returns = None;
     for (site, node) in plan.view_nodes() {
         if exact_core_plan::native_tables::is_audio(plan, &node) {
             for (id, name) in [
@@ -446,6 +453,20 @@ fn authored_nodes(
         }
         for index in node.bindings.iter() {
             let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::ReturnPresses)
+                && !returns
+                    .get_or_insert_with(|| crate::press_keys::return_targets(plan))
+                    .contains(&site)
+            {
+                let mut diagnostic = refusal(
+                    STATIC,
+                    "`-exact-return-presses` needs a control that Return activates on the web",
+                    "Remove `-exact-return-presses` or put it on a container with a button or link",
+                );
+                diagnostic.range =
+                    provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                census.record_refusal(format!("binding:{}", index.0), diagnostic);
+            }
             if crate::grouped::is_prop(&binding, PropId::Id)
                 && props::idref::reserved_alert_id(plan, &ids, node.arm, binding.expr)
             {
@@ -524,6 +545,15 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && map.language_documents() {
+        return Err(refusal(
+            STATIC,
+            "`lang=` needs standalone documents without snapshots",
+            "Remove `lang=` or publish without fragments, embeds or web.snapshots",
+        )
+        .into());
+    }
     authored_nodes(plan, manifest, map, app, census);
     crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
@@ -559,7 +589,6 @@ pub(crate) fn admit(
         diagnostic.range = provenance::range(map, site, app).ok();
         census.record_refusal(format!("node:{site}"), diagnostic);
     }
-    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
             STATIC,

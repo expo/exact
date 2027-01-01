@@ -80,6 +80,50 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS, Linux and Windows.
 
+To use a system colour for a label and a swatch, name the colour on each platform and put a fallback last. For example, add this token under `theme` in `app.forma`.
+
+```text
+  board.dot = -exact-platform-color(ios systemTealColor, macos systemTealColor, light-dark(#30b0c7, #40c8e0))
+```
+
+```text
+column color="board.dot":
+  text "Grid colour"
+  box width=48 height=24 background-color="board.dot"
+```
+
+The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
+
+Use the same token for an underline or a gradient stop. Add a second token to the theme for the letters and the far end of the gradient.
+
+```text
+  board.edge = -exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, light-dark(#ff9500, #ff9f0a))
+```
+
+```text
+component Board:
+  view:
+    column gap=12:
+      text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
+      box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
+```
+
+UIKit and AppKit draw the underline in system teal and the letters in system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. Android and the uniform renderer use the light or dark fallback for the line and the gradient.
+
+You can use the same token for a native button's title and for the background of a word, including a word in selectable text.
+
+```text
+button buttonStyle="plain" color="board.dot" press=showGrid:
+  image "symbol:star-fill"
+  text "Show grid"
+text user-select="text":
+  text "Show the "
+  text "grid" background-color="board.dot"
+```
+
+Set `color` on the button or its title. A subtitle can have its own colour. UIKit and AppKit resolve each name again when the appearance or contrast changes. If a named asset is missing, the light or dark fallback applies.
+
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 
 iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).

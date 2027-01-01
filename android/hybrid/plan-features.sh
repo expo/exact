@@ -74,6 +74,7 @@ read_plan_features() {
         has_keyboard_dismissal:--has-keyboard-dismissal \
         has_animation_start:--has-animation-start \
         has_keyframes:--has-keyframes \
+        has_kept_mutations:--has-kept-mutations \
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \
         has_link_role:--has-link-role \
@@ -121,7 +122,9 @@ read_plan_features() {
         has_route_sheets:--has-route-sheets \
         has_route_zoom:--has-route-zoom \
         has_routes:--has-routes \
+        has_rtl_strip:--has-rtl-strip \
         has_scene_overflow:--has-scene-overflow \
+        has_large_text:--has-large-text \
         has_screen_turn:--has-screen-turn \
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \
@@ -199,6 +202,8 @@ read_plan_features() {
 read_plan_features
 has_field_toolbar=$has_markdown_field
 if [ "$has_set_range_text" = 1 ]; then has_field_toolbar=1; fi
+# A kept request is sent again and settled by the clock.
+if [ "$has_kept_mutations" = 1 ]; then has_clock=1; fi
 # The paragraph's measurer takes the language of a plain text too.
 if [ "$has_text_language" = 1 ]; then has_paragraphs=1; fi
 # A font file in the app counts, whether or not a style names its family.

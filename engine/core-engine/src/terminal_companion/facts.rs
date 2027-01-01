@@ -271,6 +271,7 @@ pub struct TerminalNodeMeta {
     pub translation: Option<[f32; 2]>,
     pub scale: Option<f32>,
     pub controls: Option<String>,
+    pub active_descendant: Option<String>,
     /// The id of the hint that hover or keyboard focus opens.
     pub interest: Option<String>,
     /// The ids of the elements whose text describes this one.
@@ -292,9 +293,6 @@ pub struct TerminalNodeMeta {
     pub context_popover: Option<String>,
     #[cfg(feature = "shortcut-menu")]
     pub auto_menu: bool,
-    /// A `contextmenu` action.
-    #[cfg(feature = "shortcut-menu")]
-    pub has_context: bool,
     pub dialog_command: Option<(String, String)>,
     pub toggle: bool,
     pub value: Option<String>,
@@ -363,6 +361,8 @@ pub struct PointerHandlers {
     pub keeps_touch: bool,
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
+    /// It has a `contextmenu` action.
+    pub menu: bool,
     /// It handles `pan`, which no condition has turned off.
     pub pan: bool,
     /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
@@ -755,8 +755,12 @@ pub(super) fn popover(
     windows: bool,
 ) -> Option<Box<terminal_menus::Popover>> {
     let (target, hide) = menu_action(columns)?;
-    let root = windows && target.is_none();
+    let root = target.is_none();
     let menu = root && row.properties.has_role_token("menu");
+    // Other hosts with panels link them with context menus.
+    let panels = windows || cfg!(feature = "shortcut-menu");
+    let panels = panels && root && !menu && !row.properties.has_role_token("tooltip");
+    let kind = text(columns, PropId::Popover).filter(|_| panels);
     let area = plan
         .node(exact_plan::NodesId(site))
         .bindings
@@ -768,22 +772,36 @@ pub(super) fn popover(
             }
             exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
         });
+    #[cfg(feature = "popover-show")]
+    let [show, toggle] = shows_or_toggles(columns);
     Some(Box::new(terminal_menus::Popover {
-        system_menu: menu,
+        system_menu: windows && menu,
         anchored: root
+            && (windows || panels)
             && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
-        panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
+        panel: (panels && (windows || kind.as_deref() != Some("hint"))).then(|| {
             terminal_menus::Panel {
-                manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
+                manual: kind.as_deref() == Some("manual"),
                 default_surface: carried_bool(columns, PropId::DefaultSurface),
             }
         }),
         site,
         target,
         hide,
+        #[cfg(feature = "popover-show")]
+        show,
+        #[cfg(feature = "popover-show")]
+        toggle,
         anchor: None,
         area: area.unwrap_or_default(),
     }))
+}
+
+/// Whether the button's `popovertargetaction` is `show`, and whether it is `toggle`.
+#[cfg(feature = "popover-show")]
+pub(super) fn shows_or_toggles(columns: Columns<'_>) -> [bool; 2] {
+    let action = text(columns, PropId::Popovertargetaction);
+    ["show", "toggle"].map(|word| action.as_deref() == Some(word))
 }
 
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
@@ -882,6 +900,7 @@ pub(super) fn carried_metadata(
         return false;
     }
     meta.controls = text(columns, PropId::AccessibilityControls);
+    meta.active_descendant = text(columns, PropId::AccessibilityActiveDescendant);
     meta.interest = text(columns, PropId::Interestfor);
     meta.described_by = text(columns, PropId::AccessibilityDescribedBy);
     #[cfg(feature = "shortcut-menu")]

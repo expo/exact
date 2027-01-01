@@ -150,6 +150,9 @@ impl Account {
         )
         .map_err(|e| format!("Unsupported Linux account collection: {e}"))?;
         let plan = envelope.plan();
+        if plan.has_kept_mutations() {
+            return Err("The Linux account presenter has no kept-mutation store. Remove `keep` and use a source without `{operation}`.".into());
+        }
         if envelope.account_partition().is_none()
             || envelope.declaration().authority != ORIGIN
             || plan.app_id.is_empty()
@@ -196,6 +199,12 @@ impl Account {
                 let home = plan.str(request.url).starts_with(&format!("{issuer}/"));
                 if values.any(|v| secret(v) && !home || secret(&v.replace(&kept, ""))) {
                     return Err("A Linux stream sends only auth.secret, and only to an address at the declared issuer.".into());
+                }
+                continue;
+            }
+            if plan.answers_picture(&request) {
+                if !shows(plan, &request, issuer, &bearer) {
+                    return Err("In a Linux app with sign-in, a source that answers `Image` is a GET. Its only headers are a fixed `Accept` and, at the declared issuer, `Authorization` with `Bearer` and auth.secret.".into());
                 }
                 continue;
             }
@@ -263,17 +272,34 @@ impl Account {
     }
 }
 
+/// Whether an account's window can fetch the pictures of `request`.
+fn shows(plan: &Plan, request: &exact_plan::FetchesRow, issuer: &str, bearer: &str) -> bool {
+    let url = plan.str(request.url);
+    let home = url.strip_prefix(issuer).is_some_and(|p| p.starts_with('/'));
+    let mut signed = false;
+    plan.str(request.method) == "GET"
+        && plan.str(request.body).is_empty()
+        && super::read_url(url)
+        && !url.contains("{secret:")
+        && plan.fetch_parts(request.headers).all(|(name, value)| {
+            if name.eq_ignore_ascii_case("authorization") {
+                return home && value == bearer && !std::mem::replace(&mut signed, true);
+            }
+            name.eq_ignore_ascii_case("accept") && !value.contains('{')
+        })
+}
+
 fn check(app: &App, project: Option<&str>) -> Result<(), String> {
     if app.dev != project.is_some()
         || project
             .is_some_and(|value| value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()))
         || app.world.is_some()
         || app.regions.is_some()
-        || !app.images.empty()
+        || app.images.packaged()
         || !app.vectors.is_empty()
     {
         return Err(
-            "Linux account apps require an isolated origin without game, image or region providers"
+            "Linux account apps require an isolated origin without game, packaged image or region providers"
                 .into(),
         );
     }

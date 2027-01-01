@@ -98,10 +98,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-inline-controls", link::plan_uses_inline_controls),
     ("--has-interest", features::interest_hints),
     ("--has-invokers", native_tables::uses_invokers),
+    ("--has-kept-mutations", |plan| plan.has_kept_mutations()),
     ("--has-key-routes", link::android_key_routes),
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
     ("--has-keyframes", link::plan_uses_entry_keyframes),
+    ("--has-large-text", link::plan_uses_large_text),
     ("--has-layout-motion", |plan| {
         features::presentation::uses_layout_motion(plan) || features::shared_elements(plan)
     }),
@@ -192,6 +194,7 @@ const FLAGS: &[(&str, Predicate)] = &[
                 .any(|b| b.is_prop(PropId::NavigationSource))
     }),
     ("--has-routes", |plan| plan.router.is_some()),
+    ("--has-rtl-strip", features::lists::uses_rtl_strip),
     ("--has-scene-overflow", link::plan_uses_android_overflow),
     ("--has-screen-turn", |plan| {
         let mut resources = plan.resources.iter();

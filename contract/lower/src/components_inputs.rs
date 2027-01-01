@@ -4,7 +4,7 @@ use crate::components::component_inputs;
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
-use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use contract_syntax::{Attr, Component, Expr, Node, Nodes, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
@@ -38,8 +38,7 @@ pub(crate) struct SharedInputs<'a> {
     /// every call site passes a proved static non-`var(` string literal, pure fn, unshadowed
     /// caller derive, or forwarded proved prop.
     pub(crate) dimension_props: BTreeMap<&'a str, crate::components_svg_tint::StyleUse>,
-    /// Whether one of them is read elsewhere than in the height of a scroller. The calls give that
-    /// height only as literals ([`StyleCheckKind::ScrollLimit`]).
+    /// Whether a string needs expansion because the web cannot enumerate it for this style.
     pub(crate) open_dimension: bool,
     /// Optional SVG paint props (`option<string>`) mapped to the exact `StyleId`s that
     /// consume them (`Fill`, `Stroke`), validated strictly per consumer style.
@@ -226,15 +225,13 @@ pub(crate) fn bind_nested_inputs(
         return;
     }
     for c in called.iter_mut().skip(1).filter(|c| keep.contains(&c.name)) {
-        let mut stack: Vec<_> = c.view.iter_mut().collect();
-        while let Some(node) = stack.pop() {
+        Nodes::change_once(&mut c.view, &mut |node| {
             if let Node::Use { args, span, .. } = node {
                 if let Some(inputs) = bindings.get(span) {
                     args.extend_from_slice(inputs);
                 }
             }
-            stack.extend(node.child_lists_mut().flatten());
-        }
+        });
     }
 }
 
@@ -614,7 +611,11 @@ pub(crate) fn shared_inputs<'a>(
                                         .or_default()
                                         .extend(rows.iter().copied());
                                 } else {
-                                    inputs.open_dimension = true;
+                                    use exact_kernel_style::StyleId::{
+                                        BackgroundColor, Fill, Stroke,
+                                    };
+                                    inputs.open_dimension |=
+                                        !matches!(rows, [Fill | Stroke | BackgroundColor]);
                                     inputs
                                         .dimension_props
                                         .entry(name)
@@ -955,6 +956,7 @@ pub(crate) fn expanded_input_refusals<'a>(
     {
         work.walks += 1;
     }
+    let _phase = contract_syntax::progress::phase("inputs", || [("candidates", candidates.len())]);
     // Lowering declares these with the design, after admission: bind this file's own
     // profiles, axes and tokens, never what an earlier compile on this thread left.
     let _profiles = crate::color_profile::lint_scope(file);

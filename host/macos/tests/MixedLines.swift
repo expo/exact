@@ -14,7 +14,9 @@ struct MacHighlights: Hashable {
 }
 struct MacRunPill: Hashable { static var none: Self { Self() } }
 enum MacPillRun { static let key = NSAttributedString.Key("pill") }
-func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+func macRunPill(_: SessionView, _: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill {
+  outer
+}
 func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
@@ -155,6 +157,24 @@ class MacGrowingBase: NSTextView {
 }
 
 @MainActor func checkEditorLines() {
+  let field = MacGrowingArea(usingTextLayoutManager: true)
+  let prompt = NSTextField(labelWithString: "HH")
+  prompt.wantsLayer = true
+  field.addSubview(prompt)
+  field.placeholderField = prompt
+  for size: CGFloat in [16, 22] {
+    let editor = face(0, size)
+    (field.font, field.authoredStyle) = (editor, (editor, .black))
+    for hint: CGFloat in [12, 28] {
+      prompt.font = face(0, hint)
+      field.applyGrowingEditor(ExactSceneTextStyle(), grows: false, size: hint)
+      let attrs = prompt.attributedStringValue.attributes(at: 0, effectiveRange: nil)
+      let line = attrs[.paragraphStyle] as? NSParagraphStyle
+      precondition((line?.maximumLineHeight ?? 0) == 0, "editor clipped the hint")
+      precondition((line?.minimumLineHeight ?? 0) == 0, "editor lowered the hint")
+      precondition(attrs[.baselineOffset] == nil, "editor shifted the hint")
+    }
+  }
   for size: CGFloat in [28, 32, 64] {
     let font = face(8, size)
     let own = box([font])
@@ -188,7 +208,8 @@ class MacGrowingBase: NSTextView {
           area.minSize.height = 0
           manager.ensureLayout(for: manager.documentRange)
           precondition(
-            manager.usageBoundsForTextContainer.height == 3 * line, "fixed editor raised at zero")
+            manager.usageBoundsForTextContainer.height == 3 * line + extra,
+            "fixed editor lost a tall line at zero")
           area.minSize.height = area.frame.height
         }
       }
@@ -223,30 +244,10 @@ class MacGrowingBase: NSTextView {
         area.textContainerInset.height = 8
         layout.ensureLayout(for: layout.documentRange)
         precondition(
-          layout.usageBoundsForTextContainer.height == 3 * line,
-          "fixed editor ignored padding")
-        let content = layout.textContentManager as! NSTextContentStorage
-        let paragraph = content.delegate?.textContentStorage?(
-          content, textParagraphWith: NSRange(location: 2, length: 4))
-        precondition(paragraph == nil, "fixed editor copied an unchanged paragraph")
-        area.growingHeight = area.frame.height
-        layout.ensureLayout(for: layout.documentRange)
-        precondition(
           layout.usageBoundsForTextContainer.height == 3 * line + extra,
-          "growing mode kept fixed limit")
-        area.growingHeight = nil
-        layout.ensureLayout(for: layout.documentRange)
-        precondition(
-          layout.usageBoundsForTextContainer.height == 3 * line, "fixed mode ignored padding")
+          "fixed editor lost a tall line under padding")
         area.textContainerInset = .zero
-        for height in [line, area.frame.height] {
-          area.minSize.height = height
-          layout.ensureLayout(for: layout.documentRange)
-          let expected = 3 * line + (height == line ? 0 : extra)
-          precondition(
-            layout.usageBoundsForTextContainer.height == expected,
-            "fixed editor of \(size) ignored a resize to \(height)")
-        }
+        area.minSize.height = line
         var style = ExactSceneTextStyle()
         style.line_height_set = 1
         for height in [Float(line), -Float(bitPattern: 4 * 64)] {
@@ -424,6 +425,8 @@ class MacGrowingBase: NSTextView {
         (area.isVerticallyResizable, area.drawsBackground) = (false, false)
         (area.font, area.authoredStyle) = (font, (font, .black))
         area.alignment = .left
+        // Match the Core Text reference even when AppKit defaults to light ink.
+        area.textColor = .black
         area.insertionPointColor = .clear
         area.string = text
         content.addSubview(area)
@@ -477,6 +480,42 @@ class MacGrowingBase: NSTextView {
           window.makeFirstResponder(nil)
           area.removeFromSuperview()
         }
+
+        let frame = NSRect(x: 0, y: 20, width: 240, height: ceil(CGFloat(result.height) * 0.7) + 5)
+        let scroll = NSScrollView(frame: frame)
+        scroll.drawsBackground = false
+        content.addSubview(scroll)
+        let area = mount(text, scroll.bounds, false)
+        area.isVerticallyResizable = true
+        area.textContainerInset.height = 5
+        scroll.documentView = area
+        precondition(window.makeFirstResponder(area))
+        area.selectedRange = NSRange()
+        let layout = area.textLayoutManager!
+        layout.ensureLayout(for: layout.documentRange)
+        window.layoutIfNeeded()
+        let end = area.frame.height - frame.height
+        let name = "\(font.fontName) \(size) \(text)"
+        precondition(end > 0, "short editor cannot scroll \(name)")
+        var count = 0
+        for y in [CGFloat(0), end] {
+          scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+          window.displayIfNeeded()
+          let caret = area.firstRect(forCharacterRange: area.selectedRange, actualRange: nil)
+          let visible = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+          precondition(
+            scroll.frame == frame && visible.intersects(caret),
+            "short editor hid caret \(name) \(visible) \(caret)")
+          let shown = pixels { content.layer!.render(in: $0) }
+          count += shown.count
+          let target = y == 0 ? whole.prefix(shown.count) : whole.suffix(shown.count)
+          precondition(
+            !shown.isEmpty && shown == target.map { $0 - target.first! },
+            "short editor cuts \(name) \(y) \(shown.count) of \(whole.count)")
+        }
+        precondition(count >= whole.count, "short editor skipped ink \(name)")
+        window.makeFirstResponder(nil)
+        scroll.removeFromSuperview()
       }
       let plain = measure("cafe").height
       precondition(measure("café").height == plain, "accent resized an ordinary line at \(size)")

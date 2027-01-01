@@ -135,7 +135,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         native_tables, needs_date_picker, open_url_required, presentation, share_required,
         show_file_required, vocab::StyleId,
     };
-    if exact_core_plan::visibility::declared(plan) {
+    if exact_core_plan::visibility::declared(plan) || exact_core_plan::visibility::fades(plan) {
         if let Some(issue) = link::android_presenter_refusals(plan)
             .find(|r| r.key.starts_with("host.android.visibility"))
         {
@@ -530,8 +530,12 @@ pub(crate) fn open_ibc_carrier(
             });
             #[cfg(exact_app_secrets)]
             let carrier = carrier.and_then(crate::kept_secrets::keep);
+            #[cfg(exact_local_calls)]
+            let carrier = carrier.map(crate::local_calls::configure);
+            #[cfg(not(exact_local_calls))]
+            let carrier = carrier.map(|carrier| carrier.with_local_arrays());
             carrier
-                .map(|carrier| Some(carrier.with_local_arrays()))
+                .map(Some)
                 .map_err(|e| format!("open_ibex_carrier: {e}"))
         }
         None if needs_ibc && !cfg!(exact_app_library) => {

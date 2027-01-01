@@ -1230,6 +1230,21 @@ component App:
   view:
     text "home"
 ---
+== route-param-value
+enum Locale = Ja | Fr
+routes nav:
+  home "/"
+  help "/:lang: Locale/help" Help
+component App:
+  view:
+    main:
+      link(href=path("help", "De")):
+        text "Help"
+      outlet
+component Help(lang: string):
+  view:
+    text(lang)
+---
 == route-param-type
 routes nav:
   home "/"
@@ -3015,6 +3030,16 @@ component Row:
   resource name = getName(id) as shape string
   view:
     text name
+---
+== syntax-refresh-all
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
 ---
 == syntax-collection-authority
 type Note = {

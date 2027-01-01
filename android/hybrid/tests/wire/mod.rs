@@ -58,6 +58,7 @@ pub struct Node {
     pub max_zoom: Option<f32>,
     pub background: u32,
     pub light_icons: Option<bool>,
+    pub light_navigation: Option<bool>,
     pub glyph_shadow: Option<([f32; 4], u32)>,
     /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
     pub shadows: Vec<(bool, [f32; 4], u32)>,
@@ -321,6 +322,10 @@ impl Mirror {
         self.leaving = (0..if frame_kind == 3 { r.u32() } else { 0 })
             .map(|_| {
                 let id = r.u32();
+                let owner = r.u32();
+                if owner != id {
+                    assert_eq!(self.nodes[&id].children, [owner]);
+                }
                 (self.nodes[&id].clone(), r.string())
             })
             .collect();
@@ -520,6 +525,11 @@ impl Mirror {
                     }
                     _ => None,
                 };
+                node.light_navigation = (0x42..=0x43).contains(&has_hints).then(|| {
+                    let light = has_hints == 0x43;
+                    has_hints = r.u8();
+                    light
+                });
                 node.shadows.clear();
                 while matches!(has_hints, 0x80 | 0x81) {
                     let lengths = std::array::from_fn(|_| r.f32());
@@ -701,6 +711,10 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 2048 != 0 {
+                    let len = r.u32();
+                    r.take(len as usize);
                 }
                 let keyframes = (timing & 128 != 0).then(|| r.string());
                 if let Some(node) = self.nodes.get_mut(&id) {

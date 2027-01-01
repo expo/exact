@@ -100,6 +100,8 @@ mod repeated_edits;
 mod root_sizes;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/scrolled_rows.rs"]
+mod scrolled_rows;
 #[path = "edited_and_fresh/shown_again.rs"]
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
@@ -263,12 +265,17 @@ fn boxes(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Lay {
-    /// After the first layout and each edit.
+    /// After the first layout and each edit. As in an app, what a layout puts off is done once it is
+    /// shown, before the next turn.
     Edited,
+    /// As `Edited`, by an app whose turns come sooner than that.
+    Early,
     EditedInSteps,
     /// As `Edited`, by a job whose fast paths hand boxes to the general solvers in edits too, as a
     /// page does that breaks its own lines.
     HandedOver,
+    /// As `Edited`, by scrollers whose rows stay where they were when one above them changes.
+    RowsStay,
     /// Once, with every edit made.
     Fresh,
     FreshInSteps,
@@ -307,6 +314,9 @@ fn job_after(
     if handed_over {
         registry = registry.with_factory_beside_fast_paths(|_| None);
     }
+    if how == Lay::RowsStay {
+        registry = scrolled_rows::rows_stay(registry);
+    }
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
     insert(&mut tree, None, root, &mut all);
     let words = images::source;
@@ -339,6 +349,9 @@ fn job_after(
     let mut scene = scene::Scene::default();
     let after = if fresh { &[] } else { edits };
     for edit in core::iter::once(None).chain(after.iter().map(Some)) {
+        if how != Lay::Early {
+            job.settle();
+        }
         job.begin_txn();
         let (now, undone) = match edit {
             None => (&[][..], false),
@@ -399,7 +412,7 @@ fn job_after(
                     .unwrap();
                 charges += u32::MAX - budget.remaining;
                 #[cfg(debug_assertions)]
-                if !fresh && !handed_over {
+                if !fresh && !handed_over && how != Lay::Early {
                     let items = budget.layout_work.content_width_items;
                     WIDTH_ITEMS.with_borrow_mut(|all| all.push([items, MEASURED.get() - measured]));
                 }
@@ -411,10 +424,10 @@ fn job_after(
                 let asked = job.widths_asked_alone() - asked;
                 QUESTIONS.with_borrow_mut(|all| all.push(result.child_questions + asked));
             }
-            if !handed_over {
+            if !handed_over && how != Lay::Early {
                 SPENT.with_borrow_mut(|all| all.push(result.spent));
             }
-            scene.receive(&result);
+            scene.receive(job.arena(), &result);
         }
         work.push(charges);
         if let Some(before) = before {
@@ -434,7 +447,7 @@ fn job_after(
             &mut placed,
         );
         let proof = |&(_, id): &(NodeKey, FragmentId)| job.arena().with(id, |f| f.proof);
-        if !handed_over {
+        if !handed_over && how != Lay::Early {
             PROOFS.with_borrow_mut(|all| all.push(placed.iter().map(proof).collect()));
         }
         // The deepest boxes first, so that those above are looked for.
@@ -520,7 +533,8 @@ fn assert_fresh_in(space: ConstraintSpace, root: Node, edits: &[Edit]) -> [Vec<u
                 .map(|how| turns(&space, &root, &edits[..n], how).0.remove(0))
         })
         .collect();
-    let [_, work, in_steps] = [Lay::HandedOver, Lay::Edited, Lay::EditedInSteps].map(|how| {
+    let edited = [Lay::HandedOver, Lay::Early, Lay::Edited, Lay::EditedInSteps];
+    let [.., work, in_steps] = edited.map(|how| {
         let (edited, work) = turns(&space, &root, edits, how);
         for (n, fresh) in fresh.iter().enumerate() {
             for fresh in fresh {

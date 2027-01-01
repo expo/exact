@@ -40,6 +40,8 @@ mod dials;
 mod family_name;
 mod fetch_body;
 mod functions;
+#[cfg(exact_kept_mutations)]
+mod kept_mutations;
 mod lives;
 mod looks;
 mod mutation_failures;
@@ -66,12 +68,13 @@ pub mod pointers;
 pub mod pool;
 pub mod units;
 mod unsettled;
-pub use code_pool::CodeSlice;
+pub use code_pool::{CodeSlice, CODE_SHAPES};
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
 #[cfg(exact_functions)]
 pub use functions::{reads_only_arguments, FunctionForm, MAX_FUNCTION_DEPTH};
 pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
+pub use sources::OPERATION_MARKER;
 pub use units::Units;
 pub use unsettled::is_literal;
 
@@ -181,6 +184,9 @@ pub const PERMISSION_SEND: &str = "@requestPermission";
 pub const LOAD_MODEL_SEND: &str = "@loadModel";
 /// The source of `send shown = unloadModel("world", "stage")`, which empties the place.
 pub const UNLOAD_MODEL_SEND: &str = "@unloadModel";
+/// The built-in record that either send answers a mutation of this shape with: whether a model is
+/// shown, and its animations.
+pub const LOADED_MODEL: &str = "LoadedModel";
 
 /// The sends that a mounted game answers.
 pub const GAME_SENDS: [&str; 3] = [PERMISSION_SEND, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND];
@@ -196,6 +202,10 @@ pub const NAMED_SENDS: [(&str, &str); 4] = [
 /// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
 /// turn that makes it stored the initial value first, and removes the kept value when it commits.
 pub const FORGET: &str = "forget";
+
+/// `openURL(url, target="_self")` in a plan for the web, with the same arguments. In any other
+/// plan the command is a plain `openURL`, because only a browser has a current tab.
+pub const OPEN_HERE: &str = "@openHere";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -238,6 +248,8 @@ pub mod strings;
 pub mod surface_arguments;
 mod surface_colors;
 pub mod value;
+mod visit_status;
+pub use visit_status::VisitStatus;
 
 /// Generated from `tables/format.json`.
 #[allow(missing_docs, clippy::all)]
@@ -320,50 +332,10 @@ pub mod generated {
     #[cfg(all(test, not(exact_flat_code), not(exact_core_no_std)))]
     mod validation_tests;
 
+    mod jump_checks;
     #[cfg(not(any(exact_flat_code, exact_text_root)))]
-    fn validation_slot(slots: &[u64], key: u64, hash: u64) -> usize {
-        // Bound work on colliding input. Replacing a checked range costs a
-        // rescan on its next use. Only a full range match can skip a check.
-        let mask = slots.len() - 1;
-        let mut index = (hash >> (64 - slots.len().ilog2())) as usize;
-        for _ in 1..32 {
-            if slots[index] == 0 || slots[index] == key {
-                break;
-            }
-            index = (index + 1) & mask;
-        }
-        index
-    }
-
-    // Reused across a validation pass. Each bit marks an instruction
-    // end in the current body, including a jump to its end.
-    struct JumpChecks {
-        #[cfg(test)]
-        scans: usize,
-        boundaries: Vec<u64>,
-        // Both offsets fit the body's u32 byte length. A callback stores the
-        // count through its own jump, before any jumps inside the callback.
-        jumps: Vec<(u32, u32)>,
-        bodies: Vec<usize>,
-        validated: [u64; 512],
-        #[cfg(not(any(exact_flat_code, exact_text_root)))]
-        wide: Vec<u64>,
-    }
-
-    impl Default for JumpChecks {
-        fn default() -> Self {
-            Self {
-                boundaries: Vec::new(),
-                jumps: Vec::new(),
-                bodies: Vec::new(),
-                validated: [0; 512],
-                #[cfg(not(any(exact_flat_code, exact_text_root)))]
-                wide: Vec::new(),
-                #[cfg(test)]
-                scans: 0,
-            }
-        }
-    }
+    use jump_checks::validation_slot;
+    use jump_checks::JumpChecks;
 }
 
 pub use generated::*;
@@ -527,7 +499,7 @@ impl Plan {
     /// plan has passed it.
     pub fn validate_semantics(&self) -> Result<(), PlanError> {
         let mut code = self.code.reader();
-        self.validate_base_semantics_in(&mut code)?;
+        self.validate_base_semantics_in(&mut code, false)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
         #[cfg(exact_skipped_lists)]
@@ -600,7 +572,10 @@ impl Plan {
     fn validate_base_semantics_in(
         &self,
         code: &mut code_pool::CodeReader<'_>,
+        defer_catalogs: bool,
     ) -> Result<(), PlanError> {
+        #[cfg(exact_kept_mutations)]
+        self.validate_kept_mutations(code)?;
         self.validate_unsettled_in(code)?;
         self.validate_list_maxima()?;
         self.validate_page_target()?;
@@ -943,7 +918,7 @@ impl Plan {
                 field: "state",
             });
         }
-        self.validate_texts()?;
+        self.validate_texts(defer_catalogs)?;
         self.validate_site_depth()?;
         self.validate_acyclic_types()
     }
@@ -1149,8 +1124,8 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 }
 
 pub use sources::{
-    account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
+    account_field, account_source, authored_source, host_owned_source, is_account_source,
+    runner_owned_source, ResourceSource, FRAMES, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {

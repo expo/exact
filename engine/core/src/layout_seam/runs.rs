@@ -119,6 +119,9 @@ struct Runs {
     list: Vec<OwnedTextRun>,
     #[cfg(exact_run_room)]
     rooms: Vec<(SlotId, [i32; 2])>,
+    /// The paragraph goes from right to left.
+    #[cfg(exact_run_room)]
+    turned: bool,
 }
 
 /// The box that a percentage reads is not known yet, so it counts as nothing.
@@ -141,6 +144,17 @@ pub fn run_room(kind: LayoutKind, style: &ComputedStyle) -> [[i32; 2]; 2] {
         crate::style_ir::Direction::Rtl => [right, left],
         _ => [left, right],
     }
+}
+
+/// Whether the first letter goes from right to left. Signs and digits go with the letters around
+/// them.
+#[cfg(exact_run_room)]
+fn reads_left(text: &str) -> Option<bool> {
+    let letter = text.chars().find(|c| c.is_alphabetic())?;
+    Some(
+        matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFC}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}'),
+    )
 }
 
 #[cfg(exact_run_room)]
@@ -173,9 +187,26 @@ impl Runs {
             self.list[first].size = points(room_units(style.height));
         }
         let [before, after] = run_room(kind, style).map(|[border, padding]| border + padding);
+        // The first of several texts is at the start side of the element only if they read in its
+        // direction. One text can have one direction for the rooms of all elements around it.
+        let own = style.direction == crate::style_ir::Direction::Rtl;
+        let reads = |i: usize| reads_left(&self.list[i].text) == Some(own);
+        let turned = match first == last || (reads(first) && reads(last)) {
+            true => own,
+            false => self.turned,
+        };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
             self.rooms[i].1[side] += if places_room() { units } else { 0 };
-            self.list[i].room[side] += points(units);
+            if units == 0 {
+                continue;
+            }
+            let run = &mut self.list[i];
+            if run.room == [0.; 2] {
+                run.turned = turned;
+            } else if run.turned != turned {
+                run.turned = self.turned;
+            }
+            run.room[side] += points(units);
         }
     }
 }
@@ -212,7 +243,8 @@ pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
 impl crate::CoreSession {
     /// Where the elements that `paints` picks stand on the lines of a paragraph, an outer element
     /// before the ones in it. The list is empty without such an element, or where the host breaks
-    /// the lines.
+    /// the lines. A host that calls this has to build its driver with `with_run_fragments`: without
+    /// it a debug build stops here, and others get `InvalidPhase`.
     pub fn run_fragments(
         &self,
         paragraph: SlotId,
@@ -232,19 +264,33 @@ impl crate::CoreSession {
         let picks = paints;
         layout.find_runs(paragraph, picks, &mut Some(0), &mut runs)?;
         #[cfg_attr(not(exact_run_room), allow(unused_mut))]
-        let mut placed = driver.run_fragments(paragraph, &runs).unwrap_or_default();
+        let mut placed = driver.run_fragments(paragraph, &runs)?;
         #[cfg(exact_run_room)]
         placed.retain(|(id, _)| paints(*id) && layout.is_text(*id));
         Ok(placed)
     }
 }
 
-/// A light and a dark colour, and whether anything gives the text a colour. The two colours of a
-/// text that has none can be those of one that is always black.
-type Ink = (u32, u32, bool);
+/// An uncoloured run can have the same pair as a black one. Two platform colours
+/// can have the same fallback and resolve to different colours on the host.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Ink {
+    pair: [u32; 2],
+    coloured: bool,
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    platform: Option<u16>,
+}
 
 fn ink(style: &ComputedStyle) -> Ink {
-    (style.color, style.dark, style.text.colour())
+    Ink {
+        pair: [style.color, style.dark],
+        coloured: style.text.colour(),
+        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+        platform: match style.extension(StylePropId::COLOR) {
+            Some(StyleValue::PlatformColor(key, _)) => Some(key),
+            _ => None,
+        },
+    }
 }
 
 impl LayoutSeam {
@@ -526,6 +572,10 @@ impl LayoutSeam {
         }
         let para_ink = ink(&prow.style.get());
         let mut runs = Runs::default();
+        #[cfg(exact_run_room)]
+        {
+            runs.turned = prow.style.get().direction == crate::style_ir::Direction::Rtl;
+        }
         if prow.first.is_some() && !prow.formatted_time {
             self.collect_descendant_runs(para, para_ink, &mut runs)?;
         }

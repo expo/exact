@@ -527,7 +527,13 @@ fn seeded_pointer_events_need_the_standard_program() {
     };
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
-    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+    for event in [
+        "pointerdown",
+        "pointermove",
+        "pointerup",
+        "pointercancel",
+        "contextmenu",
+    ] {
         assert_eq!(runner(&format!(" {event}=at")), Runner::Standard, "{event}");
         for (element, why) in [
             (r#"text "Outer" {event}=at"#, None),
@@ -1452,4 +1458,43 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     }
     let message = refused("scroll scrollFollowEnd=true");
     assert!(message.contains("list virtualized=true"), "{message}");
+}
+
+#[test]
+fn kept_mutations_require_the_standard_runner_and_a_folder() {
+    let app = App {
+        id: "test.exact.orders".into(),
+        ..Default::default()
+    };
+    let plan = plan(
+        r#"component App:
+  mutation bought as shape number keep 5m
+  view:
+    text "Orders"
+"#,
+    );
+    assert!(keeps(&app, &plan));
+    assert_eq!(admit(&plan, &app).unwrap(), Runner::Standard);
+    assert!(!keeps(&app, &hello().1));
+    assert_eq!(admit(&hello().1, &app).unwrap(), Runner::Plain);
+}
+
+/// A program without the player cannot open an app that declares a sound.
+#[cfg(not(feature = "sounds"))]
+#[test]
+fn seeded_a_program_without_the_player_refuses_each_sound_command() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app.contract");
+    // One 16-bit sample at 8 kHz.
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/kick.wav"), wav).unwrap();
+    for command in ["playSound(\"assets/kick.wav\")", "stopSounds()"] {
+        let source = format!(
+            "sound \"assets/kick.wav\"\ncomponent App:\n  action hit:\n    {command}\n  view:\n    button \"Hit\" press=hit\n"
+        );
+        std::fs::write(&app, source).unwrap();
+        let why = refused(&contract::compile_path(&app).unwrap());
+        assert!(why.contains("Windows does not run the command"), "{why}");
+    }
 }

@@ -16,7 +16,7 @@ use captures::{
 use crate::calls::{Handlers, CAPTURE};
 pub(super) use contract_syntax::first_free;
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Binding, Component, Expanded, Expr, Node, Owner, Param, Span};
+use contract_syntax::{Binding, Component, Expanded, Expr, Node, Nodes, Owner, Param, Span};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// What expansion adds to the root's declarations and view for typechecking.
@@ -669,6 +669,7 @@ pub(crate) fn check_component_expanded(
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
+    super::mutations::check_owners(c, &scope, shapes, sink);
     check_view(&c.view, &scope, shapes, sink);
     super::tasks::check_tasks(c, &scope, shapes, sink);
     super::tasks::sequences::check(c, owners.is_some(), &scope, shapes, sink);
@@ -1213,7 +1214,7 @@ fn refine_each(
 #[allow(clippy::too_many_arguments)]
 fn refine_match(
     subject: &Expr,
-    some: &(String, Vec<Node>),
+    some: &(String, Nodes),
     none: &[Node],
     scope: &Scope,
     c: &Component,

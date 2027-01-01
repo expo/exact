@@ -259,3 +259,256 @@ fn a_window_that_a_call_leaves_without_an_end_stays_with_its_call() {
         assert!(feed_copied(&source, true).is_some(), "{source}");
     }
 }
+
+#[test]
+fn web_buttons_share_a_drawing_beside_the_label_slot() {
+    let lower = |source: &str| {
+        let options = crate::LowerOptions {
+            web_target: true,
+            capture_framing_census: true,
+            ..Default::default()
+        };
+        let (plan, census) =
+            lower_with_options(source, None, crate::ComponentTier::Frames, options);
+        for row in census.unwrap().components {
+            assert_eq!(row.rejection_reason, None, "{}", row.name);
+            assert_eq!(row.remaining_inline_uses, 0);
+            assert_eq!(row.final_defs.len(), 1);
+        }
+        (plan.nodes.len(), plan.encode().len())
+    };
+    for (ty, fill, colors) in [
+        (
+            "Tone",
+            r##"tone == "primary" ? "#2563eb" : "#475569""##,
+            ["primary", "secondary"],
+        ),
+        ("string", "tone", ["#2563eb", "#475569"]),
+    ] {
+        for count in [4, 60] {
+            let calls = (0..count)
+                .map(|i| {
+                    format!(
+                        "      WrapperButton(label=\"Action {i}\", tone=\"{}\", press=inc)\n",
+                        colors[i % 2]
+                    )
+                })
+                .collect::<String>();
+            let source = format!(
+                r#"enum Tone = "primary" | "secondary"
+component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column gap=8 padding=16:
+{calls}      text `${{count}}`
+component WrapperButton(label: string, tone: {ty}, press: action()):
+  view:
+    ActionButton(tone=tone, press=press):
+      text label
+component ActionButton(tone: {ty}, press: action(), id: string = ""):
+  slot
+  state down = false
+  action onDown:
+    down = true
+  action onUp:
+    down = false
+  derive activeR = down ? 8 : 20
+  derive fill = {fill}
+  view:
+    button id=id press=press pointerdown=onDown pointerup=onUp appearance="none"
+      position="relative"
+      background-color=(down ? fill : "transparent")
+      DRAW
+      row position="relative" pointer-events="none":
+        children
+"#
+            );
+            let drawing = r#"svg position="absolute" width="100%" height="100%" aria-hidden=true:
+        rect x=0 y=0 width="100%" height="100%" rx=activeR ry=activeR fill=fill transition="rx 200ms ease, ry 200ms ease""#;
+            let inline = source.replace("DRAW", drawing);
+            let split = source.replace("DRAW", "ShapeBackdrop(activeR=activeR, tone=tone)")
+                + &format!("component ShapeBackdrop(activeR: number, tone: {ty}):\n  derive fill = {fill}\n  view:\n    {}\n", drawing.replace("\n        ", "\n      "));
+            let (nodes, bytes) = lower(&inline);
+            let (control, size) = lower(&split);
+            assert_eq!((nodes, control), (7, 7));
+            assert!(bytes <= size + 128, "{ty} {count}: {bytes} vs {size}");
+        }
+    }
+}
+
+#[test]
+fn slots_and_named_shapes_inside_a_web_drawing_need_the_call() {
+    let slot = r#"component App:
+  view:
+    column:
+      Drawing():
+        circle r=4
+      Drawing():
+        circle r=8
+component Drawing():
+  slot
+  view:
+    row:
+      svg width=20 height=20:
+        g:
+          children
+"#;
+    let named = r#"component App:
+  view:
+    column:
+      Drawing(size=4)
+      Drawing(size=8)
+component Drawing(size: number):
+  view:
+    row:
+      svg width=20 height=20:
+        circle r=size
+        Dot()
+component Dot():
+  view:
+    circle id="dot" r=2
+"#;
+    for (source, reason) in [(slot, "svg-children"), (named, "computed-svg")] {
+        let options = crate::LowerOptions {
+            web_target: true,
+            capture_framing_census: true,
+            ..Default::default()
+        };
+        let (_, census) = lower_with_options(source, None, crate::ComponentTier::Frames, options);
+        let census = census.unwrap();
+        let drawing = census
+            .components
+            .iter()
+            .find(|c| c.name == "Drawing")
+            .unwrap();
+        assert_eq!(drawing.rejection_reason.as_deref(), Some(reason));
+        assert_eq!(drawing.remaining_inline_uses, 2);
+    }
+}
+
+#[test]
+fn local_commands_share_one_action_for_all_calls() {
+    let calls: String = (0..12)
+        .map(|i| format!("      Item(id=\"a{i}\")\n"))
+        .collect();
+    let page = format!(
+        r#"component App:
+  view:
+    column:
+{calls}
+component Item(id: string):
+  action go:
+    copyText(id)
+  view:
+    button id press=go appearance="none"
+"#
+    );
+    for command in [
+        "showPopover(id)",
+        r#"showPopover(id, source="trigger")"#,
+        "hidePopover(id)",
+        "scrollIntoView(id)",
+        r#"scrollIntoView(id, block="end", behavior="instant")"#,
+        "preventDefault()",
+        "stopPropagation()",
+        "copyText(id)",
+    ] {
+        let source = page.replace("copyText(id)", command);
+        let (plan, _) = lower_with_options(
+            &source,
+            None,
+            crate::ComponentTier::Frames,
+            crate::LowerOptions {
+                web_target: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(plan.component_defs.len(), 1, "{command}");
+        assert_eq!(plan.component_uses.len(), 12, "{command}");
+        assert_eq!(plan.actions.len(), 1, "{command}");
+    }
+    let completion = page.replace("copyText(id)", "scrollIntoView(id, then=done)").replace(
+        "  action go:",
+        "  state result = \"\"\n  action done(outcome: string):\n    result = outcome\n  action go:",
+    );
+    let (plan, _) = lower_with_census(&completion, None, crate::ComponentTier::Frames, false);
+    assert!(plan.component_uses.is_empty());
+    assert_eq!(plan.reveal_actions().len(), 12);
+}
+
+#[test]
+fn a_literal_status_shares_outside_a_header() {
+    let page = r#"component App:
+  view:
+    column:
+      header:
+        Readout(label="Top")
+      Readout(label="One")
+      Readout(label="Two")
+component Readout(label: string):
+  view:
+    text label role="status"
+"#;
+    let row = page.replace(
+        "text label role=\"status\"",
+        "row role=\"status\":\n      text label",
+    );
+    for source in [page, &row] {
+        let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), 2, "{source}");
+    }
+    let group = page.replace("status", "group");
+    let (plan, _) = lower_with_census(&group, None, crate::ComponentTier::Frames, false);
+    assert!(plan.component_defs.is_empty());
+}
+
+#[test]
+fn a_status_inside_one_shared_parent_needs_no_second_frame() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(label="One")
+      Panel(label="Two")
+component Panel(label: string):
+  view:
+    column:
+      Readout(label=label)
+component Readout(label: string):
+  view:
+    row role="status":
+      text label
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_window_in_each_arm_reports_why_the_feed_is_copied() {
+    let calls = [true, false, true, false]
+        .map(|end| format!("      Feed(end={end}):\n        for n in range(60) key=n:\n          text `${{n}}` height=30\n"))
+        .concat();
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+{calls}component Feed(end: bool):
+  slot
+  view:
+    if end:
+      list virtualized=true height=90 estimated-item-height=30 listStyle="none" scrollFollowEnd=true:
+        children
+    else:
+      list virtualized=true height=90 estimated-item-height=30 listStyle="none":
+        children
+"#
+    );
+    for web in [true, false] {
+        assert_eq!(
+            feed_copied(&source, web).as_deref(),
+            Some("virtual-list-children-in-multiple-places")
+        );
+    }
+}

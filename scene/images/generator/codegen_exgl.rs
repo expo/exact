@@ -162,6 +162,7 @@ pub struct ExglDocument {{
 }}
 
 /// Encode a document into raw little-endian EXGL v3 bytes.
+#[inline]
 pub fn encode_v3(doc: &ExglDocument) -> Vec<u8> {{
     let text_bytes = doc.source_text.as_bytes();
     let total_runs: usize = doc.lines.iter().map(|l| l.runs.len()).sum();
@@ -299,41 +300,40 @@ pub fn encode_v1(lines: &[ExglLine], out: &mut Vec<u8>) {{
     }}
 }}
 
-/// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks.
+/// The four sextets of three bytes.
+#[inline(always)]
+fn sextets(&[a, b, c]: &[u8; 3]) -> [u8; 4] {{
+    let bits = u32::from_be_bytes([0, a, b, c]);
+    let first = bits >> 18 | (bits >> 4 & 0x3f00);
+    (first | (bits << 10 & 0x3f_0000) | (bits << 24 & 0x3f00_0000)).to_le_bytes()
+}}
+
+/// Encode arbitrary bytes as standard RFC 4648 base64 without line breaks. The loops have no table and
+/// no exit, so that they become vector instructions. A crate that is compiled for size has none of those.
+/// So this, and what reads a document, is `#[inline]`, and is compiled as the crate that calls it is.
+#[inline]
 pub fn encode_base64(input: &[u8]) -> String {{
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = Vec::with_capacity(input.len().div_ceil(3) * 4);
-    let mut chunks = input.chunks_exact(3);
-    for chunk in &mut chunks {{
-        let n = (u32::from(chunk[0]) << 16) | (u32::from(chunk[1]) << 8) | u32::from(chunk[2]);
-        out.extend_from_slice(&[
-            TABLE[((n >> 18) & 63) as usize],
-            TABLE[((n >> 12) & 63) as usize],
-            TABLE[((n >> 6) & 63) as usize],
-            TABLE[(n & 63) as usize],
-        ]);
+    let mut out = [0].repeat(input.len().div_ceil(3) * 4);
+    let (threes, rest) = input.as_chunks();
+    let (fours, _) = out.as_chunks_mut();
+    for (three, four) in threes.iter().zip(&mut *fours) {{
+        *four = sextets(three);
     }}
-    match chunks.remainder() {{
-        [a] => {{
-            let n = u32::from(*a) << 16;
-            out.extend_from_slice(&[
-                TABLE[((n >> 18) & 63) as usize],
-                TABLE[((n >> 12) & 63) as usize],
-                b'=',
-                b'=',
-            ]);
-        }}
-        [a, b] => {{
-            let n = (u32::from(*a) << 16) | (u32::from(*b) << 8);
-            out.extend_from_slice(&[
-                TABLE[((n >> 18) & 63) as usize],
-                TABLE[((n >> 12) & 63) as usize],
-                TABLE[((n >> 6) & 63) as usize],
-                b'=',
-            ]);
-        }}
-        _ => {{}}
+    if let ([_, ..], Some(four)) = (rest, fours.last_mut()) {{
+        let mut three = [0; 3];
+        three[..rest.len()].copy_from_slice(rest);
+        *four = sextets(&three);
+    }}
+    for digit in &mut out {{
+        let from = |sextet: u8, step: u8| if *digit >= sextet {{ step }} else {{ 0 }};
+        // The five ranges are `A`, `a`, `0`, `+` and `/`.
+        let up = b'A' + from(26, 6) + from(63, 3);
+        *digit = (*digit + up).wrapping_sub(from(52, 75) + from(62, 15));
+    }}
+    let end = out.len();
+    match rest.len() {{
+        0 => {{}}
+        some => out[end - 3 + some..].fill(b'='),
     }}
     String::from_utf8(out).expect("ASCII base64 is valid UTF-8")
 }}
@@ -406,16 +406,40 @@ fn decode_last_quartet(chunk: &[u8], out: &mut [u8; 3]) -> Result<usize, &'stati
     }}
 }}
 
+/// Writes the bytes of up to 256 whole quartets. The loops have no table and no exit, as in
+/// [`encode_base64`].
 #[inline]
-fn decode_triplet(chunk: &[u8]) -> Result<[u8; 3], &'static str> {{
-    let a = B64_LUT[chunk[0] as usize];
-    let b = B64_LUT[chunk[1] as usize];
-    let c = B64_LUT[chunk[2] as usize];
-    let d = B64_LUT[chunk[3] as usize];
-    if (a | b | c | d) >= 64 {{
-        return Err(invalid_b64_quartet(chunk));
+fn decode_quartets(text: &[u8], out: &mut [u8]) -> Result<(), &'static str> {{
+    let mut values = [0; 1024];
+    let values = &mut values[..text.len()];
+    let mut all = 0;
+    for (value, &digit) in values.iter_mut().zip(text) {{
+        let (upper, lower) = (digit.wrapping_sub(b'A'), digit.wrapping_sub(b'a'));
+        let number = digit.wrapping_sub(b'0');
+        *value = if upper < 26 {{
+            upper
+        }} else if lower < 26 {{
+            lower + 26
+        }} else if number < 10 {{
+            number + 52
+        }} else if digit == b'+' {{
+            62
+        }} else if digit == b'/' {{
+            63
+        }} else {{
+            B64_INVALID
+        }};
+        all |= *value;
     }}
-    Ok([(a << 2) | (b >> 4), (b << 4) | (c >> 2), (c << 6) | d])
+    if all >= 64 {{
+        let bad = |four: &&[u8; 4]| four.iter().any(|it| B64_LUT[usize::from(*it)] >= 64);
+        let four = text.as_chunks().0.iter().find(bad);
+        return Err(four.map_or("invalid base64 digit", |four| invalid_b64_quartet(four)));
+    }}
+    for (&[a, b, c, d], bytes) in values.as_chunks().0.iter().zip(out.as_chunks_mut().0) {{
+        *bytes = [a << 2 | b >> 4, b << 4 | c >> 2, c << 6 | d];
+    }}
+    Ok(())
 }}
 
 // The boxes of runs, which can follow (`run_boxes`), end with a line.
@@ -430,19 +454,19 @@ fn base64_bytes(input: &str) -> Result<&[u8], &'static str> {{
     Ok(input.as_bytes())
 }}
 
-// Both readers validate the same records. Only collecting readers build a document.
+// A reader that collects builds the document and checks all of it. The other one skips text and glyphs.
 trait Wire {{
     const COLLECT: bool;
     fn remaining(&self) -> usize;
     fn take(&mut self, n: usize) -> Result<&[u8], &'static str>;
     fn text(&mut self, len: usize) -> Result<String, &'static str>;
-    fn skip_validated(&mut self, n: usize) -> Result<bool, &'static str>;
+    fn skip(&mut self, n: usize) -> Result<(), &'static str>;
 }}
 
 impl Wire for &[u8] {{
     const COLLECT: bool = true;
-    fn skip_validated(&mut self, _: usize) -> Result<bool, &'static str> {{
-        Ok(false)
+    fn skip(&mut self, n: usize) -> Result<(), &'static str> {{
+        self.take(n).map(drop)
     }}
     fn remaining(&self) -> usize {{
         self.len()
@@ -458,7 +482,6 @@ impl Wire for &[u8] {{
 
 struct Base64Cursor<'a, const COLLECT: bool> {{
     encoded: &'a [u8],
-    replay: bool,
     remaining: usize,
     buf: [u8; 768],
     pos: usize,
@@ -475,7 +498,6 @@ impl<'a, const COLLECT: bool> Base64Cursor<'a, COLLECT> {{
         }};
         Ok(Self {{
             encoded,
-            replay: false,
             remaining: encoded.len() / 4 * 3 - pad,
             buf: [0; 768],
             pos: 0,
@@ -487,17 +509,14 @@ impl<'a, const COLLECT: bool> Base64Cursor<'a, COLLECT> {{
         self.buf.copy_within(self.pos..self.end, 0);
         self.end -= self.pos;
         self.pos = 0;
-        // During replay the next field can be followed by a large span of skipped glyphs.
-        let room = if self.replay {{
-            (n - self.end).div_ceil(3)
-        }} else {{
+        let room = if COLLECT {{
             (self.buf.len() - self.end) / 3
+        }} else {{
+            (n - self.end).div_ceil(3)
         }};
         let count = room.min(self.encoded.len() / 4 - 1);
         let (body, rest) = self.encoded.split_at(count * 4);
-        for (src, dst) in body.chunks_exact(4).zip(self.buf[self.end..].chunks_exact_mut(3)) {{
-            dst.copy_from_slice(&decode_triplet(src)?);
-        }}
+        decode_quartets(body, &mut self.buf[self.end..self.end + count * 3])?;
         self.end += count * 3;
         self.encoded = rest;
         if count < room {{
@@ -513,17 +532,13 @@ impl<'a, const COLLECT: bool> Base64Cursor<'a, COLLECT> {{
 
 impl<const COLLECT: bool> Wire for Base64Cursor<'_, COLLECT> {{
     const COLLECT: bool = COLLECT;
-    fn skip_validated(&mut self, n: usize) -> Result<bool, &'static str> {{
-        if !self.replay {{
-            return Ok(false);
-        }}
+    fn skip(&mut self, n: usize) -> Result<(), &'static str> {{
         let buffered = n.min(self.end - self.pos);
         self.pos += buffered;
         let rest = n - buffered;
         self.encoded = &self.encoded[rest / 3 * 4..];
         self.remaining -= n - rest % 3;
-        self.take(rest % 3)?;
-        Ok(true)
+        self.take(rest % 3).map(drop)
     }}
     fn remaining(&self) -> usize {{
         self.remaining
@@ -545,36 +560,16 @@ impl<const COLLECT: bool> Wire for Base64Cursor<'_, COLLECT> {{
         if len > self.remaining {{
             return Err("truncated source_text");
         }}
-        if self.skip_validated(len)? {{
-            return Ok(String::new());
+        if !COLLECT {{
+            return self.skip(len).map(|()| String::new());
         }}
-        if COLLECT {{
-            if len == 0 {{
-                return Ok(String::new());
-            }}
-            let mut bytes = Vec::with_capacity(len);
-            while len > 0 {{
-                let n = len.min(512);
-                bytes.extend_from_slice(self.take(n)?);
-                len -= n;
-            }}
-            return String::from_utf8(bytes).map_err(|_| "invalid utf-8 source_text");
-        }}
+        let mut bytes = Vec::with_capacity(len);
         while len > 0 {{
             let n = len.min(512);
-            if let Err(err) = core::str::from_utf8(self.take(n)?) {{
-                if err.error_len().is_some() || n == len {{
-                    return Err("invalid utf-8 source_text");
-                }}
-                // An incomplete scalar spans the boundary. Read it with the next chunk.
-                let carry = n - err.valid_up_to();
-                self.pos -= carry;
-                self.remaining += carry;
-                len += carry;
-            }}
+            bytes.extend_from_slice(self.take(n)?);
             len -= n;
         }}
-        Ok(String::new())
+        String::from_utf8(bytes).map_err(|_| "invalid utf-8 source_text")
     }}
 }}
 
@@ -597,6 +592,39 @@ impl Fields<'_> {{
         let value = f32::from_bits(self.u32());
         value.is_finite().then_some(value).ok_or("non-finite exgl float")
     }}
+}}
+
+// Most of a text is glyphs. A cursor can hold 32 of them, and in blocks of `N` bytes none has checks
+// for its length.
+fn read_glyphs<R: Wire, const N: usize>(
+    input: &mut R,
+    mut count: usize,
+    text_len: u32,
+    glyphs: &mut Vec<ExglGlyph>,
+) -> Result<(), &'static str> {{
+    while count > 0 {{
+        let some = count.min(32);
+        for glyph in input.take(some * N)?.as_chunks::<N>().0 {{
+            let mut glyph = Fields(glyph);
+            let gid = glyph.u16();
+            let x = glyph.float()?;
+            let y = glyph.float()?;
+            let (advance, source_start, source_end) = if N == GLYPH_V2_BYTES {{
+                let adv = glyph.float()?;
+                let s0 = glyph.u32();
+                let s1 = glyph.u32();
+                if s0 > s1 || s1 > text_len {{
+                    return Err("invalid exgl glyph source range");
+                }}
+                (adv, s0, s1)
+            }} else {{
+                (0.0, 0, 0)
+            }};
+            glyphs.push(ExglGlyph {{ gid, x, y, advance, source_start, source_end }});
+        }}
+        count -= some;
+    }}
+    Ok(())
 }}
 
 fn read_document<R: Wire>(
@@ -657,36 +685,18 @@ fn read_document<R: Wire>(
             if input.remaining() < needed {{
                 return Err("truncated exgl glyphs");
             }}
-            if input.skip_validated(needed)? {{
+            if !R::COLLECT {{
+                input.skip(needed)?;
                 visit(face_index, size_bits);
                 continue;
             }}
-            let mut glyphs = Vec::with_capacity(if R::COLLECT {{ glyph_count }} else {{ 0 }});
-            for _ in 0..glyph_count {{
-                let mut glyph = Fields(input.take(glyph_bytes)?);
-                let gid = glyph.u16();
-                let x = glyph.float()?;
-                let y = glyph.float()?;
-                let (advance, source_start, source_end) = if has_rich {{
-                    let adv = glyph.float()?;
-                    let s0 = glyph.u32();
-                    let s1 = glyph.u32();
-                    if s0 > s1 || s1 > text_len {{
-                        return Err("invalid exgl glyph source range");
-                    }}
-                    (adv, s0, s1)
-                }} else {{
-                    (0.0, 0, 0)
-                }};
-                if R::COLLECT {{
-                    glyphs.push(ExglGlyph {{ gid, x, y, advance, source_start, source_end }});
-                }}
-            }}
-            if R::COLLECT {{
-                runs.push(ExglRun {{ face_index, size_bits, color_rgba, decorations, glyphs }});
+            let mut glyphs = Vec::with_capacity(glyph_count);
+            if has_rich {{
+                read_glyphs::<R, GLYPH_V2_BYTES>(&mut input, glyph_count, text_len, &mut glyphs)?;
             }} else {{
-                visit(face_index, size_bits);
+                read_glyphs::<R, GLYPH_V1_BYTES>(&mut input, glyph_count, text_len, &mut glyphs)?;
             }}
+            runs.push(ExglRun {{ face_index, size_bits, color_rgba, decorations, glyphs }});
         }}
         if R::COLLECT {{
             lines.push(ExglLine {{ origin_x, origin_y, baseline, used, height, runs }});
@@ -698,30 +708,13 @@ fn read_document<R: Wire>(
     Ok(ExglDocument {{ version, rtl, source_text, lines }})
 }}
 
-/// Visit each run only after the complete wire validates, without heap storage.
+/// Visits the face and the size of each run, without heap storage. It is for lines that this process has
+/// written: a run is visited before those after it are read, and the text and the glyphs are not checked.
 pub fn visit_run_fonts_base64(
     wire: &str,
     mut visit: impl FnMut(u32, u32),
 ) -> Result<(), &'static str> {{
-    let mut fonts = [(0, 0); 32];
-    let mut count = 0;
-    read_document(Base64Cursor::<false>::new(wire)?, &mut |face, size| {{
-        if let Some(slot) = fonts.get_mut(count) {{
-            *slot = (face, size);
-        }}
-        count += 1;
-    }})?;
-    if count > fonts.len() {{
-        // Replay unusually long documents from the same immutable input.
-        let mut replay = Base64Cursor::<false>::new(wire)?;
-        replay.replay = true;
-        read_document(replay, &mut visit)?;
-    }} else {{
-        for &(face, size) in &fonts[..count] {{
-            visit(face, size);
-        }}
-    }}
-    Ok(())
+    read_document(Base64Cursor::<false>::new(wire)?, &mut visit).map(drop)
 }}
 
 /// Strictly fail-closed EXGL v1-v3 binary decoder.
@@ -730,6 +723,7 @@ pub fn decode_raw(raw: &[u8]) -> Result<ExglDocument, &'static str> {{
 }}
 
 /// Strictly fail-closed Base64 + EXGL v1-v3 decoder (streams through the stack cursor).
+#[inline]
 pub fn decode_base64(wire: &str) -> Result<ExglDocument, &'static str> {{
     read_document(Base64Cursor::<true>::new(wire)?, &mut |_, _| {{}})
 }}

@@ -1,4 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
+#[cfg(all(feature = "standard", any(windows, test)))]
+mod claim;
 #[cfg(all(windows, feature = "login-item"))]
 pub mod login;
 #[cfg(feature = "modules")]
@@ -31,6 +33,12 @@ pub enum Request {
     Verify,
     /// Report the first frame to the parent, and close when it does.
     Dev,
+    /// Run one background source without opening a window. Its name lives as long as the program.
+    #[cfg(feature = "app-code-background")]
+    Background(&'static str),
+    /// Remove all persisted Windows Task Scheduler entries for this app without opening a window.
+    #[cfg(feature = "app-code-background")]
+    CleanBackground,
     Open,
 }
 
@@ -39,6 +47,28 @@ pub enum Request {
 pub type Asked = (Request, Option<PathBuf>);
 
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
+    #[cfg(feature = "app-code-background")]
+    let (first, package) = {
+        let (first, second) = (args.next(), args.next());
+        if first.as_deref().is_some_and(|a| a == "--clean-background") {
+            if second.is_some() || args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            return Ok((Request::CleanBackground, None));
+        }
+        if first.as_deref().is_some_and(|a| a == "--background") {
+            let Some(src) = second.and_then(|s| s.into_string().ok()) else {
+                return Err("missing source name after --background".into());
+            };
+            let package = args.next().map(PathBuf::from);
+            if args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            return Ok((Request::Background(src.leak()), package));
+        }
+        (first, second.map(PathBuf::from))
+    };
+    #[cfg(not(feature = "app-code-background"))]
     let (first, package) = (args.next(), args.next().map(PathBuf::from));
     let request = match first.as_deref() {
         None => Request::Open,
@@ -74,12 +104,41 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
 /// Everything this program keeps for an app is under one folder.
 #[cfg(any(windows, feature = "standard"))]
 pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
-    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    let data = PathBuf::from(data);
+    let data = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?);
     if !data.is_absolute() {
         return Err("LOCALAPPDATA is not a full path".into());
     }
     Ok(app.data_dir(&data))
+}
+
+#[cfg(all(windows, feature = "standard"))]
+fn operations_folder(app: &App) -> Result<PathBuf, String> {
+    let data = {
+        use std::os::windows::ffi::OsStringExt;
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
+        let mut path = std::ptr::null_mut();
+        let result = unsafe {
+            SHGetKnownFolderPath(
+                &FOLDERID_LocalAppData,
+                KF_FLAG_DONT_VERIFY as u32,
+                std::ptr::null_mut(),
+                &mut path,
+            )
+        };
+        if result < 0 {
+            return Err(format!("Cannot find local app data: {result:#x}"));
+        }
+        let mut len = 0;
+        unsafe {
+            while *path.add(len) != 0 {
+                len += 1;
+            }
+            let data = PathBuf::from(OsString::from_wide(std::slice::from_raw_parts(path, len)));
+            CoTaskMemFree(path.cast());
+            data
+        }
+    };
+    Ok(app.data_dir(&data).join("state/operations"))
 }
 
 #[cfg(any(feature = "canvas-capture", feature = "query-files"))]
@@ -97,6 +156,8 @@ fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
 pub struct Standard {
     #[cfg(feature = "video")]
     video: Option<exact_windows::MediaFiles>,
+    #[cfg(feature = "sounds")]
+    sounds: exact_windows::SoundFiles,
     #[cfg(feature = "surfaces")]
     surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
@@ -111,6 +172,8 @@ pub struct Standard {
     manifest: String,
     #[cfg(feature = "standard")]
     kept: Option<Kept>,
+    #[cfg(feature = "standard")]
+    _instance: Option<saved::Folder>,
     /// How to ask the system for the date, zone and locale.
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
@@ -260,8 +323,29 @@ impl Calls for Standard {
     }
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll_frame();
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.app_code
+            .as_ref()
+            .is_some_and(|c| c.has_pending_latest_streams())
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
+    }
+
+    #[cfg(feature = "app-code-life")]
+    fn window_active(&mut self, active: bool) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.window_active(active);
+        }
     }
 
     #[cfg(feature = "app-code")]
@@ -315,6 +399,19 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "standard")]
+    fn kept_folder(&self) -> Result<PathBuf, String> {
+        #[cfg(windows)]
+        if let Some(app) = &self.app {
+            return operations_folder(app);
+        }
+        if let Some(kept) = &self.kept {
+            return Ok(kept.folder.path.join("operations"));
+        }
+        folder(self.app.as_ref().ok_or("the app has no identity")?)
+            .map(|path| path.join("state/operations"))
+    }
+
     #[cfg(feature = "canvas-capture")]
     fn capture_files(&self) -> Option<([PathBuf; 3], String)> {
         let app = self.app.as_ref()?;
@@ -335,6 +432,11 @@ impl Sources for Standard {
 
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
+
+    #[cfg(feature = "sounds")]
+    fn sounds(&self) -> Option<&exact_windows::SoundFiles> {
+        Some(&self.sounds)
+    }
 
     #[cfg(feature = "video")]
     const VIDEO: bool = true;
@@ -437,30 +539,52 @@ impl Sources for Standard {
         plan: &Plan,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Option<Box<dyn exact_windows::Http>>, String> {
-        #[cfg(feature = "picture-cache")]
-        if let Some(cache) = self
-            .app
-            .as_ref()
-            .and_then(|app| app.picture_cache.as_deref())
-        {
-            let kept = self.kept.as_ref().ok_or("the app has no folder")?;
-            let root = kept.folder.path.join("pictures");
-            return Ok(Some(Box::new(exact_windows::Reads::cached(
-                root,
-                cache.clone(),
-            )?)));
-        }
         let local = self.app.as_ref().and_then(|app| app.local.clone());
-        if local.is_none() && !writes(plan) {
+        #[cfg(feature = "picture-cache")]
+        let pictures = self.app.as_ref().and_then(|a| a.picture_cache.as_deref());
+        #[cfg(feature = "picture-cache")]
+        let stored = pictures.is_some();
+        #[cfg(not(feature = "picture-cache"))]
+        let stored = false;
+        if local.is_none() && !stored && !writes(plan) {
             return Ok(None);
         }
-        let kept = self.kept.as_ref().ok_or("the app has no folder")?;
+        let kept = self.kept.as_ref();
+        #[cfg(feature = "picture-cache")]
+        let pictures =
+            pictures.and_then(|policy| Some((kept?.folder.path.join("pictures"), policy.clone())));
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures.clone().filter(|_| !writes(plan)) {
+            let reads = exact_windows::Reads::cached(root, policy)?;
+            return Ok(Some(Box::new(reads)));
+        }
         if let Some(local) = local {
-            let rows = Box::new(kept.folder.entry("rows"));
+            let rows = Box::new(kept.ok_or("the app has no folder")?.folder.entry("rows"));
             return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
         }
-        let service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
-        let (notify, answered) = (kept.notify, wake.clone());
+        let record: Box<dyn exact_windows::Record> = if plan.has_kept_mutations()
+            && (plan.kept_mutations.len() == plan.mutations.len() || kept.is_none())
+        {
+            Box::new(saved::NoForms)
+        } else {
+            Box::new(kept.ok_or("the app has no folder")?.folder.entry("write"))
+        };
+        #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
+        let mut service = exact_windows::Service::over(record, plan)?;
+        #[cfg(feature = "picture-cache")]
+        if let Some((root, policy)) = pictures {
+            service.keep_pictures(root, policy)?;
+        }
+        let notify: Notify = kept.map_or(
+            |text| {
+                #[cfg(windows)]
+                exact_windows::alert("Exact", text);
+                #[cfg(not(windows))]
+                eprintln!("{text}");
+            },
+            |k| k.notify,
+        );
+        let answered = wake.clone();
         let notice = move |notice: exact_windows::Notice| {
             let answered = answered.clone();
             std::thread::spawn(move || {
@@ -602,6 +726,61 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     assert!(bad.contains("damaged"), "{bad}");
 }
 
+#[cfg(feature = "app-code-background")]
+#[test]
+fn clean_background_request_short_circuits_without_linking_or_opening_ui_resources() {
+    use exact_windows_api::{admit, describe, encode, AppCode, Art};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.winbg","name":"WinBg"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        "component App:\n  resource g = bgSync() as shape string\n  view:\n    text g\n",
+    )
+    .unwrap();
+    let dll = dir.path().join(exact_windows_api::APP_CODE_FILE);
+    std::fs::write(&dll, b"fake-dll-bytes").unwrap();
+    for dev in [false, true] {
+        let mut app = describe(dir.path(), dev).unwrap();
+        let mut code = AppCode::new(false, vec!["bgSync".into()]);
+        code.seal(&dll).unwrap();
+        app.app_code = Some(code);
+        let runner = admit(&plan, &app).unwrap();
+        let bytes = encode(&app, &plan, &Art::default()).unwrap();
+        let mut linked_called = false;
+        let (loaded, _, page) = load(
+            runner,
+            Request::CleanBackground,
+            Some(&bytes),
+            Some(b"fake-dll-bytes"),
+            None,
+            |_, _, _| {
+                linked_called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded.id, "org.exact.winbg");
+        assert_eq!(loaded.dev, dev);
+        assert!(
+            !linked_called,
+            "CleanBackground must not start module/query linkers"
+        );
+        assert!(page.app_code.is_none());
+    }
+    // Verify CLI arg parsing for --clean-background and --background.
+    assert_eq!(
+        request([OsString::from("--clean-background")].into_iter()).unwrap(),
+        (Request::CleanBackground, None)
+    );
+    assert_eq!(
+        request([OsString::from("--background"), OsString::from("bgSync")].into_iter()).unwrap(),
+        (Request::Background("bgSync"), None)
+    );
+}
+
 /// As [`check`], for a program that adds its own parts to the page.
 pub fn check_linked(
     bytes: &[u8],
@@ -620,6 +799,14 @@ fn check_linked_for(
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    #[cfg(feature = "app-code-background")]
+    if matches!(_request, Request::CleanBackground) {
+        return Ok((app, plan, Standard::default()));
+    }
+    #[cfg(feature = "app-code-background")]
+    let headless_bg = matches!(_request, Request::Background(_));
+    #[cfg(not(feature = "app-code-background"))]
+    let headless_bg = false;
     #[cfg(feature = "toast-activation")]
     if matches!(_request, Request::ToastManifest | Request::UnregisterToasts) {
         // Both commands need only the package identity. Leave app libraries and workers alone.
@@ -630,7 +817,7 @@ fn check_linked_for(
     #[cfg(not(feature = "app-code"))]
     let _has_app_code = false;
     #[cfg(feature = "script")]
-    let script = app.script && exact_core_plan::has_app_sources(&plan);
+    let script = !headless_bg && app.script && exact_core_plan::has_app_sources(&plan);
     // The worker of the modules runs app.ts too, so that it can call them. It has no HTTP client.
     #[cfg(all(feature = "modules", feature = "script"))]
     let joined = script
@@ -641,37 +828,43 @@ fn check_linked_for(
     let joined = false;
     let mut page = Standard {
         #[cfg(feature = "video")]
-        video: exact_windows_api::Videos::read(&plan, &app)
-            .map_err(|e| e.message)?
-            .map(|videos| {
-                let snapshot = |(key, bytes): (String, Vec<u8>)| {
-                    let file = exact_windows::AudioFile {
-                        mime: "video/mp4",
-                        bytes: bytes.into_boxed_slice(),
+        video: match headless_bg {
+            true => None,
+            false => exact_windows_api::Videos::read(&plan, &app)
+                .map_err(|e| e.message)?
+                .map(|videos| {
+                    let snapshot = |(key, bytes): (String, Vec<u8>)| {
+                        let file = exact_windows::AudioFile {
+                            mime: "video/mp4",
+                            bytes: bytes.into_boxed_slice(),
+                        };
+                        (key, file)
                     };
-                    (key, file)
-                };
-                let files = _art.videos.into_iter().map(snapshot).collect();
-                exact_windows::MediaFiles::Online(
-                    std::sync::Arc::new(files),
-                    std::sync::Arc::new(move |url| videos.permits(url)),
-                )
-            }),
+                    let files = _art.videos.into_iter().map(snapshot).collect();
+                    exact_windows::MediaFiles::Online(
+                        std::sync::Arc::new(files),
+                        std::sync::Arc::new(move |url| videos.permits(url)),
+                    )
+                }),
+        },
+        #[cfg(feature = "sounds")]
+        sounds: _art.sounds.into(),
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
-        artwork: match exact_windows::Artwork::needed(&plan)
-            || cfg!(any(
-                feature = "clipboard-image",
-                feature = "clipboard-read-image"
-            )) {
+        artwork: match !headless_bg
+            && (exact_windows::Artwork::needed(&plan)
+                || cfg!(any(
+                    feature = "clipboard-image",
+                    feature = "clipboard-read-image"
+                ))) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
             false => None,
         },
         #[cfg(feature = "standard")]
-        fonts: match exact_windows::Fonts::needed(&plan) {
+        fonts: match !headless_bg && exact_windows::Fonts::needed(&plan) {
             true => Some(exact_windows::Fonts::read(&plan, _art.fonts)?.into()),
             false => None,
         },
@@ -681,6 +874,8 @@ fn check_linked_for(
         app: Some(app.clone()),
         #[cfg(feature = "standard")]
         kept: None,
+        #[cfg(feature = "standard")]
+        _instance: None,
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
@@ -697,7 +892,9 @@ fn check_linked_for(
         #[cfg(feature = "queries")]
         queries: None,
         #[cfg(feature = "web-only")]
-        web: Some(web(&app, _art.documents)?),
+        web: (!headless_bg)
+            .then(|| web(&app, _art.documents))
+            .transpose()?,
     };
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
@@ -747,13 +944,21 @@ fn check_linked_for(
                 code.check(&path)?;
                 path
             };
-            let mut app_code =
-                exact_windows::AppCode::open_file(&lib_path, Some(digest), &plan, code.http)?;
+            let mut app_code = exact_windows::AppCode::open_file(
+                &lib_path,
+                Some(digest),
+                &plan,
+                code.http,
+                exact_windows::app_code::AppIdentity::new(
+                    &app.id,
+                    _request == Request::Dev || app.dev,
+                ),
+            )?;
             if _request == Request::Dev && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }
             #[cfg(feature = "script-app-code")]
-            if app.script && exact_core_plan::has_app_sources(&plan) {
+            if !headless_bg && app.script && exact_core_plan::has_app_sources(&plan) {
                 let libs = app_code.libraries();
                 page.script = Some(exact_windows::Script::sending_with_libraries(
                     &plan,
@@ -779,10 +984,12 @@ fn check_linked_for(
         exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;
         modules.run_script(&plan, app.module.clone())?;
     }
-    match runner {
-        Runner::Plain => Program::admit(plan.clone(), &app.start)?,
-        _ => Program::admit_with(plan.clone(), &app.start, &page)?,
-    };
+    if !headless_bg {
+        match runner {
+            Runner::Plain => Program::admit(plan.clone(), &app.start)?,
+            _ => Program::admit_with(plan.clone(), &app.start, &page)?,
+        };
+    }
     Ok((app, plan, page))
 }
 
@@ -883,3 +1090,6 @@ fn removal_leaves_a_new_profile_alone_and_respects_the_running_app() {
     drop(owner);
     assert!(lock_for_removal(data).unwrap().is_some());
 }
+
+#[cfg(all(test, feature = "standard"))]
+mod kept_tests;

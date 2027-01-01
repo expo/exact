@@ -44,6 +44,7 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
+exact-sounds = { path = "../../engine/sounds", features = ["engine"] }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
@@ -157,6 +158,8 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
 exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
@@ -174,7 +177,8 @@ exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh"] }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -187,6 +191,7 @@ test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_kept_mutations)',
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
@@ -314,6 +319,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_canvas)',
   'cfg(exact_android_pointer_facts)',
   'cfg(exact_android_world)',
+  'cfg(exact_world_models)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
   'cfg(exact_forget)', 'cfg(exact_reveal_results)',
@@ -333,6 +339,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_script_streams)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',
@@ -371,6 +378,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_quiet_push)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_display_corner)',
+  'cfg(exact_android_large_text)',
   'cfg(exact_screen_turn)',
   'cfg(exact_pointers)',
   'cfg(exact_geometry_observers)',
@@ -452,6 +460,18 @@ path = "tests/native_views.rs"
 [[test]]
 name = "orientation_requests"
 path = "tests/orientation_requests.rs"
+
+[[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
+name = "kotlin_table_bench_emulator"
+path = "tests/kotlin_table_bench_emulator.rs"
+
+[[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
 
 [[test]]
 name = "phone_check_emulator"

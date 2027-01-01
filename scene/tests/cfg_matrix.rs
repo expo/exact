@@ -88,24 +88,52 @@ fn exact_canvas_images_with_typography_compiles_cleanly() {
 /// of the engine list the scene's sparse tables under conditions of their own.
 #[test]
 fn a_hover_look_without_colour_roles_or_a_text_language_compiles() {
-    literal_look("hover")
+    literal_paint("hover_look")
 }
 
 #[test]
 fn a_focus_look_needs_no_other_sparse_table() {
-    literal_look("focus")
+    literal_paint("focus_look")
 }
 
-fn literal_look(state: &str) {
+#[test]
+fn platform_paint_needs_no_other_sparse_table() {
+    literal_paint("platform_paint")
+}
+
+fn literal_paint(feature: &str) {
     let out = Command::new("cargo")
         .current_dir(repo_root())
         .args(["check", "--offline", "--lib", "--profile", "test", "-p", "exact-core-engine"])
         .arg("--target-dir")
-        .arg(check_target_dir(&format!("{state}-literal")))
-        .env("RUSTFLAGS", format!("--cfg exact_no_scene_colours --cfg exact_{state}_look"))
+        .arg(check_target_dir(&format!("{feature}-literal")))
+        .env("RUSTFLAGS", format!("--cfg exact_no_scene_colours --cfg exact_{feature}"))
         .output()
         .expect("spawn cargo check");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn fixed_scenes_without_choice_keys_skip_the_reader() {
+    for flags in ["--cfg exact_core_product", ""] {
+        let dir = check_target_dir("choice-selection");
+        let out = Command::new(env!("CARGO"))
+            .current_dir(repo_root())
+            .args(["build", "--offline", "--lib", "-p", "exact-scene", "-p", "exact-scene-images"])
+            .arg("--target-dir")
+            .arg(&dir)
+            .env("RUSTFLAGS", flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for file in ["libexact_scene.d", "libexact_scene_images.d"] {
+            let inputs = fs::read_to_string(dir.join("debug").join(file)).unwrap();
+            assert!(
+                !inputs.replace('\\', "/").contains("src/choices.rs"),
+                "{file} with flags {flags:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -357,6 +385,8 @@ fn fixed_products_refuse_unlinked_readers() {
         ".with_page()",
         "lower: exact_core_eval::lower",
         RESTORATION_STATE,
+        SKIPPED_LISTS,
+        KEPT_MUTATIONS,
     ] {
         selection.push_str(marker);
     }

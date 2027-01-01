@@ -20,6 +20,7 @@ impl OriginArchive {
         self.code.paged |= updates;
         self.code.rereads |= updates;
         self.code.shared_answers |= updates;
+        self.code.code_shapes |= updates;
         self.bundle_version |= updates;
         self
     }
@@ -78,6 +79,9 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
     flags.extend(core_product::plan_cfgs(plan));
+    if plan.app_code {
+        flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+    }
     flags.extend(cfgs([
         (
             !(plan.system_spacing || plan.development),
@@ -94,26 +98,18 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_account_display",
         ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
+        (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
         (plan.app_code && plan.app_http, "exact_app_http"),
-        (
-            plan.app_code && plan.app_services.timers,
-            "exact_app_timers",
-        ),
-        (plan.app_code && plan.app_services.life, "exact_app_life"),
-        (
-            plan.app_code && plan.app_services.secrets,
-            "exact_app_library_secrets",
-        ),
-        (plan.app_code && plan.app_services.files, "exact_app_files"),
-        (
-            plan.app_code && plan.app_services.background,
-            "exact_app_background",
-        ),
     ]));
     flags
 }
@@ -206,6 +202,9 @@ pub fn build_target_origin_archive_with_options(
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }
+        if plan.app_modules {
+            args.extend(strings(&["--features", "app-modules"]));
+        }
         if plan.app_module_views {
             args.extend(strings(&[
                 "--features",
@@ -289,6 +288,8 @@ pub(super) fn account_archive<'a>(
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
         app_http: hooks.app_http,
+        picture_cache: hooks.picture_cache.is_some(),
+        app_services: hooks.app_services,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -298,15 +299,18 @@ pub(super) fn account_archive<'a>(
         pointer_titles: hooks.pointer_titles,
         access_options: hooks.access_options,
         list_rotors: hooks.list_rotors,
+        combobox: hooks.combobox,
         glass_unions: hooks.glass_unions,
         window_rotors: hooks.window_rotors,
         route_motion: hooks.route_motion,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         focus_pairs: hooks.focus_pairs,
+        control_events: hooks.control_events,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
+        choice_keys: hooks.choice_keys,
         press_detail: hooks.press_detail,
         hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
@@ -315,6 +319,7 @@ pub(super) fn account_archive<'a>(
         context_events: hooks.context_events,
         apple_backdrop: hooks.apple_backdrop,
         backdrop_colour: hooks.backdrop_colour,
+        platform_paint: hooks.platform_paint,
         popover_side: hooks.popover_side,
         popover_anchor: hooks.popover_anchor,
         popover_rect: hooks.popover_rect,
@@ -350,6 +355,7 @@ pub(super) fn command(
         || selected.markdown_runs
         || selected.slider_limits
         || hooks.list_rotors
+        || hooks.combobox
         || hooks.glass_unions
         || hooks.route_motion
         || selected.keyboard_context
@@ -361,7 +367,8 @@ pub(super) fn command(
         || hooks.context_events
         || hooks.hover_pointer
         || hooks.pointer_events
-        || hooks.access_focus;
+        || hooks.access_focus
+        || hooks.control_events;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
         && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
@@ -393,6 +400,13 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (development, "", "exact_preview_clock"),
+        (selected.kept_mutations, "-kept", "exact_kept_mutations"),
+        (
+            selected.kept_mutations && !development,
+            "",
+            "exact_kept_release",
+        ),
         (selected.widget_values, "-widgets", "exact_widget_values"),
         (hooks.link_moves, "-link-moves", "exact_link_drags"),
         (hooks.drag_results, "-drag-results", "exact_drag_results"),
@@ -401,6 +415,7 @@ pub(super) fn command(
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
+        (hooks.choice_keys, "-choices", "exact_choice_keys"),
         (
             hooks.apple_backdrop,
             "-apple-backdrop",
@@ -410,6 +425,11 @@ pub(super) fn command(
             hooks.backdrop_colour,
             "-backdrop-colour",
             "exact_backdrop_colour",
+        ),
+        (
+            hooks.platform_paint,
+            "-platform-paint",
+            "exact_platform_paint",
         ),
         (hooks.popover_side, "-popover-side", "exact_popover_side"),
         (
@@ -446,6 +466,7 @@ pub(super) fn command(
         (hooks.pointer_titles, "-titles", "exact_pointer_titles"),
         (hooks.access_options, "-access", "exact_access_options"),
         (hooks.list_rotors, "-list-rotors", "exact_list_rotors"),
+        (hooks.combobox, "-combobox", "exact_mac_combobox"),
         (hooks.glass_unions, "-glass-unions", "exact_glass_unions"),
         (hooks.window_rotors, "-window-rotors", "exact_window_rotors"),
         (hooks.route_motion, "-route-motion", "exact_route_motion"),
@@ -457,6 +478,11 @@ pub(super) fn command(
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
         (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
         (
+            hooks.control_events,
+            "-control-events",
+            "exact_control_events",
+        ),
+        (
             hooks.access_disabled,
             "-access-disabled",
             "exact_access_disabled",
@@ -465,6 +491,11 @@ pub(super) fn command(
             selected.button_subtitles,
             "-subtitles",
             "exact_button_subtitles",
+        ),
+        (
+            hooks.picture_cache.is_some(),
+            "-pictures",
+            "exact_picture_cache",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (
@@ -526,37 +557,17 @@ pub(super) fn command(
             "-app-http",
             "exact_app_http",
         ),
-        (
-            hooks.app_code && hooks.app_services.timers,
-            "-app-timers",
-            "exact_app_timers",
-        ),
-        (
-            hooks.app_code && hooks.app_services.life,
-            "-app-life",
-            "exact_app_life",
-        ),
-        (
-            hooks.app_code && hooks.app_services.secrets,
-            "-app-secrets",
-            "exact_app_library_secrets",
-        ),
-        (
-            hooks.app_code && hooks.app_services.files,
-            "-app-files",
-            "exact_app_files",
-        ),
-        (
-            hooks.app_code && hooks.app_services.background,
-            "-app-bg",
-            "exact_app_background",
-        ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);
             flags.extend(["--cfg", flag]);
         }
+    }
+    if hooks.app_code {
+        let suffix = hooks.app_services.folder_suffix();
+        directory.as_mut_os_string().push(suffix);
+        flags.extend(hooks.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");

@@ -51,8 +51,14 @@ pub(crate) fn surfaces(
     dex: &HashSet<String>,
     symbols: &str,
 ) -> Result<()> {
+    let models = crate::world_table::sends_models(plan)?;
+    // R8 can inline the download controller. Both JNI classes keep their names.
+    reject_if!(!models && dex.contains("dev.exact.shell.ModelDownloads") =>
+        "remove DEX class dev.exact.shell.ModelDownloads for this app's surfaces");
     let editor = required && crate::plan::surface_keyboard(plan);
     for (class, needed) in [
+        ("dev.exact.shell.WorldModels", models),
+        ("exact.android.WorldModelNative", models),
         (super::APP_SURFACE_CLASS, required),
         ("exact.android.SurfaceNative", required),
         ("dev.exact.shell.ExactSurfaceText", editor),
@@ -63,14 +69,19 @@ pub(crate) fn surfaces(
             return Err(format!("{fix} DEX class {class} for this app's surfaces"));
         }
     }
-    let fix = if required { "add" } else { "remove" };
-    for method in ["takeShown", "report"] {
-        let name = format!("Java_exact_android_SurfaceNative_{method}");
-        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
-        if exports.any(super::exports(&name)) != required {
-            return Err(format!(
-                "{fix} JNI export {name} for the surfaces of app.json"
-            ));
+    for (class, methods, needed) in [
+        ("SurfaceNative", ["takeShown", "report"], required),
+        ("WorldModelNative", ["take", "answer"], models),
+    ] {
+        for method in methods {
+            let name = format!("Java_exact_android_{class}_{method}");
+            let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+            if exports.any(super::exports(&name)) != needed {
+                let fix = if needed { "add" } else { "remove" };
+                return Err(format!(
+                    "{fix} JNI export {name} for the surfaces of app.json"
+                ));
+            }
         }
     }
     Ok(())
@@ -147,7 +158,8 @@ fn bridge_classes(
     let layers = exact_core_plan::reads_points(plan)
         && (exact_core_link::plan_uses_dialogs(plan)
             || exact_core_link::plan_uses_route_sheets(plan));
-    let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
+    let screen_sample = exact_core_plan::plan_reads_orientation(plan)
+        || exact_core_link::plan_uses_large_text(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: [(&str, bool, &[&str]); _] = [
         ("ProgressKt", progress, &[]),
@@ -202,7 +214,7 @@ fn bridge_classes(
         (
             "ExitNative",
             exact_core_link::plan_uses_exits(plan),
-            &["play", "sample", "end"],
+            &["play", "sample", "address", "turn", "back", "end"],
         ),
         ("ExitMotionStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
@@ -290,7 +302,7 @@ fn bridge_classes(
             &["set"],
         ),
         ("DisplayCornerStubKt", false, &[]),
-        ("ScreenTurnNative", screen_turn, &["set"]),
+        ("ScreenTurnNative", screen_sample, &["set"]),
         ("ScreenTurnStubKt", false, &[]),
         ("PointersNative", pointers, &["set"]),
         ("PointersStubKt", false, &[]),

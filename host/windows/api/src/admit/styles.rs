@@ -49,6 +49,8 @@ pub(super) const ANY: &[StyleId] = {
         ColumnGap,
         GridTemplateColumns,
         GridTemplateRows,
+        GridColumn,
+        GridRow,
         PositionType,
         Top,
         Right,
@@ -308,6 +310,12 @@ impl Report<'_> {
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
+                        Some(site),
+                    );
+                }
+                if matches!(style, StyleId::TextStrokeWidth | StyleId::TextStrokeColor) {
+                    return self.refuse(
+                        format!("Windows cannot draw `-webkit-{name}`. Remove `-webkit-text-stroke` from the Windows entry."),
                         Some(site),
                     );
                 }

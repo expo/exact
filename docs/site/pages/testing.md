@@ -85,7 +85,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
-| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. |
+| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. Time that passes also ends the motions that [an action waits for](#test-what-follows-a-motion). |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
@@ -95,6 +95,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
 | `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. |
+| `answer socket "wss://example.com/" with convex {}` | [Answers Convex queries and mutations](#test-a-convex-deployment) in memory. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
@@ -191,6 +192,50 @@ test "A search shows its skeleton":
 - To hold a call made at launch, start the test with `before data` and put `defer call` before the first input.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
 - These steps run in `exact test`, `exact verify` and `exact test web`.
+
+## Test what follows a motion
+
+An action can [wait for a motion](motion.md#run-an-action-when-a-motion-ends) with `motion("id", then=action)`. A hostless test draws nothing, but its clock times the motion. Here a panel takes input once it has faded in.
+
+```contract
+component App:
+  state open = false
+  state entering = false
+  action show:
+    open = true
+    entering = true
+    motion("panel", then=ready)
+  action ready:
+    entering = false
+  action close:
+    open = false
+  view:
+    column:
+      if open:
+        column id="panel" animation="fade 220ms ease-in-out" inert=entering:
+          button "Continue" testId="continue" press=close
+      else:
+        button "Show" testId="show" press=show
+
+keyframes fade:
+  from opacity=0
+  to opacity=1
+```
+
+```contract-test
+test "The panel takes input after its fade":
+  tap "show"
+  clock +219
+  expect state entering == true
+  clock +1
+  tap "continue"
+  expect tree has "show"
+```
+
+- `ready` runs when the clock reaches the end of the longest motion that the action started on that element. That includes its entrance, its `-exact-exit-animation`, a layout change and a spring coming to rest. `clock +5000` stops there on the way, so a timer or another motion that `ready` starts also has its time.
+- If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
+- If a later step turns the motion around, or removes the element, `ready` never runs.
+- `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
 
 ## Answer a source or module
 
@@ -919,6 +964,63 @@ test "The screen shows the last price":
 - Each new socket starts the schedule again. A new `answer socket` for the same prefix during the test also gives the sockets that are already open the new schedule, counted from that step.
 - A test that opens a socket without a matching `answer socket` fails and names the address.
 
+### Test a Convex deployment
+
+Use the [messages app](typescript.md#use-convex) with `CONVEX_URL=https://happy-animal-123.convex.cloud`. Put these tests in `app.test.contract`. Run `exact test` and `exact test web`. Each test gets a fresh deployment in memory.
+
+```contract-test
+test "A write from another client, then a lost reply":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "tables": {"messages": [{"channel":"general","body":"First"}]},
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"insert":"messages","set":{"body":"Hello"}}}
+  }
+  expect state list == ["First"]
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutation":"messages:send","args":{"channel":"general"}
+  }
+  expect text "messages" == "Messages: 2"
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {"dropAfter":"messages:send"}
+  tap "send"
+  expect state sent == none
+  clock +3000
+  expect state sent == "ok"
+  expect state list == ["First","Hello","Hello"]
+
+test "The deployment refuses the write":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"error":"Read only"}}
+  }
+  tap "send"
+  expect text "failure" == "Could not send"
+  expect state list == []
+```
+
+The first `with convex` at each URL prefix declares the deployment. The app’s own Convex client sends its usual frames. The test runner answers them without opening a port or contacting your server. It answers only sockets that `app.ts` opens. This tests the client and the screen. Run the backend’s functions separately to test their logic.
+
+- **Queries** read a table in insertion order. Each argument must match the same field of a row, so a write to another channel stays out of this list. An absent table starts empty. Omit `field` to return whole rows.
+- **Mutations** can `insert` the arguments as a row. `set` adds or replaces fields. Give `result` for the reply, which defaults to `null`. Give `error` to refuse the write. An optional `args` object requires those exact arguments. Missing functions and mismatched arguments fail the test.
+- **Another client** can write between steps. Give its `mutation` and `args` as above. Name a mutation without `error`. Every open client sees the new results. A `reload` keeps the deployment and opens fresh connections.
+- **A lost write** takes `dropBefore` to lose the request or `dropAfter` to commit it and lose the reply. Each applies once to the named mutation. Advance the test clock through the client’s retry. The test fails if the client never sends the write or retries without the original session and request ID.
+- **Sign-in** uses synthetic tokens. Give `tokens` as a map from token to user ID. Set `"private":true` on a query to read only rows whose `owner` is that user. A signed-in insert sets `owner`. For another client, supply `identity` alongside `mutation`. To exercise refresh, declare both tokens, arrange the replies from your sign-in and refresh functions and send `{"expire":"first-token"}` with the same prefix once that token is in use. This sends Convex’s `AuthError` and retires the token. Use only test values. Keep real credentials out of test files.
+
+For the [file example](typescript.md#send-a-file-to-convex), put a small `photo.png` beside the test. The first mutation returns a URL. The HTTP reply supplies the ID that the second mutation must receive.
+
+```contract-test
+test "Save a file":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutations": {
+      "files:generateUploadUrl":{"result":"https://happy-animal-123.convex.cloud/upload"},
+      "files:save":{"args":{"storageId":"photo1"}}
+    }
+  }
+  answer fetch "https://happy-animal-123.convex.cloud/upload" method POST with 200 {"storageId":"photo1"}
+  pick "picture" "photo.png"
+  expect request POST "https://happy-animal-123.convex.cloud/upload" file "photo.png"
+  expect state attached == "ok"
+```
+
 ### Pass a reply to TypeScript
 
 Declare the HTTP source in `app.contract` and pass the decoded value to a function in `app.ts`. Use this for reads. Only the sources that [`dataActor`](typescript.md#share-typescript-state-across-calls) names can answer a resource through `exact:http`.
@@ -1065,7 +1167,11 @@ Add `--json` for each test's file, inputs, failures, injected replies and checkp
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
-If a step cannot find its target, the failure lists up to 12 painted test IDs in order and counts any others. It also tells you if the target is mounted without a visible box and gives the last failed app call’s message, if any. Password fields stay out of the list.
+If a step cannot find its target, the failure lists up to 12 painted test IDs and counts any others. It gives the last failed app call’s message, if any. Password fields stay out of the list.
+
+For example, if `type "words" "Ink"` fails after a drag, look for `The page has no element with this testId.` That means the field was absent at the last presentation. If it was mounted, the message explains why it had no visible box.
+
+Check the route, window visibility, minimized state and content size in logical and physical pixels. The message lists each resize or DPI change since the previous step. Even a page without test IDs can show text. Exact quotes up to three short samples, skipping fields and protected regions. If no element has a painted box, it reports an empty page and counts the mounted elements.
 
 For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup. Use the installed `local/screen-capture` interface. The test can name `captureScreens` or the alias the app uses for it. The PNG can be up to 32 MiB, with at most 8192 pixels per side and 16,777,216 pixels in total.
 
@@ -1089,12 +1195,17 @@ A tap waits for the window to present after pointer down and again after release
 
 Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
 
+If `expect focused "field"` passes and Windows refuses the next edit, compare the page focus with the keyboard focus in the failure message. The first tells you which element the page selected. The second tells you where Windows would send a key. The message compares the last frame Exact read with the moment the input arrived, including the page revision and whether the window was active.
+
+Check whether the field was still mounted, shown and enabled, and whether the edit fit its limit in UTF-16 units. After a drag, look for `Pointer captured=true`. The message also reports open menus, dialogs and unfinished IME drafts. It omits the contents of the field and the edit.
+
 Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
 
 ```contract-test
 test "Enter closes the editor":
   expect enabled "close"
   tap "field"
+  expect focused "field"
   type "field" "Ink"
   expect focused "field"
   expect text "echo" == "Ink"
@@ -1455,22 +1566,29 @@ exact type macos search "Milk"
 
 ## Walk the app with exact verify
 
-`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
+`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each ordinary request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
-- `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
+- `requests`: each ordinary request the walk reaches fails once in a separate run, with each kind of failure. Requests of a kept mutation belong to `kept-interruptions` instead. A lost connection leaves that mutation pending.
+- `kept-interruptions`, one claim for each kept mutation, named by `mutation` in JSON: a press that sends it runs through an interruption grid. That is the first one the walk reaches, or else the one in the first passing test of `app.test.contract` that sends it. The claim counts the cells. It checks work at most once per admitted send, records at release and until the app clears the outcome, owner isolation, and the proof for each mutation handler that runs. The grid interrupts saves, requests and replies with connection loss, late attempts, relaunches, source changes and rollbacks, owner changes, another window, and a failed save. Impossible combinations are omitted. The claim is `unknown` when neither the walk nor a test reaches a sending press, when a state cannot be replayed, or when the budget leaves cells unrun.
 - `single-results`: replies arrive late, twice and newer first.
 
 Each claim has one of four outcomes:
 
 - `held`: the claim names its evidence.
-- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`. An interruption that authored steps cannot express carries its exact boundary trace instead.
 - `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
 - `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+The grid counts each admitted `send`, including several in an action or a handler. A disabled or replaced control sends nothing, and a prefix that its outcome replaces stops replaying. The grid reads the disk when a request leaves, with a storage reply held back. It takes an app clear from its `none` or another admitted send. A proved failure needs no outcome record. Each `then` needs the server's saved answer; each `on failed` needs a refusal, a closed id, or proof that no attempt can arrive. Working cells wait for a real repeat answered 409 before the model finishes its work. Worked cells with connection loss or a relaunch check answers and refusals.
+
+For every mutation with `for`, the grid sets the value of that expression itself, including when it reads `""`. The value changes in every window of the shared runtime. This checks owner isolation for expressions such as `account.subject`, a resource or a record field. It does not test the app's sign-in flow or credentials.
+
+The interruption grid assumes that the app's server claims an operation id before work, commits the answer with the work, repeats answers and refusals, closes ids, and remembers them for `within`. It tests a model of that server with generated answers of the declared type. It builds the replay plans once per walk, takes each cell from the walk's budget, and checks for cancellation between cells. A fault keeps its trace even if the operation then fails to settle. Without `closes`, the model remembers ids for `keep` plus 60 s and refuses older ids. The grid does not test the app's server, a device's storage durability, or a real process being killed. An app without `keep` runs no grid and gets no additional claim.
 
 A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
@@ -1482,7 +1600,7 @@ Each run compiles the app again with the settings of the command you run: its en
 
 The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
+The walk stops at 6 inputs after an open and a budget of 400 states and interruption cells. Change those bounds with `--depth` and `--states`.
 
 `exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.
 

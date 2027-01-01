@@ -255,7 +255,7 @@ component App:
 
 A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
 
-- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux` or `.windows`. The compiler also reads `.tvos` with `contract build --target tvos`, but no `exact` command builds for tvOS.
+- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux`, `.windows` or `.tvos`. Use `exact check tvos` for an [Apple TV game](platforms/index.md).
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
 - Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
@@ -430,6 +430,26 @@ Use `cbrt(x)` for a real cube root, including when `x` is negative. Use `pow(x, 
 A `fn` can call other `fn`s, up to 32 deep. Every call counts the steps of the body it calls, and all the calls from one expression can count 32,768 steps. Past a limit, the error names the chain of calls and the three `fn`s with the most steps. To stay below it, give a value that several places read its own `derive`, or move a long calculation to `app.ts` behind a `resource`.
 
 A web page can write a long `fn` once and call it when that takes fewer bytes. Pages that use only simple scalar state and expressions that count list steps for paged resources keep the body at each call.
+
+A native build writes a `fn` out in each style that calls it. When those copies differ only in the values you pass, the app stores the code once and the values of each call. It does this for code of at least 1 KiB, in an app with at least 64 KiB of compiled code, if that makes the app 32 KiB or more smaller. In a large app, call one `fn` with different values, as these two boxes do, instead of writing a similar `fn` for each:
+
+```contract
+fn ring(score: number, silver: number, gold: number) -> number:
+  let base = score >= silver ? 2 : 1
+  score >= gold ? base + 2 : base
+
+component App:
+  state score = 60
+  action add:
+    score = score + 20
+  view:
+    column gap=8:
+      button "Add 20" press=add
+      box width=80 height=40 border-color="gray" border-width=ring(score, 50, 90)
+      box width=80 height=40 border-color="gray" border-width=ring(score, 70, 120)
+```
+
+The first border starts at 2 and the second at 1. After two presses they are 4 and 2. The same holds for long actions, derives, component arguments and the rows that an action writes to a `collection`.
 
 To check a function each time the app compiles, add an [assertion](testing.md#check-values-when-the-app-compiles).
 
@@ -845,6 +865,34 @@ component Pad(gain: number, tag: string):
     button `${n}` press=run testId=tag
 ```
 
+An action declared in a component reads the props of the use that received the event. Both buttons here share one action. Pressing **Inbox** scrolls only the first box.
+
+```contract
+component App:
+  view:
+    column gap=12:
+      Jump(label="Inbox", target="inbox-end")
+      scroll height=72:
+        text "Inbox" height=120
+        text "Last message" id="inbox-end"
+      Jump(label="Sent", target="sent-end")
+      scroll height=72:
+        text "Sent" height=120
+        text "Last reply" id="sent-end"
+
+component Jump(label: string, target: string):
+  action go:
+    scrollIntoView(target, block="end")
+  view:
+    button label press=go appearance="none"
+```
+
+The same rule applies to `copyText`, `showPopover` and `hidePopover`. A local handler can call `preventDefault()` or `stopPropagation()` for its own event. A component with a literal `role="status"` can share outside a header.
+
+On iOS, pass the popover ID and any source ID as literals directly to the component that opens or hides the popover. Give the source its ID outside the component. You can also use a local constant such as `derive panel = "menu-one"` with `showPopover(panel)`. A native build then copies the component at each use so it can resolve the ID. iOS still refuses a template built from a prop or an ID forwarded through a wrapper.
+
+A native build also keeps a copy per use when a component with one of these commands or a `status` holds a popover, a control that opens one such as `popovertarget`, or an element that a popover can stand beside. The same applies when the caller supplies that element as slot content.
+
 ### provide and inject
 
 `provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](../../@main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.
@@ -915,7 +963,9 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
+
+A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
 For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
 
@@ -948,6 +998,39 @@ component Feed(messages: string[], height: string = ""):
         for message in messages key=message:
           text(message, height=44)
 ```
+
+When the feeds show different rows, let each caller write its loop and draw it with `children`. The feeds still share the list, and each keeps its own rows, scroll position and state.
+
+```contract
+component App:
+  view:
+    column height="100dvh":
+      Feed(title="Inbox"):
+        for message in ["Hello", "Lunch?", "See you at two"] key=message:
+          text(message, height=44)
+      Feed(title="Folders"):
+        for count, i in [3, 12, 7] key=i:
+          row(height=44, gap=8):
+            text(`Folder ${i + 1}`)
+            text(`${count}`, font-weight=700)
+
+component Feed(title: string):
+  slot
+  view:
+    column(flex=1, min-height=0):
+      text(title, font-weight=700)
+      list(virtualized=true, flex=1, min-height=0, listStyle="none", estimated-item-height=44):
+        children
+```
+
+The list needs `listStyle="none"` and an `estimated-item-height`, and the component draws `children` once. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+
+- The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
+
+When the list always draws the loop in one place, a component with local state can be the row itself or appear just once inside the loop. The compiler expands that component in the loop so the list can measure its rows. The feeds still share their body.
+
+If two arms each draw `children` in a virtualized list, the feeds keep separate copies. Set `EXACT_FRAMING_CENSUS=1` when you build to see the component name and the reason `virtual-list-children-in-multiple-places`.
 
 ### Let a disclosure decide when to show its body
 
@@ -1100,6 +1183,8 @@ component Recipe(name: string):
       text(name, role="heading", aria-level=2)
 ```
 
+To generate the routes separately, move the whole `routes nav:` block into `routes.contract` and put `use nav from "./routes.contract"` in its place in the app root. Keep only the table in that file. The rows keep their order and can still refer to the root's components and imports. The app has one router, so import the table by its declared name and only once.
+
 - A route line is a name, a path and the component that draws it. A route indented under another is pushed on top of it. In an app without `tab` lines, every other route opens on top of the first route in the table, also when the app starts at its address. [To leave no way back](pitfalls.md#reset-still-shows-back), give the first route a guard. `:name` in a path is a parameter, which the route's component takes as a prop of the same name.
 - Two routes can match one address. The first in the table opens it, so write `newRecipe "/recipes/new"` before `recipe "/recipes/:name"`. See [overlapping routes](../../@main/web/REFERENCE.md#overlapping-routes) for the limits.
 - `outlet` in the root's view draws the current stack of screens. A pushed screen hides the screen below it. The hidden screen takes no room in the layout and keeps its state and scroll positions. `position="absolute"` and `inset=0` make a screen fill the box around the `outlet`. The outlet also gives each screen its `navigationKey`, so write ``navigationKey=`${top(nav).id}` `` on the root element alone. `exact check` refuses it on a screen (`syntax-outlet-key`). Any other key, such as the name of a tab, has no effect there or on the root.
@@ -1136,7 +1221,7 @@ A router is a value. An action moves to another screen by assigning a new router
 | --- | --- |
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
-| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
+| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, stay on the same route or switch between the tab and its [declared peers](navigation.md#change-a-filter-or-section). |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. For a sign-in or sign-out only: it also clears every [`restore` state](data.md#keep-a-value-with-its-window). |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
@@ -1267,6 +1352,8 @@ component App:
         button("Load again", press=reload)
 ```
 
+For a list that refreshes, loop over the resource directly and give each row a stable key, as in `for i in items key=i.id`. If a reply changes one name and leaves the IDs in order, the native engine can use the position found while decoding the reply to update just that row. Keep values shared by all rows, such as a loading message, outside the loop.
+
 Copy `why` into your app, and add a `case` for each code that your server sends. `failed(added)` alone does not say whether the network or the server is at fault, so one sentence for every failure hides the reason from the person and from you. `refusal "error"` makes the server's own code, as in `{"error":"not_available"}`, the `code` and the `reason`. Exact has [seven codes of its own](#limit-how-long-a-request-may-take).
 
 A write can get no answer, for example without a connection. `failed(added)` is then true until a new send, a successful answer or an explicit assignment clears it, and [the action in a mutation's `then`](#send-a-mutation) does not run. Show success only from a reply, and check the server's state after `unknown` or `timeout` before offering to send the write again.
@@ -1327,7 +1414,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in three places:
 
-- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can read the value of `item`, but it cannot use `current(item)`, `pending(item)`, `failed(item)` or `failure(item)`.
+- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
@@ -1394,6 +1481,51 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
+
+On such a screen, `refresh items` and `retry items` ask again for the visit whose action runs them, and the other open visits keep their answers. To ask again for every open visit of the screen, write `refresh all items`. `refreshes items` on a mutation of the screen also asks for every open visit, because the write can change what the other pages show. Outside a route's screen, `refresh` asks for the whole resource, with all its rows if it has `for`, and `refresh all` is refused (`syntax-refresh-all`).
+
+This page asks for the author once its article has arrived. Pulling down asks again for this article only, and the author follows when it arrives:
+
+```contract
+type Article = { title: string, author: string }
+
+source getArticle(slug: string) -> Article:
+  url "https://api.example.com/articles/{slug}"
+
+source getAuthor(id: string) -> string:
+  url "https://api.example.com/authors/{id}"
+
+routes nav:
+  home "/" Home
+  article "/articles/:slug" ArticlePage
+
+component App:
+  view:
+    main display="flex" flex-direction="column" height="100vh":
+      outlet
+
+component Home:
+  view:
+    a "Read the guide" href=path("article", "guide")
+
+component ArticlePage:
+  props:
+    slug: string
+  resource article = getArticle(slug)
+  resource author = getAuthor(article.author) when !pending(article) && !failed(article)
+  action reload:
+    refresh article
+  view:
+    scroll flex=1 refresh=reload refreshing=pending(article):
+      if failed(article):
+        text "Could not load the article. Pull down to try again."
+      else:
+        text article.title
+        text (pending(author) ? "Loading the author" : author)
+      a "Read the next article" href=path("article", "next")
+```
+
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 
 ```contract
@@ -1442,6 +1574,46 @@ component App:
 ```
 
 A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
+
+### Show another source until the first answer
+
+A resource can name a second source after `else`. Its answer shows until the first source answers, and stays if the first source fails. This works in the root, in a component and on a route’s screen, on all six platforms.
+
+```contract
+routes nav:
+  home "/" Home
+  about "/about" About
+
+source today() -> string:
+  url "https://menu.example/today"
+source standard() -> string:
+  url "https://menu.example/standard"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource menu = today() as shape string else standard()
+  action again:
+    refresh menu
+  view:
+    column:
+      text menu
+      if failed(menu):
+        button "Try again" press=again
+
+component About:
+  view:
+    text "Open every day"
+```
+
+- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
+- After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
+- Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
+- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
 
 ### Keep what loaded when a request fails
 
@@ -1563,12 +1735,12 @@ component App:
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
-- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux, except for a picture.
 - The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Show a picture that needs a header
 
-An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux. A Linux window that signs in with an [account](sign-in.md) shows no pictures from the network yet.
+An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux.
 
 ```contract
 source thumb(id: string, token: string) -> Image:
@@ -1597,19 +1769,22 @@ component App:
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
-- On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On iOS, macOS and Linux, an app with an [account partition](sign-in.md) can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
 - On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
-- On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
+- On Windows, and on Linux without an account partition, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These apps refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Reuse pictures after a restart or a token change.** In a Linux or Windows app with a single window and declared GET sources, add this to `app.json`. Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Ask once for each picture.** An app on the web, iOS, macOS, Linux or Windows can keep its pictures, so that a row that scrolls back, a restart and a new token need no request. Add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
   "app": { "id": "org.example.photos", "name": "Photos" },
   "host": {
+    "web": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "ios": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "macos": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
   }
@@ -1618,9 +1793,16 @@ component App:
 
 - Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
-- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
-- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
-- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows install [the picture cache runner](platforms/windows.md). Run `exact check linux` or `exact check windows` to check the window and sources.
+- Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
+- On iOS and macOS, use a standalone app with an account partition or without a collection. Its windows share the app's caches directory. Signing out in one window clears the saved pictures for all of them. The system may reclaim this space. Run `exact check ios` or `exact check macos` to check your settings.
+- On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
+- On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
+- A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
+- On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
+- On iOS, macOS and Linux, if your app has an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and use the secret named by `auth.secret` in each source, as in `header "Authorization" "Bearer {secret:auth.access_token}"`. The app keeps pictures for the account that signed in. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 
@@ -1973,6 +2155,7 @@ For a mutation over a declared HTTP source, only Exact's own `offline`, with an 
 - Say "We could not confirm that this was saved", not that it failed.
 - `refreshes` asks at once, so its answer can show the state from before the write landed. It is not proof either way.
 - Send again only if the server ignores a repeat. Put an id in the request that stays the same each time you send that write, and have the server skip an id it has seen.
+- Give a write its own method. Apple platforms and browsers may send a `GET` again by themselves, also with an `X-HTTP-Method-Override` header.
 - A late reply never reaches a newer send.
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or after a lost connection. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
@@ -2427,6 +2610,35 @@ If no table matches or the chosen table lacks a key, Exact uses the base text. T
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
+In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
+
+```json app.json
+{
+  "app": { "id": "com.example.greeting", "name": "Greeting" },
+  "web_routes": { "client_shell": true }
+}
+```
+
+```contract
+routes nav:
+  home "/" render=client
+  hello "/hello" render=client
+
+component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      if top(nav).name == "home":
+        link "Say hello" href="/hello"
+      if top(nav).name == "hello":
+        h1 t("greeting", name="Exact")
+```
+
+With German first in the browser, the app asks for the German texts alone, and the second page appears once they are there. The files are in `exact-texts/<locale>/`. Each has the base text for a key that its language lacks. If a person changes the language, the open page keeps its texts until those of the new language arrive. A pre-rendered page shows its base text without script.
+
+A page that stays open while you publish shows a corrected text when it next loads that view. If the view now uses other keys, the browser opens the page again from the new version, and unsaved state is lost. Deploy the whole `exact-texts/` folder with the pages.
+
 `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS, macOS, Android and a GNOME desktop, times also follow the person’s 12- or 24-hour setting.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
@@ -2445,6 +2657,8 @@ component App:
       button("Deutsch", press=german)
       button("Use system language", press=system)
 ```
+
+Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.
 
 When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab normally starts in the language last chosen in this app. A new window that `openWindow` can reuse starts in the language of the tab that opened it. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
@@ -2500,7 +2714,41 @@ component LegalPage(tag: string):
 
 The build writes `en/terms/index.html` and `de/terms/index.html`, each with the text of its own language. A page with live content, such as a button, also loads a script with the whole data file, so keep long texts on pages without it.
 
-The path does not choose the table that `t` reads. The HTML has the base text of a `t` call at every address, and the open page follows the browser language or `setLocale`.
+To use `t` on a static website, name the path parameter with `lang=`. The build writes “Bedingungen” to `de/terms/index.html` and “Terms” to `en/terms/index.html`.
+
+```json strings/en.json
+{ "title": "Terms" }
+```
+
+```json strings/de.json
+{ "title": "Bedingungen" }
+```
+
+```contract
+routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de"] LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    link "Terms" href=path("legal", "en")
+
+component LegalPage(tag: string):
+  view:
+    column:
+      h1 t("title")
+      link "Deutsch" href=path("legal", "de")
+```
+
+The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
+
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
 
 #### The language of a section
 

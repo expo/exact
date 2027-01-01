@@ -34,6 +34,7 @@ mod slots;
 pub use played::{PlayedCurve, PlayedTransition, TransitionEnds};
 mod timeline;
 mod transform;
+mod turn;
 pub use animate::AnimationPlay;
 pub use hold::{HoldEnd, HoldStart, HoldToken, TransformHold};
 pub use timeline::{named_drag, NamedTimeline};
@@ -256,7 +257,7 @@ impl Hasher for SlotHasher {
 }
 
 /// The motion state of every node the host has told it about.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Engine {
     // The input clock: inputs, holds, releases and timer receipts move it.
     now: f64,

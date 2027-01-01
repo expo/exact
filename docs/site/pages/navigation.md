@@ -474,7 +474,11 @@ The system's colour stays in these cases:
 - **Clock and battery, before iOS 26:** when the app's content area reaches the top of the window, as with `viewport-fit="cover"` on the root element.
 - **Clock and battery, on iOS 26:** when the content area reaches the top of the window and the screen's bar is `opaque`.
 
-On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
+On Android, the system navigation buttons can have a different colour from the status icons. For a dark game, put `-exact-navigation-bar-style="light-content"` on the full-screen element. Use `"dark-content"` over a light surface or `"auto"` to follow the element’s colour scheme. You can bind the value to state. If you omit it, the buttons follow the system theme. Set `status-bar-style` separately for the clock and battery.
+
+On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. With either `auto` or `clear`, a sheet with `head title="Notes"` shows “Notes” in its own title bar and leaves the window below it titled as before. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
+
+If the Mac window opens with `host.macos.window.hiddenTitle: true`, put `navigationBar="clear"` on the detail page and a heading such as `h2 "Book"` in its `header`. The title appears in the same toolbar, at the same height. It follows the heading unless `head` supplies a title. A wordmark or a tab list keeps the title position. Back restores the previous page’s wordmark or hidden title.
 
 Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.
 
@@ -680,7 +684,29 @@ To link to a part of a page, give the part an `id`, as in `h2 "Install" id="inst
 
 Back and Forward within the same document use the reader's saved position instead of the part. A reload does too, unless the app reads `fragment(top(nav))`: it can then go to the part again.
 
-On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
+On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. While a screen with `navigationPresentation="modal"` is open over the page, the page keeps its place and does not scroll, and its rows stay up to date. That screen is at most as high as the window and scrolls what does not fit. On the other platforms the word changes nothing.
+
+Each path argument fills one segment. It cannot be empty, equal `.` or `..`, or contain `/`, `\` or NUL. Pass the original text to `path()`. For example, `"%2F"` becomes `%252F` in the address and comes back as the three characters `%2F`.
+
+If the slash separates two names, give each its own parameter. To keep the whole ID, put it in a query and mark it `identity` so changing the ID starts a new visit.
+
+```contract
+routes nav:
+  home "/"
+  repo "/repo/:owner/:name"
+  note "/note" ?id: string identity
+
+component App:
+  view:
+    column:
+      link "Open project" href=path("repo", "team", "notes")
+      link "Open note" href=path("note", id="team/notes")
+      text top(nav).url
+```
+
+The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page, `searchParam(top(nav), "id")` returns `"team/notes"`.
+
+`exact check` catches an invalid literal. If an ID from a server cannot fill a path segment, a link that uses it in `href` keeps its label and loses its destination until the ID changes. In an action, a refused `path()` rolls back the action.
 
 ### Step from one item to the next
 
@@ -738,6 +764,18 @@ From `/book/7?section=overview`, `replace` does this:
 
 The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
 
+For filters with separate paths, mark each alternative root of a tab with `peer`. Give it a literal path and put it directly under the tab.
+
+```text
+routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer
+    following "/feed/following" peer
+```
+
+In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it. A peer cannot be a `split` itself, but a route under it can.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.
@@ -757,10 +795,12 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - From iOS 26 the tab bar floats, and by default each page ends above it. For lists that show through under the bar, write `viewport-fit="cover"` on the root. Then also set `navigationScroll` on each `modal` page to the `id` of its `scroll`, or the sheet can open with its first lines under its header.
 - On iOS, a tab's icon can be [a photo at an `https://` address](../../@main/contract/reference/docs/recipes/tabs.md) in a [standalone app](platforms/ios.md#build-a-standalone-simulator-app), in `exact dev ios` and in a Simulator app that `exact build ios` stamps. For the last two, the app must not link the [module SDK](platforms/ios.md#build-the-app), as an app with its own native module does.
 - A photo leaves the bar as you wrote it in a stamped device app, and in an app with a canvas, a collection or a declared game world.
+- The icon must be a direct child of the tab. It can be a component whose root is the `image`, such as `Icon(src="assets/home.png")`. With a box around the image, iOS keeps the row as you drew it.
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later. On the web, Linux and Windows, which draw the row as you wrote it, that tab looks and works like the others. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
+- On a web page, a `button role="tab"` accepts `rel=""`, `rel="search"` and `rel="search action"`. The words can come in either order. Case and repetition make no difference. The HTML button omits `rel`. A link keeps its link types.
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS. There or on a `tab`, it also removes the line that Android draws under the selected tab, as a border of your own does.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.

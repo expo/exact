@@ -120,11 +120,13 @@ pub(super) struct MountedRows {
 // Each unmounted prefix or suffix is one spacer. At the real document
 // edges keep the list's own padding available for scrolling. `near` names the
 // first and last rows of the port where kept rows can stand apart from them.
+// The bounds count from the left edge, where a `leftward` strip ends.
 pub(super) fn mounted_rows(
     scene: &exact_scene::Snapshot,
     children: &[u32],
     near: Option<[u32; 2]>,
     across: bool,
+    leftward: bool,
 ) -> Option<(i32, i32)> {
     let spacer = |node| {
         let n = scene.item(node)?.node;
@@ -135,7 +137,7 @@ pub(super) fn mounted_rows(
         };
         (scene.role(node) != Some(exact_scene::Role::Listitem)).then_some(span)
     };
-    let (start, end) = if let Some([first, last]) = near {
+    let (before, after) = if let Some([first, last]) = near {
         let place = |node| children.iter().position(|&child| child == node);
         let before = children[..place(first)?].iter().rev();
         let after = children[place(last)? + 1..].iter();
@@ -145,6 +147,11 @@ pub(super) fn mounted_rows(
         )
     } else {
         (spacer(*children.first()?), spacer(*children.last()?))
+    };
+    let (start, end) = if leftward {
+        (after, before)
+    } else {
+        (before, after)
     };
     let start = start.map_or(0, |(at, size)| (at + size).round() as i32);
     let end = end.map_or(i32::MAX, |(at, _)| at.round() as i32);
@@ -212,6 +219,9 @@ struct Rows {
     /// Where the content of the last frame ended. GTK has yet to measure the first one.
     end: Cell<Option<f64>>,
     pins: RefCell<Vec<Pin>>,
+    /// The pull of a scroller once it has `refresh` or shows `refreshing`.
+    #[cfg(feature = "gtk-refresh")]
+    pull: std::cell::OnceCell<Rc<refresh::Pull>>,
 }
 
 struct History {
@@ -306,6 +316,10 @@ struct Asked {
 }
 
 pub(super) struct Scroll {
+    #[cfg(feature = "gtk-refresh")]
+    target: Target,
+    #[cfg(feature = "gtk-refresh")]
+    tx: Sender<Action>,
     rows: Rc<Rows>,
     pub window: ScrolledWindow,
     pub content: Fixed,
@@ -328,7 +342,26 @@ fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
     let _ = tx.send(Action::Scroll(target, position));
 }
 
+/// The layer of a scroller that this host made.
+fn layer(port: &ScrolledWindow) -> Option<Layer> {
+    let view = port.child().and_downcast::<Viewport>()?;
+    view.child()?.first_child().and_downcast()
+}
+
+#[cfg(feature = "gtk-refresh")]
+pub(super) fn pull_of(port: &ScrolledWindow) -> Option<Rc<refresh::Pull>> {
+    layer(port)?.imp().rows.pull.get().cloned()
+}
+
 impl Scroll {
+    #[cfg(feature = "gtk-refresh")]
+    fn follow_pull(&self, state: exact_core_engine::PullState) {
+        if state != Default::default() || self.rows.pull.get().is_some() {
+            let new = || refresh::Pull::new(self.target, &self.window, &self.document, &self.tx);
+            self.rows.pull.get_or_init(new).follow(state);
+        }
+    }
+
     pub fn new(target: Target, tx: Sender<Action>) -> Self {
         // Keep the document's measured size independent of the minimum size of
         // a GTK control and of which rows the engine has mounted.
@@ -354,7 +387,11 @@ impl Scroll {
             .map(|c| c.downgrade())
             .collect();
         let placed = rows.clone();
-        document.connect_get_child_position(move |view, _| {
+        document.connect_get_child_position(move |view, _child| {
+            #[cfg(feature = "gtk-refresh")]
+            if !_child.is::<Layer>() {
+                return None;
+            }
             let shift = placed.shift.get();
             let (x, y) = if placed.across.get() {
                 (shift, 0)
@@ -542,6 +579,10 @@ impl Scroll {
             });
         }
         Self {
+            #[cfg(feature = "gtk-refresh")]
+            target,
+            #[cfg(feature = "gtk-refresh")]
+            tx,
             window,
             content,
             document,
@@ -573,6 +614,13 @@ impl Scroll {
         end: f64,
         shifted: bool,
     ) -> Option<f64> {
+        let leftward = port.across && port.leftward;
+        // Until GTK has measured a strip, all three are 0, and so is this.
+        let travelled = if leftward {
+            axis.upper() - axis.page_size() - axis.value()
+        } else {
+            axis.value()
+        };
         let old = self.rows.end.replace(Some(end));
         let opens = port.end.opens
             && match port.rows {
@@ -581,12 +629,8 @@ impl Scroll {
             };
         let follows = port.end.follows
             && (shifted || old != Some(end))
-            && old.is_some_and(|old| old - axis.value() < 1.);
-        let end = if port.across && port.leftward {
-            0.
-        } else {
-            end
-        };
+            && old.is_some_and(|old| old - travelled < 1.);
+        let end = if leftward { 0. } else { end };
         (opens || follows).then_some(end)
     }
 
@@ -616,6 +660,8 @@ impl Scroll {
         // The corrected offset below already counts from the new stops.
         self.snap.stops.replace(port.snap.clone());
         self.rows.contains.set(port.end.contains);
+        #[cfg(feature = "gtk-refresh")]
+        self.follow_pull(port.end.pull);
         let (axis, extent) = if port.across {
             (self.window.hadjustment(), port.extent.0)
         } else {
@@ -627,6 +673,21 @@ impl Scroll {
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
         let shifted = old.map(|rows| rows.shift) != next.map(|rows| rows.shift);
+        let moved = crate::host::scroll::corrected_top(
+            old.map(|rows| rows.shift),
+            next.map(|rows| rows.shift),
+            0.,
+        );
+        let moved = moved.unwrap_or(0.);
+        // The engine counts from the first item. GTK counts from the left, where a strip that
+        // starts at the right grows.
+        let leftward = port.across && port.leftward;
+        let upper = f64::from(extent).max(axis.page_size());
+        let grown = match next {
+            // GTK puts a strip that it has yet to measure at its start, unless its rows moved.
+            Some(_) if leftward && (axis.page_size() > 0. || moved != 0.) => upper - axis.upper(),
+            _ => 0.,
+        };
         let end = (f64::from(extent) - page).max(0.);
         let end = self.next_end(port, &axis, end, shifted);
         if let Some(end) = end {
@@ -636,12 +697,8 @@ impl Scroll {
             let upper = f64::from(extent).max(page);
             let steps = [axis.step_increment(), axis.page_increment()];
             axis.configure(end, axis.lower(), upper, steps[0], steps[1], page);
-        } else if let Some(start) = crate::host::scroll::corrected_top(
-            old.map(|rows| rows.shift),
-            next.map(|rows| rows.shift),
-            axis.value(),
-        ) {
-            let upper = f64::from(extent).max(axis.page_size());
+        } else if moved != 0. || grown != 0. {
+            let start = axis.value() + if leftward { grown - moved } else { moved };
             let swipe = &self.swipes[usize::from(!port.across)];
             swipe.set(swipe.get().map(|from| from + start - axis.value()));
             axis.configure(

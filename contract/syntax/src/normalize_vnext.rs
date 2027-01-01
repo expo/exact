@@ -9,6 +9,7 @@
 //! - Resolves `style Child = Base with` inheritance (including `media`) across `file.styles`.
 //! - Expands local `fragment` calls before checking which styles are applied.
 //! - Binds applied media queries to a shared root viewport and folds rows in source order.
+//! - Splits a resource with a second source into two requests and their value.
 //! - Replaces `style: sizing?` props, and the styles that calls pass for them, by numbers.
 //! - Expands `style=[...]`, `list` `@section`s (`@grid`/`@empty`/`@sticky`/`@rows`),
 //!   validates `with style(...)` inherited properties (leaving `Node::WithStyle` for post-inlining lowering),
@@ -23,9 +24,11 @@ use crate::ast::{
     StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
+use crate::Nodes;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
+pub(crate) mod fallback;
 mod outcome;
 pub(crate) mod sizing;
 mod view;
@@ -54,17 +57,23 @@ pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
 pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
-    normalize(file, true)
+    normalize(file, true, true)
+}
+
+/// [`normalize_merged`] for a tool that names the declarations as they are written: a resource
+/// with a second source stays one resource.
+pub fn normalize_authored(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, true, false)
 }
 
 /// Normalize a program that `select_platform` made. An arm that was left out can hold the element
 /// of a `localId`.
 pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
-    normalize(file, false)
+    normalize(file, false, true)
 }
 
-fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
-    normalize_syntax(file, whole)?;
+fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    normalize_syntax(file, whole, split)?;
     crate::inline::visit_visible::declare(file);
     Ok(())
 }
@@ -140,7 +149,7 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
     Ok(())
 }
 
-fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
+fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
@@ -240,20 +249,34 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
         }
     }
 
+    let operation_declared = file.fns.iter().any(|f| f.name == "operation")
+        || file.components.iter().any(|c| c.name == "operation")
+        || file.shapes.iter().any(|s| s.name == "operation")
+        || file.modules.iter().any(|m| m.name == "operation");
+
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
     //    pre-inlining `chrome` title/bar binding on single-root route components,
     //    gated resource `when` hoisting, and lexically hygienic `Outcome` lowering.
+    let mut optional = BTreeSet::new();
+    let declared = fallback::Declared {
+        // Without a first source to copy, no resource is split.
+        sources: if split { &file.sources } else { &[] },
+        shapes: &file.shapes,
+        fns: &file.fns,
+    };
     for comp in &mut file.components {
         normalize_component(
             comp,
+            (declared, &mut optional),
             vnext,
             &styles_map,
             &pairs,
-            &file.shapes,
             route_comps.contains(&comp.name),
+            operation_declared,
         )?;
     }
+    fallback::copy_sources(&mut file.sources, &optional);
 
     crate::scope::fill_shape_field_defaults(file);
     declare_noops(file);
@@ -957,11 +980,12 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
 
 fn normalize_component(
     c: &mut Component,
+    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
     vnext: &VNextSyntax,
     styles: &BTreeMap<String, StyleDecl>,
     pairs: &ComponentPairs,
-    shapes: &[crate::ast::ShapeDecl],
     is_route: bool,
+    operation_declared: bool,
 ) -> Result<(), SyntaxError> {
     // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
     for r in &mut c.resources {
@@ -988,7 +1012,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    desugar_binds(c, pairs, shapes)?;
+    desugar_binds(c, pairs, declared.shapes)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and
@@ -1017,7 +1041,7 @@ fn normalize_component(
                                         span: title.span(),
                                         written: true,
                                     }],
-                                    children: Vec::new(),
+                                    children: Nodes::new(),
                                     span: chrome.span,
                                     instance: 0,
                                 },
@@ -1041,7 +1065,9 @@ fn normalize_component(
 
     // 3. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    rewrite_component_outcomes(c, shapes);
+    let requests = fallback::requests(c, declared);
+    rewrite_component_outcomes(c, declared.shapes, &requests, operation_declared);
+    fallback::split(c, &requests, optional);
 
     Ok(())
 }
@@ -1101,7 +1127,7 @@ fn expand_fragments(
                         bound_body = vec![Node::Let {
                             name: param.name.clone(),
                             value: typed,
-                            body: bound_body,
+                            body: bound_body.into(),
                             span: param.span,
                         }];
                     }
@@ -1114,7 +1140,7 @@ fn expand_fragments(
                         tag: tag.clone(),
                         positional: positional.clone(),
                         attrs: attrs.clone(),
-                        children: expand_fragments(children, frags, stack)?,
+                        children: expand_fragments(children, frags, stack)?.into(),
                         span: *span,
                         instance: *instance,
                     });
@@ -1128,7 +1154,7 @@ fn expand_fragments(
             } => out.push(Node::Use {
                 name: name.clone(),
                 args: args.clone(),
-                children: expand_fragments(children, frags, stack)?,
+                children: expand_fragments(children, frags, stack)?.into(),
                 span: *span,
             }),
             Node::When {
@@ -1140,8 +1166,8 @@ fn expand_fragments(
             } => out.push(Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: expand_fragments(then, frags, stack)?,
-                otherwise: expand_fragments(otherwise, frags, stack)?,
+                then: expand_fragments(then, frags, stack)?.into(),
+                otherwise: expand_fragments(otherwise, frags, stack)?.into(),
                 span: *span,
             }),
             Node::Each {
@@ -1158,7 +1184,7 @@ fn expand_fragments(
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: expand_fragments(body, frags, stack)?,
+                body: expand_fragments(body, frags, stack)?.into(),
                 span: *span,
             }),
             Node::Match {
@@ -1170,8 +1196,11 @@ fn expand_fragments(
             } => out.push(Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), expand_fragments(&some.1, frags, stack)?),
-                none: expand_fragments(none, frags, stack)?,
+                some: (
+                    some.0.clone(),
+                    expand_fragments(&some.1, frags, stack)?.into(),
+                ),
+                none: expand_fragments(none, frags, stack)?.into(),
                 span: *span,
             }),
             Node::MatchArms {
@@ -1185,7 +1214,7 @@ fn expand_fragments(
                 for arm in arms {
                     new_arms.push(crate::ast::ViewMatchArm {
                         pattern: arm.pattern.clone(),
-                        body: expand_fragments(&arm.body, frags, stack)?,
+                        body: expand_fragments(&arm.body, frags, stack)?.into(),
                         span: arm.span,
                     });
                 }
@@ -1205,12 +1234,12 @@ fn expand_fragments(
             } => out.push(Node::Let {
                 name: name.clone(),
                 value: value.clone(),
-                body: expand_fragments(body, frags, stack)?,
+                body: expand_fragments(body, frags, stack)?.into(),
                 span: *span,
             }),
             Node::WithStyle { attrs, body, span } => out.push(Node::WithStyle {
                 attrs: attrs.clone(),
-                body: expand_fragments(body, frags, stack)?,
+                body: expand_fragments(body, frags, stack)?.into(),
                 span: *span,
             }),
             Node::Section {
@@ -1223,7 +1252,7 @@ fn expand_fragments(
                 name: name.clone(),
                 attrs: attrs.clone(),
                 when: when.clone(),
-                body: expand_fragments(body, frags, stack)?,
+                body: expand_fragments(body, frags, stack)?.into(),
                 span: *span,
             }),
             Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {
@@ -1250,7 +1279,7 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
                 tag: tag.clone(),
                 positional: positional.clone(),
                 attrs: attrs.clone(),
-                children: substitute_fragment_children(children, fill),
+                children: substitute_fragment_children(children, fill).into(),
                 span: *span,
                 instance: *instance,
             }),
@@ -1262,7 +1291,7 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Use {
                 name: name.clone(),
                 args: args.clone(),
-                children: substitute_fragment_children(children, fill),
+                children: substitute_fragment_children(children, fill).into(),
                 span: *span,
             }),
             Node::When {
@@ -1274,8 +1303,8 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: substitute_fragment_children(then, fill),
-                otherwise: substitute_fragment_children(otherwise, fill),
+                then: substitute_fragment_children(then, fill).into(),
+                otherwise: substitute_fragment_children(otherwise, fill).into(),
                 span: *span,
             }),
             Node::Each {
@@ -1292,7 +1321,7 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: substitute_fragment_children(body, fill),
+                body: substitute_fragment_children(body, fill).into(),
                 span: *span,
             }),
             Node::Match {
@@ -1304,8 +1333,11 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), substitute_fragment_children(&some.1, fill)),
-                none: substitute_fragment_children(none, fill),
+                some: (
+                    some.0.clone(),
+                    substitute_fragment_children(&some.1, fill).into(),
+                ),
+                none: substitute_fragment_children(none, fill).into(),
                 span: *span,
             }),
             Node::MatchArms {
@@ -1322,7 +1354,7 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
                     .iter()
                     .map(|arm| crate::ast::ViewMatchArm {
                         pattern: arm.pattern.clone(),
-                        body: substitute_fragment_children(&arm.body, fill),
+                        body: substitute_fragment_children(&arm.body, fill).into(),
                         span: arm.span,
                     })
                     .collect(),
@@ -1336,12 +1368,12 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
             } => out.push(Node::Let {
                 name: name.clone(),
                 value: value.clone(),
-                body: substitute_fragment_children(body, fill),
+                body: substitute_fragment_children(body, fill).into(),
                 span: *span,
             }),
             Node::WithStyle { attrs, body, span } => out.push(Node::WithStyle {
                 attrs: attrs.clone(),
-                body: substitute_fragment_children(body, fill),
+                body: substitute_fragment_children(body, fill).into(),
                 span: *span,
             }),
             Node::Section {
@@ -1354,7 +1386,7 @@ fn substitute_fragment_children(nodes: &[Node], fill: &[Node]) -> Vec<Node> {
                 name: name.clone(),
                 attrs: attrs.clone(),
                 when: when.clone(),
-                body: substitute_fragment_children(body, fill),
+                body: substitute_fragment_children(body, fill).into(),
                 span: *span,
             }),
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => out.push(n.clone()),

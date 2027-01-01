@@ -39,7 +39,7 @@ pub struct ColumnLink {
     pub publish: Publish,
     /// What a name of a field's `decorationStyles` table paints.
     #[cfg(any(exact_field_decorations, feature = "field-decorations"))]
-    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
+    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 6]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
     /// An authored test leaves a style at its initial value while the core cannot read
@@ -241,6 +241,14 @@ fn publish(
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
+    #[cfg(exact_native_measure)]
+    {
+        use crate::vocab::PropId;
+        let tag = column == PropId::NativeViewModuleName as u16;
+        if tag || column == PropId::NativeViewProps as u16 {
+            turn.native_measure_input(id, tag, value.and_then(Value::as_str))?;
+        }
+    }
     if column == crate::vocab::PropId::ButtonStyle as u16 {
         use exact_core::style_ir::{StyleOperand, StylePropId, StyleValue};
         let ordinal = value

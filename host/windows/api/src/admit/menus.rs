@@ -1,8 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
-use exact_plan::{bytecode::instructions_of, BindingsRow, NodesId, NodesRow, Opcode, Plan, StrId};
-use exact_plan_analysis::arguments::{forward, stack_effect};
+use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
+use exact_plan_analysis::arguments::popover_commands;
 use exact_schema::{NodeType, PositionArea, PropId};
 use std::collections::BTreeSet;
 
@@ -33,54 +33,6 @@ pub(super) struct Menus<'a> {
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
-}
-
-/// `showPopover`, `togglePopover` or `hidePopover` in an action.
-#[derive(Default)]
-struct Command<'a> {
-    hides: bool,
-    /// `None` is a computed name.
-    target: Option<&'a str>,
-    /// `None` is a computed name, or no source.
-    source: Option<&'a str>,
-}
-
-fn commands(plan: &Plan) -> Vec<Command<'_>> {
-    let mut found = Vec::new();
-    let popover = |name: &str| matches!(name, "showPopover" | "togglePopover" | "hidePopover");
-    if !plan.strings.iter().any(popover) {
-        return found;
-    }
-    // The literal text of each value on the stack. Paths that meet with different texts leave none.
-    let join = |stack: &mut Vec<Option<&str>>, other: Vec<Option<&str>>| {
-        let pairs = stack.iter_mut().zip(other);
-        pairs.for_each(|(text, other)| *text = text.filter(|text| Some(*text) == other));
-        Some(())
-    };
-    for row in plan.actions.iter() {
-        let code = instructions_of(plan.code_at(row.body)).map(Result::ok);
-        let read = forward(code, join, |stack, ins| {
-            let (taken, left) = stack_effect(plan, ins)?;
-            let first = stack.len().checked_sub(taken)?;
-            let text = || plan.str(StrId(ins.args[0] as u32));
-            if ins.op == Opcode::Command && popover(text()) {
-                let argument = |at: usize| stack.get(first + at).copied().flatten();
-                found.push(Command {
-                    hides: text() == "hidePopover",
-                    target: argument(0),
-                    source: argument(1),
-                });
-            }
-            stack.truncate(first);
-            stack.extend(left.then(|| (ins.op == Opcode::Str).then(text)));
-            Some(())
-        });
-        // Code that cannot be followed can name any popover.
-        if read.is_none() {
-            found.push(Command::default());
-        }
-    }
-    found
 }
 
 fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
@@ -139,7 +91,7 @@ impl<'a> Menus<'a> {
                 None => menus.computed = true,
             }
         }
-        for command in commands(plan).iter().filter(|c| !c.hides) {
+        for command in popover_commands(plan).iter().filter(|c| !c.hides) {
             match command.target {
                 Some(id) => drop(menus.page.insert(id)),
                 None => menus.computed = true,
@@ -233,7 +185,7 @@ impl Report<'_> {
                     None => bound(plan, &node, PropId::Id),
                 })
         };
-        for command in commands(plan) {
+        for command in popover_commands(plan) {
             if !self.menus.on_page(plan, command.target, false) {
                 self.refuse(TARGET.into(), None);
             } else if command.source.is_some_and(|id| !has(id)) {
@@ -267,14 +219,15 @@ impl Report<'_> {
             let panel = !menu(plan, node)
                 && text(PropId::AccessibilityRole) != Some("tooltip")
                 && matches!(text(PropId::Popover), Some("auto" | "manual"));
+            // `showModal` can be all that opens a dialog, by its `id`.
+            let opens = menus.opens(plan, node)
+                || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
                 _ if tip && !menus.opens(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
-                _ if system && menus.opens(plan, node) => None,
-                _ if panel && !submenu && !menus.icon(plan, node) && menus.opens(plan, node) => {
-                    None
-                }
+                _ if system && opens => None,
+                _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
             }
         } else if has(PropId::PositionAnchor) {
@@ -334,11 +287,11 @@ const TARGET: &str =
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const PART_OF_SOURCE: &str =
-    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
+pub(super) const RANGE_OF_SOURCE: &str =
+    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
 
 pub(super) const TOGGLE: &str =
-    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";

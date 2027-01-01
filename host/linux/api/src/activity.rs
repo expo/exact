@@ -57,6 +57,7 @@ pub fn report(app: &App) -> serde_json::Value {
 }
 
 pub struct Local {
+    pub id: String,
     pub dev: bool,
     pub images: super::Images,
     pub name: String,
@@ -828,6 +829,7 @@ pub(super) fn local(mut app: App, plan: Plan) -> Result<Local, String> {
         _ => return Err("missing activity placement".into()),
     };
     Ok(Local {
+        id: app.id,
         dev: app.dev,
         images: app.images,
         #[cfg(feature = "page-activities")]
@@ -913,6 +915,9 @@ impl Placement {
         }
         if exact_core_plan::plan_reads_orientation(&plan) {
             return Err("A live activity on Linux does not hear how the display is turned. Remove `orientationType` and `orientationAngle` from it.".into());
+        }
+        if exact_core_link::plan_uses_refresh(&plan) {
+            return Err("A live activity on Linux has no pull to refresh. Remove `refresh` and `refreshing` from it.".into());
         }
         let (id, row) = plan
             .slots

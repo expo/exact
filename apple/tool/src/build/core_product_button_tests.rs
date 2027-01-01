@@ -313,21 +313,128 @@ fn button_metrics_leave_hello_links_sources_and_archive_recipe_unchanged() {
 
 #[test]
 fn only_products_with_keyboard_controls_link_focus_recovery() {
-    for (view, expected) in [
-        (r#"text "Hello""#, false),
-        (r#"button "Bold""#, true),
-        (r##"link "Help" href="#help""##, true),
+    for (view, controls, events) in [
+        (r#"text "Hello""#, false, false),
+        (r#"button "Bold""#, true, false),
+        (r##"link "Help" href="#help""##, true, false),
+        (r#"button "Open""#, true, true),
+        (
+            "column role=\"listbox\":\n      button \"One\" role=\"option\"",
+            true,
+            false,
+        ),
+        (
+            "column role=\"tree\":\n      button \"One\" role=\"treeitem\"",
+            true,
+            false,
+        ),
     ] {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let listener = if events { " focusin=go" } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = false
+  action go:
+    open = true
+  view:
+    column{listener}:
+      Pane()
+
+component Pane:
+  view:
+    {view}
+"#
+        ))
+        .unwrap();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
             .unwrap();
+        let flags = own.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_control_focus"), controls, "{view}");
+        assert_eq!(flags.contains(&"exact_control_events"), events, "{view}");
         assert_eq!(
-            own.config
-                .product_rustflags()
-                .contains(&"exact_control_focus"),
-            expected,
+            flags.contains(&"exact_choice_keys"),
+            view.contains("role="),
             "{view}"
+        );
+    }
+}
+
+#[test]
+fn only_page_toolbars_link_toolbar_keys() {
+    for (attributes, toolbar, groups, access) in [
+        (r#"role="toolbar""#, true, true, true),
+        (r#"role=(open ? "toolbar" : "group")"#, true, true, true),
+        (
+            r#"role="toolbar" toolbarPlacement="bottom""#,
+            true,
+            true,
+            true,
+        ),
+        (r#"role="group""#, false, false, true),
+        (r#"role="grid""#, false, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state open = false\n  view:\n    row {attributes}:\n      button \"Bold\"\n"
+        )).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        for effects in [false, true] {
+            hooks.visual_effects = effects;
+            let mut files = Vec::new();
+            let mut links = String::new();
+            hooks.link_control_focus(&mut files, &mut String::new(), &mut links);
+            let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+            assert_eq!(linked("GridKeys.swift"), groups, "{attributes}");
+            assert_eq!(linked("ToolbarKeys.swift"), toolbar, "{attributes}");
+            assert_eq!(
+                linked("ToolbarGates.swift"),
+                toolbar && effects,
+                "{attributes}"
+            );
+            assert_eq!(
+                links.contains("func changedToolbarEntries"),
+                groups && !(toolbar && effects),
+                "{attributes}"
+            );
+        }
+        assert_eq!(selection::accessibility(&plan), access, "{attributes}");
+    }
+}
+
+#[test]
+fn only_the_last_row_of_a_route_can_be_a_native_bottom_toolbar() {
+    for (appearance, after, inline) in [
+        ("", "", false),
+        ("", r#"button "After" press=toggle"#, true),
+        (r#"appearance="none""#, "", true),
+        (r#"appearance=(on ? "none" : "auto")"#, "", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home(visitId: string):
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      row role="toolbar" toolbarPlacement="bottom" {appearance}:
+        button "Bold" press=toggle
+      {after}
+"#
+        ))
+        .unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        assert_eq!(hooks.toolbar_keys, inline, "{appearance} {after}");
+        assert_eq!(
+            selection::accessibility(&plan),
+            inline,
+            "{appearance} {after}"
         );
     }
 }
@@ -360,6 +467,7 @@ fn resident_hosts_link_date_metrics() {
             "exact_button_metrics",
             "exact_checkbox_control",
             "exact_control_focus",
+            "exact_control_events",
         ] {
             assert!(args.iter().any(|arg| arg.contains(flag)), "{flag}");
         }

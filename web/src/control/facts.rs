@@ -45,6 +45,7 @@ impl Inert {
 pub(crate) fn holds_dialog(plan: &Plan, host: bool, within: impl Fn(usize) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
+            && crate::regions::included(plan, node.parent, node.arm)
             && (host
                 || crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
                     .any(|id| within(id.0 as usize))

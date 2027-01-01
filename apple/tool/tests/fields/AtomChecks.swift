@@ -107,6 +107,12 @@ import UIKit
     check(edits == 0, "a cached picture edits its text")
   }
 
+  private var token: String? {
+    UIPasteboard.general.data(forPasteboardType: "dev.exact.atom-source").flatMap {
+      String(data: $0, encoding: .utf8)
+    }
+  }
+
   private func copied(_ select: () -> UIResponder?) -> String? {
     UIPasteboard.general.string = nil
     let responder = select()
@@ -163,13 +169,15 @@ import UIKit
     let text = view("copied") as? UITextView
     check(text?.accessibilityLabel == "By Sam Lee, today", "speech of a selectable text")
     var source = copied { text }
-    check(source == "By [Sam](who:1), today", "copied \(source ?? "nothing")")
+    check(
+      source == "By Sam Lee, today" && token == "By [Sam](who:1), today",
+      "copied \(source ?? "nothing")")
     let rich = view("rich")
     source = copied { rich }
     check(source == "Plain bold", "copied \(source ?? "nothing")")
     let twice = view("twice")
     source = copied { twice }
-    check(source == "[1](rank:key)[1](rank:key)", "copied \(source ?? "nothing")")
+    check(source == "11" && token == "[1](rank:key)[1](rank:key)", "copied \(source ?? "nothing")")
     let red = twice.map { columns(drawing($0)) { r, g, b, _ in r > 120 && g < 60 && b < 60 } }
     check((red?.count ?? 0) > 5, "a pill without the text's ink")
     let group = view("group")?.subviews.first { $0 is UITextInput }
@@ -179,7 +187,9 @@ import UIKit
         UITextInteraction(for: .nonEditable), at: CGPoint(x: 8, y: 8))
       return group
     }
-    check(source == "Food [1](rank:key)\n\nTea", "copied \(source ?? "nothing")")
+    check(
+      source == "Food 1\n\nTea" && token == "Food [1](rank:key)\n\nTea",
+      "copied \(source ?? "nothing")")
     (before["food"], unchanged) = (food, label("by").attributedText)
     before["width"] = UIView(frame: food.bounds)
     host.press(view("promote") as! UIControl)

@@ -304,6 +304,8 @@ pub struct Sites {
     pub tab_placement: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
+    /// First request for Android navigation button contrast.
+    pub navigation_icons: Option<Span>,
     /// First date picker that limits selection to listed days.
     pub list_only: Option<Span>,
     /// First `list` on a time, date and time or colour picker.
@@ -381,11 +383,9 @@ pub struct Sites {
     pub interest: Option<Span>,
     /// First `aria-actions`, for host admission.
     pub access_actions: Option<Span>,
-    /// First one on an element that has a press or a link of its own.
-    pub pressed_access_actions: Option<Span>,
     /// First `lang`, for host admission.
     pub text_language: Option<Span>,
-    /// First bottom bar that reserves room on a sibling scroller.
+    /// First bottom bar that reserves room on a named scroller.
     pub bottom_bar: Option<Span>,
     /// First `-exact-scroller-style`, for host admission.
     pub scroller_style: Option<Span>,

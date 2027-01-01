@@ -5,7 +5,7 @@
 //! while multi-file `use` merges carry declarations across files automatically.
 
 use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
-use crate::Span;
+use crate::{Nodes, Span};
 use std::collections::BTreeMap;
 
 /// The start of the name that the compiler gives the action behind `prop: action = noop`. The
@@ -134,8 +134,35 @@ pub struct OutcomeSubject {
     pub name: String,
     /// `true` when matching a `mutation`, `false` when matching a `resource`.
     pub is_mutation: bool,
-    /// For gated `resource ... when cond`, the hoisted gate expression (`__gate_<r>`).
+    /// For gated `resource ... when cond`, the hoisted gate expression (`__gate_<r>`). A resource
+    /// of a route's screen has [`VISIT`]`(id)` or [`VISIT`]`(id, gate)` here once it is lifted.
     pub gate: Option<Box<Expr>>,
+}
+
+/// Names the visit whose request a status read is about. No author can write it.
+pub const VISIT: &str = "$visit";
+
+impl OutcomeSubject {
+    /// The visit whose request this is, on a route's screen.
+    pub fn visit(&self) -> Option<&Expr> {
+        visit_id(self.gate.as_deref()?)
+    }
+
+    /// The resource's own `when` condition.
+    pub fn condition(&self) -> Option<&Expr> {
+        match self.gate.as_deref()? {
+            Expr::Call(name, args, _) if name == VISIT => args.get(1),
+            gate => Some(gate),
+        }
+    }
+}
+
+/// The visit that `e` names, if it is a [`VISIT`] call.
+pub fn visit_id(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Call(name, args, _) if name == VISIT => args.first(),
+        _ => None,
+    }
 }
 
 /// Pattern on a multi-arm `match` over `Outcome`, tagged `enum`, or string-vocab `enum` (`LLP 1223.001` D6).
@@ -217,7 +244,7 @@ pub struct ViewMatchArm {
     /// Pattern matched by this arm.
     pub pattern: MatchPattern,
     /// Arm view body.
-    pub body: Vec<Node>,
+    pub body: Nodes,
     /// Where.
     pub span: Span,
 }

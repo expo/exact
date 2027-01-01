@@ -219,7 +219,7 @@ pub fn record_signing_plan(
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     let standalone = !use_pack && !origin;
     config
-        .admit_document(&plan, standalone)
+        .admit_document(&plan, origin, use_pack)
         .map_err(|r| presentation(plan.clone(), map.clone(), vec![r]))?;
     let (manifest, streams) = admit_manifest(
         mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,

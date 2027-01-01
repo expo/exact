@@ -61,6 +61,7 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var comboboxes = MacComboboxes()
   var accessDetails = MacAccessDetails()
   var spokenText = MacSpokenText()
   var press = MacPress()
@@ -161,6 +162,7 @@ final class SessionView: SessionViewBase {
     self.isPrimaryWindow = isPrimary
     self.rootedWindow = rooted
     super.init(frame: frame)
+    observePlatformPaint(self)
     wantsLayer = true
     layerContentsRedrawPolicy = .onSetNeedsDisplay
     initMacOptionalHosts(self)
@@ -504,6 +506,7 @@ final class SessionView: SessionViewBase {
 
   func take() {
     guard !retired, let session, !routeSheets.deferTake() else { return }
+    guard !waitingForRecords(self, session) else { return }
     guard windowUpdates.drain(self, session) else { return }
     pumpMacCalls(self)
     defer {
@@ -535,6 +538,7 @@ final class SessionView: SessionViewBase {
     saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -600,6 +604,7 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          comboboxes.applied(self, revision)
           accessDetails.applied(self, revision)
           spokenText.applied(self, revision)
           defaultFocus.offer(self)
@@ -611,6 +616,7 @@ final class SessionView: SessionViewBase {
           if routeDividers.restore() || fit { take() }
         }
       }
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -624,7 +630,7 @@ final class SessionView: SessionViewBase {
       // Hover can reenter take() once the revision is acknowledged.
       refreshPointerTarget()
       if firstFrameTime == nil {
-        if isPrimaryWindow { macDeliveryFirstFrame() }
+        macDeliveryFirstFrame()
         firstFrameTime = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970
         openingKeys.ready(self)
         prepareMacShortcutEditor(self)
@@ -1490,3 +1496,5 @@ final class SessionView: SessionViewBase {
 @MainActor func joinRunLoopTransaction() {
   CATransaction.setValue(true, forKey: "exactJoins")
 }
+
+@inline(__always) private func observePlatformPaint<T>(_: T) {}
