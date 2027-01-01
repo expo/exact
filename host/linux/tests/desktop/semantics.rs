@@ -808,8 +808,7 @@ fn seeded_list_item_joins_with_its_pressable() {
         hide: false,
         #[cfg(feature = "popover-commands")]
         show: false,
-        #[cfg(feature = "popover-commands")]
-        toggle: false,
+        hint: false,
         area: Default::default(),
         anchor: None,
     }));

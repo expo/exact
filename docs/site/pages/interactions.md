@@ -1137,6 +1137,24 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
+On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+
+```contract
+component App:
+  state subject = ""
+  action inspect(name: string):
+    subject = name
+    showPopover("details", source=`row-${name}`)
+  view:
+    column padding=16 gap=8 align-items="flex-start":
+      for name in ["Lunch", "Tickets"] key=name:
+        button name id=`row-${name}` press=inspect(name) testId=name
+      column id="details" popover="auto" padding=16 testId="details":
+        text `About ${subject}` testId="about"
+```
+
+Keep `popovertarget` on iOS, where a `source` needs a constant `id`, and on Android, where no action opens a popover.
+
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
 On the web, iOS, macOS, [Windows](platforms/windows.md#open-a-menu-from-a-button) and [Linux](platforms/linux.md#open-a-panel-from-an-action), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.

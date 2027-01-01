@@ -104,7 +104,7 @@ pub(super) unsafe fn show(
         return None;
     }
     if row.is_none() {
-        pass_over(hwnd, shown.opener);
+        pass_over(hwnd, &shown.buttons);
     }
     let mut message = targets.capture(Input::Tick);
     message.popover = Some(Closed {
@@ -180,16 +180,18 @@ fn flags(shown: &Shown) -> TRACK_POPUP_MENU_FLAGS {
     across | down | turn | either | if rtl { TPM_LAYOUTRTL } else { 0 }
 }
 
-/// Windows leaves the press that closed a menu in the queue. On the button of the menu it would
+/// Windows leaves the press that closed a menu in the queue. On a button of the menu it would
 /// open the menu again.
-unsafe fn pass_over(hwnd: HWND, opener: Rect) {
+unsafe fn pass_over(hwnd: HWND, buttons: &[Rect]) {
     let mut press = MSG::default();
     let mut peek = |remove| {
         PeekMessageW(&mut press, hwnd, WM_LBUTTONDOWN, WM_LBUTTONDOWN, remove) != 0
-            && opener.contains(
-                press.lParam as i16 as i32,
-                (press.lParam >> 16) as i16 as i32,
-            )
+            && buttons.iter().any(|button| {
+                button.contains(
+                    press.lParam as i16 as i32,
+                    (press.lParam >> 16) as i16 as i32,
+                )
+            })
     };
     if peek(PM_NOREMOVE) {
         peek(PM_REMOVE);

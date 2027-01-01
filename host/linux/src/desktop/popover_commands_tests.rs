@@ -1,5 +1,8 @@
 //! Popovers that actions open and close, in a real window with a real pointer and keyboard.
-use super::layers::tests::{in_window, labelled, Hand};
+use super::layers::{
+    panels_tests::expands,
+    tests::{in_window, labelled, Hand},
+};
 use super::*;
 use gtk4::prelude::GtkWindowExt;
 use std::time::Duration;
@@ -350,6 +353,85 @@ async fn mix_actions_and_buttons() {
 fn popovers_of_actions_and_of_buttons_share_one_stack() {
     let name = "popovers_of_actions_and_of_buttons_share_one_stack";
     run(name, MIXED, mix_actions_and_buttons());
+}
+
+/// The cases that Chromium and the Windows host run too, for one kind of popover.
+const BUTTONS: &str = include_str!("../../tests/popover-buttons/app.contract");
+
+fn buttons(kind: &str) -> String {
+    match kind {
+        "menu" => BUTTONS.replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\""),
+        kind => BUTTONS.replace("\"auto\"", &format!("\"{kind}\"")),
+    }
+}
+
+async fn press_the_buttons(kind: &'static str) {
+    let hand = Hand::opened("First").await;
+    let mut told = String::new();
+    let cases = include_str!("../../tests/popover-buttons/cases.tsv").lines();
+    for case in cases.filter(|line| !line.starts_with('#')) {
+        let [kinds, presses, heard] = case.split('\t').collect::<Vec<_>>()[..] else {
+            panic!("{case}");
+        };
+        if !kinds.split(' ').any(|k| k == kind) {
+            continue;
+        }
+        println!("{kind}: {presses}");
+        let mut open = false;
+        for (name, event) in presses.split(' ').zip(heard.split(' ')) {
+            hand.click("1", name).await;
+            if event == "-" {
+                paints(&hand).await;
+            } else {
+                told = format!("{told} {event}");
+                open = event == "open";
+            }
+            says(&hand, &told).await;
+            let shown = labelled(hand.0.upcast_ref(), "Inner").is_some();
+            assert_eq!(shown, open, "{presses}, {name}");
+            // Each button that can open it says whether it is open.
+            for button in ["First", "Second", "Show", "Toggle"] {
+                let says = labelled(hand.0.upcast_ref(), button).unwrap();
+                let button = says.ancestor(Button::static_type()).unwrap();
+                let state = gtk4::AccessibleState::Expanded;
+                assert!(gtk4::test_accessible_has_state(&button, state));
+                let expanded = expands(button.upcast_ref());
+                assert_eq!(expanded, open, "{presses}, {name}: {button:?}");
+            }
+            // The button that closed it keeps the focus. Only a closing from inside moves it.
+            if event == "closed" && name != "Inner" {
+                hand.focused(name).await;
+            }
+        }
+        if open {
+            hand.click("1", "Hide").await;
+            told.push_str(" closed");
+            says(&hand, &told).await;
+        }
+    }
+    assert!(!told.is_empty());
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_an_automatic_panel_that_another_opened() {
+    let name = "a_button_toggles_an_automatic_panel_that_another_opened";
+    run(name, &buttons("auto"), press_the_buttons("auto"));
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_a_manual_panel_that_another_opened() {
+    let name = "a_button_toggles_a_manual_panel_that_another_opened";
+    run(name, &buttons("manual"), press_the_buttons("manual"));
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_button_toggles_a_menu_that_another_opened() {
+    let name = "a_button_toggles_a_menu_that_another_opened";
+    run(name, &buttons("menu"), press_the_buttons("menu"));
 }
 
 /// The page that the window shows next already has what `toggle` changed, whatever opened or

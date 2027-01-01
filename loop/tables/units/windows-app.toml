@@ -15,6 +15,7 @@ paths = [
     "host/linux/api",
     "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
+    "host/linux/tests/popover-buttons",
     "apps/apple-images",
     "apps/apple-list/visible.contract",
     "apps/apple-text",
