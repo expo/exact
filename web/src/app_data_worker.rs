@@ -75,3 +75,31 @@ pub(super) fn stage(
     worker.push_str(batch);
     add_mjs_asset(assets, extra, "exact-turn", worker.into_bytes())
 }
+
+#[test]
+fn rust_app_data_preserves_open_streams_and_slow_worker_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app-library/web");
+    for file in [
+        "abi.mjs",
+        "services.mjs",
+        "net.mjs",
+        "tests/worker-turns.mjs",
+    ] {
+        let path = web.join(file);
+        fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+    }
+    fs::write(dir.path().join("carrier.mjs"), carrier(true).0).unwrap();
+    for case in ["close", "slow"] {
+        let result = std::process::Command::new("bun")
+            .current_dir(dir.path())
+            .args(["worker-turns.mjs", case])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stdout == b"done\n",
+            "{case}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}

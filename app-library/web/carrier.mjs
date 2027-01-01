@@ -610,12 +610,11 @@ export function start(module, services) {
     return null;
   }
 
-  function checkWork(state, work, events) {
+  function checkWork(state, work, events, streams) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
     const timers = new Set(state.timers.keys());
     const pkgSubs = new Set(state.pkgSubs.keys());
-    const streams = new Set(state.streams.keys());
     const sockets = new Set(state.sockets);
     let lastRequest = state.lastRequest;
     for (const item of work) {
@@ -1037,7 +1036,8 @@ export function start(module, services) {
         const call = state.calls.get(item.call);
         const openingNum = state.number;
         const callId = item.call;
-        if (call && !call.allowStream) {
+        if (!call?.resolve) break;
+        if (!call.allowStream) {
           const reject = call.reject;
           call.resolve = null;
           call.reject = null;
@@ -1169,6 +1169,7 @@ export function start(module, services) {
       state.trapped = true;
       return { error: `the library trapped: ${err.message}` };
     }
+    const streams = new Set(state.streams.keys());
 // @worker batch
     if (copied.error) {
       return { error: `the library's work was refused: ${copied.error}` };
@@ -1179,7 +1180,7 @@ export function start(module, services) {
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }
-    const checkError = checkWork(state, work, events);
+    const checkError = checkWork(state, work, events, streams);
     if (checkError) {
       return { error: `the library's work was refused: ${checkError}` };
     }

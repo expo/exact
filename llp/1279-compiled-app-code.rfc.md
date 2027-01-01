@@ -238,8 +238,7 @@ grants say. A manifest cannot prevent it, and Exact does not slow the code down 
 - **Exact copies a batch of work before it checks it,** and treats every length, id and handle in it as
   untrusted.
 - **A memory fault in native code ends the app, and a trap in Swift does too.** Swift traps (failed preconditions, force-unwraps, arithmetic overflow) terminate the process and cannot be caught across the C interface. A Rust panic ends only the library, because the build lets it unwind and stops it at the interface, as it does for
-  modules today. In WebAssembly every fault ends only the library, and a call that runs for 60 seconds does too (LLP 1172.008.003 D3). Exact cannot stop
-  native code that never returns: that library answers nothing until the app restarts, and the rest of the app goes on.
+  modules today. A WebAssembly fault ends only that library. A worker has no deadline while its caller still wants the answer. A dropped call can end a worker that the author marked restartable. Native code that never returns leaves its library unable to answer until the app restarts.
 
 ### D4. Exact owns the data, and each language gets a view
 
