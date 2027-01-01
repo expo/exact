@@ -187,7 +187,7 @@ pub fn build_shared(
     release: bool,
     out_lib: &Path,
 ) -> Result<Vec<PathBuf>, String> {
-    let lock = lock_work(work)?;
+    let _lock = lock_work(work)?;
     let found = detect_all_for(app, host)?;
     if found.is_empty() {
         return Err(format!("compiled app code is missing in {}", app.display()));
@@ -220,40 +220,75 @@ pub fn build_shared(
         plans,
     };
 
-    if let Some(first) = found
-        .iter()
-        .position(|(lang, _)| *lang == Language::Blood)
-        .filter(|_| target.contains("windows-msvc"))
-    {
-        let mut files = Vec::new();
-        let mut other_archives = Vec::new();
-        let mut link_flags = Vec::new();
-        for (i, (lang, source)) in found.iter().enumerate() {
-            if i == first {
-                continue;
-            }
-            let built = pkg.for_source(source, |library| {
-                library.build_entry(*lang, source, release, &symbols[i])
-            })?;
-            files.extend(built.files);
-            link_flags.extend(built.link_flags);
-            other_archives.push(built.library);
-        }
-        let blood_files = pkg.for_source(&found[first].1, |library| {
-            library.build_blood_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)
-        })?;
-        files.extend(blood_files);
-        return Ok(files);
-    }
-
-    let built_all = pkg.build_all_with_lock(release, &lock)?;
     let mut files = Vec::new();
-    let mut archives = Vec::with_capacity(built_all.len());
+    let mut archives = Vec::with_capacity(found.len());
     let mut link_flags = Vec::new();
-    for (lang, built) in built_all {
+    let mut rust_crates = Vec::new();
+    let mut dependencies = std::collections::BTreeSet::new();
+    let mut blood = None;
+    let windows = target.contains("windows-msvc");
+    let many_rust = langs.iter().filter(|&&lang| lang == Language::Rust).count() > 1;
+    for ((lang, source), symbol) in found.iter().zip(&symbols) {
+        if windows && *lang == Language::Blood {
+            blood = Some(source);
+            continue;
+        }
+        let grouped = many_rust && *lang == Language::Rust;
+        let built = pkg.for_source(source, |library| {
+            if grouped && windows {
+                let prep = library.prepare_rust(release, symbol)?;
+                let mut cargo = library.cargo_command(&prep, "rustc", release);
+                cargo.args(["--lib", "--crate-type=rlib"]).env(
+                    "CARGO_ENCODED_RUSTFLAGS",
+                    format!("-Ctarget-feature=+crt-static\x1f-Cmetadata={symbol}"),
+                );
+                // Cargo can put each dependency in its own build directory.
+                cargo.arg("--message-format=json-render-diagnostics");
+                let output = crate::run_output(cargo, "compile app.rs")?;
+                for line in output.split(|&b| b == b'\n') {
+                    let Ok(message) = serde_json::from_slice::<serde_json::Value>(line) else {
+                        continue;
+                    };
+                    for file in message["filenames"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                    {
+                        if let Some(dir) =
+                            Path::new(file).parent().filter(|_| file.ends_with(".rlib"))
+                        {
+                            dependencies.insert(dir.to_owned());
+                        }
+                    }
+                }
+                library.finish_rust(prep, release, "libexact_app_code.rlib")
+            } else {
+                library.build_entry(*lang, source, release, symbol)
+            }
+        })?;
         files.extend(built.files);
         link_flags.extend(built.link_flags);
-        archives.push((lang, built.library));
+        if grouped && windows {
+            rust_crates.push(built.library);
+        } else if grouped && target.contains("linux") {
+            archives.push((*lang, isolate_elf(work, target, &built.library, symbol)?));
+        } else {
+            archives.push((*lang, built.library));
+        }
+    }
+    if !rust_crates.is_empty() {
+        archives.push((
+            Language::Rust,
+            rust_archive(work, target, &rust_crates, dependencies, release)?,
+        ));
+    }
+    if let Some(source) = blood {
+        let others: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
+        files.extend(pkg.for_source(source, |library| {
+            library.build_blood_windows_dll(release, &entry, &others, &link_flags, out_lib)
+        })?);
+        return Ok(files);
     }
 
     if target.contains("windows-msvc") && langs.contains(&Language::Kotlin) {
@@ -413,4 +448,67 @@ fn link_windows_msvc(
         "ws2_32.lib",
     ]);
     run(link, &format!("link {file}"))
+}
+
+/// Resolve private definitions inside each ELF archive before another copy of
+/// the Rust runtime, SDK or generated types can satisfy its references.
+fn isolate_elf(work: &Path, target: &str, archive: &Path, symbol: &str) -> Result<PathBuf, String> {
+    let object = work.join(format!("{symbol}.o"));
+    let mut link = Command::new(find_unix_cc(target, &[]));
+    link.args([
+        "-nostdlib",
+        "-no-pie",
+        "-r",
+        "-Wl,--gc-sections",
+        "-u",
+        symbol,
+    ])
+    .arg(archive)
+    .arg("-o")
+    .arg(&object);
+    run(link, "isolate app.rs")?;
+    let mut copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
+    copy.arg(format!("--keep-global-symbol={symbol}"))
+        .arg(&object);
+    run(copy, "localize app.rs")?;
+    Ok(object)
+}
+
+/// MSVC has no relocatable link. Let rustc include the runtime once, keeping
+/// the independently locked dependency graph of each provider.
+fn rust_archive(
+    work: &Path,
+    target: &str,
+    crates: &[PathBuf],
+    dependencies: std::collections::BTreeSet<PathBuf>,
+    release: bool,
+) -> Result<PathBuf, String> {
+    let root = work.join("providers.rs");
+    let out = work.join("providers.lib");
+    let mut rustc = Command::new("rustc");
+    rustc.args([
+        "--target",
+        target,
+        "--crate-type=staticlib",
+        "-Ctarget-feature=+crt-static",
+    ]);
+    if release {
+        rustc.arg("-Copt-level=3");
+    }
+    let mut source = String::new();
+    for (i, library) in crates.iter().enumerate() {
+        source.push_str(&format!("extern crate provider{i};\n"));
+        let mut name = OsString::from(format!("provider{i}="));
+        name.push(library);
+        rustc.arg("--extern").arg(name);
+    }
+    for folder in dependencies {
+        let mut deps = OsString::from("dependency=");
+        deps.push(folder);
+        rustc.arg("-L").arg(deps);
+    }
+    write_changed(&root, &source)?;
+    rustc.arg(root).arg("-o").arg(&out);
+    run(rustc, "link app.rs providers")?;
+    Ok(out)
 }
