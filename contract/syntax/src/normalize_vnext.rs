@@ -80,7 +80,11 @@ fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxErro
     crate::stores::lift(file)?;
     // While each request still has its own `when`.
     crate::inline::visit_visible::declare(file);
-    normalize_syntax(file, whole, split)
+    normalize_syntax(file, whole, split)?;
+    if split {
+        bind::task_callbacks(file);
+    }
+    Ok(())
 }
 
 /// A default shows the child's view without creating a visit. Resolve it
