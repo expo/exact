@@ -2287,3 +2287,4 @@
 {"command":"bun test --timeout 60000 web/tests/control-input-caret.test.mjs web/tests/delivery.test.mjs web/tests/delivery-range.test.mjs web/tests/fetch-policy.test.mjs web/tests/route-loading/non-precommit-protocol.test.mjs web/tests/search-param-query.test.mjs web/tests/wave3-fidelity-runtime.test.mjs web/tests/web-audit-teardown-alloc.test.mjs","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test --locked -p exact-cli --test all process::linux::","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-cli --test all -- --ignored --exact apple_cells::each_apple_cell_that_the_check_takes_links --nocapture","seconds":3000.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-delivery --features refusals,mac-collection","seconds":6.207,"build_seconds":0.0,"evidence":"apportioned"}
