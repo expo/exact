@@ -119,6 +119,14 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       near((await inOneFrame('card', 'full')).opacity, 0);
       expect(await page.getByTestId('result').textContent()).toBe('none');
 
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 20, y);
+      await page.mouse.move(x + 95, y);
+      near((await inOneFrame('card', 'full')).opacity, 1);
+      await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent === 'Good');
+
       // The release spring moves the sheet and what follows it in the same frames.
       await page.emulateMedia({reducedMotion: 'no-preference'});
       const sheet = await page.getByTestId('sheet').boundingBox();
@@ -158,14 +166,6 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       await ready('card');
       expect(await look('left')).toBe(0);
 
-      await page.getByTestId('card').evaluate(el => el.style.width = '300px');
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x + 20, y);
-      await page.mouse.move(x + 95, y);
-      near((await inOneFrame('card', 'full')).opacity, 1);
-      await page.mouse.up();
-      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent === 'Good');
       expect(errors).toEqual([]);
     } finally {
       await browser?.close();
