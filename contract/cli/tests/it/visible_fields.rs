@@ -597,7 +597,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "macOS or Android",
+            "Android or Windows",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
