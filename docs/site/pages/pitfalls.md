@@ -524,7 +524,26 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
-On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+
+Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
+
+```sh
+contract build app.contract --target web --costs costs.jsonl --json -o out.plan
+contract check app.contract --costs costs.jsonl
+exact dev web --costs costs.jsonl
+```
+
+Choose a separate file for the report. Each build replaces it, including on a save in `exact dev`. The file contains one JSON object per line. The first gives `version` 1. The compiler writes its decisions before lowering and replaces them if it selects a different plan. Until a `total` line appears, the decisions are provisional. The file leaves `--json` output alone.
+
+Match `component` declarations to `call` sites by `id`. Both give the name, file, line and column. The counts `shared` and `copied` describe calls in the compiled bodies. One line can account for several calls if its parent is copied or has a body for each placement. A `mixed` component shares some calls and has copies elsewhere. Start with the largest copies and follow the `reason` and `blocker` on each call.
+
+- For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
+- For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
+- For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
 
 Add `--progress` to see how far a build gets:
 
@@ -563,6 +582,17 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+To include the web publisher, run this in the app directory.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.txt
+grep '"boundary":"web_publish"' progress.txt
+```
+
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+
+Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
 A line with `components` and `fills` tells what multiplies. For four `Frame`s around each other that each draw `children` in two branches, `check` writes this:
 
