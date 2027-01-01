@@ -357,7 +357,8 @@ fn lower_for_port_tier(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let checked = program.checked();
-    check_no_typed_holes(checked.file)?;
+    let file = checked.file;
+    check_no_typed_holes(file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
             id: "lower-source-sites",
@@ -421,6 +422,9 @@ fn lower_for_port_tier(
                 reuse,
             )
         });
+        if file.excess().is_some() {
+            return Err(Vec::new());
+        }
         let Ok(lowered) = lowered else {
             return Ok(full.output.finish());
         };
@@ -447,6 +451,13 @@ fn lower_for_port_tier(
         }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
+            if own
+                .framing_census
+                .as_ref()
+                .is_some_and(|c| c.detail.is_some())
+            {
+                captured.framing_census = own.framing_census;
+            }
         }
         return Ok((plan, sites));
     }
@@ -587,10 +598,14 @@ fn lower_expanded<'a>(
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
     let checked = held.checked();
+    let file = checked.file;
     let full_ex = &checked.expanded;
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.detail = Some(Box::new(crate::components_costs::Detail::new(output)));
+    }
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
@@ -636,6 +651,9 @@ fn lower_expanded<'a>(
         }
         None
     };
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
+    }
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
@@ -672,6 +690,9 @@ fn lower_expanded<'a>(
     if expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty() {
         selective = admit(checked, full_ex, census.as_mut(), &mut expands);
     }
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
+    }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
             crate::var_tokens::carry_view(&mut prep.expanded.root.view, var_tokens);
@@ -706,6 +727,9 @@ fn lower_expanded<'a>(
             refers || bodies.chain([&p.expanded.root]).any(undecided)
         })
         .map(|_| options.clone());
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.admission(output, checked.file, full_ex, selective.as_ref())?;
+    }
     let mut cx = LowerCx::from_options(options);
     if let Some(previous) = reuse {
         cx.style_cache.replace(previous.styles);
@@ -747,6 +771,16 @@ fn lower_expanded<'a>(
             selective.as_ref().map_or(0, |p| p.defs.len()),
         )]
     });
+    let over = || {
+        checked
+            .file
+            .budget()
+            .is_some_and(|b| b.sample("lower", full_ex.root.span))
+    };
+    crate::components_costs::budget_counts(checked.file, full_ex, selective.as_ref());
+    if over() {
+        return Err(Vec::new());
+    }
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked.file,
@@ -775,6 +809,9 @@ fn lower_expanded<'a>(
             ]
         }),
         Err(_) => drop(phase),
+    }
+    if over() {
+        return Err(Vec::new());
     }
     let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_box.len() > o.in_box.len();
     if let Some(mut options) = again.filter(expand) {
@@ -885,6 +922,10 @@ fn lower_expanded<'a>(
             }),
         }))
     });
+    // A crossing while the arms were left out gives no second program.
+    if file.excess().is_some() {
+        return Err(Vec::new());
+    }
     Ok(Lowered {
         output: Output {
             plan,
@@ -1263,4 +1304,79 @@ component Label
     assert_eq!(next.types.components[0].slots, [Ty::String]);
     assert_eq!(next.types.components[0].actions, [vec![Ty::String]]);
     assert_eq!(next.types.components.as_ptr(), table);
+}
+
+#[test]
+fn rewrites_leave_unaffected_children_on_the_checked_view() {
+    use contract_syntax::{inline::expand_selective_sites, Node};
+    let file = contract_syntax::parse(
+        r##"theme
+  ink = "#123456"
+routes nav:
+  start "/" Start
+  home "/home" Home
+component App:
+  view:
+    main:
+      outlet
+component Start:
+  view:
+    text "Start"
+component Home:
+  chrome:
+    title = "Home"
+  view:
+    column:
+      row:
+        text "Keep"
+      row a11y-merge=true:
+        text "one"
+        text "two"
+      Ink(ink="var(--ink)")
+      Badge()
+      Badge()
+component Ink(ink: string):
+  view:
+    text "three" color=ink
+component Badge:
+  view:
+    column:
+      text "Badge"
+"##,
+    )
+    .unwrap();
+    let mut app = contract_types::check(&file, crate::tags::style).unwrap();
+    let rewritten = rewritten(Program::Spent(&mut app)).unwrap();
+    let checked = &rewritten.program.checked().expanded;
+    let keep = ["Badge".into()].into();
+    let (mut selected, _, errors) = expand_selective_sites(&file, &keep, None, true, checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    let row = |nodes: &[Node]| {
+        Node::walk(nodes)
+            .find_map(|node| match node {
+                Node::Element { tag, children, .. } if tag == "row" => Some(children.as_ptr()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let has_head = |nodes: &[Node]| {
+        Node::walk(nodes).any(|n| matches!(n, Node::Element { tag, .. } if tag == "head"))
+    };
+    assert!(has_head(&checked.root.view));
+    let original = row(&checked.root.view);
+    let view = &mut selected.root.view;
+    assert_eq!(row(view), original);
+    assert!(!rewritten.tokens.carried_rows().is_empty());
+    crate::var_tokens::carry_view(view, &rewritten.tokens);
+    assert!(!crate::var_tokens::carries(
+        Node::walk(view),
+        &rewritten.tokens
+    ));
+    assert_eq!(row(view), original, "var");
+    crate::chrome::lower_chrome(view, &file).unwrap();
+    assert!(has_head(view));
+    assert_eq!(row(view), original, "chrome");
+    crate::a11y_merge::lower_a11y_merge(view).unwrap();
+    assert!(!crate::a11y_merge::needs_pass(Node::walk(view)));
+    assert_eq!(row(view), original, "a11y");
 }

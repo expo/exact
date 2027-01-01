@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
+fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
@@ -670,10 +670,24 @@ fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
         let errors = contract::compile_path_ported_for_target(&path, host).err()?;
         Some(format!("{errors:?}"))
     };
-    assert_eq!(refusal(field, "ios"), None);
-    for host in ["android", "linux", "macos", "web", "windows"] {
+    for host in ["ios", "macos", "web", "android"] {
+        assert_eq!(refusal(field, host), None);
+        for invalid in ["[]", "[1]", r#"[""]"#] {
+            let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
+            assert!(refusal(&broken, host).is_some(), "{host}: {invalid}");
+        }
+        for tag in [
+            "textarea",
+            r#"input field-sizing="content""#,
+            r#"input type="checkbox""#,
+        ] {
+            let said = refusal(&field.replacen("input", tag, 1), host).expect(tag);
+            assert!(said.contains("fixed single-line input"), "{host}: {said}");
+        }
+    }
+    for host in ["linux", "windows"] {
         let said = refusal(field, host).expect(host);
-        assert!(said.contains("needs iOS"), "{host}: {said}");
+        assert!(said.contains("one placeholder string"), "{host}: {said}");
     }
     // UIKit makes the field of an alert, so nothing of ours lays out its hint.
     let prompt = |field: &str| {
@@ -693,9 +707,13 @@ fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
 fn android_accepts_fixed_hint_sizes_for_text_editors() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
-    let check = |tag, size| {
+    let check = |tag: &str, size: &str| {
         let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
-        std::fs::write(&path, app("", &field)).unwrap();
+        std::fs::write(
+            &path,
+            app("", &field).replace("component App", "component App\n  state draft = \"\""),
+        )
+        .unwrap();
         contract::compile_path_ported_for_target(&path, "android")
     };
     for size in ["1", "16", r#""127px""#] {
@@ -703,15 +721,19 @@ fn android_accepts_fixed_hint_sizes_for_text_editors() {
     }
     assert!(check("textarea", "16").is_ok());
     assert!(check(r#"textarea field-sizing="fixed""#, "28").is_ok());
+    for tag in ["textarea", r#"input -exact-text-axis="vertical""#] {
+        for size in ["12", "28"] {
+            assert!(check(&format!(r#"{tag} field-sizing="content" bind=draft"#), size).is_ok());
+        }
+    }
     for (tag, size) in [
-        (r#"textarea field-sizing="content" font-size=14"#, "28"),
-        (
-            r#"input -exact-text-axis="vertical" field-sizing="content""#,
-            "16",
-        ),
         ("input", "0"),
         ("input", "128"),
         ("input", "12.5"),
+        (
+            r#"textarea field-sizing="content" bind=draft"#,
+            "(on ? 12 : 16)",
+        ),
         ("input", r#""1rem""#),
     ] {
         let errors = check(tag, size).err().unwrap();
@@ -937,4 +959,59 @@ fn a_colour_picker_has_no_hint_to_resize() {
             .any(|e| e.id == "lower-attr-tag" && e.message.contains("text field")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn localized_placeholder_alternatives() {
+    let dir = crate::folder::Folder::new();
+    dir.write("strings/en.json", r#"{"long":"Find books","short":"Find"}"#);
+    dir.write(
+        "strings/de.json",
+        r#"{"long":"Nach\r\nTitel\noder\rAutor suchen","short":"Suchen"}"#,
+    );
+    let source = r#"fn replaceAll(value: string) -> string = value
+component App:
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column:
+      Search(name="Catalog", longHint=t("long"), shortHint=t("short"))
+      input aria-label="Books" placeholder=[t("long"), t("short")] testId="direct"
+      button "Deutsch" press=german testId="de"
+      button "English" press=english testId="en"
+component Search(name: string, longHint: string, shortHint: string):
+  view:
+    input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
+"#;
+    let path = dir.write("app.contract", source);
+    for host in ["ios", "macos", "android"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, host).unwrap()
+        else {
+            panic!()
+        };
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let field = id(&r, "query");
+        for (language, expected) in [
+            ("en", "Find books\nFind"),
+            ("de", "Nach Titel oder Autor suchen\nSuchen"),
+            ("en", "Find books\nFind"),
+        ] {
+            r.dispatch(id(&r, language), Event::Press).unwrap();
+            assert_eq!(field, id(&r, "query"));
+            for node in [field, id(&r, "direct")] {
+                let props = r.kernel().node(node).unwrap().props;
+                assert_eq!(props.str(PropId::Placeholder), Some(expected));
+            }
+        }
+    }
 }

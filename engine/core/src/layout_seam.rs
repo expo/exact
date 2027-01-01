@@ -29,7 +29,7 @@ pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, RunElement, TextRequest};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
@@ -69,6 +69,28 @@ impl crate::Turn<'_> {
                 } else {
                     while !driver.set_text(id, value.unwrap_or("{}"))? {}
                 }
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+))]
+impl crate::Turn<'_> {
+    pub fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s.layout.rows.get(id).is_some_and(|row| {
+                matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                    && row.style.get().content_sized_field()
+            }) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_hint_size(id, size)?;
                 s.layout.needs_flush = true;
             }
             Ok(())

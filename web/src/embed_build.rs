@@ -216,14 +216,7 @@ fn sanitize_embed_body(
             ("routeOnLeave(routeCapture);", ""),
             ("window.scrollTo(", "__noop("),
             ("scrollTo(", "__noop("),
-            // Here the window is an argument or one of two receivers.
-            ("place(window,", "__noop("),
             ("window).scrollTo(", "{scrollTo:__noop}).scrollTo("),
-            // The host page never returns to a saved position, so do not wait for it.
-            (
-                "Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1",
-                "false",
-            ),
             ("location.replace(", "__noop("),
             ("localStorage.setItem(routeAfKey,raw)", "void 0"),
             ("localStorage.getItem(routeAfKey)", "null"),
@@ -581,12 +574,14 @@ function __faces(doc,signal){{\n\
         crate::wakelock::SCRIPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
+        crate::hint_fit::SCRIPT,
         crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {
             adapter.push_str(&script.embedded(plan));
         }
     }
+    adapter.extend(crate::autofocus::embedded(plan));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }

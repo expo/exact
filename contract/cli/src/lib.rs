@@ -10,6 +10,7 @@
 //! compiler is, for one frame, a host.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+pub mod budget;
 mod cache;
 pub use cache::CacheStats;
 mod cx;
@@ -120,7 +121,7 @@ pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
 mod properties;
 mod publication;
-pub use publication::{publish_plan, publish_plan_output};
+pub use publication::{cost_path, costs_path, publish_plan, publish_plan_output, request_costs};
 mod reach;
 mod rust;
 mod shader;
@@ -344,6 +345,9 @@ impl CompileError {
                 "note": related.note,
             })).collect::<Vec<_>>(),
         });
+        if let Some(budget) = self.budget() {
+            obj["budget"] = serde_json::json!(budget);
+        }
         let from_message;
         let info = match hole {
             None if self.id == "type-hole" => {

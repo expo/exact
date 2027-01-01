@@ -165,6 +165,10 @@ pub(super) const EVENTS: &[EventKind] = {
     &[
         Press,
         Key,
+        Keycapture,
+        Focusin,
+        Focusout,
+        Resize,
         Navigate,
         Reachstart,
         Reachend,
@@ -173,6 +177,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Scrollsnapchange,
         Hover,
         Pointerdown,
+        Pointerdowncapture,
         Pointermove,
         Pointerup,
         Pointercancel,
@@ -198,6 +203,7 @@ pub(super) const EVENTS: &[EventKind] = {
 
 pub(super) const POINTER: &[EventKind] = &[
     EventKind::Pointerdown,
+    EventKind::Pointerdowncapture,
     EventKind::Pointermove,
     EventKind::Pointerup,
     EventKind::Pointercancel,

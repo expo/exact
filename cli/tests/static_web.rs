@@ -686,3 +686,220 @@ component Story:
         "{log}"
     );
 }
+
+#[test]
+fn dev_writes_contract_costs_beside_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--json", "--costs", "costs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["rebuilds"], 1);
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["kind"], "total");
+    assert_eq!(total["nodes"], 1);
+}
+
+/// A native host stores the repeated bodies of a large plan once. The costs are those of what it
+/// stores.
+#[test]
+fn contract_costs_measure_the_plan_that_a_native_host_stores() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    let mut source = String::from("component App:\n  state kind = \"k1\"\n  view:\n    column:\n");
+    for i in 0..40 {
+        let arms: Vec<_> = (0..40)
+            .map(|arm| {
+                format!(
+                    "(kind.toLowerCase() == \"k{arm}\" && kind != \"card-{i}\" ? {i} * 7 : {arm})"
+                )
+            })
+            .collect();
+        source += &format!("      Meter(level=({}))\n", arms.join(" + "));
+    }
+    source += "component Meter(level: number):\n  view:\n    text `${level}`\n";
+    let entry = app.path().join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["check", "ios", "--json"])
+        .env("EXACT_COMPONENT_COSTS", app.path().join("costs.jsonl"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("no collection was declared");
+    };
+    assert!(plan.shares_code_shapes());
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["bytes"], plan.encode().len());
+}
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+#[test]
+fn publication_holds_only_the_selected_plan_and_its_sources() {
+    #[cfg(target_os = "linux")]
+    if exact_op::memory::usage().is_none() {
+        eprintln!("The host lacks mallinfo2 or process memory totals");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.publish","name":"Publish"}}"#,
+    )
+    .unwrap();
+    let measure = |calls| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+{}component Control(loading: bool, pressIt: action):
+  provide:
+    busy = loading
+  view:
+    button press=pressIt:
+      if loading:
+        column:
+{}      else:
+        text "Open"
+"#,
+            "      Control(loading=false, pressIt=add)\n".repeat(calls),
+            "          text \"Loading\"\n".repeat(32),
+        );
+        std::fs::write(app.join("app.contract"), &source).unwrap();
+        let plan = app.join("output.plan");
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app)
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", "progress")
+            .env("EXACT_EMIT_PLAN", &plan)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let boundaries: Vec<_> = rows
+            .iter()
+            .filter(|r| r["boundary"] == "web_publish")
+            .collect();
+        assert_eq!(boundaries.len(), 1, "{log}");
+        let row = boundaries[0];
+        let kept = row["kept"].as_u64().unwrap();
+        assert!(kept >= calls as u64 && kept <= 16_384, "{row}");
+        let nodes = row["nodes"].as_u64().unwrap();
+        assert!(nodes <= 3 * calls as u64 + 2, "{row}");
+        assert!(rows
+            .iter()
+            .any(|r| r["ended"] == "lower" && r["nodes"].as_u64().unwrap() > 10 * nodes));
+        assert!(row["footprint_bytes"].as_u64().unwrap() > 0);
+        let bytes = plan.metadata().unwrap().len()
+            + source.len() as u64
+            + nodes * std::mem::size_of::<contract_lower::NodeSite>() as u64;
+        (row["live_bytes"].as_u64().unwrap(), bytes)
+    };
+    // Allow for the decoded plan, instance records and cached parses above
+    // the fixed process cost. The omitted arm alone has ten times as
+    // many nodes as the final plan.
+    let (base, _) = measure(2);
+    for calls in [64, 128] {
+        let (live, bytes) = measure(calls);
+        assert!(
+            live > base && live <= base + 6 * bytes,
+            "{calls} calls, {live} live, {base} fixed, {bytes} plan and source records"
+        );
+    }
+}
+
+#[test]
+fn web_build_and_dev_report_the_compiler_budget() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.limit","name":"Limit"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    column:\n      text \"ok\"\n",
+    )
+    .unwrap();
+    for args in [
+        &["check"][..],
+        &["dev", "web", "--once", "--max-memory", "64GiB"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(args)
+            .arg("--json")
+            .env("EXACT_COMPILER_MAX_SITES", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    for (verb, host, options, unit) in [
+        #[cfg(not(windows))]
+        ("build", "ios", &["--plan", "--max-sites", "1"][..], "sites"),
+        (
+            "build",
+            "tvos",
+            &["--sdk", "simulator", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "build",
+            "web",
+            &["--out", "site", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "dev",
+            "web",
+            &["--once", "--max-memory", "1KiB"][..],
+            "bytes",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args([verb, host, "--json"])
+            .args(options)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{report}");
+        let error = &report["findings"][0];
+        assert_eq!(error["id"], "compile-budget", "{report}");
+        assert_eq!(error["budget"]["unit"], unit);
+        assert!(error["message"].as_str().unwrap().contains("--max-"));
+        assert!(!app.path().join("site/index.html").exists());
+    }
+}

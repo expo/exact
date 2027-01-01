@@ -4861,9 +4861,8 @@ to run `finally` at a `yield` or while awaiting a module reply. Keep that cleanu
 synchronous. Use `sender.on_close` in the Rust provider to unsubscribe. A
 `lossless(8)` sender can queue eight more packets while the loop holds one.
 
-A resource with `pages` and a function that an action calls with `send` take one
-answer. Everywhere else, each resource has an iterator of its own. See
-[a list whose rows each follow a stream](#follow-a-stream-in-each-row).
+A function that an action calls with `send` takes one answer. A resource can
+have one iterator [for each row or each page](#follow-a-stream-in-each-row).
 
 In `exact test`, give the loop its packets with
 [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
@@ -4927,6 +4926,58 @@ test "A row that leaves ends its stream":
   tap "leave-birds"
   clock +100
   expect text "size-trees" == "trees: 4"
+  expect sent packets times == 2
+```
+
+**Keep each page live.** A resource with `pages` opens an iterator for each
+page you load. For example, suppose the workspace has two log pages, each
+with a stream of revision numbers. With the [packet provider](#read-a-stream-in-appts)
+above, use the first byte as the revision and the room as the page address.
+
+```ts
+import { packets } from "local/link";
+
+export async function* revisions(workspace: string, cursor: string | null) {
+  const part = cursor ?? "recent";
+  for await (const { body } of packets({ room: workspace + "/" + part })) {
+    yield { label: part + " " + body[0], next: cursor === null ? "older" : null };
+  }
+}
+```
+
+```contract
+type Batch = { label: string, next: string? }
+component App:
+  resource log = revisions("notes", cursor)
+    pages cursor: string
+    next batch => batch.next
+    limit 2
+    as shape Batch
+  action older:
+    more log
+  view:
+    column:
+      text log.map(p => p.label).join(", ") testId="log"
+      button "Older" press=older testId="older"
+```
+
+A new value replaces just its page while the next token stays the same.
+When it changes, Exact closes the later streams and asks for those pages
+again in order. Each old page stays visible until its replacement arrives.
+A `null` token removes all later pages at once. A failed stream keeps its
+last value. Use `failure(log)` for the first page and `failureMore(log)` for
+a later one. The message names the page, counting from 1. `retry log` opens
+the failed page again.
+
+```contract-test
+test "Both pages stay live":
+  answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
+  expect text "log" == "recent 41"
+  tap "older"
+  expect text "log" == "recent 41, older 41"
+  clock +100
+  expect text "log" == "recent 42, older 42"
+  expect sent packets.0.room == "notes/older"
   expect sent packets times == 2
 ```
 
@@ -5201,11 +5252,27 @@ condition, such as `<1>JsonAdapter`. The build leaves out these rules:
   that renames classes, and Exact renames no class.
 - `LineNumberTable`, `SourceFile` or a name that is no attribute in
   `-keepattributes`. R8 keeps line numbers without a rule.
+- An option that lets R8 change more, that serves renamed classes or that R8
+  ignores, such as `-allowaccessmodification`, `-adaptresourcefilenames` or
+  `-dontpreverify`.
 
-`assets/ExactKeep.json` in the APK lists the rules of the last three kinds.
+`assets/ExactKeep.json` in the APK lists the rules of all kinds but the first.
 
-Exact refuses an app-wide switch, a file include or a request to write
-output and reports the archive, file and line. It also refuses
+Use `-dontwarn` for a class that the library refers to and an app can do
+without. Name the class or its package.
+
+```proguard
+-dontwarn org.codehaus.mojo.animal_sniffer.*
+```
+
+A `-dontwarn` without a name, or for `**`, covers every class that is missing
+from the library’s own code. The build still stops when other code of the app
+refers to a missing class.
+
+Exact refuses a switch that turns off shrinking, optimization or the checks
+for the whole app, such as `-dontoptimize` or `-ignorewarnings`. It also
+refuses a file include or a request to write output. The message names the
+archive, file and line. It also refuses
 `-keepattributes` with `SourceDebugExtension`, `LocalVariableTable`,
 `LocalVariableTypeTable` or `StackMapTable`, or with a pattern that matches
 one of them, such as `*`. Remove that option from the library’s consumer
@@ -7994,6 +8061,34 @@ navigations. Return the paired ID with each event. The selection can
 change after Swift emits the event, so check that the ID still matches
 in Contract before changing state. The native views recipe in the Contract
 reference shows both checks under “Matching delayed events to a page load”.
+
+### Keep rows above a bottom bar on iOS
+
+When a Contract bar floats over your widget, let it reserve its height in the
+scroll view that `contentScrollView` returns. Give the widget an ID and name it
+on the bar. Both share a relative parent.
+
+```text
+column position="relative" height="100%":
+  results-table id="results" flex=1
+  row position="absolute" left=0 right=0 bottom=0:
+    -exact-scroll-content-inset="bottom #results 8px"
+    text "Review"
+```
+
+With a bar 40 points high, Exact adds 48 points to `contentInset.bottom` and 40
+to `verticalScrollIndicatorInsets.bottom`. It follows the bar’s height, keeps a
+list at its end there, and takes its share off when the bar leaves or the
+widget unmounts. UIKit still adds the safe area.
+
+Set your own bottom insets directly, as in `table.contentInset.bottom = 12`.
+Exact adds the bar’s share when the bottom value changes. Reading the inset
+back gives you the combined value. Assigning that same value again leaves
+the reservation unchanged, so you can set the top inset on every layout.
+
+You can return another scroll view while the widget is mounted. Exact moves the
+space when you exchange the views in their parent or hide the old one. After
+any other exchange, call `view.superview?.setNeedsLayout()`.
 
 ### Fit a short HTML note to the pane on iOS and macOS
 
