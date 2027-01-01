@@ -22,14 +22,20 @@ component App:
     if key == " " || key == "Enter":
       preventDefault()
       log = log + "V"
+  action move(key: string):
+    if key == " " || key == "Enter":
+      log = log + "M"
+      focus("p")
   action record(name: string):
     log = log + name
   action follow(url: string):
     log = log + url
   action hear(key: string):
+    if key == "z":
+      log = log + "Z"
     if key == "k":
       shortcuts = true
-    if ["p", "x", "r", "l", "d", "e", "c", "s", "a", "t", "m", "v", "b", "o", "f"].includes(key):
+    if ["p", "x", "r", "l", "d", "e", "c", "s", "a", "t", "m", "v", "b", "h", "j", "u", "y", "n", "o", "f"].includes(key):
       focus(key)
   view:
     main keydown=hear navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
@@ -51,6 +57,15 @@ component App:
         button "More" id="m" aria-expanded=expanded press=more
         button "Intercept" id="v" keydown=intercept press=record("!")
         text "Browse" id="b" role="link" press=record("B")
+        row gap=20:
+          text "Visit" id="h" href="/detail"
+          row id="j" href="/detail" aria-label="Visit row":
+            text "Visit row"
+          link "Both" id="u" href="/detail" press=record("U")
+        row gap=20:
+          column keycapture=intercept:
+            button "Capture" id="y" press=record("!")
+          button "Move" id="n" keydown=move press=record("!")
         button "Options" id="o" popovertarget="options"
         column popover="auto" id="options" padding=16:
           button "Dismiss" popovertarget="options" popovertargetaction="hide"

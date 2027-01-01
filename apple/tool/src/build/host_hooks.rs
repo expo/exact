@@ -47,6 +47,9 @@ impl SwiftHooks {
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
         files.swift(self.field_keys, "keyboard/ControlKey");
+        if self.field_keys {
+            *header += "bool exact_clock_shown_take_key_decision(void *, uint64_t, ExactSceneNativeDecision *);\n";
+        }
         files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
         files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
         if self.toolbar_keys && self.visual_effects {

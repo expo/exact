@@ -374,6 +374,7 @@
       note.text = "Visible insertion point"
       note.selectedRange = NSRange(location: 7, length: 0)
       list.addSubview(note)
+      check(editorHasKeys(phone), "a first responder without a begin notification lost its keys")
       panel.layoutIfNeeded()
       func caretVisible() -> Bool {
         let caret = note.caretRect(for: note.selectedTextRange!.end)

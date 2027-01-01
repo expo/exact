@@ -13,8 +13,7 @@ extension Snapshot {
 
   fileprivate func isPressLink(_ id: UInt32) -> Bool {
     guard role(id) == .link, let node = node(id) else { return false }
-    return node.flags & SceneFlag.fieldInput != 0 || node.kind == SceneKind.text.rawValue
-      || node.kind == SceneKind.box.rawValue
+    return node.flags & SceneFlag.fieldInput != 0
   }
 
   func focusPath(_ id: UInt32) -> some Sequence<UInt32> {
@@ -40,7 +39,9 @@ extension ControlEnvironment {
 @MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
 @MainActor private func showKeyboardLook<T>(_: T) {}
 
-@MainActor private func afterControlKey<T>(_: T, _: String?, _ press: @escaping () -> Void) {
+@MainActor private func afterControlKey<T>(
+  _: T, _: FocusStop, _: String?, _: UIEvent?, _ press: @escaping () -> Void
+) {
   press()
 }
 
@@ -101,10 +102,10 @@ extension SessionView: ControlEnvironment {
     }
   }
 
-  @objc func activateControl(_ key: UIKeyCommand) {
+  @objc func activateControl(_ key: UIKeyCommand, forEvent event: UIEvent?) {
     guard let scene = snapshot, let stop = focusedControl(scene) else { return }
     let input = key.input
-    afterControlKey(self, input) { [weak self] in
+    afterControlKey(self, stop, input, event) { [weak self] in
       guard let self, let scene = self.snapshot, self.focusedControl(scene) == stop,
         let control = self.focusView(stop, scene), control.canActivate(scene, stop.id),
         input == "\r" || !scene.isPressLink(stop.id)
@@ -119,9 +120,9 @@ extension SessionView: ControlEnvironment {
   }
 
   func focusedControl(_ scene: Snapshot) -> FocusStop? {
-    guard let window = controlWindow, window.isKeyWindow, !editorHasKeys(window),
+    guard let window = controlWindow, window.isKeyWindow,
       let view = window.windowScene?.focusSystem?.focusedItem as? UIControl,
-      let id = UInt32(exactly: view.tag), views[id] === view
+      let id = UInt32(exactly: view.tag), views[id] === view, !editorHasKeys(window)
     else { return nil }
     return scene.controlStop(id)
   }

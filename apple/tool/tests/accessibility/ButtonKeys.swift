@@ -56,11 +56,14 @@ final class Observe: XCTestCase {
         let mark = key == .keyboardSpacebar ? space : enter ?? space
         let before = status.label
         try send(key)
-        let changed = status.wait(for: \.label, toEqual: before + mark, timeout: 4)
+        // A later key must reach the page before we check that Space did nothing.
+        if mark.isEmpty { try send(.keyboardZ) }
+        let expected = before + (mark.isEmpty ? "Z" : mark)
+        let changed = status.wait(for: \.label, toEqual: expected, timeout: 4)
         let name = key == .keyboardSpacebar ? "Space" : "Return"
         print("ButtonKeys", item.label, name, status.label)
         XCTAssertTrue(
-          changed, "\(item.label) on \(name) expected \(before + mark), got \(status.label)")
+          changed, "\(item.label) on \(name) expected \(expected), got \(status.label)")
       }
     }
 
@@ -87,9 +90,25 @@ final class Observe: XCTestCase {
     try check(.keyboardT, app.buttons["Page"], "T")
     try check(.keyboardM, app.buttons["More"], "+", "-")
     try check(.keyboardV, app.buttons["Intercept"], "V")
+    try check(.keyboardY, app.buttons["Capture"], "V")
+    for key in [UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter] {
+      try send(.keyboardN)
+      XCTAssertTrue(app.buttons["Move"].hasFocus)
+      let before = status.label
+      try send(key)
+      XCTAssertTrue(app.buttons["Plain"].wait(for: \.hasFocus, toEqual: true, timeout: 4))
+      try send(.keyboardZ)
+      XCTAssertEqual(status.label, before + "MZ")
+    }
     try check(.keyboardB, app.links["Browse"], "", "B")
+    try check(.keyboardU, app.links["Both"], "", "U/detail")
+    try check(.keyboardH, app.links["Visit"], "/detail")
+    try check(.keyboardJ, app.links["Visit row"], "/detail")
     try send(.keyboardP)
     XCTAssertTrue(app.buttons["Plain"].hasFocus, app.debugDescription)
+    let prefix = status.label
+    try send(.keypadEnter)
+    XCTAssertTrue(status.wait(for: \.label, toEqual: prefix + "P", timeout: 4))
     for key in [UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter] {
       let before = status.label
       try send(key, duration: 1.2)

@@ -873,7 +873,12 @@ final class KeyboardHost: NSObject {
 private func endRevealTravel(_: some UIScrollView) {}
 
 @MainActor func editorHasKeys(_ window: UIWindow) -> Bool {
-  guard let screen = window.rootViewController as? ScreenController else { return false }
-  return KeyboardHost.attached(to: screen)?.activeEditor(in: window, search: false)
-    is any UITextInput
+  if let screen = window.rootViewController as? ScreenController,
+    let host = KeyboardHost.attached(to: screen),
+    let editor = host.activeEditor(in: window, search: false), editor is any UITextInput
+  {
+    return true
+  }
+  // A custom editor or one already editing at attachment sent no begin notification.
+  return KeyboardHost.firstResponder(in: window) is any UITextInput
 }

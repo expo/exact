@@ -447,3 +447,46 @@ fn the_end_of_a_composition_in_a_refused_frame_releases_the_field() {
         assert_eq!(trace(&h), "!I");
     }
 }
+
+#[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn a_drain_preserves_each_control_key_decision() {
+    for handler in ["keydown", "keycapture"] {
+        let source = format!(
+            r#"component App:
+  action hear(key: string):
+    if key == "Enter":
+      preventDefault()
+  view:
+    button "Go" {handler}=hear testId="go"
+"#
+        );
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.engine.install_key_receiver();
+        h.engine.open("/").unwrap();
+        h.apply(&Op::Present);
+        let button = target(&mut h, "go");
+        for (request, value) in [(1, " \nSpace"), (2, "Enter\nEnter")] {
+            post(
+                &mut h,
+                button,
+                Event::Native {
+                    target: button,
+                    kind: Key,
+                    request,
+                    value: format!("{value}\nfalse\nfalse"),
+                },
+            );
+        }
+        h.engine.drain();
+        for (request, allowed) in [(1, 1), (2, 0)] {
+            let answer = h.engine.take_key_decision(request).unwrap();
+            assert!(h.engine.take_key_decision(request).is_none());
+            assert_eq!(
+                (answer.request, answer.allowed),
+                (request, allowed),
+                "{handler}"
+            );
+        }
+    }
+}

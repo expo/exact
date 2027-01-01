@@ -23,6 +23,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .is_some()
     }
 
+    #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+    pub fn take_key_decision(&mut self, request: u64) -> Option<NativeDecision> {
+        let pending = &mut self.view.key_receiver.as_mut()?.decisions;
+        let index = pending.iter().position(|key| key.request == request)?;
+        Some(pending.swap_remove(index))
+    }
+
     pub(super) fn dispatch_native_key(
         &mut self,
         target: Target,
@@ -115,14 +122,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             let session = self.session.as_mut().unwrap();
             let allowed = session.drain_named_commands("preventDefault").is_empty();
-            // UIKit posts a request only when a control can take the key.
-            // Its release must leave the answer to the press intact.
-            let decision = if cfg!(target_os = "ios") {
-                request != 0
-            } else {
-                request == 0
-            };
-            if decision {
+            #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+            if request != 0 {
+                if let Some(receiver) = &mut self.view.key_receiver {
+                    receiver.decisions.push(NativeDecision::new(
+                        request,
+                        target.node,
+                        target.generation,
+                        u32::from(allowed),
+                    ));
+                }
+            }
+            if request == 0 && !cfg!(target_os = "ios") {
                 self.view.native_decision = NativeDecision::new(
                     request,
                     target.node,
