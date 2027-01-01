@@ -1097,3 +1097,19 @@ fn a_mac_collection_links_only_its_own_update_checks() {
         }
     }
 }
+
+#[test]
+fn only_a_collection_with_updates_links_an_unused_version_reader() {
+    use crate::select::{select_host, Session};
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    let config = crate::MacosAppConfig::defaults_for("Rooms");
+    for (origin, updates) in [(false, true), (true, false), (true, true)] {
+        let mut selected = select_host(&plan, &config, true, Session::Origin);
+        selected.origin = origin;
+        crate::build::finish_session(&mut selected, false, updates);
+        let linked = origin && updates;
+        assert_eq!(selected.archive_plan.bundle_version, linked);
+        let name = "core.bundle_version".to_owned();
+        assert_eq!(host_features(&selected, &plan).contains(&name), linked);
+    }
+}

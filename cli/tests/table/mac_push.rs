@@ -415,7 +415,7 @@ fn restart(expected: &str) {
         source
             .replace(
                 "component App:",
-                "type Room = { id: string, title: string }\ncollection rooms: Room key id origin:\n  order (id)\ncomponent App:",
+                "routes nav:\n  home \"/\"\ntype Room = { id: string, title: string }\ncollection rooms: Room key id origin:\n  order (id)\ncomponent App:",
             )
             .replace(
                 "  view:",
@@ -515,7 +515,6 @@ fn mac_collection_update_keeps_records_through_recovery() {
     fs::write(dir.join("config.json"), config.to_string()).unwrap();
     let manifest = json!({"app":{"id":id, "name":"Rooms"},
         "host":{"macos":{"updates":{"expressions":"any"}}}});
-    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     let edit = |view: &str, script: &str, room: &str, field: &str, detail: &str| {
         fs::write(
             dir.join("app.ts"),
@@ -539,7 +538,7 @@ component Rooms:
   view:
     column:
       text "{view}"
-      text {detail}
+      {detail}
       if release.refusedReason == "incompatible":
         text "Refused" testId="refused"
       if release.staged:
@@ -567,7 +566,15 @@ component Rooms:
     };
     run("keys config.json --out private");
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
-    edit("Before", "One", "General", "", "release.refusedReason");
+    edit("Before", "One", "General", "", "text release.refusedReason");
+    // An archive without the readers for new expressions stays in the same build cache.
+    fs::write(
+        dir.join("app.json"),
+        json!({"app":{"id":id, "name":"Rooms"}}).to_string(),
+    )
+    .unwrap();
+    run("build macos --release --out installed");
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     run("build macos --release --out installed");
     let launch = |probe: &str| {
         let mut cmd = Command::new(dir.join("installed/Rooms.app/Contents/MacOS/Rooms"));
@@ -600,7 +607,7 @@ component Rooms:
     assets.insert(
         "app.ibc".into(),
         exact_delivery::Blob {
-            sha256: exact_delivery::sha256_bytes(script),
+            sha256: exact_trust::sha256_bytes(script),
             bytes: script.len() as u64,
         },
     );
@@ -629,7 +636,7 @@ component Rooms:
         fs::write(blobs.join(exact_delivery::encode_hex(blob.sha256)), data).unwrap();
     }
     fs::write(dir.join("broken/manifest.json"), &manifest).unwrap();
-    let digest = exact_delivery::encode_hex(exact_delivery::sha256_bytes(manifest.as_bytes()));
+    let digest = exact_delivery::encode_hex(exact_trust::sha256_bytes(manifest.as_bytes()));
     run(&format!("sign broken/manifest.json --keys private/release --bootstrap installed/Rooms.app/Contents/Resources/delivery.json --sha256 {digest} --sequence 2 --commit broken"));
     // The next one reads a size and the app's version, which the shipped plan does not.
     edit(
@@ -637,7 +644,8 @@ component Rooms:
         "Two",
         "Random",
         ", version: string",
-        r#"(release.version != "" ? formatNumber(release.seq * 2000, "file") : "No version")"#,
+        r#"if release.version != "" && release.seq == 3:
+        text formatNumber(release.seq * 2000, "file") testId="size""#,
     );
     run("push macos --against installed/Rooms.app --keys private/release --commit third --sequence 3 --out origin");
     let mut files = BTreeMap::from([(
@@ -676,10 +684,7 @@ component Rooms:
             files.insert("/update.json".into(), next);
         }
     }
-    check(
-        "installed.json",
-        &["Before", "One", "General", "Refused", "Ready"],
-    );
+    check("installed.json", &["Before", "One", "General", "Ready"]);
     let boot: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
     assert_eq!(boot["a"]["i"], 3, "{boot}");
     drop(running);
@@ -694,7 +699,7 @@ component Rooms:
     };
     probe(
         "updated.json",
-        "wait-for:title:10000;press:add;wait-for:Random:10000",
+        "wait-for:title:10000;press:add;wait-for:Random:10000;wait-for:size:20000",
         &["After", "6 KB", "Two", "General", "Random"],
     );
     for _ in 0..2 {

@@ -70,7 +70,7 @@ fn a_collection_links_script_parts_only_beside_its_script() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 27] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 29] = [
         (
             |p| {
                 p.ibex_carrier = true;
@@ -113,6 +113,11 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.list_primary = true, "exact_list_primary"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
+        (|p| p.mac_relaunch = true, "exact_mac_relaunch"),
+        (
+            |p| (p.mac_updates, p.mac_relaunch) = (true, true),
+            "exact_restoration_state",
+        ),
     ];
     for (select, flag) in parts {
         let mut plan = collection_plan("origin", true);

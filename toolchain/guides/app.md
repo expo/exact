@@ -410,6 +410,7 @@ For a local collection, keep the app ID, collection name, row shape, key
 and order. The signed update carries the collection declaration and view
 in one file, along with the matching drawings and any TypeScript bytecode.
 The installed app opens the same records after an update or a rollback.
+`deliveryCheck()` and `relaunch()` work as in an app without a collection.
 Ship a new binary for a change to the record layout.
 
 After editing Contract or TypeScript, run these commands from the app
