@@ -41,6 +41,30 @@ fn svg_sources_survive_substitution() {
     for (source, expected) in [
         (
             r#"component App:
+  state picked = ""
+  action choose():
+    picked = "assets/action.svg"
+  view:
+    column:
+      image picked
+      button "Work" press=choose"#,
+            "assets/action.svg",
+        ),
+        (
+            r#"component App:
+  state picked = ""
+  action choose(value: string):
+    let path = value
+    picked = path == "" ? picked : path
+  view:
+    column:
+      image picked
+      for name in ["assets/work.svg"] key=name:
+        button "Work" press=choose(name)"#,
+            "assets/work.svg",
+        ),
+        (
+            r#"component App:
   view:
     Logo()
 component Logo(ext: string = "vG"):
