@@ -14,7 +14,7 @@ use native::yields::{gestures, room, PAN, PRESSES};
 const DRAG: f64 = 4.;
 /// Names the controllers that make a widget the innermost one for a move with no button down.
 const MOVES: &str = "exact-moves";
-/// The class of a button that is a field, and keeps its press as other fields do.
+/// The class of a button that is a field, from which no drag takes the press.
 pub(super) const FIELD: &str = "exact-field";
 
 /// The last place of the pointer of an element, for all its widgets.
@@ -41,7 +41,7 @@ impl Trail {
         tx: &Sender<Action>,
         mut contact: Contact,
     ) {
-        use ContactEdge::{Cancel, Down, Early, Move, Over, Up};
+        use ContactEdge::{Cancel, Down, Early, EarlyCancel, EarlyUp, Move, Over, Up};
         let to = contact.at.client;
         let from = self.last.replace(Some(to));
         let from = from.filter(|_| contact.edge != Down).unwrap_or(to);
@@ -54,7 +54,7 @@ impl Trail {
             // The engine finds what a press is on, which its later events can keep.
             Down => hears.down || contact.aim.is_some(),
             // The window tells it.
-            Early => false,
+            Early | EarlyUp | EarlyCancel => false,
             Move | Over => hears.moves,
             Up => hears.up,
             Cancel => hears.cancel || hears.up,
@@ -97,29 +97,40 @@ struct Hold {
     hit: Widget,
     dragged: bool,
     claimed: bool,
+    /// The control under the press. It acts on its press and its drag as if no element heard them.
+    control: Option<Widget>,
     still: Option<Still>,
 }
 
 impl Hold {
-    /// The text that took the press to select words. Its gestures act in the bubble phase, and those
-    /// of the app, which end the press, in the capture phase.
+    /// The text that took the press to select words, or the control that took its own. The gestures of
+    /// a text act in the bubble phase, and those of the app, which end the press, in the capture phase.
     fn selecting(&self, widget: &Widget) -> Option<Widget> {
         use glib::translate::*;
         let sequence = match &self.holder {
             Holder::Touch(sequence) => sequence.to_glib_none().0,
             Holder::Button(_) => std::ptr::null_mut(),
         };
-        let claims = |gesture: &gtk4::Gesture| {
+        let claims = |gesture: &gtk4::Gesture, own: bool| {
             // SAFETY: Both pointers live for this call. GTK names a mouse by no sequence, which the
             // binding cannot say.
             let state: gtk4::EventSequenceState = unsafe {
                 let gesture = gesture.to_glib_none().0;
                 from_glib(gtk4::ffi::gtk_gesture_get_sequence_state(gesture, sequence))
             };
-            gesture.propagation_phase() == gtk4::PropagationPhase::Bubble && state == Claimed
+            (own || gesture.propagation_phase() == gtk4::PropagationPhase::Bubble)
+                && state == Claimed
         };
         let mut widgets = inside(widget, &self.hit).chain([widget.clone()]);
-        widgets.find(|w| gestures(w).iter().any(claims))
+        widgets.find(|w| {
+            let own = (self.control.as_ref()).is_some_and(|c| c == w || w.is_ancestor(c));
+            gestures(w).iter().any(|gesture| claims(gesture, own))
+        })
+    }
+
+    /// Whether the element takes the press now.
+    fn claims(&self, hears: PointerHandlers) -> bool {
+        hears.moves && self.dragged && !self.claimed && self.control.is_none()
     }
 
     /// Take the pointer's new place. A finger keeps the target of its press, and a mouse targets
@@ -171,19 +182,16 @@ impl Listener {
         (self.trail).tell(self.hears, self.target, &self.tx, contact);
     }
 
-    /// Start the press, if no element or control inside takes it.
+    /// Start the press, if no element inside hears it and it is on no scroll bar.
     fn press(&self, widget: &Widget, event: &gdk::Event) -> bool {
         let second = event
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
-        // A fixed box can itself be a control, which keeps its press as one inside an element does.
-        let control = self.fixed
-            && (widget.has_css_class(FIELD)
-                || gesture::is_control(widget)
-                || native::editor(widget).is_some());
-        let hit = gesture::gesture_target(widget, event).filter(|hit| {
-            !control && !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
-        });
+        let hit = gesture::hit(widget, event)
+            .filter(|hit| hit == widget || hit.is_ancestor(widget))
+            .filter(|hit| {
+                !inside(widget, hit).any(|w| w.is::<gtk4::Scrollbar>() || hears(&w, PRESSES))
+            });
         let (false, Some(hit), Some(contact), Some(holder)) = (
             second,
             hit,
@@ -196,6 +204,9 @@ impl Listener {
         let still = self.hears.keeps_touch
             && contact.pointer == PointerType::Touch
             && !inside(widget, &hit).any(|w| w.is::<ScrolledWindow>());
+        // A fixed box can itself be a control.
+        let own = self.fixed.then(|| widget.clone());
+        let control = inside(widget, &hit).chain(own).find(is_field);
         *self.held.borrow_mut() = Some(Hold {
             contact,
             holder,
@@ -203,6 +214,7 @@ impl Listener {
             hit,
             dragged: false,
             claimed: false,
+            control,
             still: still.then(|| Still::around(widget)),
         });
         self.tell(ContactEdge::Down, contact);
@@ -210,7 +222,7 @@ impl Listener {
     }
 
     /// Follow the pointer by its way from the press. An element with `pointermove` takes a drag
-    /// from the controls and the text under it.
+    /// from the buttons and the text under it.
     fn follow(&self, widget: &Widget, gesture: &GestureDrag, event: &gdk::Event) {
         let mut held = self.held.borrow_mut();
         let Some(hold) = held.as_mut().filter(|hold| hold.holder.moves(event)) else {
@@ -237,7 +249,7 @@ impl Listener {
             return;
         }
         let free = !finger || !scrolls_at(&hold.hit);
-        let claims = self.hears.moves && hold.dragged && free && !hold.claimed;
+        let claims = free && hold.claims(self.hears);
         hold.claimed |= claims;
         // A claim ends the gestures of other widgets, whose handlers can come back here.
         drop(held);
@@ -275,7 +287,7 @@ impl Listener {
         if let Some(contact) = self.contact(widget, event) {
             hold.place(contact);
         }
-        let claims = self.hears.moves && hold.dragged && !hold.claimed;
+        let claims = hold.claims(self.hears);
         drop(held);
         if claims {
             self.claim(widget, gesture);
@@ -306,6 +318,11 @@ impl Listener {
 fn inside<'a>(widget: &'a Widget, hit: &Widget) -> impl Iterator<Item = Widget> + 'a {
     let around = std::iter::successors(Some(hit.clone()), WidgetExt::parent);
     around.take_while(move |w| w != widget)
+}
+
+/// Whether a widget is a control that a drag changes, or a field.
+fn is_field(widget: &Widget) -> bool {
+    widget.has_css_class(FIELD) || gesture::is_control(widget) || native::editor(widget).is_some()
 }
 
 /// Whether a widget has the controller of this name, or a page of its own that hears the pointer.
@@ -414,8 +431,8 @@ pub(super) fn attach(
         if !to.held_by(sequence) {
             return;
         }
-        // Text that claims the press ends the other gestures on it, and from GTK 4.22 also those
-        // around it. As in a browser, the element hears the rest of that press.
+        // Text or a control that claims the press ends the other gestures on it, and from GTK 4.22
+        // also those around it. As in a browser, the element hears the rest of that press.
         let selects = gesture.widget().is_some_and(|widget| {
             let held = to.held.borrow();
             held.as_ref()
@@ -505,8 +522,8 @@ fn shown(hit: &Widget) -> Option<(Target, Widget)> {
     })
 }
 
-/// Tell the engine of each press in the window of `widget` before a gesture of any element hears
-/// it. The engine finds the listeners, because GTK sends a disabled widget nothing and holds a
+/// Tell the engine of each press in the window of `widget`, and of its end, before a gesture of any
+/// element hears it. The engine finds the listeners, because GTK sends a disabled widget nothing and holds a
 /// fixed box outside the element that it is written in.
 pub(super) fn hear_early(
     widget: &Widget,
@@ -523,10 +540,16 @@ pub(super) fn hear_early(
         };
         let events = gtk4::EventControllerLegacy::new();
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let tx = tx.clone();
+        let (tx, pressed) = (tx.clone(), RefCell::default());
         events.connect_event(move |events, event| {
-            if let Some((target, contact)) = events.widget().and_then(|root| early(&root, event)) {
-                let _ = tx.send(Action::Contact(target, Box::new(contact)));
+            if let Some(root) = events.widget() {
+                let told = early(&root, event, &pressed).or_else(|| {
+                    let edge = early_end(event, pressed.borrow().as_ref()?)?;
+                    pressed.take()?.at(&root, event, edge)
+                });
+                if let Some((target, contact)) = told {
+                    let _ = tx.send(Action::Contact(target, Box::new(contact)));
+                }
             }
             glib::Propagation::Proceed
         });
@@ -539,7 +562,44 @@ pub(super) fn hear_early(
     }
 }
 
-fn early(root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
+/// A press that the engine heard early.
+struct Pressed {
+    holder: Holder,
+    target: Target,
+    /// The widget that places the target. The press can remove it.
+    widget: glib::WeakRef<Widget>,
+}
+
+impl Pressed {
+    /// The end of the press. The pointer can be outside the window.
+    fn at(self, root: &Widget, event: &gdk::Event, edge: ContactEdge) -> Option<(Target, Contact)> {
+        let widget = self.widget.upgrade().filter(|w| w.is_ancestor(root));
+        let (target, widget) = match widget {
+            Some(widget) => (self.target, widget),
+            None => shown(&gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?)?,
+        };
+        let contact = forms::contact(&widget, event)?;
+        Some((target, Contact { edge, ..contact }))
+    }
+}
+
+/// How an event ends a press.
+fn early_end(event: &gdk::Event, pressed: &Pressed) -> Option<ContactEdge> {
+    use gdk::EventType::*;
+    let held = || forms::holder(event).as_ref() == Some(&pressed.holder);
+    match event.event_type() {
+        ButtonRelease | TouchEnd if held() => Some(ContactEdge::EarlyUp),
+        TouchCancel if held() => Some(ContactEdge::EarlyCancel),
+        GrabBroken => Some(ContactEdge::EarlyCancel),
+        _ => None,
+    }
+}
+
+fn early(
+    root: &Widget,
+    event: &gdk::Event,
+    pressed: &RefCell<Option<Pressed>>,
+) -> Option<(Target, Contact)> {
     let begins = match event.downcast_ref::<gdk::ButtonEvent>() {
         Some(button) => {
             event.event_type() == gdk::EventType::ButtonPress
@@ -559,6 +619,11 @@ fn early(root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
     let (target, widget) = shown(&hit)?;
     let contact = forms::contact(&widget, event)?;
     let edge = ContactEdge::Early;
+    pressed.replace(Some(Pressed {
+        holder: forms::holder(event)?,
+        target,
+        widget: widget.downgrade(),
+    }));
     Some((target, Contact { edge, ..contact }))
 }
 
