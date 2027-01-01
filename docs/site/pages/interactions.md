@@ -3075,7 +3075,7 @@ component App:
     over = false
   action receive(e: DragEvent):
     over = false
-    got = e.files.map(f => `${f.name}: ${f.size} B`).concat(e.items.map(i => i.data))
+    got = e.files.slice(0, 64).map(f => `${f.name}: ${f.size} B`).concat(e.items.slice(0, 2).map(i => i.data))
   action failed(reason: string):
     over = false
     status = "Could not read what was dropped. Try again."
