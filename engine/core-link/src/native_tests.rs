@@ -785,11 +785,19 @@ component App:
         plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
         plan.strings.push(css);
     };
-    let check = |plan: &Plan, pair: [u32; 2]| {
+    let check = |plan: &Plan, pair: [u32; 2], ios_name: bool| {
         let css = plan.str(plan.theme[0].value);
-        for emit in [emit_uikit, emit_appkit] {
-            let links = emit(plan, false, false, true, false).unwrap();
-            assert!(links.contains(&format!("PaintOp::background({pair:?})")));
+        for (links, named) in [
+            (emit_uikit(plan, false, false, true, false), ios_name),
+            (emit_appkit(plan, false, false, true, false), false),
+        ] {
+            let links = links.unwrap();
+            if named {
+                assert!(links.contains(&format!("PaintOp::platform_background(0, {pair:?})")));
+                assert!(links.contains(&format!("Set(PlatformColor(0, {pair:?}))")));
+            } else {
+                assert!(links.contains(&format!("PaintOp::background({pair:?})")));
+            }
             assert!(links.contains(&format!(
                 r#"theme_linked_colour(p, name, &[("divider", {css:?})])"#
             )));
@@ -801,14 +809,14 @@ component App:
         assert!(report.missing.is_empty(), "{:?}", report.missing);
         assert!(!crate::plan_uses_colour_roles(plan));
     };
-    check(&plan, [0xffffff80, 0x000000ff]);
+    check(&plan, [0xffffff80, 0x000000ff], false);
     update(&mut plan, "rgba(1, 2, 3, .5)");
-    check(&plan, [0x01020380; 2]);
+    check(&plan, [0x01020380; 2], false);
     update(
         &mut plan,
         "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
     );
-    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
+    check(&plan, [0x30b0c7ff, 0x40c8e0ff], true);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
