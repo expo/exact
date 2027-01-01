@@ -714,7 +714,13 @@ fn app_source_active_package_names_the_read_and_route() {
     let refused = |server: &Server, url: &str, route: &str| {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
-        assert!(page.html.is_empty());
+        assert_eq!(page.status, 500);
+        if server.refusals().next().is_some() {
+            assert!(page.html.contains("This route cannot be served"));
+            assert!(!page.html.contains("notificationStatus"));
+        } else {
+            assert!(page.html.is_empty());
+        }
         let why = page.refusal.unwrap();
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
