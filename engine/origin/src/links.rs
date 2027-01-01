@@ -80,6 +80,29 @@ pub(super) type CheckWindow =
 pub(super) type ReadPlan =
     fn(&[u8], Admission) -> Result<CollectionPlan, exact_plan::collection::Error>;
 
+// Both the store and the engine open the same envelope. Give them one reader
+// per form so the host does not instantiate another copy of the plan decoder.
+fn flat(
+    bytes: &[u8],
+    admission: Admission,
+) -> Result<CollectionPlan, exact_plan::collection::Error> {
+    CollectionPlan::decode_unpaginated::<false, false>(bytes, admission)
+}
+
+fn projected(
+    bytes: &[u8],
+    admission: Admission,
+) -> Result<CollectionPlan, exact_plan::collection::Error> {
+    CollectionPlan::decode_unpaginated::<false, true>(bytes, admission)
+}
+
+fn served_extended(
+    bytes: &[u8],
+    admission: Admission,
+) -> Result<CollectionPlan, exact_plan::collection::Error> {
+    CollectionPlan::decode_unpaginated::<true, false>(bytes, admission)
+}
+
 pub(super) struct Ranked {
     pub(super) check_window: CheckWindow,
     pub(super) prepare: fn(
@@ -144,7 +167,7 @@ impl exact_plan::collection::SelectCollection for CollectionLinks {
 impl CollectionLinks {
     /// The entries for ordinary origin and flat served collections.
     pub const FLAT: Self = Self {
-        read_plan: CollectionPlan::decode_unpaginated::<false, false>,
+        read_plan: flat,
         decode_mapped: None,
         window: None,
         ranked: None,
@@ -195,7 +218,7 @@ impl CollectionLinks {
 
     /// Select the decoder of a reply with mapped fields.
     pub const fn with_mapped_fields(mut self) -> Self {
-        self.read_plan = CollectionPlan::decode_unpaginated::<true, false>;
+        self.read_plan = served_extended;
         self.decode_mapped = Some(served::Served::decode_mapped);
         self
     }
@@ -204,7 +227,7 @@ impl CollectionLinks {
     /// single-flight loop over its pages and the window applied a page at a time.
     /// After [`Self::with_mapped_fields`], the pages' decoder reads the mapped fields.
     pub const fn with_paging(mut self) -> Self {
-        self.read_plan = CollectionPlan::decode_unpaginated::<true, false>;
+        self.read_plan = served_extended;
         self.paging = Some(match self.decode_mapped.is_some() {
             true => &crate::paged::PagingLinks::PAGED_MAPPED,
             false => &crate::paged::PagingLinks::PAGED,
@@ -214,7 +237,7 @@ impl CollectionLinks {
 
     /// Select checked projection of a two-field window.
     pub const fn with_composite_window(mut self) -> Self {
-        self.read_plan = CollectionPlan::decode_unpaginated::<true, false>;
+        self.read_plan = served_extended;
         self.window = Some(&WindowLinks::EXTENDED);
         self
     }
@@ -231,7 +254,7 @@ impl CollectionLinks {
 
     /// Select the fold, window checks, and store edit for a projected origin order.
     pub const fn with_projected_order(mut self) -> Self {
-        self.read_plan = CollectionPlan::decode_unpaginated::<false, true>;
+        self.read_plan = projected;
         self.projected = Some(&Projected {
             runner: &ProjectedOrderLinks::PROJECTED,
             interim: EditLink::PROJECTED,
