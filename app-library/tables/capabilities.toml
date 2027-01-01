@@ -4518,7 +4518,7 @@ windows = { status = "gap", date = "2026-12-31", reason = "Alien 0.1.1 publishes
 [[capability]]
 id = "streams"
 name = "Streams to a screen"
-summary = "Answer a Contract resource from any thread using latest-value coalescing, lossless delivery, or a bounded Rust queue that drops the oldest pending sample, delivering tables without copying and bytes by borrowed handle into base64 string resources."
+summary = "Answer a Contract resource from any thread using latest-value coalescing, lossless delivery, or a bounded queue in Rust, Swift or Kotlin that drops the oldest pending sample, delivering tables without copying and bytes by borrowed handle into base64 string resources."
 grant = "none"
 suite = true
 
@@ -4597,7 +4597,7 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
 
 [capability.cells.swift]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
@@ -4607,7 +4607,7 @@ linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remo
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }

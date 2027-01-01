@@ -185,6 +185,7 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   private var mutex = pthread_mutex_t()
   private var spaceCond = pthread_cond_t()
   private var queue: [Element] = []
+  private let recentCapacity: Int?
   private var credits: Int
   private var notified = false
   private var closedByHost = false
@@ -192,7 +193,8 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   private var nextWaiterId: UInt64 = 0
   private var waiters: [UInt64: Waiter<Void>] = [:]
 
-  init(call: UInt64, capacity: UInt32, shared: SharedState) {
+  init(call: UInt64, capacity: UInt32, shared: SharedState, recent: Bool) {
+    self.recentCapacity = recent ? Int(max(1, capacity)) : nil
     self.call = call
     self.credits = Int(max(1, capacity))
     self.shared = shared
@@ -218,14 +220,21 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
       pthread_mutex_unlock(&mutex)
       return .closed
     }
-    if credits == 0 {
-      pthread_mutex_unlock(&mutex)
-      return .full
+    if let capacity = recentCapacity {
+      // A replaceable sample spends its credit only when the screen takes it.
+      if queue.count == capacity {
+        queue.removeFirst()
+      }
+    } else {
+      if credits == 0 {
+        pthread_mutex_unlock(&mutex)
+        return .full
+      }
+      credits -= 1
     }
-    credits -= 1
     queue.append(value)
-    let shouldWake = !notified
-    notified = true
+    let shouldWake = !notified && (recentCapacity == nil || credits > 0)
+    if shouldWake { notified = true }
     pthread_mutex_unlock(&mutex)
     if shouldWake {
       shared.wakeStream(call)
@@ -262,7 +271,14 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
     return .wait(wid, waiter)
   }
 
+  private func sendRecent(_ value: Element) throws {
+    if trySend(value) == .closed {
+      throw ExactError.code("E_CLOSED", "the stream closed")
+    }
+  }
+
   func send(_ value: Element) async throws {
+    if recentCapacity != nil { return try sendRecent(value) }
     while true {
       switch attemptSendOrWait(value) {
       case .closed:
@@ -292,6 +308,7 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
   }
 
   func sendBlocking(_ value: Element) throws {
+    if recentCapacity != nil { return try sendRecent(value) }
     if shared.isOnTurnThread() {
       throw ExactError.code(
         "E_WOULD_DEADLOCK",
@@ -344,9 +361,11 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
       pthread_mutex_unlock(&mutex)
       return false
     }
-    let items = queue
-    queue.removeAll(keepingCapacity: true)
-    let ended = closedBySender
+    let count = recentCapacity == nil ? queue.count : min(queue.count, credits)
+    let items = queue.prefix(count)
+    queue.removeFirst(count)
+    if recentCapacity != nil { credits -= count }
+    let ended = closedBySender && queue.isEmpty
     pthread_mutex_unlock(&mutex)
     for item in items {
       emit(item.intoStreamWire())
@@ -356,11 +375,18 @@ internal final class EveryChannel<Element: ExactStreamPayload>: AnyStreamSource,
 
   func grantDemand(_ delta: UInt32) {
     pthread_mutex_lock(&mutex)
-    if closedByHost || closedBySender {
+    if closedByHost || (closedBySender && queue.isEmpty) {
       pthread_mutex_unlock(&mutex)
       return
     }
     credits += Int(delta)
+    if recentCapacity != nil {
+      let wake = !notified && !queue.isEmpty && credits > 0
+      if wake { notified = true }
+      pthread_mutex_unlock(&mutex)
+      if wake { shared.wakeStream(call) }
+      return
+    }
     let pendingWaiters = Array(waiters.values)
     waiters.removeAll()
     pthread_cond_broadcast(&spaceCond)
@@ -458,7 +484,9 @@ public final class EveryStream<Element: ExactStreamPayload>: @unchecked Sendable
   }
 
   /// Opens an every-value stream for the active source call (used by generated `ExactEntry.swift`).
-  public static func _openForCurrentCall(capacity: UInt32 = defaultEveryStreamCapacity) throws
+  public static func _openForCurrentCall(
+    capacity: UInt32 = defaultEveryStreamCapacity, recent: Bool = false
+  ) throws
     -> EveryStream<Element>
   {
     guard let runtime = currentRuntimeOnTurnThread() else {
@@ -467,7 +495,8 @@ public final class EveryStream<Element: ExactStreamPayload>: @unchecked Sendable
     }
     let cap = max(1, capacity)
     let call = runtime.openStreamHeader(kind: UInt8(EXACT_STREAM_EVERY), capacity: cap)
-    let ch = EveryChannel<Element>(call: call, capacity: cap, shared: runtime.shared)
+    let ch = EveryChannel<Element>(
+      call: call, capacity: cap, shared: runtime.shared, recent: recent)
     runtime.streams[call] = ch
     return EveryStream(channel: ch)
   }

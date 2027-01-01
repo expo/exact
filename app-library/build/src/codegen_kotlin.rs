@@ -565,7 +565,11 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
                 let capacity = s
                     .provider
                     .and_then(|p| p.capacity())
-                    .map(|n| format!("(capacity = {n})"))
+                    .map(|n| {
+                        let recent =
+                            matches!(s.provider, Some(crate::codegen::ProviderSource::Recent(_)));
+                        format!("(capacity = {n}, recent = {recent})")
+                    })
                     .unwrap_or_default();
                 format!("EveryStream.openForCurrentCall<{elem_ty}>{capacity}")
             }
