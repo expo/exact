@@ -234,44 +234,76 @@ fn gaps(hand: &Hand, port: &ScrolledWindow, text: &str) -> Option<[i32; 2]> {
     Some([x - left, left + width - x - w])
 }
 
-#[test]
-#[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_strip_opens_at_its_last_card_and_follows_it() {
+fn open_a_strip_at_its_end(direction: &str, name: &str) {
     let page = r#"component App
   state count = 500
   action add
     count = count + 1
   view
-    column width=300
+    column width=300 direction="DIRECTION"
       button "Add" press=add
       list id="shelf" virtualized=true listStyle="none" display="flex" gap=10 height=60 estimated-item-width=70 overflow-x="scroll" overflow-y="hidden" scroll-start="end" scrollFollowEnd=true
         for i in range(count) key=i
           text `Card ${i}` width=90
 "#;
+    let leftward = direction == "rtl";
+    let edge = usize::from(!leftward);
     in_window(
-        "scroll::end_tests::seeded_a_strip_opens_at_its_last_card_and_follows_it",
-        contract::compile(page).unwrap(),
-        async {
+        name,
+        contract::compile(&page.replace("DIRECTION", direction)).unwrap(),
+        async move {
             let frames = frames_of("Card 499", true).await;
             let hand = Hand::opened("Card 499").await;
             let port = port_of(&hand, "Card 499");
             let last = |n: i32| {
                 let (hand, port) = (&hand, &port);
+                let at = if leftward { [0, 210] } else { [210, 0] };
                 async move {
                     let card = format!("Card {n}");
-                    hand.eventually(|_| gaps(hand, port, &card) == Some([210, 0]))
+                    hand.eventually(|_| gaps(hand, port, &card) == Some(at))
                         .await
                 }
             };
             last(499).await;
-            let frames = frames.borrow();
-            assert!(!frames.is_empty() && frames.iter().all(|left| left[1] == 0.));
-            drop(frames);
+            {
+                let frames = frames.borrow();
+                assert!(!frames.is_empty() && frames.iter().all(|left| left[edge] == 0.));
+            }
             press(&hand, "Add");
             hand.shows("Card 500").await;
             last(500).await;
+            // A reader who has left the end stays at the same card.
+            let axis = port.hadjustment();
+            let most = || axis.upper() - axis.page_size();
+            axis.set_value(if leftward { 250. } else { most() - 250. });
+            let at = Some(if leftward { [50, 160] } else { [160, 50] });
+            let there = |_: &Window| gaps(&hand, &port, "Card 497") == at;
+            hand.eventually(there).await;
+            let before = most();
+            press(&hand, "Add");
+            hand.eventually(|_| most() > before).await;
+            glib::timeout_future(std::time::Duration::from_millis(200)).await;
+            hand.eventually(there).await;
             hand.0.close();
         },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_strip_opens_at_its_last_card_and_follows_it() {
+    open_a_strip_at_its_end(
+        "ltr",
+        "scroll::end_tests::seeded_a_strip_opens_at_its_last_card_and_follows_it",
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_strip_from_the_right_opens_at_its_last_card_and_follows_it() {
+    open_a_strip_at_its_end(
+        "rtl",
+        "scroll::end_tests::a_strip_from_the_right_opens_at_its_last_card_and_follows_it",
     );
 }
 
