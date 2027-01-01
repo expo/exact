@@ -1225,8 +1225,8 @@ fn an_action_with_a_where_is_not_given_to_an_event() {
             "{error}"
         );
     }
-    for (to, screen) in [(open.into(), reader), (bounded.into(), tested)] {
-        app(&to, screen).unwrap_or_else(|e| panic!("{screen}: {e}"));
+    for (to, screen) in [(open, reader), (bounded, tested)] {
+        app(to, screen).unwrap_or_else(|e| panic!("{screen}: {e}"));
     }
 }
 
