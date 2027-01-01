@@ -34,9 +34,18 @@ pub struct CodeConfig {
     pub watch: Vec<PathBuf>,
 }
 
-/// Loads `code.<lang_id>` (plus any matching host override) from `<app>/app.json`.
+/// A provider owns its build settings. Grants always come from the app.
+pub fn manifest_path(folder: &Path) -> PathBuf {
+    folder.join(if folder.join("module.contract").is_file() {
+        "module.json"
+    } else {
+        "app.json"
+    })
+}
+
+/// Loads the language settings and the host override from this library’s folder.
 pub fn load(app: &Path, lang_id: &str, target: &str) -> Result<CodeConfig, String> {
-    let manifest_path = app.join("app.json");
+    let manifest_path = manifest_path(app);
     if !manifest_path.is_file() {
         return Ok(CodeConfig::default());
     }
@@ -53,7 +62,7 @@ pub fn load(app: &Path, lang_id: &str, target: &str) -> Result<CodeConfig, Strin
 
     let mut cfg = CodeConfig::default();
     let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
-    cfg.watch.push(app_canon.join("app.json"));
+    cfg.watch.push(self::manifest_path(&app_canon));
 
     let host_key = target_host_key(target);
     merge_layer(&app_canon, lang_id, obj, &mut cfg)?;

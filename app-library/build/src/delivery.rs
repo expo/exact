@@ -60,7 +60,21 @@ pub fn delivery_digest(
     for (lang, main_file) in &found {
         let text =
             fs::read_to_string(main_file).map_err(|e| format!("{}: {e}", main_file.display()))?;
-        let mut exported = lang.sources_in(&text)?;
+        let folder = main_file.parent().unwrap_or(app);
+        let settings;
+        let manifest = if folder == app {
+            manifest
+        } else {
+            let path = code_config::manifest_path(folder);
+            settings = match fs::read(&path) {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            &settings
+        };
+        let mut exported = crate::source_names(app, main_file, *lang, &text)?;
         exported.sort();
         for name in &exported {
             all_exported.insert(name.clone());
@@ -119,7 +133,7 @@ pub fn delivery_digest(
                 let mut files = BTreeMap::new();
                 collect_c_includes(&app_canon, main_file, &mut files)?;
                 let cfg_json =
-                    collect_code_config(app, &app_canon, manifest, lang.id(), true, &mut files)?;
+                    collect_code_config(folder, &app_canon, manifest, lang.id(), true, &mut files)?;
                 feed(cfg_json.as_bytes());
                 feed(&(files.len() as u64).to_le_bytes());
                 for (rel, bytes) in &files {
@@ -130,8 +144,14 @@ pub fn delivery_digest(
             Language::Zig => {
                 let mut files = BTreeMap::new();
                 collect_zig_imports(&app_canon, main_file, &mut files)?;
-                let cfg_json =
-                    collect_code_config(app, &app_canon, manifest, lang.id(), false, &mut files)?;
+                let cfg_json = collect_code_config(
+                    folder,
+                    &app_canon,
+                    manifest,
+                    lang.id(),
+                    false,
+                    &mut files,
+                )?;
                 feed(cfg_json.as_bytes());
                 feed(&(files.len() as u64).to_le_bytes());
                 for (rel, bytes) in &files {
@@ -142,25 +162,26 @@ pub fn delivery_digest(
             Language::Laser | Language::Blood | Language::Alien => {
                 let mut files = BTreeMap::new();
                 files.insert(display_rel(&app_canon, main_file), text.into_bytes());
-                if *lang == Language::Alien {
-                    if let Ok(entries) = fs::read_dir(&app_canon) {
-                        let mut siblings: Vec<PathBuf> = entries
-                            .flatten()
-                            .map(|e| e.path())
-                            .filter(|p| {
-                                p.is_file()
-                                    && p.extension().and_then(|s| s.to_str()) == Some("aln")
-                                    && p.file_name().and_then(|s| s.to_str()) != Some("app.aln")
-                            })
-                            .collect();
-                        siblings.sort();
-                        for sib in siblings {
-                            insert_file(&app_canon, &sib, &mut files)?;
-                        }
+                let siblings =
+                    fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+                for entry in siblings {
+                    let path = entry.map_err(|e| e.to_string())?.path();
+                    if path.is_file()
+                        && path != *main_file
+                        && path.extension() == main_file.extension()
+                        && path.file_name().is_some_and(|name| name != "package.blood")
+                    {
+                        insert_file(&app_canon, &path, &mut files)?;
                     }
                 }
-                let cfg_json =
-                    collect_code_config(app, &app_canon, manifest, lang.id(), false, &mut files)?;
+                let cfg_json = collect_code_config(
+                    folder,
+                    &app_canon,
+                    manifest,
+                    lang.id(),
+                    false,
+                    &mut files,
+                )?;
                 feed(cfg_json.as_bytes());
                 feed(&(files.len() as u64).to_le_bytes());
                 for (rel, bytes) in &files {
@@ -171,10 +192,10 @@ pub fn delivery_digest(
             Language::Swift | Language::Kotlin => {
                 let mut files = BTreeMap::new();
                 let settings = if *lang == Language::Swift {
-                    collect_swift_inputs(app, &app_canon, main_file, &mut files)?;
+                    collect_swift_inputs(folder, &app_canon, main_file, &mut files)?;
                     manifest.pointer("/code/swift")
                 } else {
-                    collect_kotlin_inputs(app, &app_canon, main_file, &mut files)?;
+                    collect_kotlin_inputs(folder, &app_canon, main_file, &mut files)?;
                     manifest.pointer("/code/kotlin")
                 };
                 feed(
@@ -237,7 +258,7 @@ fn collect_swift_inputs(
     main_file: &Path,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    for target in CONFIG_TARGETS.iter().filter(|t| t.contains("-apple-")) {
+    for target in CONFIG_TARGETS {
         let cfg = swift_pkg::load_swift_config(app, target)?;
         for path in swift::collect_swift_sources(app, main_file, &cfg)?
             .iter()
@@ -261,7 +282,7 @@ fn collect_kotlin_inputs(
     main_file: &Path,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    for target in ["", "aarch64-linux-android", "wasm32-unknown-unknown"] {
+    for target in CONFIG_TARGETS {
         let cfg = kotlin_maven::load_kotlin_config(app, target)?;
         for path in kotlin::collect_kotlin_sources(app, main_file, &cfg)?
             .iter()
@@ -284,7 +305,11 @@ fn insert_input(
     path: &Path,
     out: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    if path.file_name().is_some_and(|name| name == "app.json") || !path.is_file() {
+    if path
+        .file_name()
+        .is_some_and(|name| name == "app.json" || name == "module.json")
+        || !path.is_file()
+    {
         return Ok(());
     }
     insert_file(app_canon, path, out)
@@ -781,6 +806,68 @@ mod tests {
             other["code"] = json!({});
             assert_ne!(first, digest(&other), "{main} settings");
         }
+    }
+
+    #[test]
+    fn module_helper_edits_change_delivery_identity() {
+        let mut unchanged = Vec::new();
+        for (ext, code) in [
+            ("swift", r#"let exactApp = exactExport(N.self, "f")"#),
+            ("kt", r#"val exactApp = exactExport(::N, "f")"#),
+            ("aln", r#"(def exact-sources () -> str "f")"#),
+            ("lsr", r#"const EXACT_SOURCES = "f""#),
+            ("blood", r#"pub const EXACT_SOURCES: str = "f""#),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path();
+            let module = app.join("modules/deck");
+            fs::create_dir_all(&module).unwrap();
+            let manifest = json!({"packages": ["local/deck"]});
+            fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+            fs::write(
+                module.join("module.contract"),
+                "module:\n  read f() -> string\n",
+            )
+            .unwrap();
+            fs::write(module.join(format!("app.{ext}")), format!("{code}\n")).unwrap();
+            let helper = format!("Help.{ext}");
+            fs::write(module.join(&helper), "// first").unwrap();
+            let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+            let digest = || delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+            let initial = digest();
+            fs::write(module.join(&helper), "// second").unwrap();
+            if initial == digest() {
+                unchanged.push(ext);
+            }
+        }
+        assert!(unchanged.is_empty(), "missed helpers in {unchanged:?}");
+    }
+
+    #[test]
+    fn module_compiler_settings_are_local_and_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let module = app.join("modules/deck");
+        fs::create_dir_all(&module).unwrap();
+        let manifest = json!({"packages": ["local/deck"], "code":{"c":{"libraries":["m"]}}});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read f() -> string\n",
+        )
+        .unwrap();
+        fs::write(module.join("app.c"), "EXACT_EXPORT(App, f);\n").unwrap();
+        let settings = module.join("module.json");
+        let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+        let digest = || delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        let first = digest();
+        fs::write(&settings, r#"{"code":{"c":{"libraries":["z"]}}}"#).unwrap();
+        let config = crate::code_config::load(&module, "c", "aarch64-apple-darwin").unwrap();
+        assert_eq!(
+            config.libraries,
+            [crate::code_config::LibraryDep::System("z".into())]
+        );
+        assert_ne!(first, digest());
     }
 
     #[test]

@@ -17,13 +17,20 @@ pub(crate) struct CodeText {
 /// One text for each language that the app has code in. C and C++ files beside another language
 /// form a text of their own.
 pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
-    let mut files = Files::new(app);
-    for (language, entry) in detect_all(app).unwrap_or_default() {
-        files.add(&entry, language);
-        files.add_folder(entry.parent().unwrap_or(app), language);
-        for key in language_keys(language) {
-            files.add_listed(key, language);
-        }
+    detect_all(app)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|(language, entry)| library_code(&entry, language))
+        .collect()
+}
+
+pub(crate) fn library_code(entry: &Path, language: Language) -> Vec<CodeText> {
+    let folder = entry.parent().unwrap_or(Path::new("."));
+    let mut files = Files::new(folder);
+    files.add(entry, language);
+    files.add_folder(folder, language);
+    for key in language_keys(language) {
+        files.add_listed(key, language);
     }
     files.read_all()
 }
@@ -130,7 +137,7 @@ impl<'a> Files<'a> {
 
     /// The files and include folders under `code.<key>` in `app.json`.
     fn add_listed(&mut self, key: &str, language: Language) {
-        let Some(manifest) = fs::read_to_string(self.app.join("app.json"))
+        let Some(manifest) = fs::read_to_string(crate::code_config::manifest_path(self.app))
             .ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         else {

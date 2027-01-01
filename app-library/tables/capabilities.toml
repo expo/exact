@@ -4312,13 +4312,13 @@ windows = { status = "refused", sentence = "The script runtime has no native pro
 
 [capability.cells.rust]
 hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
-macos = { status = "works", tests = ["modules/schema/tests/process.rs::a_command_answers_with_its_outputs_and_code_and_no_shell_reads_its_arguments"] }
+macos = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
 ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
 watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
 android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
 web = { status = "refused", sentence = "A browser page cannot start a local process." }
-linux = { status = "works", tests = ["modules/schema/tests/process.rs::a_command_answers_with_its_outputs_and_code_and_no_shell_reads_its_arguments"] }
-windows = { status = "works", tests = ["modules/schema/tests/process.rs::windows_runs_without_a_console_and_closes_the_tree"] }
+linux = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+windows = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
 
 [capability.cells.c]
 hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
