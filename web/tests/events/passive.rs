@@ -113,16 +113,14 @@ fn passive_observers_and_listeners_cost_nothing_when_empty() {
 }
 
 #[test]
-fn passive_list_edges_cost_nothing_when_empty() {
-    for event in ["reachstart", "reachend"] {
-        binding(
-            event,
-            "",
-            r#"list virtualized=true listStyle="none" height=100 estimated-item-height=48 BIND:
+fn a_passive_list_end_costs_nothing_when_empty() {
+    binding(
+        "reachend",
+        "",
+        r#"list virtualized=true listStyle="none" height=100 estimated-item-height=48 BIND:
         for i in range(20) key=i:
           text i.toString() height=48"#,
-        );
-    }
+    );
 }
 
 #[test]
@@ -197,27 +195,54 @@ component Panel(onMove: action(number, number, ScrollEvent)):
 }
 
 #[test]
-fn an_empty_handler_cannot_hide_a_preview_refusal() {
-    let (_, result) = build_source(
-        r#"type Page = { platform: string }
+fn an_empty_handler_cannot_hide_a_refusal() {
+    for (event, params, element, refusal) in [
+        (
+            "scroll",
+            "(x: number, y: number)",
+            r#"iframe src="https://preview.invalid/" sandbox="" title="Preview" BIND"#,
+            "Remove `scroll=` from the iframe",
+        ),
+        (
+            "reachstart",
+            "",
+            r#"list virtualized=true height=100 BIND:
+        for i in range(20) key=i:
+          scroll height=40:
+            text i.toString()"#,
+            "reachstart needs an admitted windowed list with keyed rows",
+        ),
+        (
+            "error",
+            "(message: string)",
+            r#"image "https://example.org/chart.png" alt="A chart" drop=dropped BIND"#,
+            "the web copies no files for a file input or drop",
+        ),
+    ] {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
 component App:
   resource page = exactPage() as shape Page
-  state offset = 0
-  action moved(x: number, y: number):
+  state count = 0
+  action dropped:
+    count = count + 1
+  action heard{params}:
     if page.platform == "android":
-      offset = y
+      count = count + 1
   view:
-    iframe src="https://preview.invalid/" sandbox="" title="Preview" scroll=moved
-"#,
-    );
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|d| d.message.contains("Remove `scroll=` from the iframe")),
-        "{:?}",
-        result.findings
-    );
+    column:
+      text count.toString()
+      {element}
+"#
+        )
+        .replace("BIND", &format!("{event}=heard"));
+        let (_, result) = build_source(&source);
+        assert!(
+            result.findings.iter().any(|d| d.message.contains(refusal)),
+            "{event}: {:?}",
+            result.findings
+        );
+    }
 }
 
 #[test]
@@ -241,4 +266,43 @@ component App:
     for event in ["submit", "wheel", "pointerdown", "pointerup"] {
         assert!(page.contains(&format!(r#"["{event}""#)), "{event}");
     }
+}
+
+/// A file input sends a `cancel` that bubbles when the reader closes the picker.
+#[test]
+fn an_empty_dialog_cancel_keeps_a_file_cancel_from_the_dialog_around_it() {
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  state count = 0
+  action closed:
+    count = count + 1
+  action ignored:
+    if page.platform == "android":
+      count = count + 1
+  action picked(files: Picked[]):
+    count = files.length
+  view:
+    dialog aria-label="Album" cancel=closed:
+      text count.toString()
+      dialog aria-label="Upload" cancel=ignored:
+        input type="file" aria-label="File" change=picked
+"#;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    std::fs::create_dir_all(app.join("modules/web")).unwrap();
+    let manifest = r#"{"app":{"id":"dev.example.files","name":"Files"},"modules":["app-sources"]}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let module = "export const implementation = () => ({pickFiles: files => []});";
+    std::fs::write(app.join("modules/web/index.mjs"), module).unwrap();
+    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
+        app,
+        out: temp.path().join("site"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    assert_eq!(html.matches(r#"event:["cancel"]"#).count(), 2, "{html}");
 }

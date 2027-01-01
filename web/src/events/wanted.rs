@@ -16,7 +16,8 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
 }
 
 /// An empty handler can still prevent a default, stop a bubbling event such as
-/// `wheel`, or change how another handler runs. Previews check their own handlers.
+/// `wheel`, or change how another handler runs. It also stays where the build can
+/// refuse the event on this element.
 pub(crate) fn passive(plan: &Plan, node: &NodesRow, event: EventKind, row: Lowered) -> bool {
     use exact_kernel_style::NodeType;
     use EventKind as E;
@@ -29,9 +30,14 @@ pub(crate) fn passive(plan: &Plan, node: &NodesRow, event: EventKind, row: Lower
         | Attachment::Resize
         | Attachment::Truncation
         | Attachment::Intersection
-        | Attachment::Edge
         | Attachment::Window
         | Attachment::DownCapture => true,
+        // The build refuses `reachstart` on a list without a window.
+        Attachment::Edge => event == E::Reachend,
+        // The `cancel` of a file input bubbles, unlike the one of a dialog.
+        Attachment::Listener if event == E::Cancel => {
+            !(plan.nodes.iter()).any(|node| exact_core_plan::file_input(plan, &node))
+        }
         Attachment::Listener => matches!(
             event,
             E::Scrollend
@@ -40,11 +46,12 @@ pub(crate) fn passive(plan: &Plan, node: &NodesRow, event: EventKind, row: Lower
                 | E::Blur
                 | E::Fullscreenchange
                 | E::Close
-                | E::Cancel
                 | E::Toggle
         ),
+        // The build refuses `error` beside `drop`.
         Attachment::Media => {
             [NodeType::Image as u8, NodeType::Video as u8].contains(&node.node_type)
+                && !(event == E::Error && handles(plan, node, E::Drop))
         }
         // A down paired with an end tracks a press outside the element.
         // Adding a move lets a drag suppress the click.
