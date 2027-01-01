@@ -408,6 +408,10 @@ fn publish_request_adoption() {
     let long = "long ".repeat(110_000);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        (
+            "scroll",
+            include_str!("request-adoption/scroll.contract").to_owned(),
+        ),
         ("root", root_state()),
         ("controls", controls()),
         ("guarded", guarded_list()),
@@ -482,6 +486,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
+            if name == "scroll" && page != "answered" {
+                continue;
+            }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
                 "bare" => "/products/7?",
