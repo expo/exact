@@ -464,6 +464,16 @@ pub(super) fn admit(
     Ok(())
 }
 
+/// Starts GTK with the fonts of `plan`, which are in `folder` or beside the program.
+#[cfg(feature = "providers")]
+fn open_fonts(plan: &exact_plan::Plan, folder: Option<&std::path::Path>) -> Result<(), String> {
+    gtk4::init().map_err(|e| e.to_string())?;
+    match folder {
+        Some(folder) => fonts::register(plan, folder),
+        None => fonts::load(plan),
+    }
+}
+
 /// The path of `file`, which is in `folder` or beside the program.
 #[cfg(any(feature = "queries", all(feature = "providers", feature = "app-code")))]
 fn beside(folder: Option<&std::path::Path>, file: &str) -> Result<std::path::PathBuf, String> {
@@ -700,13 +710,7 @@ pub(super) fn show_providers(
     let actor = answers.link(&mut calls, &plan, dev_nav, collected)?;
     // All text of the process sees the fonts, so they enter it after the last refusal. GTK
     // refuses without a display.
-    let fonts = || {
-        gtk4::init().map_err(|e| e.to_string())?;
-        match folder {
-            Some(folder) => fonts::register(&plan, folder),
-            None => fonts::load(&plan),
-        }
-    };
+    let fonts = || open_fonts(&plan, folder);
     #[cfg(feature = "origin")]
     if let Some(envelope) = api::origin::collection(&app)? {
         fonts()?;
@@ -832,8 +836,15 @@ pub(super) fn provider_windows<'a>(
         ..
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
+    let transport = linked_transport(&app, &plan)?;
     #[cfg(feature = "queries")]
-    let workers = query_worker(&app, &plan, folder)?.map(|file| QueryWorkers::new(&mut app, file));
+    let workers = match query_worker(&app, &plan, folder)? {
+        Some(file) => {
+            query_needs(&app)?;
+            Some(QueryWorkers::new(&mut app, file))
+        }
+        None => None,
+    };
     let connected = connect(&app, &plan, linked()?)?;
     #[cfg(feature = "app-code")]
     let code = AppLibrary::find(&app, folder)?;
@@ -848,10 +859,9 @@ pub(super) fn provider_windows<'a>(
         #[cfg(feature = "app-code")]
         code,
     )?;
-    let nav = dev.then(|| data_dir(&app).ok()).flatten();
-    let transport = linked_transport(&app, &plan)?;
-    gtk4::init().map_err(|e| e.to_string())?;
-    fonts::load(&plan)?;
+    open_fonts(&plan, folder)?;
+    // A development run returns to the place of its first window. The others open at their URL.
+    let nav = Cell::new(dev.then(|| data_dir(&app).ok()).flatten());
     let first = Cell::new(Some(connected));
     let prepare = |options: &mut Options| {
         let connected = first.take().map_or_else(
@@ -863,7 +873,7 @@ pub(super) fn provider_windows<'a>(
             options.editors = connected.editors;
             connected.calls
         });
-        let (answers, nav) = (answers.clone(), nav.clone());
+        let (answers, nav) = (answers.clone(), nav.take());
         #[cfg(feature = "queries")]
         let workers = workers.clone();
         move |plan: &exact_plan::Plan, images: &mut api::Images| {
