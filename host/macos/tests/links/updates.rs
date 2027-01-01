@@ -140,7 +140,7 @@ fn seeded_static_release_test_ids_select_the_session_abi_swift_calls() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn relaunch_only_brings_forward_visible_windows() {
+fn macos_relaunch_only_brings_forward_visible_windows() {
     let source = include_str!("../../swift/Relaunch.swift");
     let show = &source[source.find("@MainActor func show(").unwrap()..];
     let show = show.split_once("\n}").unwrap().0;
