@@ -210,7 +210,7 @@ test "A search shows its skeleton":
   expect tree missing "search-skeleton"
 ```
 
-- `defer call` takes the exported name of a function in `app.ts` or of a package operation that `app.contract` calls. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
+- `defer call` takes the same [source or operation name](#answer-a-source-or-module) as `answer call`. It holds the reply of the function itself, of `answer source`, `answer call` and `fail call`. The app still makes the call, and `expect sent` counts it.
 - A held reply stays as it was when it became ready. A later `answer source` changes only later calls.
 - `release call` delivers the replies in the order they became ready. A reply that a newer read replaced is dropped, as in the running app. Add `times 1` to deliver only the oldest and keep holding the rest.
 - To hold one mutation when several use the same source, use [`defer send`](#press-save-while-a-send-is-pending). A reply that both match waits for both releases.
@@ -306,21 +306,28 @@ test "A key opens the menu in the middle":
 
 ## Answer a source or module
 
-In `exact test`, use the source or operation's exported name, even when
-the app imports it under an alias. Put the answer before the first
-action that needs it. It stays in effect until the test replaces it.
+Use the exported name of a source or module operation. For a module
+operation you can also use its Contract import alias. For example, with
+`use normalize as convert from "local/item-code"`, the test can answer
+`"normalize"` or `"convert"`. Put the answer before the first action that
+needs it. It stays in effect until the test replaces it.
 
 ```contract-test
 test "Look up a label":
   answer source "load" with "Ready"
-  answer call "normalize" with "BAR"
+  answer call "convert" with "BAR"
   expect text "label" == "Ready"
   tap "run"
+  expect sent normalize.0.value == "bar"
   expect text "result" == "BAR"
   expect no failures
 ```
 
-To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
+The `.0.value` check reads the argument named `value`. You can use either
+name for `answer call`, `fail call`, `defer call`, `release call` and `expect sent`.
+The name must identify one call across the files compiled for the target.
+If two files use the same alias for different operations, Exact names both.
+Use a unique exported name or give the imports different aliases.
 
 A source with a `url` or in an `api` block sends a request instead. Answer
 that with [`answer fetch`](#answer-requests), as in [Answer the server of
@@ -1278,9 +1285,20 @@ Use physical desktop pixels for `left`, `top`, `pointerX` and `pointerY`. The PN
 
 An overlay covers the rectangle around the displays. Windows assigns the window one scale on the runner. The synthetic scales are values in the reply. A drag sends mouse down, moves and mouse up in the same window coordinates across the join. On a full-window stage at 100%, the example moves from desktop x = −600 to x = 200. The pointer in the reply does not move the mouse.
 
+You can compare screenshots on either side of the join, even on a runner with one monitor. Exact reads the overlay’s pixels from the frame the app presented. A native field has its own window. If the crop includes part of that field outside the runner’s monitors, the comparison gives `unknown`. Move the field or the crop onto a monitor.
+
 The test build replaces `local/screen-capture` for the whole case. Each capture returns fresh files, primary first, under the usual [screen capture grants](platforms/windows.md#take-a-picture-of-every-display). Release or the next capture closes them. Without an answer the call fails. The test never reads your desktop.
 
-For a test that also runs without a window, use the declared name `captureScreens` and steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
+To run the same test with `exact test windows` and `exact test --target windows`, omit `on windows` and use steps both drivers support. Both accept the single image or the list of displays. The second command supplies the snapshot data without drawing the images.
+
+For example, suppose the app imports `use Snapshot, captureScreens as snap from "local/screen-capture"`. A button with `testId="take"` calls `snap()` and a label with `testId="bounds"` shows the desktop's left edge, width and pointer coordinates. With two 720 × 900 PNGs, this test checks the snapshot under either driver.
+
+```contract-test
+test "Read the desktop bounds":
+  answer call "snap" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"primary.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  tap "take"
+  expect text "bounds" == "-720 1440 -600 40"
+```
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 
@@ -1468,6 +1486,8 @@ Any other step or form of `tap`, `type` or drag makes the test `unknown`, and th
 ### Run a file in a browser
 
 On macOS or Linux, run `exact test web screen.test.contract` beside `app.contract` and `app.json` to test the web development build in Chrome or Chromium. Make sure Bun 1.2 or later is on your path and set `CHROME` to the browser executable. Omit the file to run `app.test.contract`, or name several files or a folder. Plain `exact test FILE` stays hostless. To name a directory called `web`, write `exact test ./web`.
+
+Chromium runs with its sandbox on by default. If your CI host cannot provide a browser sandbox, run `CHROME_NO_SANDBOX=1 exact test web screen.test.contract` only in an isolated environment with trusted code and content. Exact warns on standard error before starting the browser. Leave the variable unset or set it to `0` to keep the sandbox on.
 
 Use `exact test --target web screen.test.contract` to select the web branch in the shared engine. Use `exact test web screen.test.contract` to check browser input, such as Tab moving focus out of a radio group.
 
