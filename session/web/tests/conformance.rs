@@ -165,6 +165,15 @@ events = [{ text = ["pin", "0731"] }]
 
 #[test]
 fn closing_a_browser_does_not_recreate_a_deleted_app() {
+    close_browser(false);
+}
+
+#[test]
+fn a_killed_helper_leaves_no_profile() {
+    close_browser(true);
+}
+
+fn close_browser(kill: bool) {
     use exact_session_host::{Answered, Host, Record};
 
     let scratch = tempfile::tempdir().unwrap();
@@ -183,8 +192,17 @@ fn closing_a_browser_does_not_recreate_a_deleted_app() {
     let profile = Path::new(resources["profile"].as_str().unwrap());
     assert!(profile.is_dir());
     std::fs::remove_dir_all(&app).unwrap();
-    let closed = host.send(Record::Close).result.unwrap();
-    assert!(matches!(closed, Answered::Closed));
+    if kill {
+        use rustix::process::{kill_process, test_kill_process, Pid, Signal};
+        let pid = Pid::from_raw(resources["helper"].as_i64().unwrap() as i32).unwrap();
+        kill_process(pid, Signal::KILL).unwrap();
+        drop(host);
+        let browser = Pid::from_raw(resources["browser"].as_i64().unwrap() as i32).unwrap();
+        assert_eq!(test_kill_process(browser), Err(rustix::io::Errno::SRCH));
+    } else {
+        let closed = host.send(Record::Close).result.unwrap();
+        assert!(matches!(closed, Answered::Closed));
+    }
     assert!(!app.exists());
-    assert!(!profile.exists());
+    assert!(!profile.exists(), "{}", profile.display());
 }

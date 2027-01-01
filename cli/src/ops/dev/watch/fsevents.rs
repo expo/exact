@@ -25,6 +25,11 @@ struct Wake {
 
 impl Events {
     pub(super) fn start(app: &Path, data_dir: Option<&Path>) -> Option<Self> {
+        // Include saves made while the service is registering the stream.
+        Self::since(app, data_dir, unsafe { FSEventsGetCurrentEventId() })
+    }
+
+    fn since(app: &Path, data_dir: Option<&Path>, since: u64) -> Option<Self> {
         let app = app.canonicalize().ok()?;
         let path = CString::new(app.as_os_str().as_bytes()).ok()?;
         let (sender, pending) = UnixStream::pair().ok()?;
@@ -60,8 +65,7 @@ impl Events {
             const NO_DEFER: u32 = 2;
             const WATCH_ROOT: u32 = 4;
             const FILE_EVENTS: u32 = 16;
-            // Include saves made while the service is registering the stream.
-            let since = FSEventsGetCurrentEventId();
+
             let stream = FSEventStreamCreate(
                 ptr::null(),
                 changed,
@@ -251,6 +255,45 @@ unsafe extern "C" {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn dev_watch_wakes_for_missing_events_during_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let observer = Events::start(app, None).unwrap();
+        let since = unsafe { FSEventsGetCurrentEventId() };
+        fs::write(app.join("item.ts"), "new").unwrap();
+        let saved = |events: &Events| {
+            assert_eq!(
+                events.wait(Duration::from_secs(10), false).unwrap(),
+                Input::Saved
+            );
+        };
+        saved(&observer);
+        saved(&Events::since(app, None, since).unwrap());
+    }
+
+    #[test]
+    fn dev_watch_wakes_for_missing_directories_and_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let events = Events::start(&app, None).unwrap();
+        fs::rename(&app, dir.path().join("away")).unwrap();
+        let wake = Wake {
+            app: app.clone(),
+            sender: UnixStream::pair().unwrap().0,
+            data_dir: None,
+            stderr: None,
+        };
+        assert!(wake.saved(&app, false));
+        assert!(wake.saved(&app.join("src"), true));
+        assert!(!wake.saved(&app.join("file.ts"), false));
+        assert_eq!(
+            events.wait(Duration::from_secs(10), false).unwrap(),
+            Input::Saved
+        );
+    }
 
     #[test]
     fn dev_watch_waits_for_keys_and_saves_together() {

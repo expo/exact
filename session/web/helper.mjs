@@ -1,16 +1,15 @@
 import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
-import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {extname,join,relative} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 
-const [dir,holder,initialRevision,initialSite="publication",mode]=process.argv.slice(2);
+const [dir,holder,initialRevision,initialSite="publication",mode,profiles=dir]=process.argv.slice(2);
 const authored=mode==='test';
 // Chromium writes its profile on exit. Keep it outside an app that can disappear.
-const profile=authored?join(dir,'profile-'+process.pid):mkdtempSync(join(tmpdir(),'exact-web-'));
+const profile=join(profiles,'profile-'+process.pid);
 let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
 let launched,launchScript;
@@ -354,11 +353,7 @@ async function stop(){
     try{
       await stopServing(server);
     }finally{
-      try{
-        if(replacement)await stopServing(replacement.server);
-      }finally{
-        if(!authored)rmSync(profile,{recursive:true,force:true});
-      }
+      if(replacement)await stopServing(replacement.server);
     }
   }
   closing=true;

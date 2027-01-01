@@ -1,6 +1,9 @@
 //! The loop that answers a session's requests on the one thread that touches the engine.
 use super::*;
 
+pub(super) const FOLDER_MISSING: &str =
+    "The app or session folder has been missing for a minute. Restore the app and run exact open again.";
+
 /// How long a reply waits for the carrier to answer the calls its request released.
 pub(super) const HOLD: Duration = Duration::from_secs(30);
 
@@ -267,6 +270,12 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
                                 .expect("test engine")
                                 .release_data(&until, faults);
                         }
+                        #[cfg(all(test, unix))]
+                        if close_tests::remove_before_poll(&begun.dir) {
+                            let now = Instant::now();
+                            gone(now - Duration::from_secs(60));
+                            check_at = Some(now + Duration::from_millis(1));
+                        }
                         waiting.push(Waiting {
                             seq,
                             host,
@@ -452,7 +461,8 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
         }
     }
     if removed {
-        let why = "The app or session folder has been missing for a minute. Restore the app and run exact open again.";
+        let why = FOLDER_MISSING;
+        handles.refuse_waits(why);
         for w in waiting.drain(..) {
             let _ = w.tell.send(refused(w.seq, Code::Closed, why));
         }
@@ -463,6 +473,10 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
     handles.join();
     for msg in inbox.try_iter() {
         match msg {
+            #[cfg(unix)]
+            Msg::Detach(id, _) => {
+                streams.remove(&id);
+            }
             Msg::Opened(handle, task, verdict, finished) => {
                 hosts.adopt(*task);
                 handles.finish(&handle, verdict, finished);
@@ -487,6 +501,20 @@ pub(super) fn serve(mut begun: Begun, mut local: Option<Live>, demand: Option<&D
     #[cfg(unix)]
     for stream in streams.values() {
         let _ = stream.shutdown(std::net::Shutdown::Read);
+    }
+    #[cfg(unix)]
+    if removed {
+        // Detach follows the last write. Give all writers one shared close bound.
+        let until = Instant::now() + connection::CLOSE_WRITE_BOUND;
+        while !streams.is_empty() && Instant::now() < until {
+            match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(Msg::Detach(id, _)) => {
+                    streams.remove(&id);
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
     }
     // A request arriving from here on is refused at once, and a client waiting on a
     // handle is answered `Closed`, neither left to wait out the end.
