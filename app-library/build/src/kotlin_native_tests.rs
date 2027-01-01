@@ -421,39 +421,34 @@ int main(int argc, char **argv) {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 3. Measure warm single-line edit time via `KotlinNativeDevCompiler`.
-    let mut dev = KotlinNativeDevCompiler::start(repo_root(), &work, "aarch64-apple-darwin")
-        .expect("start KotlinNativeDevCompiler");
-    let _ = dev
-        .compile_edit(&app, &plans, CrateType::StaticLib)
-        .expect("warmup edit");
-    let mut edit_ms = Vec::new();
-    for i in 1..=3 {
-        let edited = app_kt.replace("kn:$ns:c=", &format!("kn-edit-{i}:$ns:c="));
-        fs::write(app.join("app.kt"), edited).unwrap();
-        let t0 = Instant::now();
-        let b = dev
-            .compile_edit(&app, &plans, CrateType::StaticLib)
-            .expect("warm edit");
-        assert!(b.library.is_file());
-        edit_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+    // Reuse one worker across edits, including a change of the package target.
+    let mut dev = KotlinNativeDevCompiler::default();
+    let mut pid = None;
+    for target in ["aarch64-apple-darwin", "aarch64-apple-ios-sim"] {
+        let package = Package { target, ..mac_pkg };
+        let lock = lock_work(&work).unwrap();
+        let first = package
+            .build_kotlin_edit(&mut dev, &lock)
+            .expect("warmup edit");
+        assert!(first
+            .library
+            .starts_with(work.join("kotlin-native").join(target)));
+        let first_pid = *pid.get_or_insert(dev.jvm.as_ref().unwrap().child.id());
+        let mut edit_ms = Vec::new();
+        for i in 1..=3 {
+            let edited = app_kt.replace("kn:$ns:c=", &format!("kn-edit-{i}:$ns:c="));
+            assert_ne!(edited, app_kt);
+            fs::write(app.join("app.kt"), edited).unwrap();
+            let t0 = Instant::now();
+            let b = package
+                .build_kotlin_edit(&mut dev, &lock)
+                .expect("warm edit");
+            edit_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            assert!(b.library.is_file());
+            assert_eq!(first_pid, dev.jvm.as_ref().unwrap().child.id());
+        }
+        eprintln!("KotlinNativeDevCompiler {target} warm edits (ms): {edit_ms:?}");
     }
-    eprintln!("KotlinNativeDevCompiler warm edits (ms): {edit_ms:?}");
-
-    // 4. Verify `aarch64-apple-ios-sim` static build succeeds.
-    let ios_pkg = Package {
-        app: &app,
-        root: repo_root(),
-        work: &work,
-        target: "aarch64-apple-ios-sim",
-        crate_type: CrateType::StaticLib,
-        env: &[],
-        plans: Some(&plans),
-    };
-    let ios_built = ios_pkg
-        .build_lang(Language::Kotlin, false)
-        .expect("build Kotlin/Native iOS simulator static lib");
-    assert!(ios_built.library.is_file());
 
     // 5. Type error in app.kt must be refused by `check_kotlin_native`.
     fs::write(

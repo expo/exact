@@ -737,6 +737,19 @@ impl Package<'_> {
         self.compile_native(release, source, None)
     }
 
+    /// Compile an edit with the current package's target, deployment minimum and plans.
+    pub fn build_kotlin_edit(
+        &self,
+        compiler: &mut KotlinNativeDevCompiler,
+        _lock: &crate::WorkLock,
+    ) -> Result<Built, String> {
+        self.compile_native(
+            false,
+            &self.app.join(Language::Kotlin.file_name()),
+            Some(compiler),
+        )
+    }
+
     fn compile_native(
         &self,
         release: bool,
@@ -855,7 +868,11 @@ impl Package<'_> {
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
-            worker.exec_in_worker(&args, &tools)?;
+            let jvm = match &mut worker.jvm {
+                Some(jvm) => jvm,
+                slot => slot.insert(Worker::spawn(self.work, &tools)?),
+            };
+            jvm.exec_in_worker(&args, self.work, &tools)?;
         } else {
             run(cmd, "compile app.kt (Kotlin/Native)")?;
         }
@@ -1020,36 +1037,19 @@ public final class ExactKotlinNativeDevWorker {
 
 /// Session-owned warm JVM worker that runs `K2Native` in-process with prebuilt stdlib/SDK static
 /// caches and incremental compilation for repeated `app.kt` edits on macOS and iOS (P12).
+#[derive(Default)]
 pub struct KotlinNativeDevCompiler {
+    jvm: Option<Worker>,
+}
+
+struct Worker {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
-    root: PathBuf,
-    work: PathBuf,
-    target: String,
 }
 
-impl KotlinNativeDevCompiler {
-    pub fn start(root: &Path, work: &Path, target: &str) -> Result<Self, String> {
-        let _lock = lock_work(work)?;
-        let tools = find_kotlin_native_tools(&[])?;
-        let kn_target = kn_target_for(target)?.to_owned();
-        let _ = ensure_exact_app_native_klib(root, work, &tools, &kn_target, true)?;
-        let (child, stdin, stdout) = Self::spawn_worker(work, &tools)?;
-        Ok(Self {
-            child,
-            stdin,
-            stdout,
-            root: root.to_owned(),
-            work: work.to_owned(),
-            target: target.to_owned(),
-        })
-    }
-
-    fn spawn_worker(
-        work: &Path,
-        tools: &KotlinNativeTools,
-    ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>), String> {
+impl Worker {
+    fn spawn(work: &Path, tools: &KotlinNativeTools) -> Result<Self, String> {
         let worker_dir = work.join("kotlin-native-dev-worker");
         fs::create_dir_all(&worker_dir).map_err(|e| format!("{}: {e}", worker_dir.display()))?;
         let stamp = fingerprint(
@@ -1109,10 +1109,19 @@ impl KotlinNativeDevCompiler {
                 .take()
                 .ok_or("Kotlin/Native dev worker stdout unavailable")?,
         );
-        Ok((child, stdin, stdout))
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+        })
     }
 
-    fn exec_in_worker(&mut self, args: &[String], tools: &KotlinNativeTools) -> Result<(), String> {
+    fn exec_in_worker(
+        &mut self,
+        args: &[String],
+        work: &Path,
+        tools: &KotlinNativeTools,
+    ) -> Result<(), String> {
         let line = format!("{}\n", args.join("\t"));
         for attempt in 0..2 {
             let sent = self
@@ -1137,38 +1146,14 @@ impl KotlinNativeDevCompiler {
                 }
             }
             if attempt == 0 {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-                (self.child, self.stdin, self.stdout) = Self::spawn_worker(&self.work, tools)?;
+                *self = Self::spawn(work, tools)?;
             }
         }
         Err("Kotlin/Native dev worker exited unexpectedly".into())
     }
-
-    /// Recompiles `app.kt` inside the warm `K2Native` JVM worker into a static archive (or
-    /// dylib) exporting `exact_library_kotlin`.
-    pub fn compile_edit(
-        &mut self,
-        app: &Path,
-        plans: &ContractPlans,
-        crate_type: CrateType,
-    ) -> Result<Built, String> {
-        let _lock = lock_work(&self.work)?;
-        let (root, work, target) = (self.root.clone(), self.work.clone(), self.target.clone());
-        Package {
-            app,
-            root: &root,
-            work: &work,
-            target: &target,
-            crate_type,
-            env: &[],
-            plans: Some(plans),
-        }
-        .compile_native(false, &app.join(Language::Kotlin.file_name()), Some(self))
-    }
 }
 
-impl Drop for KotlinNativeDevCompiler {
+impl Drop for Worker {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
