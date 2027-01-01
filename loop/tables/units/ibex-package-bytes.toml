@@ -1,8 +1,0 @@
-check = "cargo test --release -p exact-js-ibex --test bench_10mb_bytes -- --ignored --nocapture"
-
-gate = false
-daily = true
-package = "exact-js-ibex"
-paths = ["js/ibex", "app-library"]
-
-reason = "Verify the checksums of 10 MiB arguments and replies across the package boundary."

@@ -207,6 +207,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
+| [`files`](#keep-files-between-launches) | macOS | `storage.files`, `fs.read app:/tmp` | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | `process-speech` | macOS 14.2+ | `device.system-audio-recording`, `speech.recognize` | `NSAudioCaptureUsageDescription`, `NSSpeechRecognitionUsageDescription` |
 | `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
@@ -2638,6 +2639,39 @@ when the file was already absent.
 A name has 1 to 191 ASCII letters, digits, hyphens, underscores or dots.
 Start with a character other than a dot. Ordinary apps share one directory
 across logins. Keep credentials in the account host.
+
+On macOS, use `exact module install files` for the paths that
+[`exact:http` uploads](https://exact.expo.dev/docs/learn/typescript#send-an-app-file).
+This works with a local collection too. Add `"storage.files"` and
+`"fs.read app:/tmp"` to `grants` in `app.json`. Pass the `path` of a picked
+file to this named source in `app.ts`.
+
+```ts
+import { copyFile, fileSize, readFile } from "local/files";
+
+export async function saveClip(path: string): Promise<number> {
+  const destination = "app:/data/clip";
+  await copyFile({ path, destination });
+  const size = await fileSize({ path: destination });
+  if (size === 0) return 0;
+  const header = await readFile({ path: destination, start: 0, end: 1 });
+  return header[0];
+}
+```
+
+- `readFile` returns a `Uint8Array`. Give whole byte offsets from zero up to
+  the file size. The end is exclusive. Offsets and the result of `fileSize`
+  must fit in a JavaScript safe integer. Read or write at most 1 MiB per call.
+- `await atomicWriteFile({ path, data })` replaces a file with a
+  `Uint8Array`. Both writes and copies publish the new file in one rename.
+  A copy streams the contents and can exceed 1 MiB.
+- Write under `app:/data/` or `app:/cache/`. Use `await mkdir({ path })`
+  for each subfolder, parent first. It returns `true` when it creates the
+  folder and `false` when the folder already exists. A file or link at
+  that path raises an error. All operations refuse links.
+- `await rm({ path })` removes a file or empty folder and returns false
+  for a missing entry in an existing folder. For a pick it releases the
+  session copy. The original stays where the person chose it.
 
 ### Share files between iOS apps
 
@@ -8600,15 +8634,18 @@ If the app also ships on another platform, [use the module on iOS
 only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
 and the web, call `subscribePush()` for one registration result.
 
-Local reminders need no push grant. In a standalone iOS, macOS or Android app
-without collections, use `scheduleLocal` with `notifications.deliver` to show a
+Local reminders need no push grant. On macOS with or without a local
+collection, or in a standalone iOS or Android app without collections,
+use `scheduleLocal` with `notifications.deliver` to show a
 reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
 leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
 [Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
-needs the same grant. `exact check` refuses a set time on both.
+needs the same grant. Linux and Windows also accept a
+[set time](PACKAGES.md#remind-at-a-set-time). On Linux the app must run to
+show the reminder.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,
@@ -9444,6 +9481,47 @@ for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
 new binary.
 
+**Finish a background URLSession wake on iOS.** In a standalone iOS build,
+declare both `requires app.launch` and `requires app.background-url-session`
+in the Swift module and approve both names in the app's `grants`. Rebuild
+the app. Register in `launch()` so the observer is ready even when iOS
+starts the process without opening a window.
+
+```swift
+private var finishWake: (@MainActor () -> Void)?
+
+func launch() {
+  NotificationCenter.default.addObserver(
+    self, selector: #selector(wake(_:)),
+    name: .init("ExactBackgroundURLSession"), object: nil)
+}
+
+@objc private func wake(_ note: Notification) {
+  guard note.object as? String == "org.example.photos",
+    let claim = note.userInfo?["claim"] as? @MainActor () -> (@MainActor () -> Void)?,
+    let finish = claim()
+  else { return }
+  finishWake = finish
+  reconnectUploads()
+}
+
+func uploadsFinished() {
+  let finish = finishWake
+  finishWake = nil
+  finish?()
+}
+```
+
+In this example, `reconnectUploads()` reuses the session or recreates it
+with the same identifier and delegate. Call `uploadsFinished()` on the main
+actor from `urlSessionDidFinishEvents(forBackgroundURLSession:)`. Finish
+also if reconnection fails. Remove the observer in `destroy()`.
+
+Claim only your own identifier, synchronously during the notification.
+Only the first claim succeeds. The host completes an unclaimed wake when
+the notification returns. Compiled transfers reserve the identifier
+`exact.app.transfers.<bundle identifier>` when linked.
+
 On macOS, a Swift module can use the same grant and `launch()` method to
 start a crash reporter before the first window opens. The method runs once
 per process, after any launch parts listed in the manifest. The first window
@@ -9601,11 +9679,18 @@ the prompt if the person has already granted or denied access to sleep data.
   seconds, or when iOS ends the app's time, pending calls are cancelled and
   the result is `false`.
 - The handler has no access to the app's state. It can await the `async`
-  operations of `local/*` packages, but not `fetch`. They run on a new instance
-  of the module, so keep what both need outside it, such as in `UserDefaults`,
-  or in an App Group for a widget.
+  operations of `local/*` packages. They run on a new instance of the module,
+  so keep what both need outside it, such as in `UserDefaults`, or in an App
+  Group for a widget.
+- The handler can also call `fetch` from `exact:http` under the app's
+  `net.fetch` grants.
+- To update an iPhone widget that `widgets` in `app.json` declares without
+  opening a window, the handler can
+  [return the widget's dated entries](https://exact.expo.dev/docs/reference/app-json/system-integration#background-tasks-on-ios).
+  It must be the source of the root resource that the widget names in
+  `refresh`.
 - Only the module object whose `launch()` ran can run a task. The build
-  refuses the task when no module requires `app.launch`, and refuses all
+  refuses the task when no module requires `app.launch`, and refuses `app.ts`
   background tasks in an app with `delivery.json`.
 
 ## Open a link in the app
@@ -9640,9 +9725,9 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
-let one Swift provider map the selected item to a route.
+For **Spotlight results**, let one Swift provider map the selected item
+to a route. On macOS, the app can have a local collection. On iOS, build
+a standalone app without collections, `worlds` or Canvas drawers in `data/`.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.

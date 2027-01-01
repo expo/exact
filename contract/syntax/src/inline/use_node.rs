@@ -319,9 +319,13 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
 }
 
 #[inline(never)]
-fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<Node>>) {
-    let mut default_nodes = Vec::new();
-    let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+fn split_slot_children(children: &Nodes) -> (Nodes, BTreeMap<String, Nodes>) {
+    let section = |node: &Node| matches!(node, Node::Section { .. });
+    if !children.iter().any(section) {
+        return (children.clone(), BTreeMap::new());
+    }
+    let mut default_nodes = Nodes::new();
+    let mut named: BTreeMap<String, Nodes> = BTreeMap::new();
     for ch in children {
         if let Node::Section {
             name,
@@ -468,11 +472,11 @@ fn prepare_use<'a>(
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
-    let call = (!grouped && !unknown && children.is_empty())
-        .then(|| ctx.call(index, args, &child_subst))
+    let call = (!grouped && !unknown)
+        .then(|| ctx.call(index, (args, children), &child_subst, subst))
         .flatten();
     if let Some(call) = &call {
-        if ctx.repeat_call(call, *span, out) {
+        if ctx.repeat_call(call, Some(*span), out) {
             return None;
         }
         ctx.begin_draw();
@@ -629,6 +633,7 @@ fn prepare_use<'a>(
     // for the child's derive `a`.
     // A resolved derive reads no other derive by name, so every
     // one is substituted against the same props, states and actions.
+    let store_calls = ctx.store_calls;
     let records = ctx.records;
     let derives = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
         Rc::clone(cached)
@@ -657,6 +662,14 @@ fn prepare_use<'a>(
     };
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let mut action_visits = BTreeMap::new();
+    super::store::bind_statuses(
+        c,
+        n,
+        &child_subst,
+        &mut lifted_resources,
+        &mut action_visits,
+        &mut captures,
+    );
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()
@@ -941,6 +954,7 @@ fn prepare_use<'a>(
         };
         let mut base = Subst::new(map, records)
             .with_value_only(&value_names)
+            .with_kept(store_calls)
             .with_resources(resources);
         derives
             .iter()
@@ -972,9 +986,21 @@ fn prepare_use<'a>(
     };
     let mut actions = Vec::with_capacity(c.actions.len());
     if let Some(mut scope) = action_data {
-        for (p, _, source) in &captures {
+        // A copied action has no frame from which UIKit can prove the IDs.
+        // A literal prop is independent of the handler's position.
+        let panel = c.actions.iter().any(|a| {
+            super::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        });
+        for (p, value, source) in &captures {
             if !source.is_empty() {
-                scope.insert(source.clone(), Expr::Ident(p.name.clone(), p.span));
+                let input = if panel && matches!(value, Expr::Str(..)) {
+                    value.clone()
+                } else {
+                    Expr::Ident(p.name.clone(), p.span)
+                };
+                scope.insert(source.clone(), input);
             }
         }
         for st in &c.states {
@@ -1128,6 +1154,7 @@ fn prepare_use<'a>(
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
+        .with_kept(store_calls)
         .with_resources(&lifted_resources);
     if lift_tasks {
         let Some(wrappers) =

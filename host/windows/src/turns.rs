@@ -421,6 +421,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             host.pointer_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
+        Input::FieldDown(px, py, held) => {
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.field_down_with(hit, at, held)?;
+        }
+        #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
             let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             host.pointer_move_with(hit, at, held, button)?;
@@ -471,6 +476,16 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 return Ok(false);
             }
         }
+        #[cfg(feature = "forms")]
+        Input::Release(code, key, held) => {
+            let mut text = [0; 4];
+            let name = key.as_ref().map_or("", |key| key.text(&mut text));
+            if host.release_key(code.into(), name, held)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
+        #[cfg(feature = "forms")]
+        Input::KeysLeft => host.forget_keys(),
         #[cfg(feature = "tray")]
         Input::Typed(key, held, repeat) => {
             let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;

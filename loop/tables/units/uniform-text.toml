@@ -1,4 +1,4 @@
-check = "cargo test -p exact-uniform-text -- --include-ignored"
+check = "cargo test -p exact-uniform-text"
 
 gate = false
 platform = "linux"

@@ -147,6 +147,32 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
+In a native iOS or macOS toolbar, name an icon button with `aria-label`. If its only child is a fixed symbol such as `image "symbol:ellipsis"`, you can mark the image `aria-hidden=true`. To request a point size, give `width` and `height` the same positive number, as in `width=24 height=24`. Omit both when you set `font-size` or want the system size. The bar still sets the tap target.
+
+This iOS header button opens a menu. Put `press` on the menu action and `popovertargetaction="show"` on the opener.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggleFavorite:
+    favorite = !favorite
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button popovertarget="event-detail-menu" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+          column id="event-detail-menu" popover="auto" role="menu" aria-label="Event actions":
+            button role="menuitem" press=toggleFavorite popovertarget="event-detail-menu" popovertargetaction="hide":
+              text (favorite ? "Remove from favorites" : "Add to favorites")
+          if favorite:
+            text "Favorite"
+```
+
 Set [`-exact-control-size`](#set-the-size-of-a-control) on a button or a group of controls.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
@@ -408,7 +434,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, macOS and the web, the field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
+Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, Linux, macOS, Windows and the web, the field shows the first hint that fits, or the last if none fits. Android, Linux and Windows measure the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. Without a `font-size`, an `input` in a GTK window has the font and size of the system’s theme, and the field chooses for that font. Screen readers get the hint that the field shows. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -420,7 +446,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-On hosts without fitting, including Linux, Windows and the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
+On hosts without fitting, such as the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
 
 You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
@@ -1175,7 +1201,20 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+On Linux and Windows, the arrows, Home, End and typing also reach the rows that a virtualized list has not mounted, and the list scrolls to the item. Use one virtualized list in the group, without sections.
+
+```contract
+component App:
+  state town = "Town 1"
+  action pick(name: string):
+    town = name
+  view:
+    list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
+      for n in range(1000) key=n:
+        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+```
+
+On macOS, iPad and Android, write the keys yourself for a virtualized list. On every host, write them for a virtualized tree whose rows give their depth in `aria-level`. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 

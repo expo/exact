@@ -9,6 +9,9 @@
 //! verifies all 20 `PHONE <check> OK:` lines on a freshly created and deleted arm64-v8a Android
 //! emulator.
 
+#[path = "../../../tools/browser/cargo.rs"]
+mod cargo;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -948,13 +951,24 @@ val exactApp = exactExport(
 #[ignore = "builds standalone release Kotlin Android APK (dev.exact.appcode) and verifies all 20 checks on a fresh emulator"]
 fn kotlin_standalone_release_phone_check_on_android_emulator() {
     let root = repo_root();
-    let tools = kotlin_emulator::build_host_tools(&[
+    let tools = cargo::artifacts(Command::new("cargo").args([
+        "build",
+        "--offline",
+        "--manifest-path",
+        root.join("Cargo.toml").to_str().unwrap(),
+        "--profile",
+        "host-dev",
+        "--bins",
+        "-p",
         "exact-android-tool",
+        "-p",
         "contract",
+        "-p",
         "exact-core-link",
+        "-p",
         "exact-js-ts-build",
-    ]);
-    let tool_bin = tools.join("exact-android-tool");
+    ]));
+    let tool_bin = &tools["exact-android-tool"];
 
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("phone-check-kotlin");
@@ -983,7 +997,7 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
 
     // 1. Resolve Maven dependencies and write kotlin.lock.json.
     let tmp_so = work_dir.join("dev-lock.so");
-    let lock_out = Command::new(&tool_bin)
+    let lock_out = Command::new(tool_bin)
         .args(["build-app-code"])
         .arg(&app_dir)
         .arg(&work_dir)
@@ -1015,7 +1029,7 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         }
     }
     fs::copy(
-        tools.join("exact-ts-build"),
+        &tools["exact-ts-build"],
         ts_tools_dir.join("bin/exact-ts-build"),
     )
     .expect("stage exact-ts-build");
