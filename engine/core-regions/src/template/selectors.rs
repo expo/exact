@@ -243,9 +243,25 @@ impl Forest {
     }
 
     pub fn selected_keys(&self, p: &Plan, region: u32, scope: &dyn Scope) -> Option<Vec<String>> {
+        self.selected_rows(p, region, scope, None)
+            .map(|rows| rows.keys)
+    }
+
+    /// In a complete, stationary range keyed by its item, the key is also
+    /// the position. A window or a sibling site only has identities.
+    pub fn selected_rows(
+        &self,
+        p: &Plan,
+        region: u32,
+        scope: &dyn Scope,
+        retained: Option<usize>,
+    ) -> Option<SelectedRows> {
         let (slots, changes) = scope.slot_changes()?;
         let mut cache = self.selectors.get_or_init(Box::default).slots.borrow_mut();
         let mut keys = Vec::new();
+        let mut spans = Vec::new();
+        let mut visits = 0usize;
+        let mut checked_range = false;
         for (&id, after) in changes {
             let read = cache
                 .entry((region, id))
@@ -265,17 +281,38 @@ impl Forest {
                     }
                     source.value.as_number()
                 })?;
-                // Bound lookup work even for a jump across the entire collection.
-                if keys.len().saturating_add(a.abs_diff(b) as usize) > 64 {
-                    return None;
-                }
-                for i in a.min(b)..a.max(b) {
-                    keys.push(crate::key_identity(&Value::Number(f64::from(i)))?);
+                let interval = a.min(b)..a.max(b);
+                if let Some(len) = retained {
+                    // Even an empty intersection proves no retained row crossed this edge.
+                    checked_range = true;
+                    let clip = |i: i32| (i.max(0) as usize).min(len);
+                    let span = clip(interval.start)..clip(interval.end);
+                    if !span.is_empty() {
+                        visits = visits.saturating_add(span.len());
+                        // Overlapping comparisons can reach the same rows. Bound
+                        // the work of visiting them before the caller deduplicates.
+                        if visits >= len {
+                            return None;
+                        }
+                        spans.push(span);
+                    }
+                } else {
+                    if keys.len().saturating_add(interval.len()) > 64 {
+                        return None;
+                    }
+                    for i in interval {
+                        keys.push(crate::key_identity(&Value::Number(f64::from(i)))?);
+                    }
                 }
             }
         }
-        (!keys.is_empty()).then_some(keys)
+        (checked_range || !keys.is_empty()).then_some(SelectedRows { keys, spans })
     }
+}
+
+pub struct SelectedRows {
+    pub keys: Vec<String>,
+    pub spans: Vec<core::ops::Range<usize>>,
 }
 
 fn jump(op: Opcode) -> bool {

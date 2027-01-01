@@ -1301,14 +1301,48 @@ fn a_scaled_range_visits_only_keys_crossing_the_threshold() {
 "#,
     );
     let work = |s: &Session| s.state.as_ref().unwrap().evaluations;
-    let before = work(&pair[0]);
-    step(&mut pair, 0, &[Value::Number(1.)]);
-    assert_eq!(work(&pair[0]) - before, 4);
-    for n in [0., 11., 64., 65., 65.25, 128., 0.] {
+    // The two branches interleave keys. Each position that crosses the
+    // threshold can reach two rows, each with a container and its text.
+    for (n, rows) in [(1., 2), (0., 2), (32., 64), (65., 67), (98., 66), (65., 66)] {
+        let before = work(&pair[0]);
+        step(&mut pair, 0, &[Value::Number(n)]);
+        assert_eq!(work(&pair[0]) - before, 2 * rows, "show {n}");
+    }
+    for n in [0., 11., 64., 65., 65.25, 128.] {
         step(&mut pair, 0, &[Value::Number(n)]);
     }
+    let before = work(&pair[0]);
+    step(&mut pair, 0, &[Value::Number(200.)]);
+    assert_eq!(work(&pair[0]), before);
+    step(&mut pair, 0, &[Value::Number(0.)]);
     step(&mut pair, 1, &[Value::Number(17.)]);
     step(&mut pair, 0, &[Value::Number(10.)]);
+}
+
+#[test]
+fn overlapping_ranges_and_a_selected_key_visit_each_row_once() {
+    let mut pair = sessions(
+        r#"component App:
+  state shown = 0
+  state picked = 200
+  action show(n: number, id: number):
+    shown = n
+    picked = id
+  view:
+    column:
+      for i in range(256) key=i:
+        row:
+          text (i < shown ? "past" : "future")
+          text (i >= shown - 8 ? "recent" : "old")
+          text (i == picked ? "on" : "off")
+"#,
+    );
+    for (n, id) in [(72., 7.), (0., 200.)] {
+        let before = pair[0].state.as_ref().unwrap().evaluations;
+        step(&mut pair, 0, &[Value::Number(n), Value::Number(id)]);
+        // Both spans and key 7 lie in 0..72. Only key 200 adds another row.
+        assert_eq!(pair[0].state.as_ref().unwrap().evaluations - before, 73 * 4);
+    }
 }
 
 #[test]
