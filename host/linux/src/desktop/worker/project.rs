@@ -274,7 +274,6 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
-    #[cfg(feature = "surfaces")]
     let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
@@ -356,7 +355,7 @@ pub(super) fn project<const MOTION: bool>(
                         node,
                         generation: item.node.generation,
                     },
-                    dark: palette.dark,
+                    palette,
                     opacity: meta.opacity,
                     motion: motion.transpose().unwrap_or_else(|why| {
                         unread.get_or_insert(why);
@@ -489,6 +488,10 @@ pub(super) fn project<const MOTION: bool>(
                     .then(|| nearest(layers::hears_pointer))
                     .flatten()
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "commands")]
+                captures: path
+                    .clone()
+                    .any(|id| companion.node(id).is_some_and(|m| m.pointer.captures)),
                 #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
                 hovers: path
@@ -616,7 +619,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     child,
                     &mut text,
                     target.visit,
@@ -655,7 +658,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     node,
                     &mut text,
                     target.visit,
@@ -839,6 +842,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !meta.has_press
                     && !layers::hears_pointer(&meta)
+                    && !layers::captures(&meta)
                     && !layers::asks_context(&meta)
                     && around.is_none()
                     && !bound

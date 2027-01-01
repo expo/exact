@@ -299,7 +299,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             #[cfg(exact_bottom_bar)]
-            if kind == Kind::Scroll {
+            if bottom_bar::takes_space(kind) {
                 bottom_bar::reserve(&core.reader(), row, node, sides);
             }
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
@@ -360,8 +360,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like =
-                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like = crate::carried::draws_text(kind)
+                || (cfg!(exact_native) && kind == Kind::Button)
+                || typeset::underlines_inside(kind, style);
             #[cfg(exact_platform_paint)]
             helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
@@ -1033,6 +1034,20 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, exact_scene::BoxEdges::new(node, extend));
             }
         }
+        // The Apple image companion supplies the image later. Its font belongs
+        // to the core snapshot that the bar and the button both read.
+        #[cfg(not(exact_canvas_images))]
+        if SELECT & exact_core_plan::IMAGES != 0 && site.node_type == NodeType::Image as u8 {
+            if let Some(layout) = row.layout.filter(|l| l.text.font()) {
+                if row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"))
+                {
+                    side(sides, Font::new(node, layout.text.size(layout.font_size)));
+                }
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1134,6 +1149,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
                 &self.plan,
+                #[cfg(exact_drawing_limits)]
+                |element, limit| self.report_outline_limit(node, &row.properties, element, limit),
                 self.uikit,
                 sides,
                 node,

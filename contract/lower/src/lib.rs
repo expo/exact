@@ -34,7 +34,7 @@ pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
-pub use bundled::{image_svg_paths, visit_image_sources, SvgImages};
+pub use bundled::{image_svg_paths, may_select_svg, visit_svg_images, SvgImages};
 mod button_spinner;
 mod buttons;
 mod cells;
@@ -90,6 +90,7 @@ pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
 mod fieldset;
+mod findings;
 mod font_axes;
 mod fonts;
 use fonts::{DeclaredFont, FontUse};
@@ -129,6 +130,7 @@ mod overflow;
 mod pages;
 pub mod params;
 mod plurals;
+pub use plurals::message_edits;
 mod popover_surface;
 mod region_nodes;
 mod repeats;
@@ -805,6 +807,10 @@ fn lower_body<'a>(
             l.b.mutation_refreshes(id, &refreshes);
         }
     }
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     for (i, a) in root.actions.iter().enumerate() {
         // Tool callers use the plan's names. Only the body needs the
         // inliner's suffix to distinguish bindings (LLP 1089).
@@ -830,7 +836,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
-        l.visit_asks(&a.body, root, &mut writes)?;
+        l.visit_asks(&a.body, root, &scope, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -840,10 +846,6 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let mut scope = types.component_scope(root, root_types);
-    if let Some(routes) = &file.routes {
-        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
-    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {

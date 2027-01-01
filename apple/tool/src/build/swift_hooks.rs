@@ -589,6 +589,7 @@ pub(super) struct SwiftHooks {
     pub symbol_paint: bool,
     pub symbol_replace: bool,
     pub symbol_modes: bool,
+    pub button_symbols: bool,
     pub symbol_scale: bool,
     pub symbol_value: bool,
     pub reader: Option<super::reader::Reader>,
@@ -596,8 +597,10 @@ pub(super) struct SwiftHooks {
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
+    pub native_measure: bool,
     pub native_controllers: bool,
     pub widget_back: bool,
+    pub bar_space: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
@@ -1175,7 +1178,7 @@ struct HistoryPop {
         ]
         .map(|(linked, call)| swift(linked, call, ""))
         .concat();
-        let button = match (self.button, self.images) {
+        let button = match (self.button, self.button_symbols) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
             _ => "",

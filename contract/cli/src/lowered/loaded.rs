@@ -59,7 +59,11 @@ pub(super) fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
+    if host == Some("watchos") {
+        // Every Watch package operation goes through the linked Swift provider.
+        carry_package_calls(&mut file, sources.selected.as_deref_mut());
+    } else if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host
+    {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         } else {
@@ -85,11 +89,15 @@ pub(super) fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            // The message holds every error, and the first with a value in the file gives the place.
-            let mut spans = errors
-                .iter()
-                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
-            if let Some(span) = spans.next() {
+            // A missing member has no token. Point at the object that needs it.
+            if let Some(span) = errors.iter().find_map(|e| {
+                let pointer = if e.code == "manifest-required" {
+                    e.pointer.rsplit_once('/')?.0
+                } else {
+                    &e.pointer
+                };
+                Manifest::span_of(&bytes, pointer)
+            }) {
                 failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }
@@ -161,7 +169,10 @@ pub(super) fn compile_loaded_once(
     // An untargeted test runs the actor itself for either kind of collection.
     let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
-    let device_actor = common || requested_host == Some("linux");
+    let device_actor = common
+        || requested_host == Some("linux")
+        || (requested_host == Some("macos")
+            && file.collections().iter().all(|c| c.served.is_none()));
     let streams = manifest.json.get("event_streams").is_some();
     let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
@@ -624,6 +635,16 @@ pub(super) fn compile_loaded_once(
             costs.as_mut(),
         ),
     };
+    if host == Some("android") {
+        let plan = compiled.as_ref().ok().map(|(lowered, _)| match lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(collection, _) => collection.plan(),
+        });
+        let errors = sources::check_android_images(&file, &app_root, plan);
+        if !errors.is_empty() {
+            return Err(errors.into_iter().map(|e| sources.resolve(e)).collect());
+        }
+    }
     // An earlier try can leave errors that are not this result's.
     if let (Err(all), Some(errors)) = (&compiled, finalization_errors) {
         if all.iter().any(|e| e.id == ACCOUNT_REFUSED) {

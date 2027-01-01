@@ -745,6 +745,8 @@ section    = "props" block( param [ "=" expr ] NL )
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
            | "provide" block( NAME [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
@@ -854,6 +856,8 @@ Write the type of a state when its first value does not say it, as in `state ite
 
 `exact check windows` refuses `restore` (`lower-window-restore`), and so do a tvOS build and the Contract of a watch app. Use an ordinary state there.
 
+To [check for pending saves before leaving](windows.md#finish-work-before-a-window-closes), declare `saving: bool = any` under `collect:` in the root. In each editor, write `saving = pending(saved)` under `report:`. The root's `beforeunload` action sees true if any mounted editor reports true. With no reports it sees false.
+
 ### Resources and mutations
 
 ```text
@@ -940,7 +944,7 @@ component App:
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
 | `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
-| `refreshes a, b` | Asks these resources of the same component again after a reply or a failure. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
+| `refreshes a, b` | Asks the named resources again after a reply or a failure. Name a local resource or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
@@ -1005,7 +1009,7 @@ option   = "wait" "=" ( "frame" | "update" | "scrollend" | "idle" )
          | "tolerance" "=" NUMBER ;
 ```
 
-A task holds one timer, and its action takes no parameters. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
+A task holds one timer. It calls a local action, an action prop or an injected action with no arguments. A literal duration is a whole number of milliseconds from 1 to 4,294,967,295. Write `2000`, `2000ms` or `2s` for two seconds.
 
 ```contract
 component App:
@@ -1455,10 +1459,10 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. The same rule applies to a child that supplies the page element. Outside a tab panel, a child inside that element needs its own state and a component frame, which cannot hold a mutation or a data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
-Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
+Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
 In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
@@ -1477,7 +1481,7 @@ Its timers and requests do not wait for the tab to be selected, and they continu
 
 #### A read per keyed row
 
-Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+Give each row a unique key. In the component that owns the request, use `match` to show the answer or a retry button. If the rows move after a failure, **Retry 2** still asks for item 2 alone.
 
 ```contract
 source load(id: number) -> string:
@@ -1486,21 +1490,33 @@ source load(id: number) -> string:
 component App:
   state ids = [1, 2]
   view:
-    column:
+    scroll width="100%" height="100%":
       for id in ids key=id:
         Item(id=id)
 
 component Item(id: number):
   resource name = load(id) as shape string
+  action reload:
+    refresh name
   view:
-    text name
+    match name:
+      case Ok(value):
+        text value
+      case Pending:
+        text "Loading"
+      case Failed(error):
+        button `Retry ${id}` press=reload
 ```
+
+Swapping two rows keeps both requests. Removing a key cancels its request and discards its answer. Adding that key again starts a fresh read. If the resource has a `when` condition, add `case Idle` for when the condition is false. While it is false, `refresh name` sends no request.
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
 A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
 
-`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
+`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
+
+Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 
@@ -1800,6 +1816,8 @@ component App:
 ```
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
+
+Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 2,048 segments. Moves and closes count. The text and the encoded outline must each fit in 64 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
@@ -2147,7 +2165,7 @@ Android sends them from a focused text field, or a `canvas` or `view` with `tabi
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdowncapture` | Any element | | `PointerEvent` | Web, iOS, macOS and Android, [before the child hears the press](interactions.md#track-one-hold). On native hosts put the listener around a text field, native view, `iframe` or inline text. |
+| `pointerdowncapture` | Any element | | `PointerEvent` | Web, iOS, macOS, Android, Linux and Windows, [before the child hears the press](interactions.md#track-one-hold). On native hosts put the listener around a text field, native view, `iframe` or inline text. |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. iOS on a [button, box, range or text](interactions.md#track-one-hold). Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. [Linux](interactions.md#track-one-hold): as Android, and not inside a button or a link |
 | `pointercancel` | Any element | | `PointerEvent` | Web, macOS. iOS on a button, box, range or text. Android, Windows and Linux: as `pointerdown` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) or `PointerEvent` | All six accept `PointerEvent`. The web, iOS, macOS, Linux and Windows accept `HoverEvent`, including on text inside other text. On Android, the canvas sends `hover` only to handlers that take the pointer. A module’s native view can send the boolean alone. Android refuses the pointer on a text field, an `iframe`, a native view or a `text` inside another `text`. |
@@ -2219,8 +2237,8 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `dragstart` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
 | `dragend` | A `link` with `draggable` and `dataTransfer` | | `DragEvent`, with only `types` and [`dropEffect`](interactions.md#drag-and-drop) filled in | iOS, macOS, Android, Linux. iOS, macOS and Linux send the record. |
-| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a target for files or a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
-| `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS, Android and Linux require `dropAccept`. For a type of your app, Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
+| `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a target for files or a drag source in the same app. Windows needs an element with `drop`. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
+| `drop` | A drop target | | `DragEvent` | On iOS, omitting `dropAccept` takes any typed item from this session. For files use `dropAccept="x-exact/file"`. macOS, Android, Linux and Windows require `dropAccept`. For a type of your app, Linux needs a drag source in the same app. Windows takes [files, text and links](interactions.md#take-files-text-and-links-on-windows) from other apps, and no type of your app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` (omit `display="flex"` and `flex-direction="row"`) | `item: string`, `before: string?` | `ReorderEvent` | All five |
 | `reorderdrop` | A virtualized `list` with `display="flex"` and `flex-direction="row"` | `item: string`, `before: string?` | `ReorderEvent` | Standalone iOS and macOS |
 | `reorderdrop` | A vertical virtualized `list` whose `bind` selects [several rows](interactions.md#drag-and-drop) | `keys: string[]`, `before: string?` | `ReorderEvent` | iOS, macOS |
@@ -2238,7 +2256,7 @@ During a drag, macOS checks up to 200 items for folders and file types. An unkno
 
 A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
-On Linux the same target takes files from the file manager, and `error` works as on macOS. See [what a Linux window takes](interactions.md#drag-and-drop).
+On Linux the same target takes files from the file manager, and `error` works as on macOS. See [what a Linux window takes](interactions.md#drag-and-drop) and [what a Windows window takes](interactions.md#take-files-text-and-links-on-windows).
 
 On Android the same target takes files dragged from another app. If Android denies access to the files or a copy fails, the target receives `dragleave`, then its `error` action receives `"copy-failed"` once, and `drop` never runs. A file of the wrong type sends `dragleave` without `error`. Removing the target during the copy discards the result. See [files from other apps on Android](interactions.md#drag-and-drop).
 
@@ -2314,7 +2332,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | An optional `ImageLoadEvent` on an `image`. An `iframe` passes no record. | On an `image`, web, iOS, macOS, Android, Linux and Windows. On an `iframe`, Android, web previews, standalone iOS and macOS apps, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target for files | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS, Android and Linux on a [drop target for files](#drag-drop-and-reorder). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a drop target | `message: string` | All five and Windows on an `image`. Web, Android and standalone iOS and macOS on a `video` or `audio`. Linux and Windows on a `video`. Web, iOS, macOS, Android, Linux and Windows on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Android, iOS, Linux, macOS and Windows on a [file `input`](#records-and-lists), and the web on one with `webkitdirectory`. macOS, Android, Linux and Windows on a [drop target for files](#drag-drop-and-reorder), and Windows on one for [text or links](interactions.md#take-files-text-and-links-on-windows). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `waiting` | `video`, `audio` | | Web. Standalone iOS and macOS on an `audio`. |
 | `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
@@ -3206,8 +3224,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
-| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
-| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
+| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
+| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |
@@ -3268,7 +3286,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All six |
-| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
+| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | All six |
 | `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Android, Linux, Windows, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |

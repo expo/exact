@@ -13,7 +13,7 @@ use std::fmt::Write;
 mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
-use css::{push_fill, push_insets};
+use css::{push_fill, push_insets, push_surface};
 pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
@@ -77,6 +77,11 @@ impl DialogWidgets {
         let hovered = Rc::<crossing::Crossing>::default();
         #[cfg(feature = "commands")]
         let trail = Rc::<contacts::Trail>::default();
+        // A press on them is in this dialog, also if the dialog itself does not hear it.
+        #[cfg(feature = "commands")]
+        for widget in [self.card.upcast_ref(), self.backdrop.upcast_ref()] {
+            contacts::show(widget, target, self.content.upcast_ref());
+        }
         // With `pointer-events="none"`, the pointer is only over what the dialog holds.
         let widgets: Vec<Widget> = match ignored {
             true => vec![self.popup.clone().upcast()],
@@ -99,6 +104,10 @@ impl DialogWidgets {
             #[cfg(feature = "context-menus")]
             if layers::asks_context(meta) {
                 layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
+            }
+            #[cfg(feature = "commands")]
+            if meta.pointer.captures {
+                contacts::hear_early(widget, queue(), tx);
             }
             #[cfg(feature = "commands")]
             if meta.pointer.any() {
@@ -599,6 +608,8 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
+#[cfg(feature = "commands")]
+pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
 pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
@@ -955,6 +966,10 @@ impl Native {
             watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
         }
         #[cfg(feature = "commands")]
+        if c.meta.pointer.captures || c.around.as_ref().is_some_and(|around| around.captures) {
+            contacts::hear_early(&widget, &pointer().queue, &contacts);
+        }
+        #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
             let (over, trail) = match &kept {
                 Some(forms::Kept::Range(slide)) => (contacts::Over::Slider, slide.trail.clone()),
@@ -1157,15 +1172,22 @@ impl Native {
         let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
         let tinted = prominent && c.palette.accent.is_some();
         // GTK draws the face without an accent of the app, and the face of a disabled button.
-        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        // A flat button has the page for its ground, so its letters are the page's in the other scheme.
+        let bare = look == ButtonLook::Flat && c.palette.apart();
+        let themed = !tinted && !bare && look != ButtonLook::Raised;
         if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
                 _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
+                _ if bare && !c.enabled => (None, ColourRole::GrayText),
+                _ if bare => (None, ColourRole::CanvasText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
             };
+            if bare {
+                properties.push_str("background: none;");
+            }
             if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
                 write!(properties, "background: #{fill:08x};").unwrap();
             }
@@ -1191,17 +1213,7 @@ impl Native {
             }
             w.update_state(&[State::Expanded(Some(false))]);
         }
-        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
-        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
-            properties.push_str(
-                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
-        if c.role == Role::Menu {
-            properties.push_str(
-                "background-color: @theme_bg_color; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
+        push_surface(&mut properties, c);
         if let Some(colour) = c.material {
             properties.push_str(&format!(
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"

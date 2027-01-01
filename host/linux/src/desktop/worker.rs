@@ -136,7 +136,7 @@ pub(super) struct Inner {
 
 pub(super) struct Modal {
     pub target: Target,
-    pub dark: bool,
+    pub palette: paint::Palette,
     pub opacity: f32,
     pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
@@ -657,7 +657,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     photos
                 };
                 let pictured = rows.iter().any(|row| row.kind != 2);
-                let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
+                let mut drawings = {
+                    let palettes = palette.each(scene, surface.view.companion);
+                    vector::resolve(scene, &catalogue, vectors, palettes)?
+                };
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
                         .view
@@ -892,6 +895,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
+                    pin: appearance::pinned(surface.engine.app_scheme()),
                     edit,
                     receipt,
                     blur: host.blur(),
@@ -1390,7 +1394,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Contact(t, contact)
-                    if contact.edge.ends() && ends(*t)
+                    if contact.edge.reaches_all() && ends(*t)
                         || live(*t)
                             && (surface.view.snapshot.item(t.node))
                                 .is_some_and(|i| i.node.flags & flag::DISABLED == 0) => {}

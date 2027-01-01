@@ -30,6 +30,7 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
         } else if own.phone || saves {
@@ -205,12 +206,30 @@ extension FocusGroup {
         Ok(())
     }
 
+    pub(in crate::build) fn ibex_http(&self) -> bool {
+        !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code)
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,
             DeliveryHooks::Account { script } => script,
             DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
         }
+    }
+
+    pub(in crate::build) fn link_script_sources(
+        &self,
+        dir: &std::path::Path,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        let native = if self.app_code {
+            crate::build::app_code::sources(dir)?.join(" ")
+        } else {
+            String::new()
+        };
+        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
+        Ok(())
     }
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
@@ -223,6 +242,10 @@ extension FocusGroup {
                 self.uniform,
                 out,
             );
+        }
+        if self.tier2_text && !self.appearance {
+            // GlyphInks can link without the fallback from Style.swift.
+            out.push_str("@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? { nil }\n");
         }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
@@ -561,7 +584,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.images && self.row_recycle && self.image_companion => [include_str!("../../../swift/ImageLookahead.swift")];
             self.images && self.appearance => ["@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n"];
             self.images && !self.grouped_rows => ["@inline(__always) func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }\n"];
-            self.images && self.button => [
+            self.button_symbols => [
                 include_str!("../../../image-pipeline/ButtonSymbol.swift"),
                 "@MainActor @inline(__always) func buttonSymbolIdentityHook(_ view: SessionView, _ button: SceneButton) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }\n\
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
@@ -570,7 +593,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_modes => [include_str!("../../../image-pipeline/SymbolModes.swift")];
             self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
-            self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
+            self.symbol_replace && self.button_symbols => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
@@ -585,9 +608,22 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         // Without delivery the session view's private generic fallbacks compile to nothing.
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
+        let delivery_vectors = self.delivery != DeliveryHooks::None && self.vectors;
+        if self.checks_plan() || self.checks_script() || delivery_vectors {
+            let script = self.checks_script();
+            let vectors = self.vectors;
+            writeln!(
+                out,
+                "private let deliveryStageFiles = (script: {script}, vectors: {vectors})"
+            )
+            .unwrap();
+            out.push_str(include_str!("../../../delivery/swift/StageCheck.swift"));
+            if !self.checks_plan() {
+                out.push_str("func deliveryStageRefusal(_: Data) -> String? { nil }\n");
+            }
+        }
         swift_sources! { out;
             self.checks_plan() => [
-                include_str!("../../../delivery/swift/StageCheck.swift"),
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -603,7 +639,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
-            self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
+            delivery_vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
             out.push_str(hooks);
@@ -621,8 +657,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
         let queries =
             !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
-        let ibex_http =
-            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
@@ -637,6 +672,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         out.when(
             library_transfers,
             crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+        );
+        out.when(
+            library_transfers,
+            crate::build::http_links::LIBRARY_TRANSFER_EVENTS,
         );
         out.when(
             worker && !library_sockets,
@@ -999,7 +1038,10 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut links = String::new();
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(links.contains("func deliveryAdmitsStage("), session);
+        assert_eq!(
+            links.contains("func deliveryAdmitsStage("),
+            session || hooks.checks_script()
+        );
         assert_eq!(
             links.contains("func runsDeliveredPlan("),
             hooks.development && hooks.delivery == DeliveryHooks::View
