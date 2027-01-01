@@ -277,6 +277,9 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        if self.config.picture_cache && standalone {
+            self.own.get_or_insert(Own::Core);
+        }
         self.select_vector_features(plan);
         self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);

@@ -867,6 +867,7 @@ fn build_compiled(
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
     let local_dev = !options.release
+        && selected.picture_cache.is_none()
         && packages.declared_widgets().is_none()
         && ordinary_core
         && manifest.data_actor().is_empty()

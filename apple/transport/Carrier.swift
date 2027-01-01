@@ -71,6 +71,10 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   #endif
   /// Runs after each pump, so after each turn, also one that sends and answers nothing.
   public var pumped: (() -> Void)?
+  #if KEPT_PICTURES
+    public var keptPictures: KeptPictures!
+    private var saving: [UInt64: KeptPictures.Request] = [:]
+  #endif
   private var tasks: [UInt64: URLSessionDataTask] = [:]
   private var requests: [Int: Pending] = [:]
   private var bodies: [Int: Data] = [:], refusals: [Int: String] = [:]
@@ -429,8 +433,34 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #else
       let overrideOrigin = ""
     #endif
+    #if KEPT_PICTURES
+      let kept = keptPictures.request(raw)
+    #endif
     wire.async { [self] in
+      #if KEPT_PICTURES
+        if let kept, let decode = picture?(raw) {
+          let url = carrierText { exact_carrier_url(raw, $0) }
+          if let body = kept.lookup(url, decode: decode), let address = URL(string: url) {
+            postReply { [self] in
+              defer { exact_carrier_release(raw) }
+              guard !closed, retire(ticket) else { return }
+              let response = HTTPURLResponse(
+                url: address, statusCode: 200, httpVersion: nil, headerFields: nil)
+              if kept.current {
+                finish(raw, response, body, nil, 1)
+              } else {
+                finish(raw, nil, Data(), "picture account changed", 1)
+              }
+              changed?()
+            }
+            return
+          }
+        }
+      #endif
       let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin)
+      #if KEPT_PICTURES
+        if sent { saving[ticket] = kept }
+      #endif
       #if CARRIER_CHECK || DEVELOPMENT
         if sent, let started {
           let time = Date().timeIntervalSince1970
@@ -640,6 +670,12 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     } else {
       answer = body
     }
+    #if KEPT_PICTURES
+      let kept = saving.removeValue(forKey: ticket)
+      if answer != nil, message == nil, let response {
+        kept?.save(body, response)
+      }
+    #endif
     let complete = { [self] in
       defer { exact_carrier_release(raw) }
       guard !closed else { return }
@@ -651,6 +687,13 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         if !live && seed != "late" { return }
       #else
         guard live else { return }
+      #endif
+      #if KEPT_PICTURES
+        if kept?.current == false {
+          finish(raw, nil, Data(), "picture account changed", 1)
+          changed?()
+          return
+        }
       #endif
       if let answer {
         finish(raw, response, answer, message, kind)

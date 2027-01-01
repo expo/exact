@@ -21,6 +21,9 @@ struct AccountOriginEntries {
   var answered: (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void
   var bodyCeiling: Int
   var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+  #if KEPT_PICTURES
+    var keptPictures: KeptPictures!
+  #endif
   var showPictures: ((AnyObject) -> Void)?
 }
 
@@ -65,6 +68,9 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     var done: UInt
     var id: UInt64
     var picture: ((Data) -> Data?)?
+    #if KEPT_PICTURES
+      var kept: KeptPictures.Request?
+    #endif
     var response: HTTPURLResponse?
     var body = Data()
     var refusal: String?
@@ -171,6 +177,11 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     if let refusal = ended.refusal {
       return answered(done, -3, Data(), Data(refusal.utf8))
     }
+    #if KEPT_PICTURES
+      if ended.kept?.current == false {
+        return answered(done, -3, Data(), Data("picture account changed".utf8))
+      }
+    #endif
     if let response = ended.response, error == nil {
       let headers = response.allHeaderFields.map { ("\($0.key)", "\($0.value)") }
       let body: Data
@@ -178,6 +189,9 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
         guard let record = picture(ended.body) else {
           return answered(done, -4, Data(), Data("the reply is no picture".utf8))
         }
+        #if KEPT_PICTURES
+          ended.kept?.save(ended.body, response)
+        #endif
         body = record
       } else {
         body = ended.picture == nil ? ended.body : Data()
@@ -277,6 +291,28 @@ final class AccountOriginCarrier: @unchecked Sendable {
       (method == "GET" || method == "HEAD")
       ? 0.7
       : 0.9
+    #if KEPT_PICTURES
+      if let done, let picture, let kept = entries.keptPictures.request(done) {
+        // The delegate queue owns the borrowed request until it answers. Cancellation
+        // can already have answered it by the time this operation starts.
+        session.delegateQueue.addOperation { [tasks, entries] in
+          let key = ObjectIdentifier(task)
+          guard tasks.flight.withLock({ $0.pending[key] != nil }) else { return }
+          if let hit = kept.lookup(url, decode: picture) {
+            tasks.flight.withLock {
+              $0.pending[key] = nil
+              $0.tasks[id] = nil
+            }
+            task.cancel()
+            entries.answered(done, 200, Data(), hit)
+          } else {
+            tasks.flight.withLock { $0.pending[key]?.kept = kept }
+            task.resume()
+          }
+        }
+        return
+      }
+    #endif
     task.resume()
   }
 

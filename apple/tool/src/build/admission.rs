@@ -107,6 +107,17 @@ pub(super) fn admit(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        if let Some(cache) =
+            images::PictureCache::read(&manifest.json, "ios").map_err(Failure::check)?
+        {
+            cache
+                .check(
+                    &compiled.0,
+                    origin.as_ref().is_some_and(|o| o.account.is_some()),
+                )
+                .map_err(Failure::check)?;
+            own.config.picture_cache = true;
+        }
         if let Some(origin) = &mut origin {
             own.leave_core(manifest)?;
             // An account needs a sign-out path that clears the shared snapshots.
