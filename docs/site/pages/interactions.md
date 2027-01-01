@@ -49,7 +49,7 @@ component Signup:
 
 ## Focus and selection
 
-`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. Without an ID, `focus()` asks to bring the window forward. On the web this calls [`window.focus()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/focus). An action can also [read what someone pastes](contract-grammar.md#clipboard).
+`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. On the web, when several appear together, the first one that can take the focus gets it. A text field that has the focus keeps it, and so does any control other than the one the person used last. A row that scrolls into view in a virtualized list does not take the focus. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. Without an ID, `focus()` asks to bring the window forward. On the web this calls [`window.focus()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/focus). An action can also [read what someone pastes](contract-grammar.md#clipboard).
 
 ```contract
 component Search:
@@ -71,7 +71,8 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
+- The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
+- On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). Set a smaller share if the app sends the text in upper case, normalized or through `foldAccents` or `foldLatinAccents`.
 - At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. On iOS, Android and macOS, `input type="email" multiple=true` counts the whole address list, including separators. On macOS a comma and a space separate the addresses, so each separator takes two units.
@@ -155,7 +156,7 @@ No key event comes for a key that was down before, so take the first value from 
 On Android, the `column` in this example hears no key. With `tabindex=0` it hears keys while it has the focus, which a tap, Tab or `focus("id")` gives it.
 
 - The web, macOS, iOS, Android and Linux send `keydown` and `keyup`.
-- iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
+- iOS sends hardware keyboard presses to the focused editor, control, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS, macOS, Android and Linux, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
 - Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run.
 - On Android, a focused button, link, checkbox or switch in a [toolbar, grid or tab list](controls.md#toolbars-and-grids) also sends its keys to an action on it or around it. In a grid it must be in a cell of a `role="row"`, and in a tab list it must have `role="tab"`. A control in a `radiogroup`, menu or dialog inside the group does not count. `exact check android` warns about each key handler that never runs and lists every place that uses it, and still warns for an action that only these controls reach.
@@ -198,7 +199,7 @@ When the page turns right to left, Back changes from ⌘[ to ⌘]. Move Left sta
 
 On the web, macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus. A chord with Command or Control, such as `Mod+Enter` or `Mod+K`, does. On the web, a field keeps the chords that edit it: Command or Control with A, C, V, X, Y or Z, an arrow, Home, End, Page Up, Page Down, Backspace, Delete or Insert.
 
-On iPad with a hardware keyboard, Tab to **Add** and press Space or Return. Each press adds one. At zero, Tab skips **Clear** because it is disabled.
+On iPhone, turn on Full Keyboard Access in Settings under Accessibility → Keyboards & Typing. On iPad, either setting works. With a hardware keyboard, Tab to **Add** and press Space or Return. Each press adds one. At zero, Tab skips **Clear** because it is disabled.
 
 ```contract
 component App:
@@ -214,7 +215,24 @@ component App:
       button "Clear" disabled=(count == 0) press=clear
 ```
 
-Space and Return run the focused button’s `press` action, including in a list row or with `appearance="none"`. On a link they follow its `href`. This works with Full Keyboard Access off or on.
+Space and Return run the focused button’s `press` action once, including in a list row or with `appearance="none"`. On iOS and iPadOS 26 and later, holding the key down does not repeat the action. Both keys toggle checkboxes and switches and activate radio buttons, tabs, disclosure buttons and popover buttons. A link with a `press` action takes Return only. On a link with just an `href`, either key follows the link.
+
+If a `keydown` or `keycapture` action handles the key itself, call `preventDefault()` to skip the control’s usual action. In this example, Space adds one and Return adds ten.
+
+```contract
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action enter(key: string):
+    if key == "Enter":
+      preventDefault()
+      count = count + 10
+  view:
+    column:
+      text `Total ${count}`
+      button "Add" keydown=enter press=add
+```
 
 An enabled [Scan Text button](controls.md#text-fields) runs its command without a `press` handler. A disabled button cannot take focus. A button without an action, command or menu leaves both keys to page shortcuts.
 
@@ -600,11 +618,13 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
-An action can pass a complete SVG path to an image through state. Put `work.svg` in `assets/`. Choosing **Work** replaces the star above the button with the account mark. The Apple build prepares the picture even when the only place you write the path is the call to `pick`.
+Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`. On Android, use a PNG or draw an inline `svg`.
 
 ```contract
+data home: string = "assets/home.svg"
+fn work() -> string = "assets/work.svg"
 component App:
-  state picked = "symbol:star"
+  state picked = home
   action pick(path: string):
     picked = path
   view:
@@ -612,7 +632,7 @@ component App:
       image picked width=20 height=20 alt="Selected account"
       button "Choose account" popovertarget="accounts" aria-haspopup="menu"
       column id="accounts" popover="auto" role="menu":
-        button press=pick("assets/work.svg") popovertarget="accounts" popovertargetaction="hide":
+        button press=pick(work()) popovertarget="accounts" popovertargetaction="hide":
           text "Work"
 ```
 
@@ -1828,25 +1848,32 @@ component App:
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
-On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Use the same number for the card width and `estimated-item-width` so the list can place cards it hasn't measured yet.
+On the web, in Linux and Windows apps, in standalone iOS, macOS and Android apps and in `exact test`, a list can scroll sideways and build only the cards near the visible area. Set `display="flex"` and give the list a height in points. Include the card’s horizontal margins in `estimated-item-width` so the list can place cards it hasn't measured yet.
 
 ```contract
 component App:
   state w = 100
+  action jump:
+    scrollIntoView("shelf", 40, inline="start", behavior="instant")
   action wider:
     w = 150
   view:
     column width=390:
+      button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w flex-shrink=0:
+          view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
 ```
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-`scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+
+In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
+
+`scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view. On macOS, use `overflow-y="hidden"` to keep scrolling horizontal. A scrollbar that takes up space below the cards reduces their available height and leaves their width unchanged.
 

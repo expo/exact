@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use macos::MacosRunner;
+use macos::{macos_refusals, report_macos_error, MacosRunner};
 use runs::{pid_alive, prune as prune_stale_runs, run_id};
 use server::DevServer;
 use sharing::Sharing;
@@ -603,6 +603,7 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
     app: PathBuf,
@@ -621,7 +622,7 @@ struct IosRunner {
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
-    /// What the running app was built into.
+    /// The last launch, acknowledged socket save or approval for the HTTP poller.
     running: Option<String>,
     installed: Option<InstalledAppCode>,
     /// What `app.rs` was last compiled from. Some files can lie outside the app.
@@ -639,6 +640,7 @@ impl IosRunner {
     fn new(app: PathBuf) -> Self {
         let run_root = dev_cache(&app, "dev-ios").join(format!("run-{}", run_id()));
         Self {
+            kotlin: Default::default(),
             app,
             run_root,
             preview: None,
@@ -791,7 +793,7 @@ impl IosRunner {
         }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
-        let built = match built.compile_bundle() {
+        let built = match built.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return refused(why),
         };
@@ -930,7 +932,11 @@ impl IosRunner {
             }
             return Ok(());
         }
-        let edit_key = ios::edit_key(&bundle);
+        let live = Resident::live_server(
+            self.preview.is_some(),
+            bundle.join("canvas-drawers.json").is_file(),
+        );
+        let edit_key = ios::edit_key(&bundle, live.is_some());
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
             if let Some(listener) = &self.listener {
@@ -941,7 +947,7 @@ impl IosRunner {
                 } else if self.edit_key.is_some() || (self.current.is_some() && self.accepts_edits)
                 {
                     let result = if edit_key.is_some() {
-                        ios::publish_linked(listener.path(), &bundle)
+                        ios::publish_linked(listener.path(), &bundle, live.as_deref())
                             .map(|()| self.running = built.clone())
                     } else {
                         ios::publish(
@@ -955,7 +961,12 @@ impl IosRunner {
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
-                            eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                            let status = if live.is_some() {
+                                "approved the save for HTTP reload"
+                            } else {
+                                "published the save in place"
+                            };
+                            eprintln!("exact dev (iOS): {status} [pid {pid}]");
                             return Ok(());
                         }
                         Err(why) if self.preview.is_some() => {
@@ -1012,21 +1023,23 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && (publication.is_some() || setup.is_some() || edit_key.is_some())
-                && Resident::live_server(
-                    self.preview.is_some(),
-                    bundle.join("canvas-drawers.json").is_file(),
-                )
-                .is_none(),
+                && (edit_key.is_some()
+                    || setup.is_some()
+                    || publication.is_some() && live.is_none()),
         )?;
-        let socket = listener_socket(&listener);
+        let edits = if let (Some(dir), Some(origin)) = (&listener, live) {
+            ios::authorize_live(dir.path(), &bundle, &origin)?;
+            Some(dir.path().join("live.json"))
+        } else {
+            listener_socket(&listener)
+        };
         let (pid, accepts_edits) = if let Some(store) = store {
             let launch = interactive::launch_preview(
                 &sim,
                 &bundle,
                 &identifier,
                 store.folder.path(),
-                socket.as_deref(),
+                edits.as_deref(),
             )
             .and_then(|pid| {
                 if let Some(handoff) = handoff {
@@ -1043,13 +1056,8 @@ impl IosRunner {
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
             let url = restart_url.unwrap_or(default_url);
-            let pid = interactive::launch_with_edits(
-                &sim,
-                &bundle,
-                &identifier,
-                &url,
-                socket.as_deref(),
-            )?;
+            let pid =
+                interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
         };
         if candidate.is_some() {
@@ -1298,43 +1306,6 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
             error => vec![launch_refusal(app, error)],
         };
     }
-    found
-}
-
-fn report_macos_error(request: &Request, error: BuildError) {
-    if matches!(
-        error,
-        BuildError::Source(_)
-            | BuildError::Presentation(_)
-            | BuildError::Tool(_)
-            | BuildError::GroupIdentity(_)
-            | BuildError::GroupProfile(_)
-            | BuildError::ExternalSigning
-    ) {
-        for refusal in macos_refusals(request, error) {
-            eprint!("{}", exact_diag::render(&refusal));
-        }
-    } else {
-        eprintln!("exact dev (macOS): {error}");
-    }
-}
-
-fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
-    let mut found = match error {
-        BuildError::Source(findings) => findings,
-        error @ (BuildError::Presentation(_)
-        | BuildError::GroupProfile(_)
-        | BuildError::GroupIdentity(_)
-        | BuildError::ExternalSigning) => {
-            super::release::macos_refusal(request, true, error).findings
-        }
-        BuildError::Tool(log) => {
-            vec![crate::module_error(&request.cwd, &log, &request.argv)
-                .unwrap_or_else(|| refused(log, None))]
-        }
-        error => vec![refused(error.to_string(), None)],
-    };
-    explain_shapes(&request.cwd, "macos", &mut found);
     found
 }
 

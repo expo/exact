@@ -126,7 +126,8 @@ For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules
 | `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
 | `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A drag along a scroll box moves it: `tap "port" drag 0 -80`. A wheel or another gesture [needs a host](testing.md#steps). |
-| `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |
+| `secret` | In a hostless test, put [`stored secret "rooms.session" "seed:fixture"`](testing.md#steps) before launch. Declare `secret.keep rooms.session` in the `grants` export of `app.ts`. |
+| `hold fetch` | Set the reply with `answer fetch`, then [`defer fetch` and `release fetch`](testing.md#deliver-an-old-reply-late) with the same URL. For a launch read, put `before data` before the answer and `clock data` after the deferral. |
 | `request POST` | Drive the action that sends the write and check its method, URL and body with `expect request POST`. For a direct setup write, [set the loopback server](testing.md#set-up-a-test-server) and keep the `request POST` step. |
 
 To test a late read in `apps/notes`, answer the write first. Use the ticket numbers from `exact requests`. Here 3 is the PATCH and 2 is the earlier GET for the same URL. Both reads of the title should print `Ideas, sorted`.
@@ -232,12 +233,38 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Every other macOS build with a collection refuses `app.ts`. Keep private records in the account collection.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
+
+In a Mac account app, call compiled sources from Contract. The account actor in `app.ts` cannot import `exact:app` or `exact:table`.
+
+For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
+
+```text
+use RoomList from "./list.contract" by platform
+
+component App:
+  state room = "general" restore
+  resource title = heading(room) as shape string
+  view:
+    column:
+      text title
+      RoomList()
+```
+
+Both builds use the same `app.ts`.
+
+```ts
+export function heading(room: string): string {
+  return "Chat in " + room
+}
+```
+
+Define `component RoomList:` in `list.contract` for hostless tests, in `list.web.contract` for the web and in `list.macos.contract` for the Mac. Use a source for the web list. In the Mac file, a [device-local collection](data.md#check-which-hosts-run-it) can share the window with a status menu and an app-owned Swift module. Send the room title to a Swift provider with a mutation. In the mutation’s `then` action, write the reply to the collection. This combination runs stateless TypeScript. For a client that keeps sockets open between calls, use a session actor in a Mac app without the local collection.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds, Android and Windows refuse session actors, so use a declared WebSocket stream there. |
+| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds and Windows refuse session actors, and a session actor on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | `persist window`, or a choice kept for one tab | Declare [root state with `restore`](data.md#keep-a-value-with-its-window). |
@@ -258,7 +285,7 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
 | Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
 
-Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. A Mac app with a collection needs a new binary for each update. Leave `delivery.json` out of that build. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
 
 The [`variants`](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) of an Exact 2 app keep their members, except `host.macos.icon`: a Mac app takes its icon from `icons`. In Exact 3, the app's own schemes in `protocol_handlers` also take the suffix, so add the variant's sign-in callback to your login server.
 
