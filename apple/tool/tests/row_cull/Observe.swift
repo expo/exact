@@ -4,7 +4,7 @@ import XCTest
 // view is drawn, including rows added at the end.
 final class Observe: XCTestCase {
   func testCulledRowsStayReachable() {
-    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.row-cull.release")
+    let app = XCUIApplication(bundleIdentifier: "org.exact.row-cull")
     app.launch()
     defer { app.terminate() }
     let row = { (i: Int) in app.descendants(matching: .any)["row-\(i)"] }
@@ -32,7 +32,6 @@ final class Observe: XCTestCase {
     XCTAssertTrue(
       row(79).exists, "a culled row left the accessibility tree: \(app.debugDescription)")
     for _ in 0..<30 where !row(79).isHittable { list.swipeUp(velocity: .fast) }
-    sleep(1)
     XCTAssertTrue(row(79).isHittable && drawn(79) && drawn(76), "the last rows are not drawn")
     XCTAssertTrue(row(0).exists, "a row scrolled away left the accessibility tree")
     // Rows added at the end, past the cull's last decision, are drawn when scrolled in.
@@ -40,12 +39,10 @@ final class Observe: XCTestCase {
       app.buttons["Add"].tap()
       XCTAssertTrue(row(i).waitForExistence(timeout: 5), "row \(i) was not added")
       for _ in 0..<5 where !row(i).isHittable { list.swipeUp(velocity: .fast) }
-      sleep(1)
       XCTAssertTrue(row(i).isHittable && drawn(i), "the added row \(i) is not drawn")
       XCTAssertTrue(drawn(i - 5), "row \(i - 5) above the added row is not drawn")
     }
     for _ in 0..<30 where !row(0).isHittable { list.swipeDown(velocity: .fast) }
-    sleep(1)
     XCTAssertTrue(row(0).isHittable && drawn(0) && drawn(3), "the first rows are not drawn")
     XCTAssertTrue(row(83).exists, "a row scrolled away left the accessibility tree")
     row(0).tap()

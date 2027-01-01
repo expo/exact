@@ -42,8 +42,8 @@ extension SessionView {
 
 /// Draws a view over what the page draws below it.
 @MainActor func renderSharePicture(_ view: UIView, _ drawn: UIImage? = nil) -> UIImage {
-  showCulledRows(view, true)
-  defer { showCulledRows(view, false) }
+  let resume = pauseRowCull(view)
+  defer { resume?() }
   let format = UIGraphicsImageRendererFormat.preferred()
   format.scale = view.traitCollection.displayScale
   return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
@@ -59,4 +59,4 @@ extension SessionView {
 @MainActor @inline(__always)
 private func resolvedSceneImage<T: UIImageView>(_ view: T) -> UIImage? { view.image }
 
-private func showCulledRows(_: some UIView, _: Bool) {}
+@inline(__always) private func pauseRowCull(_: some UIView) -> (() -> Void)? { nil }

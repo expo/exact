@@ -27,8 +27,11 @@ private func cssPolicy(_ view: UIView) -> (SessionView, UInt32)? {
   }
   return nil
 }
+@inline(__always) private func hiddenForHit(_ view: some UIView) -> Bool {
+  view.isHidden
+}
 func cssCanTraverse(_ view: UIView) -> Bool {
-  guard !view.layer.isHidden else { return false }
+  guard !hiddenForHit(view) else { return false }
   guard let (host, id) = cssPolicy(view), let s = host.snapshot else {
     return view.isUserInteractionEnabled && view.alpha > 0.01
   }

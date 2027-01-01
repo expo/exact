@@ -1,148 +1,216 @@
-//! `RowCull.swift`: a vertical list hides its far rows from the render tree only. Each seed
-//! must fail the probe with its message (expo/exact#8564).
-use super::{acquire_simulator, compile_swift, repo_root, run_on_sim};
-use std::fs;
+//! A plain vertical list hides its far rows from the render tree only (LLP 1172.002 E6).
+use super::{acquire_simulator, compile_swift, repo_root, run_on_sim, style_harness};
+use std::{fs, process::Command};
 
 const PROBE: &str = include_str!("RowCullProbe.swift");
-const STUBS: &str = include_str!("StyleCornerClip.swift");
-const SEEDS: &[(&str, &str, &str, &str)] = &[
+// Each replacement is a Swift expression. Only the mutated build reads the fault number.
+const SEEDS: &[(&str, &str, &str)] = &[
     (
-        "Style",
-        "get { super.isHidden && !culled }",
-        "get { super.isHidden }",
+        "super.isHidden && RowCull.owner(layer) == nil",
+        "super.isHidden",
         "a culled row left accessibility",
     ),
+    ("RowCull.release(layer)", "()", "the scene's hide was lost"),
     (
-        "Style",
-        "      culled = false\n      super.isHidden = newValue",
-        "      super.isHidden = newValue",
-        "the scene's hide was lost",
-    ),
-    (
-        "RowCull",
-        "guard child.animationKeys() == nil else { continue }",
-        "",
+        "child.animationKeys() == nil",
+        "true",
         "an animating row was hidden",
     ),
     (
-        "RowCull",
-        "wasCulled || !(view?.isHidden ?? child.isHidden)",
+        "previous != nil || !child.isHidden",
         "true",
         "a row the scene hid read as shown",
     ),
     (
-        "RowCull",
-        "if frame.height > band.height, depth < 4 { walk(child, depth + 1) }",
-        "",
+        "frame.height > band.height",
+        "false",
         "a far row stayed in the render tree",
     ),
     (
-        "RowCull",
-        "if vertical { walk(scroll.layer, 0) }",
-        "walk(scroll.layer, 0)",
+        "down > 1 && down > across",
+        "down <= 1 || down > across",
         "a list that fits stayed culled",
     ),
     (
-        "RowCull",
-        "let band = port.insetBy(dx: 0, dy: -margin)",
-        "let band = port",
+        "port.insetBy(dx: 0, dy: -200)",
+        "port",
         "the band missed 200 pt",
     ),
     (
-        "Style",
-        "view.isUserInteractionEnabled && !view.layer.isHidden && view.alpha > 0.01",
-        "view.isUserInteractionEnabled && !view.isHidden && view.alpha > 0.01",
-        "hit testing walked into a culled row",
+        "!hiddenForHit(view) && view.alpha > 0.01",
+        "!view.isHidden && view.alpha > 0.01",
+        "a culled row answered its own hit",
     ),
     (
-        "RowCull",
-        "guard child.animationKeys() == nil else { continue }",
-        "guard child.animationKeys() == nil || child.bounds.height > band.height else { continue }",
+        "child.animationKeys() == nil",
+        "child.animationKeys() == nil || child.bounds.height > band.height",
         "a moving section's rows were culled",
     ),
     (
-        "RowCull",
-        "if scroll.window == nil { showAll(scroll) } else { scroll.setNeedsLayout() }",
-        "scroll.setNeedsLayout()",
+        "scroll.window != nil",
+        "true",
         "a list that left the window kept its rows culled",
     ),
     (
-        "RowCull",
-        "guard !sharing else { return }",
-        "",
+        "pictures == 0",
+        "true",
         "a shared picture lost its culled rows",
     ),
     (
-        "RowCull",
-        "if wasCulled { setCulled(child, false) }",
-        "",
+        "show(child)",
+        "previous === self ? show(child) : ()",
         "a row moved into another list stayed culled",
     ),
+    (
+        "hiddenForHit(view)",
+        "view.isHidden",
+        "mayHit visited a culled descendant",
+    ),
+    (
+        "down > across",
+        "across <= 1",
+        "26 pt of sideways overflow disabled culling",
+    ),
+    (
+        "down > across",
+        "down >= across",
+        "a two-axis list stayed culled",
+    ),
+    (
+        "visit(view)",
+        "visit(view.window ?? view)",
+        "sharing paused another session",
+    ),
+    (
+        "include(ancestor)",
+        "ancestor is SessionView ? visit(ancestor) : include(ancestor)",
+        "sharing paused a sibling list",
+    ),
+    (
+        "show(child)",
+        "previous?.scroll == nil ? () : show(child)",
+        "a moved paint layer stayed culled",
+    ),
 ];
+const REASON: &str = "sideways travel equals or exceeds vertical travel";
+const PLAIN: &str = r#"
+import UIKit
+@main @MainActor struct Plain {
+  static func main() {
+    for cls in [SceneBox.self, SceneControl.self] as [UIView.Type] {
+      for method in [#selector(getter: UIView.isHidden), #selector(setter: UIView.isHidden)] {
+        precondition(class_getMethodImplementation(cls, method) == class_getMethodImplementation(class_getSuperclass(cls), method))
+      }
+    }
+    print("sizes", class_getInstanceSize(SceneBox.self), class_getInstanceSize(SceneControl.self))
+  }
+}
+"#;
 
 #[test]
 fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
-    let root = repo_root();
+    let apple = repo_root().join("apple");
     let tmp = tempfile::tempdir().unwrap();
-    let read =
-        |name: &str| fs::read_to_string(root.join(format!("apple/swift/{name}.swift"))).unwrap();
     let stubs = tmp.path().join("Stubs.swift");
-    fs::write(&stubs, STUBS.replacen("@main\n", "", 1)).unwrap();
-    let probe = tmp.path().join("Probe.swift");
-    fs::write(&probe, PROBE).unwrap();
-    let visibility = root.join("apple/development/Visibility.swift");
-    let build = |name: &str, style: &str, cull: &str| {
-        let (s, c) = (
-            tmp.path().join(format!("{name}-Style.swift")),
-            tmp.path().join(format!("{name}-RowCull.swift")),
-        );
+    fs::write(&stubs, style_harness::source().replacen("@main\n", "", 1)).unwrap();
+    let style = fs::read_to_string(apple.join("swift/Style.swift")).unwrap();
+    let cull = fs::read_to_string(apple.join("row-cull/RowCull.swift")).unwrap();
+    let build = |name: &str, style: &str, cull: Option<&str>| {
+        let s = tmp.path().join("Style.swift");
+        let c = tmp.path().join("RowCull.swift");
+        let probe = tmp.path().join("Probe.swift");
+        let mut files = vec![
+            s.clone(),
+            stubs.clone(),
+            probe.clone(),
+            apple.join("clipboard/MountedPicture.swift"),
+            apple.join("development/Visibility.swift"),
+            apple.join("controls/ControlLabel.swift"),
+            apple.join("swift/Snap.swift"),
+            apple.join("swift/Reveal.swift"),
+            apple.join("reveal/RevealOffset.swift"),
+        ];
         fs::write(&s, style).unwrap();
-        fs::write(&c, cull).unwrap();
+        if let Some(cull) = cull {
+            fs::write(&c, cull).unwrap();
+            files.extend([c, apple.join("row-cull/Hooks.swift")]);
+            fs::write(probe, format!("let rowCullDevelopment = true\n{PROBE}")).unwrap();
+        } else {
+            fs::write(probe, PLAIN).unwrap();
+        }
         let bin = tmp.path().join(name);
         compile_swift(
-            &[&s, &c, &visibility, &stubs, &probe],
+            &files.iter().map(|p| p.as_path()).collect::<Vec<_>>(),
             &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"],
             &bin,
         );
         bin
     };
-    let (style, cull) = (read("Style"), read("RowCull"));
-    let bin = build("row_cull", &style, &cull);
+    let plain = build("plain", &style, None);
+    let clean = build("row_cull", &style, Some(&cull));
+    let mut style = style;
+    let mut cull = cull;
+    for (i, &(anchor, fault, _)) in SEEDS.iter().enumerate() {
+        let choice = format!("(fault == {i} ? ({fault}) : ({anchor}))");
+        // The last visibility read in Style is the one in mayHit.
+        if let Some(at) = style.rfind(anchor) {
+            style.replace_range(at..at + anchor.len(), &choice);
+        } else {
+            assert!(cull.contains(anchor), "missing seed anchor {anchor}");
+            cull = cull.replace(anchor, &choice);
+        }
+    }
+    let cull = cull.replace("explained = true", "explained = fault != -1");
+    let cull = format!("let fault = Int(CommandLine.arguments[1])!\n{cull}");
+    let seeded = build("seeded", &style, Some(&cull));
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
-    let out = run_on_sim(&sim, &bin);
-    let (stdout, stderr) = (
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
+    let off = run_on_sim(&sim, &plain);
+    assert!(
+        off.status.success(),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
     );
+    let out = run_on_sim(&sim, &clean);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success() && stdout.contains("ROW_CULL_PASSED"),
-        "{stdout}\n{stderr}"
+        "{stderr}"
     );
-    for (i, (file, anchor, replacement, expected)) in SEEDS.iter().enumerate() {
-        let source = if *file == "Style" { &style } else { &cull };
-        assert_eq!(
-            source.matches(anchor).count(),
-            if anchor.starts_with("get") || anchor.starts_with("      culled") {
-                2
-            } else {
-                1
-            },
-            "missing seed anchor {anchor}"
-        );
-        let seeded = source.replace(anchor, replacement);
-        let (s, c) = if *file == "Style" {
-            (seeded.as_str(), cull.as_str())
-        } else {
-            (style.as_str(), seeded.as_str())
-        };
-        let out = run_on_sim(&sim, &build(&format!("seed{i}"), s, c));
+    assert_eq!(
+        stdout.lines().next(),
+        String::from_utf8_lossy(&off.stdout).lines().next()
+    );
+    eprintln!("{stdout}");
+    assert_eq!(stderr.matches(REASON).count(), 1, "{stderr}");
+    let run = |fault: &str| {
+        Command::new("xcrun")
+            .args(["simctl", "spawn", &sim.udid])
+            .arg(&seeded)
+            .arg(fault)
+            .output()
+            .unwrap()
+    };
+    let repeated = run("-1");
+    assert!(
+        repeated.status.success()
+            && String::from_utf8_lossy(&repeated.stderr)
+                .matches(REASON)
+                .count()
+                > 1,
+        "{}",
+        String::from_utf8_lossy(&repeated.stderr)
+    );
+    for (i, &(_, _, expected)) in SEEDS.iter().enumerate() {
+        let out = run(&i.to_string());
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success() && stderr.contains(expected),
-            "seed {i} ({expected}): {stderr}"
+            "seed ({expected}): {stderr}"
         );
+        eprintln!("refused: {expected}");
     }
 }

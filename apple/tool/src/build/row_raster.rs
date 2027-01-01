@@ -244,9 +244,26 @@ impl super::LayoutPan {
 }
 
 impl SwiftHooks {
-    /// Whether vertical lists cull their far rows from the render tree (expo/exact#8564).
-    pub(crate) fn cull_rows(app_dir: &Path) -> bool {
-        enabled(app_dir, "EXACT_APPLE_CULL_ROWS", "/apple/cullRows", false)
+    pub(in crate::build) fn select_row_cull(
+        &mut self,
+        app_dir: &Path,
+        scroll: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.cull_rows =
+            scroll && enabled(app_dir, "EXACT_APPLE_CULL_ROWS", "/apple/cullRows", false);
+        sources.swift(self.cull_rows, "row-cull/RowCull");
+    }
+
+    pub(super) fn emit_row_cull(&self, out: &mut String) {
+        if self.cull_rows {
+            out.push_str(include_str!("../../../row-cull/Hooks.swift"));
+            out.push_str(if self.development {
+                "let rowCullDevelopment = true\n"
+            } else {
+                "let rowCullDevelopment = false\n"
+            });
+        }
     }
 
     pub(in crate::build) fn gesture_companions(

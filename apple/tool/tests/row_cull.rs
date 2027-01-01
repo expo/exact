@@ -1,15 +1,15 @@
-//! XCTest reads a list whose far rows are culled from the render tree (expo/exact#8564).
-//! Seeded by hand: without the `isHidden` override in Style.swift, the last row is missing.
+//! XCTest reads a list whose far rows are culled from the render tree.
+//! Seeded by hand: without the `isHidden` override in RowCull.swift, the last row is missing.
 use exact_apple_tool::{
     build::{self, Options},
-    root, run,
-    simulator::Simulator,
-    strings, Result,
+    root, run, strings, Result,
 };
 use std::fs;
+#[path = "support/own_simulator.rs"]
+mod own_simulator;
 
 #[test]
-#[ignore = "requires the simulator catalogue and an outside XCTest reader"]
+#[ignore = "links an iOS app and drives it with XCTest"]
 fn culled_rows_stay_in_the_accessibility_tree() -> Result<()> {
     let tests = root().join("apple/tool/tests");
     let fixture = tests.join("row_cull");
@@ -25,7 +25,7 @@ fn culled_rows_stay_in_the_accessibility_tree() -> Result<()> {
     }
     fs::copy(fixture.join("Observe.swift"), temp.join("Observe.swift"))
         .map_err(|e| e.to_string())?;
-    let products = [build::build_app_from(
+    let product = build::build_path(
         Options {
             simulator: true,
             development: false,
@@ -33,7 +33,8 @@ fn culled_rows_stay_in_the_accessibility_tree() -> Result<()> {
         },
         "row-cull",
         &fixture.join("app.contract"),
-    )?];
+        true,
+    )?;
     let derived = temp.join("build");
     let command = strings(&[
         "-project",
@@ -69,15 +70,22 @@ fn culled_rows_stay_in_the_accessibility_tree() -> Result<()> {
         )
         .into());
     };
-    let device = Simulator::named_for_automation(&format!("row-cull-{}", std::process::id()))?;
-    for product in &products {
-        device.install(product)?;
-    }
+    let device =
+        own_simulator::acquire_simulator().ok_or("an iOS simulator runtime is required")?;
+    run(
+        "xcrun",
+        &strings(&[
+            "simctl",
+            "install",
+            &device.udid,
+            product.bundle.to_str().unwrap(),
+        ]),
+    )?;
     let command = strings(&[
         "-xctestrun",
         plan.to_str().ok_or("XCTest plan path must be UTF-8")?,
         "-destination",
-        &format!("id={}", device.id),
+        &format!("id={}", device.udid),
         "-parallel-testing-enabled",
         "NO",
         "test-without-building",

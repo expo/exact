@@ -269,3 +269,30 @@ fn pinned_rows_keep_native_views() {
         assert_eq!(hooks.row_raster, pins.is_empty());
     }
 }
+
+#[test]
+fn row_cull_only_links_for_opted_in_scroll_views() {
+    let dir = tempfile::tempdir().unwrap();
+    for (scroll, config, expected) in [
+        (true, "{}", false),
+        (true, r#"{"apple":{"cullRows":false}}"#, false),
+        (false, r#"{"apple":{"cullRows":true}}"#, false),
+        (true, r#"{"apple":{"cullRows":true}}"#, true),
+    ] {
+        std::fs::write(dir.path().join("app.json"), config).unwrap();
+        let mut hooks = SwiftHooks::default();
+        let mut sources = Vec::new();
+        hooks.select_row_cull(dir.path(), scroll, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|p| p.ends_with("row-cull/RowCull.swift")),
+            expected
+        );
+        for name in ["cullAfterApply", "cullRows", "pauseRowCull", "hiddenForHit"] {
+            assert_eq!(links.contains(name), expected, "{name} in {config}");
+        }
+    }
+}

@@ -180,15 +180,6 @@ class SceneControl: SceneControlBase {
     refreshGradientForTraits(self as UIView)
   }
   var slop = UIEdgeInsets.zero
-  // A culled row leaves only the render tree (RowCull.swift).
-  var culled = false
-  override var isHidden: Bool {
-    get { super.isHidden && !culled }
-    set {
-      culled = false
-      super.isHidden = newValue
-    }
-  }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     menuHitHook(self, sceneHit(self, point, event))
   }
@@ -220,15 +211,6 @@ class SceneBox: UIView {
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
   }
-  // A culled row leaves only the render tree (RowCull.swift).
-  var culled = false
-  override var isHidden: Bool {
-    get { super.isHidden && !culled }
-    set {
-      culled = false
-      super.isHidden = newValue
-    }
-  }
   // UIKit searches for focus again when views come and go. Empty boxes cannot take it. UIKit logs
   // each view that overrides `focusItems(in:)`, so a box has no container instead.
   override var focusItemContainer: (any UIFocusItemContainer)? {
@@ -236,10 +218,13 @@ class SceneBox: UIView {
     return bare ? nil : super.focusItemContainer
   }
 }
-private func cullRows(_: some UIScrollView) {}
+@inline(__always) private func cullRows(_: some UIScrollView) {}
+@MainActor @inline(__always) private func hiddenForHit(_ view: some UIView) -> Bool {
+  view.isHidden
+}
 #if !VISUAL_STYLE
   @MainActor private func cssCanTraverse(_ view: UIView) -> Bool {
-    view.isUserInteractionEnabled && !view.layer.isHidden && view.alpha > 0.01
+    view.isUserInteractionEnabled && !hiddenForHit(view) && view.alpha > 0.01
   }
   func cssCanReceive(_: UIView) -> Bool { true }
 #endif
@@ -295,7 +280,7 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
       if hit != sceneBoxHitTest && hit != sceneScrollHitTest { return true }
     }
   }
-  if view.isHidden { return false }
+  if hiddenForHit(view) { return false }
   if view.point(inside: point, with: event) { return true }
   if view.clipsToBounds { return false }
   if inScrollMargin(view, point) { return false }

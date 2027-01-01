@@ -567,10 +567,11 @@ pub(super) fn link(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        hooks.select_row_cull(app_dir, scroll, &mut sources);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas
+            canvas || hooks.cull_rows
                 || own.config.uniform
                 // A UI test asks a scroller of the appearance's file for its list.
                 || (hooks.test_identifiers && scroll)
@@ -581,10 +582,8 @@ pub(super) fn link(
                 || flags.nav_chrome,
             &mut sources,
         );
-        sources.swift(
-            navigation && appearance && hooks.native_tab_bar,
-            "tabs/ListPlace",
-        );
+        let list_place = navigation && appearance && hooks.native_tab_bar;
+        sources.swift(list_place, "tabs/ListPlace");
         let rounded_clips = enabled(selection::rounded_clips);
         sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
@@ -1103,7 +1102,6 @@ pub(super) fn link(
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
         sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
-        sources.swift(appearance && swift_hooks::SwiftHooks::cull_rows(app_dir), "swift/RowCull");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
