@@ -1010,3 +1010,68 @@ pub(crate) fn display_for_target(
         candidate.to_string_lossy().to_string()
     }
 }
+
+/// Suggest one atomic migration across the checked app. A wrapper and its child
+/// can need each other's annotations for the explicit signatures to check.
+pub fn action_signature_fix(report: &CheckReport) -> Option<DiagnosticFix> {
+    if !report.ok {
+        return None;
+    }
+    let path = Path::new(&report.file);
+    let src = report.files.get(&report.file)?;
+    let root = crate::app_root(path).ok()?;
+    let (file, sources) = crate::sources::load(path, src, &root).ok()?;
+    let strings = crate::strings::load(&root, path).ok()?;
+    let (types, expanded) = crate::sources::check_source_types(&file, strings).ok()?;
+    let mut edits = BTreeMap::<usize, Vec<TextReplacement>>::new();
+    for (span, text) in contract_lower::action_annotations(&file, &types, &expanded?) {
+        let id = span.source_id as usize;
+        if !matches!(sources.origins.get(id)?, crate::resolve::Origin::App) {
+            continue;
+        }
+        let source = sources.texts.get(id)?;
+        let (start, end) = span_byte_range(source, span)?;
+        if source.get(start..end) == Some("action") {
+            edits
+                .entry(id)
+                .or_default()
+                .push(TextReplacement { start, end, text });
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut files = Vec::new();
+    let mut cx = crate::cx::CompileCx::empty();
+    let mut entry = src.clone();
+    for (id, mut replacements) in edits {
+        let target = &sources.paths()[id];
+        let source = &sources.texts[id];
+        replacements.sort_by_key(|r| r.start);
+        let mut edited = source.to_string();
+        if apply_replacements(&mut edited, replacements.clone()) != replacements.len() {
+            return None;
+        }
+        if id == 0 {
+            entry = edited;
+        } else {
+            cx.contract_overlays.insert(target.clone(), edited.into());
+        }
+        files.push(FileReplacement {
+            file: if id == 0 {
+                report.file.clone()
+            } else {
+                target.to_str()?.to_owned()
+            },
+            revision: sha256_revision(source),
+            replacements,
+        });
+    }
+    check_path_source_in(&mut cx, path, &entry)
+        .ok
+        .then_some(DiagnosticFix {
+            title: "Declare the action signatures shared by all callers".into(),
+            applicability: FixApplicability::MachineApplicable,
+            files,
+        })
+}

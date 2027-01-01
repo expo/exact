@@ -234,3 +234,68 @@ fn unsaved_text_of_a_used_file_is_built_with_its_app() {
     ];
     assert_eq!(run(&dir, &both, Some(row)).status.code(), Some(2));
 }
+
+#[test]
+fn action_signatures_follow_partial_and_forwarded_callbacks() {
+    let dir = Folder::new();
+    let src = r#"component App:
+  state last = "π"
+  action pick(k: string, e: MouseEvent):
+    last = k
+  action direct(e: MouseEvent):
+    last = "direct"
+  action clear():
+    last = ""
+  view:
+    column:
+      text last
+      Wrap(go=pick("a"))
+      Wrap(go=direct)
+component Wrap(go: action):
+  view:
+    Leaf(go=go)
+component Leaf:
+  props:
+    go: action
+  view:
+    button press=go appearance="none":
+      text "Pick"
+"#;
+    let suggestions = |text: &str| {
+        let out = run(
+            &dir,
+            &["check", "--stdin", "--json", "--action-signatures"],
+            Some(text),
+        );
+        assert!(out.status.success(), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["suggestions"].as_array().unwrap().clone()
+    };
+    let (app, rest) = src.split_once("component Wrap").unwrap();
+    let (_, body) = rest.split_once("component Leaf").unwrap();
+    let leaf = format!("component Leaf{body}");
+    std::fs::write(dir.join("leaf.contract"), &leaf).unwrap();
+    let direct = format!(
+        "use Leaf from \"./leaf.contract\"\n{}",
+        app.replace("Wrap(", "Leaf(")
+    );
+    let imported = suggestions(&direct);
+    let file = &imported[0]["action"]["files"][0];
+    assert_eq!(file["revision"], contract::edits::sha256_revision(&leaf));
+    assert_eq!(file["replacements"][0]["text"], "action(MouseEvent)");
+
+    let fixes = suggestions(src);
+    assert_eq!(fixes.len(), 1);
+    let file = &fixes[0]["action"]["files"][0];
+    assert_eq!(file["revision"], contract::edits::sha256_revision(src));
+    let mut edited = src.to_string();
+    for edit in file["replacements"].as_array().unwrap().iter().rev() {
+        let start = edit["start"].as_u64().unwrap() as usize;
+        let end = edit["end"].as_u64().unwrap() as usize;
+        edited.replace_range(start..end, edit["text"].as_str().unwrap());
+    }
+    assert_eq!(edited, src.replace("go: action", "go: action(MouseEvent)"));
+    assert!(suggestions(&edited).is_empty());
+    assert!(suggestions(&src.replace("go=direct", "go=clear")).is_empty());
+    assert!(suggestions(&src.replace("press=go ", "")).is_empty());
+}
