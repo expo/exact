@@ -399,8 +399,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     await answer();
     const saved = (await router(page)).stack;
     if (way !== 'early') {
-      await page.route('https://away.example/', route => route.fulfill({contentType: 'text/html', body: 'Away'}));
-      await page.goto('https://away.example/');
+      await leaveSite(page);
       if (way === 'outside') await page.evaluate(() => history.go(-2));
       else {
         await page.goBack();
@@ -426,4 +425,73 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
     await shows(page, 'Draft');
     expect(path(page)).toBe('/draft');
   });
+}
+
+// A link alone can change the covered page. On return the page must recover the
+// visit before another gesture, even when each view has its own module.
+const requested = `routes nav:
+  inbox "/"
+  draft "/draft"
+  contact "/contact" render=request
+  document "/documents/:id"
+
+component App:
+  action follow(url: string):
+    let next = go(nav, url)
+    nav = (url == "/contact" ? replaceCovered(next, top(nav).id, "/documents/7") : next)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+${['inbox', 'draft', 'contact', 'document'].map((name, i) => `      if top(nav).name == "${name}":
+        h1 "${name}"
+        link "Next" href="${['/draft', '/contact', '/', '/'][i]}"
+${prose.replaceAll('Paragraph', name)}`).join('\n')}
+`;
+async function leaveSite(page) {
+  await page.route('https://away.example/', route => route.fulfill({contentType: 'text/html', body: 'Away'}));
+  await page.goto('https://away.example/');
+}
+for (const [engine, kind] of [
+  ['chromium', 'request'], ['firefox', 'request'], ['webkit', 'request'], ['webkit', 'lazy'],
+]) {
+  const name = engine + ' covered-' + kind;
+  const program = kind === 'lazy' ? requested.replace(' render=request', '') : requested;
+  published(name, name, program, '/', async page => {
+    for (const dest of ['draft', 'contact']) {
+      await page.getByRole('link', {name: 'Next'}).click();
+      await shows(page, dest);
+    }
+    const saved = (await router(page)).stack;
+    expect(saved.at(-2)[2]).toBe('/documents/7');
+    if (engine === 'webkit') {
+      await leaveSite(page);
+      await page.goBack();
+      await shows(page, 'contact');
+    }
+    await page.goBack();
+    await shows(page, 'document');
+    expect(path(page)).toBe('/documents/7');
+    expect((await router(page)).stack).toEqual(saved.slice(0, -1));
+  }, [], {}, engine);
+}
+
+const twice = again('replaceCovered(nav, previous, url)', '/documents/8')
+  .replace('  action again', '  derive previous = match stack(nav).at(-2) { case some(e) => e.id, case none => -1 }\n  action again');
+for (const [mode, files] of [['plain', {}], ['shell', shell]]) {
+  const name = 'webkit ' + mode + ' covered-twice';
+  published(name, name, twice, '/', async page => {
+    const answer = await drafted(page);
+    await contact(page);
+    await answer();
+    await leaveSite(page);
+    await page.goBack();
+    await shows(page, 'Contact');
+    await page.getByRole('button', {name: 'Again'}).click();
+    const saved = (await router(page)).stack;
+    expect(saved.at(-2)[2]).toBe('/documents/8');
+    await page.goto('https://away.example/');
+    await page.evaluate(() => history.go(-2));
+    await shows(page, 'Document 8');
+    expect(path(page)).toBe('/documents/8');
+    expect((await router(page)).stack).toEqual(saved.slice(0, -1));
+  }, [], files, 'webkit');
 }

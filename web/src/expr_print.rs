@@ -1243,7 +1243,10 @@ fn router_move(plan: &Plan, f: Stdlib, args: &[Entry]) -> String {
         format!(r#"{step}("{op}", {router}, {raw})"#)
     } else {
         Helper::RouteCall.require(plan);
-        format!(r#"$routeCall({step},"{op}",{router},{raw})"#)
+        // Check the path before the move captures a departure. The transactional
+        // split accepts only forwarding links and checks them in its navigation module.
+        let decode = crate::control_emission::pick(!plan.facts.tx_split, ",routeURL");
+        format!(r#"$routeCall({step},"{op}",{router},{raw}{decode})"#)
     }
 }
 

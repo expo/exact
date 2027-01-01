@@ -865,10 +865,7 @@ pub(crate) fn call(
         Depth => format!("{first}.stack.length"),
         Top if first == "nav" => "routeTop()".into(),
         Top => format!("{first}.stack.at(-1)"),
-        SearchParam => {
-            let (entry, name) = (first, arg(1)?);
-            query_param(entry, name)
-        }
+        SearchParam => query_param(first, arg(1)?),
         Fragment => format!("{first}[5]"),
         _ => return Err(format!("route {f:?} standard function")),
     })
@@ -989,9 +986,7 @@ pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
 pub(crate) fn fence_calls(plan: &Plan) -> bool {
-    !crate::resource::sources::guard_sources(plan).is_empty()
-        && !plan.mutations.is_empty()
-        && operations(plan).reset
+    !sources::guard_sources(plan).is_empty() && !plan.mutations.is_empty() && operations(plan).reset
 }
 
 fn record_key(plan: &Plan) -> serde_json::Value {
@@ -1216,7 +1211,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
-    let source = select_template(&source, "check-path", !fallback && reached(plan).moves);
     let expanded = expanded(plan);
     let source = select_template(&source, "peers", has_peers(plan));
     let source = select_template(&source, "tabs", expanded);

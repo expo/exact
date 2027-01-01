@@ -376,3 +376,35 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
         assert_eq!(web, native, "{case:?}");
     }
 }
+
+#[test]
+fn only_a_fallible_address_pays_for_the_early_path_check() {
+    for (call, checked) in [
+        ("back(nav)", false),
+        (r#"select(nav, "settings")"#, false),
+        (r#"replace(nav, "/settings")"#, false),
+        ("replace(nav, url)", true),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"routes nav:
+  tab inbox "/"
+  tab settings "/settings"
+component App:
+  action leave:
+    nav = back(nav)
+  action visit(url: string):
+    nav = {call}
+  view:
+    main:
+      h1 top(nav).name
+      button "Leave" press=leave
+      button "Visit" press=visit("/settings")
+"#
+        ))
+        .unwrap();
+        let (_, body) = page.split_once("function routeMove(").unwrap();
+        let (before_capture, _) = body.split_once("routeCapture()").unwrap();
+        assert!(!before_capture.contains("routeURL(raw)"), "{call}");
+        assert_eq!(page.contains("function $routeCall("), checked, "{call}");
+    }
+}

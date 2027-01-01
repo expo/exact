@@ -68,6 +68,7 @@ pub(crate) fn share_url(shells: usize, documents: usize, routes: usize) -> bool 
 pub(crate) fn eligible(plan: &Plan) -> bool {
     supports_deferred_regions(plan)
         && request_render(plan)
+        && !crate::routes::declared(plan).cover
         && !(guards_need_data_split(plan) && data_eligible(plan))
 }
 
@@ -113,7 +114,12 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         && (authored_routes >= 8
             || crate::static_pages::has_static_pages(plan)
             || shell && crate::view_texts::heavy(plan));
+    // A link can replace an earlier visit. Its return needs the session before
+    // the first press, including the view selected by the replacement.
     let worthwhile = !plan.mutations.is_empty()
+        || has_request_render
+            && crate::routes::declared(plan).cover
+            && supports_deferred_regions(plan)
         || guards_need_data_split(plan)
         || route_addressed(plan, has_request_render)
         || local_state_share;

@@ -827,7 +827,7 @@ Only a visit under the top of the selected stack changes. Otherwise the router s
 
 If no route matches the path and the app has no `notfound` route, `replaceCovered` and `replace` leave the router as it was. The other writes in the action still take effect. The first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
 
-On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
+On the web, the browser can change only the current history entry. The draft's entry keeps its old address until you return to it. For example, if the save returns `7`, Back from Contact opens `/documents/7` and corrects the address. This also works after a reload or a jump back from another site. If a second save replaces Document 7 with Document 8 while Contact is still open, Back opens `/documents/8`. Forward returns to the same visit to Contact. If the browser discards the history entry’s state and blocks tab storage, only the original address remains.
 
 If you change only the fragment, as in `nav = replaceCovered(nav, draftVisit, "/draft#saved")`, Back opens the same draft at its new address. A link to `/draft` still opens a draft.
 
