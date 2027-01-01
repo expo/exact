@@ -184,6 +184,7 @@ final class Field: ExactNativeInstance {
       let field = other.views.values.compactMap {
         ($0 as? SceneNativeViewContainer)?.instance as? Field
       }.first!
+      field.ticket?.stop()
       let button = other.views.first {
         other.snapshot?.node($0.key)?.kind == SceneKind.button.rawValue
       }!.value
@@ -210,6 +211,12 @@ final class Field: ExactNativeInstance {
       }
       verify()
       child.view.layoutIfNeeded()
+      // The opening revision owns the frames until the run loop acknowledges it.
+      let deadline = Date().addingTimeInterval(3)
+      while other.acknowledgement != nil {
+        precondition(Date() < deadline, "Opening revision did not settle")
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+      }
       let measured = calls.count
       NSLog("initial measurements %d", measured)
       precondition(measured > 0)
