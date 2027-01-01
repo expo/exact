@@ -345,6 +345,25 @@ fn stack_default_requires_a_literal_and_checks_the_inherited_gap() {
     }
 }
 
+fn spaced_nodes(source: &str) -> Vec<usize> {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId;
+    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
+    plan.nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            node.bindings
+                .iter()
+                .any(|id| {
+                    let b = plan.binding(id);
+                    b.is_style(StyleId::RowGap) && b.direct_text(&plan) == Some("-exact-system")
+                })
+                .then_some(i)
+        })
+        .collect()
+}
+
 #[test]
 fn keyed_stack_takes_the_callers_default() {
     let source = r#"component App:
@@ -352,6 +371,8 @@ fn keyed_stack_takes_the_callers_default() {
   view:
     view -exact-default-gap="-exact-system":
       Heading() key=selected
+      view -exact-default-gap=0:
+        Heading() key="other"
 
 component Heading:
   state count = 0
@@ -360,8 +381,7 @@ component Heading:
       text "Account"
       text `Members: ${count}`
 "#;
-    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
-    assert!(exact_core_plan::needs_system_spacing(&plan));
+    assert_eq!(spaced_nodes(source), [2]);
 }
 
 #[test]
@@ -382,8 +402,7 @@ component Group:
     view -exact-default-gap="-exact-system":
       children
 "#;
-    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
-    assert!(exact_core_plan::needs_system_spacing(&plan));
+    assert_eq!(spaced_nodes(source), [1]);
 }
 
 #[test]
@@ -405,9 +424,7 @@ component Group:
     view -exact-default-gap="-exact-system":
       children
 "#;
-    assert!(exact_core_plan::needs_system_spacing(
-        &compile(source).unwrap()
-    ));
+    assert_eq!(spaced_nodes(source), [2, 6]);
 }
 
 #[test]
@@ -436,5 +453,98 @@ fn leaf_elements_refuse_a_stack_default() {
         let src = format!("component App:\n  view:\n    {leaf} -exact-default-gap=0\n");
         let error = compile(&src).unwrap_err();
         assert!(error.message.contains("container"), "{error}");
+    }
+}
+
+#[test]
+fn generated_stacks_keep_their_spacing() {
+    let files = crate::diagnostics::App::new();
+    for (target, body) in [
+        (
+            "ios",
+            r#"details open=wide toggle=changed:
+        summary "More"
+        text "A"
+        text "B""#,
+        ),
+        (
+            "ios",
+            r#"list listStyle="inset-grouped" height=300:
+        section background-color="transparent":
+          text "A"
+          text "B""#,
+        ),
+        (
+            "ios",
+            r#"list listStyle="inset-grouped" height=300:
+        section:
+          dl:
+            dt:
+              text "Name"
+            dd:
+              text "Account""#,
+        ),
+        (
+            "ios",
+            r#"button "Ask" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Remove?":
+        text "Gone forever."
+        button "Remove" press=remove commandfor="ask" command="close"
+        button "Cancel" commandfor="ask" command="close""#,
+        ),
+        (
+            "web",
+            r#"button "Sort" popovertarget="ways"
+      view id="ways" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=wide popovertarget="ways" popovertargetaction="hide":
+          text "By name"
+          text "Ascending""#,
+        ),
+    ] {
+        let build = |default: &str| {
+            let src = format!("component App:\n  state wide = false\n  action changed(e: ToggleEvent):\n    wide = e.newState == \"open\"\n  action remove:\n    wide = false\n  view:\n    view{default}:\n      {body}\n");
+            let path = files.write("wrapper.contract", &src);
+            let contract::PortCompiled::Ordinary(plan, _) =
+                compile_path_ported_for_target(&path, target)
+                    .unwrap_or_else(|e| panic!("{body}: {e:?}"))
+            else {
+                panic!()
+            };
+            plan.encode()
+        };
+        assert!(
+            build("") == build(r#" -exact-default-gap="-exact-system""#),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn inherited_gap_points_to_the_stack() {
+    for style in [r#"flex-wrap="wrap""#, r#"display="block""#] {
+        let src = format!("component App:\n  view:\n    view -exact-default-gap=\"-exact-system\":\n      column {style}\n");
+        assert_eq!(compile(&src).err().unwrap().span.line, 4);
+    }
+}
+
+#[test]
+fn control_faces_can_set_the_stack_default() {
+    for face in [
+        "button press=toggle",
+        r#"link href="/""#,
+        "details open=wide toggle=changed:\n      summary",
+    ] {
+        let src = format!("component App:\n  state wide = false\n  action toggle:\n    wide = !wide\n  action changed(e: ToggleEvent):\n    wide = !wide\n  view:\n    {face} -exact-default-gap=\"-exact-system\":\n        row:\n          text \"One\"\n          text \"Two\"\n");
+        assert_eq!(spaced_nodes(&src).len(), 1, "{face}");
+    }
+}
+
+#[test]
+fn a_conditional_control_group_keeps_its_spacing() {
+    for role in ["radiogroup", "tablist"] {
+        let src = app(&format!(
+            r#"row role=(wide ? "{role}" : "group") -exact-default-gap="-exact-system""#
+        ));
+        assert!(spaced_nodes(&src).is_empty());
     }
 }

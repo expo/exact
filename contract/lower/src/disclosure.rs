@@ -264,7 +264,10 @@ impl Lowerer<'_> {
             children.push(Node::Element {
                 tag: "column".into(),
                 positional: Vec::new(),
-                attrs: vec![attr("display", shown, span)],
+                attrs: vec![
+                    attr("display", shown, span),
+                    crate::system_spacing::wrapper(span),
+                ],
                 children: content,
                 span,
                 instance,

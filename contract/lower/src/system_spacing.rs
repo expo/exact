@@ -6,6 +6,18 @@ use exact_kernel_style::spacing::{BETWEEN_BOXES, NAME, PADDING};
 
 pub(crate) const DEFAULT_GAP: &str = "-exact-default-gap";
 
+/// A layout wrapper keeps its own spacing while passing the default to its children.
+pub(crate) const WRAPPER: &str = "ua:stack-wrapper";
+
+pub(crate) fn wrapper(span: Span) -> Attr {
+    Attr {
+        name: WRAPPER.into(),
+        value: Expr::Bool(true, span),
+        span,
+        written: crate::IMPLIED,
+    }
+}
+
 pub(super) fn declaration(attrs: &[Attr]) -> Option<&Attr> {
     attrs.iter().rfind(|a| a.name == DEFAULT_GAP)
 }
@@ -14,13 +26,18 @@ impl crate::Lowerer<'_> {
     pub(super) fn stack_default(
         &self,
         tag: &str,
+        span: Span,
+        wrapper: bool,
         attrs: &[Attr],
         carried: &mut Vec<Attr>,
     ) -> Result<Option<Vec<Attr>>, LowerError> {
         let mut rows = None;
         let own = declaration(attrs);
         if let Some(attr) = own {
-            if tag == "hr" || !crate::attrs::sizing::container(tag) {
+            if tag == "hr"
+                || !(crate::attrs::sizing::container(tag)
+                    || matches!(tag, "button" | "link" | "summary"))
+            {
                 return err(
                     "lower-attr-value",
                     format!("Move `{DEFAULT_GAP}` from `{tag}` to a container such as `column` or `view`."),
@@ -49,11 +66,17 @@ impl crate::Lowerer<'_> {
         }
         // A gap on a radio group can turn a segmented control into separate buttons.
         if matches!(tag, "row" | "column")
-            && !attrs.iter().any(|a| is_gap(&a.name))
-            && !matches!(
-                crate::menu_rows::literal(attrs, "role"),
-                Some("radiogroup" | "tablist")
-            )
+            && !wrapper
+            && !attrs
+                .iter()
+                .any(|a| is_gap(&a.name) || a.name == "alertPart")
+            && attrs.iter().rfind(|a| a.name == "role").is_none_or(|role| {
+                only(
+                    &role.value,
+                    &|word| !matches!(word, "radiogroup" | "tablist"),
+                    true,
+                )
+            })
         {
             let default = own.or_else(|| {
                 self.inherited_styles
@@ -69,7 +92,8 @@ impl crate::Lowerer<'_> {
                 rows.get_or_insert_with(|| attrs.to_vec()).push(Attr {
                     name: "gap".into(),
                     written: crate::IMPLIED,
-                    ..attr.clone()
+                    span,
+                    value: Expr::Str(NAME.into(), span),
                 });
             }
         }
@@ -82,11 +106,11 @@ fn is_gap(name: &str) -> bool {
 }
 
 /// An absent arm uses the element's default for this property.
-fn only(value: &Expr, words: &[&str], default_ok: bool) -> bool {
-    let accepts = |arm| only(arm, words, default_ok);
+fn only(value: &Expr, allowed: &impl Fn(&str) -> bool, default_ok: bool) -> bool {
+    let accepts = |arm| only(arm, allowed, default_ok);
     match crate::values::style_input(value) {
         Expr::None(_) => default_ok,
-        Expr::Str(text, _) => words.contains(&text.trim()),
+        Expr::Str(text, _) => allowed(text.trim()),
         Expr::Ternary(_, yes, no, _)
         | Expr::Match {
             some: yes,
@@ -130,7 +154,9 @@ pub(crate) fn lower(
             attrs
                 .iter()
                 .rfind(|a| a.name == name)
-                .map_or(default_ok, |a| only(&a.value, words, default_ok))
+                .map_or(default_ok, |a| {
+                    only(&a.value, &|word| words.contains(&word), default_ok)
+                })
         };
         let flex = allows(
             "display",
