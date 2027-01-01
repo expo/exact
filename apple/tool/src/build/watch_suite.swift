@@ -193,6 +193,56 @@ extension Program {
   }
 }
 
+private final class SessionTask: WKURLSessionRefreshBackgroundTask, @unchecked Sendable {
+  var name = ""
+  var completions = 0
+  override var sessionIdentifier: String { name }
+  override func setTaskCompletedWithSnapshot(_ snapshot: Bool) {
+    precondition(!snapshot && Thread.isMainThread)
+    completions += 1
+  }
+}
+
+@MainActor
+private func checkTransfers(_ delegate: WatchAppDelegate) async throws {
+  let host = ExactLibraryTransfersHost.attached(to: WKApplication.shared())
+  for order in ["early", "pair", "expired"] {
+    let id = "dev.exact.suite." + order
+    let listener: LibraryBackgroundTransferManager.OnUpdate = { _, _, _ in }
+    let (manager, owner) = host.open(
+      identifier: id, storeDir: defaultLibraryTransferStoreDir(),
+      onUpdate: order == "expired" ? nil : listener)
+    defer { manager.releaseOwner(listenerId: owner) }
+    let first = SessionTask()
+    first.name = id
+    let second = SessionTask()
+    second.name = id
+    func finish() {
+      manager.urlSessionDidFinishEvents(forBackgroundURLSession: .shared)
+    }
+    if order == "early" { finish() }
+    delegate.handle([first])
+    if order == "pair" { delegate.handle([second]) }
+    if order == "expired" {
+      guard let expire = first.expirationHandler else { throw WatchRefusal("missing expiry") }
+      expire()
+      await mainQueueDrained()
+      guard first.completions == 1 else { throw WatchRefusal("expiry did not finish") }
+    }
+    if order != "early" { finish() }
+    await mainQueueDrained()
+    guard first.completions == 1 && second.completions == (order == "pair" ? 1 : 0) else {
+      throw WatchRefusal("transfer " + order)
+    }
+  }
+}
+
+private func mainQueueDrained() async {
+  await withCheckedContinuation { done in
+    DispatchQueue.main.async { done.resume() }
+  }
+}
+
 @main
 struct WatchSuite: App {
   @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var delegate
@@ -201,6 +251,7 @@ struct WatchSuite: App {
     WindowGroup {
       Text("Watch suite").task {
         do {
+          try await checkTransfers(delegate)
           let file = Bundle.main.bundleURL.appendingPathComponent("programs.json")
           let programs = try JSONDecoder().decode([Program].self, from: Data(contentsOf: file))
           for p in programs {

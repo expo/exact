@@ -241,9 +241,10 @@ private struct WatchContent: View {
       for task in backgroundTasks {
         #if WATCH_APP_TRANSFERS
           if let transfer = task as? WKURLSessionRefreshBackgroundTask {
-            exactHandleLibraryTransferEvents(
+            transfer.expirationHandler = exactHandleLibraryTransferEvents(
               WKApplication.shared(), identifier: transfer.sessionIdentifier
             ) {
+              transfer.expirationHandler = nil
               transfer.setTaskCompletedWithSnapshot(false)
             }
             continue
