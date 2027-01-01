@@ -1085,7 +1085,11 @@ fn check_account_update(
         exact_js_ibex_compile::compile_module("app.ts", "export function title() {}").unwrap();
     let why = check_exports(plan.as_ref(), &missing.bytes, &[]).unwrap_err();
     assert!(why.contains("export `welcome` not found"), "{why}");
-    for (app, sends) in [(plain, false), (sockets, false), (sending, true)] {
+    for (app, feature, sends) in [
+        (plain, "account-actor", false),
+        (sockets, "account-sockets", false),
+        (sending, "account-actor", true),
+    ] {
         let account = app.origin.as_ref().unwrap();
         let hooks = swift_hooks::SwiftHooks {
             delivery: delivery::hooks(&Some(Vec::new()), &app.origin, None),
@@ -1103,7 +1107,7 @@ fn check_account_update(
         )
         .unwrap();
         assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
-        assert!(args.iter().any(|arg| arg == "account-actor"));
+        assert!(args.iter().any(|arg| arg == feature), "{feature}");
         let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
         assert!(has("exact_update_script") && has("exact_update_collection"));
         assert!(
