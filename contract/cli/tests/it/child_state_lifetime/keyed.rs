@@ -389,7 +389,11 @@ fn keyed_request_follows_every_condition_around_the_call() {
 #[test]
 fn keyed_request_refusals_name_the_keyed_resource() {
     for (note, message) in [
-        ("loadNote(id) when !pending(more)", "from the same call"),
+        ("loadNote(more.title)", "an answer from the same call"),
+        (
+            "loadNote(id) when !pending(more)",
+            "requests of a call run in the order",
+        ),
         (
             "loadNote(id) when own\n  derive own = !pending(note)",
             "cannot read its own answer or status",
@@ -409,5 +413,37 @@ fn keyed_request_refusals_name_the_keyed_resource() {
             error.message.starts_with("Keyed resource `note`") && error.message.contains(message),
             "{error}"
         );
+    }
+}
+
+#[test]
+fn a_keyed_request_waits_for_the_status_of_an_earlier_one() {
+    use exact_engine_api::{Engine, Reply, Verdict, DEFAULT_VIEWPORT};
+    use exact_plan::EventKind;
+    for gate in ["!pending(note)", "ready\n  derive ready = !pending(note)"] {
+        let source = EDITOR.replace(
+            "loadNote(id)\n",
+            &format!("loadNote(id)\n  resource more = loadNote(\"m\" + id) when {gate}\n"),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut r = crate::exact_runner::from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
+        r.open("/").unwrap();
+        // The second `a` is a new mount and waits again.
+        for id in ["a", "b", "a"] {
+            r.dispatch_test_id_event(id, EventKind::Press, None)
+                .unwrap();
+            let note = r.take_work();
+            assert_eq!(note.len(), 1, "{gate}");
+            assert!(note[0].url.ends_with(&format!("/{}", id.to_uppercase())));
+            let reply = Reply::Response {
+                status: 200,
+                headers: vec![],
+                body: br#"{"title":"note"}"#.to_vec(),
+            };
+            assert_eq!(r.deliver(&note[0].capability, reply), Verdict::Accepted);
+            let more = r.take_work();
+            assert_eq!(more.len(), 1, "{gate}");
+            assert!(more[0].url.ends_with(&format!("/m{}", id.to_uppercase())));
+        }
     }
 }

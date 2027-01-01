@@ -362,7 +362,15 @@ fn a_keyed_task_needs_one_supported_frame() {
     let unsupported = KEYED_CARD.replace("3000, reveal", "3000, reveal, wait=idle");
     let error = contract::compile(&unsupported).unwrap_err();
     assert_eq!(error.id, "syntax-child-request-place");
-    assert!(error.message.contains("task"));
+    assert!(error
+        .message
+        .contains("remove `wait=` from all tasks in `Card`"));
+    let stateless = "component App:\n  state id = 1\n  action next:\n    id = id + 1\n  view:\n    column:\n      Card(done=next) key=id\ncomponent Card(done: action):\n  task later mount:\n    after(3000, done)\n  view:\n    text \"card\"\n";
+    let error = contract::compile(stateless).unwrap_err();
+    assert!(
+        error.message.contains("declare a `state` in `Card`"),
+        "{error}"
+    );
     let request = KEYED_CARD.replace(
         "  state revealed",
         "  resource items = items() as shape string[]\n  state revealed",

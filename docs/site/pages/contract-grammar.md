@@ -1511,7 +1511,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
-A call with `key=` outside loops, tab panels, route screens and other keyed calls can own a read, mutation and timer together. The read and its `when` can use state held for the whole call, including in a child that stays mounted with it. The key and enclosing conditions must be available at the root. Keep arm bindings out of the request. The [row rules](#a-read-per-keyed-row) for placeholders, `with`, `pages` and `keep` apply.
+A call with `key=` outside loops, tab panels, route screens and other keyed calls can own a read, mutation and timer together. The read and its `when` can use state held for the whole call, including in a child that stays mounted with it. They can also use the status of a read declared above it, as in `when !pending(note)`, but not its answer. The key and enclosing conditions must be available at the root. Keep arm bindings out of the request. The [row rules](#a-read-per-keyed-row) for placeholders, `with`, `pages` and `keep` apply.
 
 Inside a `for` row, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 

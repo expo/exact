@@ -792,7 +792,7 @@ pub(super) fn lift(
     c: &Component,
     n: u32,
     owned: &BTreeMap<String, String>,
-    inputs: Option<&status::Inputs>,
+    asked: &super::subst::Resources,
     subst: &BTreeMap<String, Expr>,
     value_names: &BTreeSet<String>,
     span: crate::Span,
@@ -863,6 +863,10 @@ pub(super) fn lift(
         framed.extend(c.mutations.iter().map(|m| owned[&m.name].clone()));
     }
     let mut renamed = Subst::new(subst, ctx.records).with_value_only(value_names);
+    if keyed {
+        // A status belongs to the key. Only an answer needs the row's place in the view.
+        renamed = renamed.with_resources(asked);
+    }
     let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
@@ -909,7 +913,7 @@ pub(super) fn lift(
         if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
             if reads.contains(index) {
                 let message = if keyed {
-                    format!("Keyed resource `{}` cannot read an answer or its status from the same call. Use the call's props, its own state or a value from the root.", r.name)
+                    format!("Keyed resource `{}` cannot read an answer from the same call. Use the call's props, its own state, the status of a resource declared above it or a value from the root.", r.name)
                 } else {
                     format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name)
                 };
@@ -960,7 +964,7 @@ pub(super) fn lift(
             } else if routed && ctx.visits.contains_key(&lifted(r, n)) {
                 lifted(r, n)
             } else if c.props.iter().chain(&c.injects).any(|p| &p.name == r) {
-                match inputs.and_then(|args| args.get(r)) {
+                match asked.inputs.as_deref().and_then(|args| args.get(r)) {
                     // A mutation refreshes every visit of a screen (LLP 1212 D2).
                     // A row input names just one answer of its list.
                     Some(status::Request::Read(target, Some(_)))
@@ -1140,6 +1144,30 @@ impl Component {
                 .iter()
                 .all(|t| t.options.is_empty() && (kept || t.kind != crate::TaskKind::Change))
     }
+
+    /// What the author changes so that a frame that keeps its tasks can run them. Empty when
+    /// `supports_frame_tasks(true)`.
+    pub fn frame_task_steps(&self) -> String {
+        let name = self.declared_name();
+        let mut steps = Vec::new();
+        if self.states.is_empty() {
+            steps.push(format!("declare a `state` in `{name}`"));
+        }
+        let mut names = Vec::new();
+        for (option, ..) in self.tasks.iter().flat_map(|t| &t.options) {
+            let option = format!("`{option}=`");
+            if !names.contains(&option) {
+                names.push(option);
+            }
+        }
+        if !names.is_empty() {
+            steps.push(format!(
+                "remove {} from all tasks in `{name}`",
+                names.join(", ")
+            ));
+        }
+        steps.join(" and ")
+    }
 }
 
 /// Both the root timer and the checks on a framed task read its inputs outside the view.
@@ -1177,29 +1205,12 @@ pub(super) fn lift_tasks(
         let page = ctx.route_entry.is_some();
         let mut frame = String::new();
         if visit_mount || (framed_row(ctx) && c.frame_blocker().is_none()) {
-            let mut steps = Vec::new();
-            if c.states.is_empty() {
-                steps.push(format!("declare a `state` in `{name}`"));
-            }
-            if !timer.options.is_empty() {
-                let mut names = Vec::new();
-                for (option, ..) in c.tasks.iter().flat_map(|t| &t.options) {
-                    let option = format!("`{option}=`");
-                    if !names.contains(&option) {
-                        names.push(option);
-                    }
-                }
-                steps.push(format!(
-                    "remove {} from all tasks in `{name}`",
-                    names.join(", ")
-                ));
-            }
             let condition = if visit_mount {
                 "To run tasks on this visit"
             } else {
                 "If this call can keep a component frame"
             };
-            frame = format!(" {condition}, {}.", steps.join(" and "));
+            frame = format!(" {condition}, {}.", c.frame_task_steps());
         }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),

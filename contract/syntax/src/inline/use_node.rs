@@ -1146,7 +1146,7 @@ fn prepare_use<'a>(
             c,
             n,
             &owned,
-            lifted_resources.inputs.as_deref(),
+            &lifted_resources,
             &child_subst,
             &value_names,
             *span,

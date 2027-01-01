@@ -524,6 +524,28 @@ for (const initial of ['id', '""']) test(`a keyed request takes the draft of the
   });
 }, 30000);
 
+// A large release page keeps the constant states of a wide row in one record.
+test('a keyed request takes the draft of an editor with many states', async () => {
+  const names = Array.from({length:512}, (_, i) => `pad${i}`);
+  const source = editor('keyed')
+    .replace('  task later mount:\n    after(3000, reveal)\n', '')
+    .replace('  state reply = ""\n', names.map(name => `  state ${name} = ""\n`).join('') + '  state reply = ""\n')
+    .replace('loadNote(id)', 'loadNote(reply)')
+    .replace('example/{id}', 'example/x{id}')
+    .replace('      input bind=reply', names.map(name => `      text ${name}\n`).join('') + '      input bind=reply');
+  await exerciseSource(source, [[]], async (page, {click, edit, show}) => {
+    await page.route('https://notes.example/**', route =>
+      route.fulfill({json:{title:new URL(route.request().url()).pathname.slice(1)}}));
+    await page.goto('https://app.test/');
+    await click('A');
+    await show('||x|false');
+    await edit('Reply').fill('draft');
+    await show('draft||xdraft|false');
+    await click('B');
+    await show('||x|false');
+  });
+}, 30000);
+
 test('a replaced keyed editor ignores the end of its save', async () => {
   const source = rows
     .replace('      for id in (both ? ["one", "two"] : ["one"]) key=id:\n        Editor(id=id)', '      Editor(id="one") key=both')
