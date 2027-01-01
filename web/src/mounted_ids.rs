@@ -109,15 +109,16 @@ impl MountedIds {
             .iter()
             .map(|(name, ..)| name.as_str())
             .collect();
+        let row_target = std::cell::LazyCell::new(|| crate::commands::row_targets(plan));
         let mut rows = BTreeMap::new();
         for (name, declared) in &self.names {
             if !local.contains(name.as_str()) && name.contains('@') && declared.id == PropId::Id {
                 let site = runner.view_site(declared.first).unwrap().0 as usize;
                 if let Some(raw) = repeated_id(plan, site) {
-                    if !plan.facts.row_command_ids.borrow().contains(&raw)
-                        && !crate::svg_refs::referred(plan, site)
+                    if !crate::svg_refs::referred(plan, site)
                         && !has_tag(plan, site, "dialog")
                         && *name == format!("{raw}@{}", declared.first)
+                        && !row_target(site, &raw)
                     {
                         rows.entry(raw)
                             .or_insert_with(|| Declaration::new(declared.first, declared.id))

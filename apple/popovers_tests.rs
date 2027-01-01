@@ -513,16 +513,17 @@ component Item(name: string):
       button "Open" popovertarget="menu-one" appearance="none"
       Panel(name="one")
       Panel(name="two")
+      Panel(name="three")
 component Panel(name: string):
   view:
     column id=`menu-${name}` popover="manual":
       text name
 "#;
-    for plan in [
-        contract::compile(missing),
-        contract::compile_inline(missing),
-    ] {
-        assert!(inspect(&plan.unwrap(), |_, _| false).message().is_some());
+    let shared = contract::compile(missing).unwrap();
+    assert_eq!(shared.component_uses.len(), 3);
+    assert!(!has_panel(&shared));
+    for plan in [shared, contract::compile_inline(missing).unwrap()] {
+        assert!(inspect(&plan, |_, _| false).message().is_some());
     }
     for invalid in [
         command.replace("source=`source-", "source=`missing-"),

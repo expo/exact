@@ -1372,3 +1372,31 @@ fn local_commands_keep_their_row_targets_and_sources_distinct() {
         );
     }
 }
+
+#[test]
+fn context_popovers_and_computed_commands_use_the_invoking_row() {
+    let source = r#"component App:
+  state target = "entry"
+  state panel = "tip"
+  action edit:
+    focus(target)
+    showPopover(panel, source=target)
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item contextPopover="menu"
+        column id="menu" popover="manual":
+          text item
+      for item in ["first", "second"] key=item:
+        button item press=edit
+        input id="entry" aria-label="Entry"
+        column id="tip" popover="manual":
+          text item
+"#;
+    let (_dir, request) = fixture(source);
+    let site = prepare(&request).unwrap();
+    let page = String::from_utf8_lossy(&site.files["index.html"]);
+    for name in ["menu", "entry", "tip"] {
+        assert_eq!(page.matches(&format!(r#"id="{name}@"#)).count(), 2);
+    }
+}

@@ -57,16 +57,7 @@ pub(crate) fn lower(
         return Ok(format!("browserCommands.push([{run},[{call}]]);"));
     }
     let key = row_key(handler.is_some());
-    // The browser resolves these names against the invoking row, including a popover's source.
-    let row_target = |arg: &str| {
-        if !plan.facts.mounted_refs && handler.is_some_and(|h| idref::repeated_site(plan, h.node)) {
-            if let Ok(id) = serde_json::from_str::<String>(arg) {
-                plan.facts.row_command_ids.borrow_mut().insert(id);
-            }
-        }
-    };
     let target_command = |apply: &str| {
-        row_target(&args[0]);
         format!(
             "browserCommands.push([{apply},['{name}',{}],{key}]);",
             args.join(",")
@@ -162,9 +153,6 @@ pub(crate) fn lower(
             return Err(format!("The web does not support sourceRect on {name}. Use source= alone or open the popover with popovertarget."));
         }
         ("showPopover" | "togglePopover", [_, _]) | ("hidePopover", [_]) => {
-            if let Some(source) = args.get(1) {
-                row_target(source);
-            }
             return Ok(target_command("popoverCommand"));
         }
         ("showModal" | "close", [_]) if plan.facts.mounted_refs => {
@@ -186,7 +174,6 @@ pub(crate) fn lower(
                     ));
                 }
                 selected(plan).block_moves.set(true);
-                row_target(id);
                 let down = direction == exact_markdown::BlockMove::Down;
                 return Ok(format!("queueBlockMove({id},{key},{down});"));
             }
@@ -294,4 +281,91 @@ pub(crate) fn lower(
     } else {
         format!("dialogCommands.push({argument});")
     })
+}
+
+/// The request renderer and cached pages can project markup without printing a script.
+/// Read row-local lookups from the plan. A computed ID can name any element in the
+/// invoking row or one of its enclosing rows, but cannot scope an unrelated loop.
+pub(crate) fn row_targets<'a>(plan: &'a Plan) -> impl Fn(usize, &str) -> bool + 'a {
+    use exact_kernel_style::PropId::ContextPopover;
+    use exact_plan::StrId;
+    use std::collections::BTreeMap;
+    let mut targets = BTreeMap::new();
+    for (site, node) in plan.view_nodes() {
+        if !plan.repeated(node.arm) {
+            continue;
+        }
+        let mut record = |name: Option<&'a str>| {
+            for row in plan.repeat_regions(node.arm) {
+                targets
+                    .entry(row)
+                    .or_insert_with(BTreeSet::new)
+                    .insert(name);
+            }
+        };
+        if props::has_prop(plan, site, ContextPopover) {
+            record(props::direct(plan, site, ContextPopover));
+        }
+        if node.handlers.is_empty() {
+            continue;
+        }
+        let actions = node
+            .handlers
+            .iter()
+            .map(|id| plan.handler(id).action)
+            .collect();
+        let bodies = plan
+            .action_targets(actions)
+            .into_iter()
+            .map(|a| plan.action(a).body);
+        crate::active::visit(plan, bodies.collect(), |ops, _| {
+            for (at, op) in ops.iter().enumerate() {
+                if op.op != Opcode::Command || op.args[1] == 0 {
+                    continue;
+                }
+                let name = plan.str(StrId(op.args[0] as u32));
+                let literal = |i: &exact_plan::bytecode::Instruction| {
+                    (i.op == Opcode::Str).then(|| plan.str(StrId(i.args[0] as u32)))
+                };
+                match (name, op.args[1]) {
+                    ("showPopover" | "togglePopover", 2) => {
+                        if let Some(source) = ops[..at].last().filter(|s| s.op != Opcode::None) {
+                            record(literal(source));
+                        }
+                    }
+                    (exact_plan::OPEN_HERE, 2) => {
+                        record(ops[..at].last().and_then(literal));
+                        continue;
+                    }
+                    ("scrollBy", 3)
+                    | (
+                        "focus"
+                        | "selectText"
+                        | "requestFullscreen"
+                        | "scrollIntoView"
+                        | "hidePopover"
+                        | "format"
+                        | "setRangeText"
+                        | "showPicker"
+                        | "setSelectionRange"
+                        | "requestPictureInPicture"
+                        | "fastSeek",
+                        _,
+                    ) => {}
+                    _ => continue,
+                }
+                record(match first_argument(plan, ops, at) {
+                    Some([arg]) => literal(arg),
+                    _ => None,
+                });
+            }
+        });
+    }
+    move |site, name| {
+        let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
+        plan.repeat_regions(arm)
+            .next()
+            .and_then(|row| targets.get(&row))
+            .is_some_and(|ids| ids.contains(&None) || ids.contains(&Some(name)))
+    }
 }

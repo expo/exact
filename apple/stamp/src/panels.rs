@@ -196,15 +196,15 @@ pub(super) fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
         let resolved = targets
             .iter()
             .map(|(root, target)| {
-                let &(_, owner) = unique_panel(target)?;
-                (*root == owner).then_some(target.clone())
+                let &(panel, owner) = unique_panel(target)?;
+                (*root == owner).then_some(panel)
             })
             .collect::<Option<Vec<_>>>();
-        if let Some(targets) = resolved {
+        if let Some(declarations) = resolved {
             if opens {
-                opened.extend(targets.iter().cloned());
+                opened.extend(targets.into_iter().map(|(_, name)| name));
             }
-            controls.push((id, targets));
+            controls.push((id, declarations));
         }
     }
     // A shared declaration is admitted only if every mounted panel has an opener.
@@ -217,8 +217,8 @@ pub(super) fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
         }
     }
     accepted.retain(|id| !missing.contains(id));
-    for (button, targets) in controls {
-        if targets.iter().all(|name| opened.contains(name)) {
+    for (button, declarations) in controls {
+        if declarations.iter().all(|panel| accepted.contains(panel)) {
             accepted.insert(button);
         }
     }
