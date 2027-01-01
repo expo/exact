@@ -1,5 +1,5 @@
 //! Values supplied by the browser in addition to a handler's authored arguments.
-use super::Graph;
+use super::{component_values::Way, Graph};
 use crate::{
     events::{self, selection, Carried, Disposition},
     mode::ancestry,
@@ -241,7 +241,15 @@ fn scroll_key(
         for region in crate::list_window::loops(plan, site) {
             let scope = graph.scope(region.arms.iter().next());
             let key = graph.code(plan, region.key, 0, scope, None)?;
-            graph.edge(key, graph.actions[action].params + parameter);
+            // The children of a call supply rows in the scope of its caller.
+            let fill = region.arm.filter(|_| region.parent.is_none());
+            let mut frames = plan.component_use_frames.iter();
+            let way = fill
+                .and_then(|arm| frames.find(|frame| frame.slot_arm == Some(arm)))
+                .map_or(Way::Direct, |frame| Way::Enter {
+                    call: frame.use_id.0 as usize,
+                });
+            graph.way(key, graph.actions[action].params + parameter, way);
         }
     }
     Ok(())
