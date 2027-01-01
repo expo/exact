@@ -21,6 +21,7 @@ const OWNER: &str = r#"
     column:
       text x testId="value"
       text status testId="status"
+      text (failure(x)?.message ?? "") testId="why"
       match x:
         Ok(v):
           text v testId="arm"
@@ -126,6 +127,12 @@ fn a_second_source_stands_in_until_the_first_answers() {
         };
         deliver(&mut engine, &first, refused);
         assert_shown(&mut engine, ["Cached", "failed", "Failed"]);
+        // The message names the source as it is declared.
+        assert_text(
+            &mut engine,
+            "why",
+            "first: HTTP 500 from https://notes.example",
+        );
 
         // `refresh x` asks the first source only, and its answer stays while it is asked again.
         for (shown, answer) in [("Cached", "Fresh"), ("Fresh", "Newer")] {
@@ -137,6 +144,21 @@ fn a_second_source_stands_in_until_the_first_answers() {
             deliver(&mut engine, &asked[0].1, reply(answer));
             assert_shown(&mut engine, [answer, "ready", answer]);
         }
+
+        post(&mut engine, "again", None);
+        let asked = work(&mut engine);
+        let number = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: b"7".to_vec(),
+        };
+        deliver(&mut engine, &asked[0].1, number);
+        assert_shown(&mut engine, ["Newer", "failed", "Failed"]);
+        assert_text(
+            &mut engine,
+            "why",
+            "first: the answer does not fit its type: string was declared, and 7 answered",
+        );
     }
 }
 

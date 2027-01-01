@@ -220,6 +220,7 @@ for (const placed of ['the root', 'a route screen']) {
     column:
       text x testId="value"
       text (failed(x) ? "failed" : pending(x) ? "loading" : "ready") testId="status"
+      text (failure(x)?.message ?? "") testId="why"
       button "Again" press=again
 `;
       const routes = `routes nav:
@@ -265,6 +266,7 @@ ${placed === 'the root' ? 'component App:' : routes}${owner}`);
       await shown('Cached', 'loading');
       failFirst();
       await shown('Cached', 'failed');
+      expect(await page.getByTestId('why').textContent()).toBe('first: HTTP 500 from https://notes.example');
       status = 200;
       await page.getByRole('button', {name: 'Again'}).click();
       await shown('Fresh', 'ready');

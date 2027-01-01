@@ -2,6 +2,7 @@
 
 use super::derives::expr_mentions_free;
 use super::*;
+use crate::normalize_vnext::fallback;
 use std::borrow::Cow;
 
 mod refusals;
@@ -826,7 +827,8 @@ fn prepare_use<'a>(
                 ), r.span);
                 continue;
             }
-            if let Some(p) = r.placeholder.as_ref().filter(|p| p.source != "empty") {
+            let second = r.placeholder.as_ref().filter(|p| p.source != "empty");
+            if let Some(p) = second.filter(|_| !fallback::left_whole(r, file)) {
                 ctx.refuse("syntax-child-request-place", format!(
                     "`{}` on a route screen can show the answer of `{}` first only if `{}` is a declared `source` with one plain reply. Declare it, or write `else empty()`.", r.name, p.source, r.source
                 ), p.span);

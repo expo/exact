@@ -2,7 +2,8 @@
 
 use crate::ast::vnext::{OutcomeSubject, OutcomeVariant};
 use crate::ast::{
-    BinOp, Binding, Component, Expr, Node, ShapeDecl, Stmt, TemplatePart, TypeExpr, UnOp,
+    BinOp, Binding, Component, Expr, Node, PropertyForm, PropertyKind, ShapeDecl, Stmt,
+    TemplatePart, TypeExpr, UnOp,
 };
 use crate::scope::STATUS_CALLS;
 use crate::Span;
@@ -133,6 +134,25 @@ pub(super) fn rewrite_component_outcomes(
         rewrite_outcome_stmts(&mut a.body, &mut ctx);
         for p in added {
             ctx.shadowed.remove(&p);
+        }
+    }
+    // The status of a resource with a second source is the one of its first request here too.
+    if !requests.is_empty() {
+        for required in &mut c.requires {
+            rewrite_outcome_expr(&mut required.expr, &mut ctx);
+        }
+        for property in &mut c.properties {
+            if let PropertyKind::After(action) = &property.kind {
+                let action = c.actions.iter().find(|a| a.name == *action);
+                let params = action.into_iter().flat_map(|a| &a.params);
+                ctx.shadowed.extend(params.map(|p| p.name.clone()));
+            }
+            for line in &mut property.lines {
+                if let PropertyForm::Expr(e) = &mut line.form {
+                    rewrite_outcome_expr(e, &mut ctx);
+                }
+            }
+            ctx.shadowed.clear();
         }
     }
     for t in &mut c.tasks {

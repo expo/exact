@@ -16,7 +16,8 @@
 //! appear in an authored name.
 
 use crate::ast::{
-    Binding, Component, Expr, FnDecl, Placeholder, ResourceDecl, ShapeDecl, SourceDecl, TypeExpr,
+    Binding, Component, Expr, File, FnDecl, Placeholder, ResourceDecl, ShapeDecl, SourceDecl,
+    TypeExpr,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,16 +34,29 @@ pub(super) struct Declared<'a> {
 pub(super) fn requests(c: &Component, file: Declared<'_>) -> BTreeMap<String, String> {
     c.resources
         .iter()
-        .filter(|r| {
-            r.each.is_none()
-                && r.pages.is_none()
-                && (r.placeholder.as_ref()).is_some_and(|p| asks(p, file))
-                && (file.sources)
-                    .iter()
-                    .any(|s| s.name == r.source && plain(s) && same(&s.shape, &r.shape))
-        })
+        .filter(|r| stands_in(r, file))
         .map(|r| (r.name.clone(), format!("{}@first", r.name)))
         .collect()
+}
+
+/// Whether the second source of `r` can stand in, so that [`split`] takes `r` apart.
+fn stands_in(r: &ResourceDecl, file: Declared<'_>) -> bool {
+    r.each.is_none()
+        && r.pages.is_none()
+        && (r.placeholder.as_ref()).is_some_and(|p| asks(p, file))
+        && (file.sources)
+            .iter()
+            .any(|s| s.name == r.source && plain(s) && same(&s.shape, &r.shape))
+}
+
+/// Whether [`crate::normalize_authored`] left `r` whole.
+pub(crate) fn left_whole(r: &ResourceDecl, file: &File) -> bool {
+    let declared = Declared {
+        sources: &file.sources,
+        shapes: &file.shapes,
+        fns: &file.fns,
+    };
+    stands_in(r, declared)
 }
 
 /// The checks of a placeholder refuse `empty`, a shape, a `live` source and an argument that is
@@ -135,9 +149,19 @@ fn copy_name(source: &str) -> String {
     format!("{source}{COPY}")
 }
 
+/// The source that `source` is a copy of.
+pub fn copied_source(source: &str) -> Option<&str> {
+    source.strip_suffix(COPY)
+}
+
+/// The optional copy of `source`, or the source that it is a copy of.
+pub fn other_copy(source: &str) -> String {
+    copied_source(source).map_or_else(|| copy_name(source), Into::into)
+}
+
 /// Whether `source` is a copy that [`copy_sources`] declared.
 pub fn is_source_copy(source: &str) -> bool {
-    source.ends_with(COPY)
+    copied_source(source).is_some()
 }
 
 /// `message` with the names that its reader wrote, where it names a part of a split resource.

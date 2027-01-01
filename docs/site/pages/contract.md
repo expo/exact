@@ -1564,7 +1564,7 @@ component About:
 - `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
 - After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
 - Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
-- The arguments of the second source are constants. A resource in a `for` row can use only `else empty()`.
+- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
 
 ### Keep what loaded when a request fails
 

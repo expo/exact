@@ -56,17 +56,23 @@ pub(crate) const WIDTH_PREFIX: &str = "@width ";
 
 /// Normalize all Contract vNext constructs on the merged program in place (`LLP 1223.001` D1).
 pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
-    normalize(file, true)
+    normalize(file, true, true)
+}
+
+/// [`normalize_merged`] for a tool that names the declarations as they are written: a resource
+/// with a second source stays one resource.
+pub fn normalize_authored(file: &mut File) -> Result<(), SyntaxError> {
+    normalize(file, true, false)
 }
 
 /// Normalize a program that `select_platform` made. An arm that was left out can hold the element
 /// of a `localId`.
 pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
-    normalize(file, false)
+    normalize(file, false, true)
 }
 
-fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
-    normalize_syntax(file, whole)?;
+fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    normalize_syntax(file, whole, split)?;
     crate::inline::visit_visible::declare(file);
     Ok(())
 }
@@ -142,7 +148,7 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
     Ok(())
 }
 
-fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
+fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
@@ -253,7 +259,8 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     //    gated resource `when` hoisting, and lexically hygienic `Outcome` lowering.
     let mut optional = BTreeSet::new();
     let declared = fallback::Declared {
-        sources: &file.sources,
+        // Without a first source to copy, no resource is split.
+        sources: if split { &file.sources } else { &[] },
         shapes: &file.shapes,
         fns: &file.fns,
     };
