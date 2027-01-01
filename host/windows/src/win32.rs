@@ -1122,6 +1122,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
             _ => event,
         };
+        #[cfg(feature = "forms")]
+        let event = match message {
+            WM_KEYDOWN | WM_SYSKEYDOWN => event.with_key(keys::code(wparam, lparam)),
+            _ => event,
+        };
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
@@ -1150,6 +1155,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     #[cfg(feature = "storage")]
     if hwnd == (*sender).hwnd && (*sender).kept_mutations && wake::wakes(message, wparam) {
         post(Input::Tick);
+    }
+    #[cfg(feature = "forms")]
+    if hwnd == (*sender).hwnd
+        && targets.releases
+        && message == WM_ACTIVATE
+        && wparam as u32 & 0xffff == WA_INACTIVE
+    {
+        post(Input::KeysLeft);
     }
     #[cfg(feature = "dialog-blur")]
     if hwnd == (*sender).hwnd {

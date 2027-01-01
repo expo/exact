@@ -832,6 +832,13 @@ pub enum Input {
     /// A key that the page heard before the focused field, and that the field then left.
     #[cfg(feature = "forms")]
     Left(&'static str, Held, bool),
+    /// A key came up: the physical key, and what it is with the modifiers that are still held. A
+    /// key without a name there keeps that of its press.
+    #[cfg(feature = "forms")]
+    Release(u16, Option<display::keymap::Value>, Held),
+    /// The window lost the keyboard and does not see its keys come up.
+    #[cfg(feature = "forms")]
+    KeysLeft,
     #[cfg(feature = "fields")]
     FieldFocus(bool),
     #[cfg(feature = "fields")]
@@ -845,7 +852,12 @@ pub enum Input {
 
 impl Targets {
     fn for_program<C: Sources>(_program: &Program) -> Self {
-        let targets = Self::default();
+        let targets = Self {
+            #[cfg(all(windows, feature = "forms"))]
+            releases: (_program.app.plan().handlers.iter())
+                .any(|h| h.event == exact_plan::EventKind::Keyup),
+            ..Self::default()
+        };
         #[cfg(feature = "drops")]
         if C::DROPS && drops::takes_drops(_program.app.plan()) {
             let mut targets = targets;
@@ -890,6 +902,9 @@ pub struct Targets {
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     #[cfg(all(windows, feature = "forms"))]
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
+    /// The app has a `keyup` action. The window wakes it for no other release.
+    #[cfg(all(windows, feature = "forms"))]
+    releases: bool,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
@@ -959,6 +974,9 @@ pub struct Message {
     /// How fast the pointer was at a release.
     #[cfg(feature = "pointers")]
     speed: [f32; 2],
+    /// The physical key of a press, or zero.
+    #[cfg(feature = "forms")]
+    code: u16,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1362,6 +1380,8 @@ impl<C: Sources> Display<C> {
         if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
             self.host.pointer_speed(message.speed);
         }
+        #[cfg(feature = "forms")]
+        self.host.key_code(message.code.into());
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;

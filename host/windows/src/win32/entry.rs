@@ -320,6 +320,14 @@ impl Port {
 
     pub(super) unsafe fn field_key(&self, msg: &super::MSG) -> Result<bool> {
         #[cfg(feature = "forms")]
+        if self.targets.releases && matches!(msg.message, WM_KEYUP | WM_SYSKEYUP) {
+            let held = super::message_keys();
+            let key =
+                super::keys::before_field(msg.wParam as u16, crate::Held { locks: 0, ..held });
+            let code = super::keys::code(msg.wParam, msg.lParam);
+            self.post_field(self.targets.capture(Input::Release(code, key, held)))?;
+        }
+        #[cfg(feature = "forms")]
         if let Some(editor) = &self.children.forms {
             return editor.key(self, msg);
         }

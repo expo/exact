@@ -138,6 +138,8 @@ impl Targets {
             request: None,
             #[cfg(feature = "pointers")]
             speed: [0.; 2],
+            #[cfg(feature = "forms")]
+            code: 0,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]
@@ -151,6 +153,14 @@ impl Message {
     /// Give a release the speed of the pointer, in layout pixels a second.
     pub fn with_speed(self, speed: [f32; 2]) -> Self {
         Self { speed, ..self }
+    }
+}
+
+#[cfg(feature = "forms")]
+impl Message {
+    /// Say which physical key was pressed, so that its release finds the element that heard it.
+    pub fn with_key(self, code: u16) -> Self {
+        Self { code, ..self }
     }
 }
 

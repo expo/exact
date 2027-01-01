@@ -103,3 +103,53 @@ fn seeded_a_capture_takes_a_key_before_the_field_and_keeps_their_order() -> Resu
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), CAPTURE, check)
 }
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_key_comes_up_where_it_went_down() -> Result<()> {
+    const RELEASES: &str = r#"component App:
+  state log = ""
+  state name = ""
+  action down(k: string, e: KeyboardEvent):
+    log = `${log}${k} `
+  action up(k: string, e: KeyboardEvent):
+    log = `${log}${k}:${name} `
+  action rename(v: string):
+    name = v
+  view:
+    column keydown=down keyup=up align-items="start":
+      column keycapture=down:
+        input value=name input=rename aria-label="Name"
+      text `Heard ${log}.`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const A: (usize, isize) = (0x41, 0x1e);
+        const B: (usize, isize) = (0x42, 0x30);
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Heard .");
+        key(window.hwnd, A)?;
+        window.shows("Heard a a: .");
+        // The window loses activation while this key is down.
+        let down = 1 | B.1 << 16;
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(B.0), LPARAM(down))?;
+        PostMessageW(Some(window.hwnd), WM_ACTIVATE, WPARAM(0), LPARAM(0))?;
+        let up = LPARAM(down | 3 << 30);
+        PostMessageW(Some(window.hwnd), WM_KEYUP, WPARAM(B.0), up)?;
+        window.shows("Heard a a: b .");
+
+        until("the field", || window.find("Name")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        // The release waits until the field has the letter.
+        key(editor, A)?;
+        window.shows("Heard a a: b a a a:a .");
+        window.close()
+    }
+    packaged(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        RELEASES,
+        check,
+    )
+}
