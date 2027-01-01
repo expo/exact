@@ -56,6 +56,8 @@ extension ExactMacAppDelegate {
     let pair = picture(62).affineTransform()
     let short = picture(64).affineTransform()
     let back = picture(66).affineTransform()
+    let moving = picture(48).affineTransform().tx
+    let offset = picture(46).opacity
     let waiting = picture(59).opacity
     var failures = [String]()
     func check(_ ok: Bool, _ message: String) {
@@ -76,6 +78,10 @@ extension ExactMacAppDelegate {
     guard slide.tx > 10, slide.a < 0.9, abs(slide.tx - resumed.tx) < 4,
       abs(slide.a - resumed.a) < 0.04, abs(alpha - fade) < 0.06
     else { fatalError("return \(slide) -> \(resumed), opacity \(fade) -> \(alpha)") }
+    let resumedX = presented("moving").affineTransform().tx
+    check(abs(moving - resumedX) < 5, "translation \(moving) -> \(resumedX)")
+    let early = presented("offset").opacity
+    check(abs(offset - early) < 0.08, "negative delay \(offset) -> \(early)")
     let axes = presented("pair").affineTransform()
     check(abs(axes.a - pair.a) < 0.05 && abs(axes.d - pair.d) < 0.05, "scale \(pair) -> \(axes)")
     let angle = presented("short").affineTransform().b
@@ -89,6 +95,9 @@ extension ExactMacAppDelegate {
     press("widen")
     until("Tooltip did not resize") { tip.bounds.width == 90 }
     until("return did not advance") { (tip.presentation()?.opacity ?? 0) > first + 0.06 }
+    let other = presented("other").opacity
+    check(abs(other - tip.presentation()!.opacity) < 0.06, "unrelated rotation opacity \(other)")
+    check(presented("early").opacity > offset + 0.05, "active entrance lost")
     let shifted = presented("back").affineTransform().tx
     check(abs(shifted - back.tx) < 4, "resized entrance \(back.tx) -> \(shifted)")
     let mixed = presented("mixed").affineTransform().tx
@@ -109,7 +118,7 @@ extension ExactMacAppDelegate {
       (enter.presentation()?.opacity ?? 0) >= fade + (1 - fade) / 2
     }
     let half = CACurrentMediaTime() - returned
-    guard abs(half - 0.3) < 0.12 else { fatalError("entrance halfway at \(half)") }
+    check(abs(half - 0.3) < 0.12, "entrance halfway at \(half)")
     until("Tooltip stayed faded") { tip.presentation()?.opacity == 1 }
     let duration = CACurrentMediaTime() - returned
     guard abs(duration - 2 * Double(1 - turn)) < 0.25 else {
@@ -119,8 +128,11 @@ extension ExactMacAppDelegate {
       let value = presented(name).opacity
       check(value < 0.05, "\(name) entrance ended at \(value)")
     }
+    let stretch = presented("list").affineTransform().d
     press("toggle")
     until("second exit did not start") { (departing()?.presentation()?.opacity ?? 1) < 0.55 }
+    let captured = picture(49).affineTransform().d
+    check(abs(stretch - captured) < 0.06, "list \(stretch) -> \(captured)")
     press("toggle")
     until("second return did not start") { find("tip") != nil }
     let again = layers("tip")[0]
