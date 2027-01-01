@@ -36,6 +36,7 @@ use exact_apple_tool::{
         build_target_origin_archive_with_options as build_origin, clipboard, compile_macos_release,
         core_archive_recipe, delivery, draws_with_gpu, link_swift_product,
         native_views::{local, reuse},
+        origin_flags,
         prebuilt::compile_clock_object,
         uniform_archive, EmbeddedSwift,
     },
@@ -280,7 +281,7 @@ pub fn embedded_swift_mapped(
 ) -> Result<EmbeddedSwift, String> {
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
-        "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
+        "Remove beforeunload and cancelClose() from the embedded session. They require a standalone app.");
     if let Some((_, message)) = delivery::check_mac(plan, app, false) {
         return Err(message);
     }
@@ -739,7 +740,7 @@ fn build_compiled(
     }
     if config.app_code {
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
-        selected.archive_plan.ibex_carrier = ibc.is_some();
+        selected.archive_plan.ibex_carrier &= ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
@@ -1088,7 +1089,10 @@ fn build_compiled(
     let uniform_archive = apple_tool!("build the uniform renderer" => selected.uniform
         .then(|| {
             let plan = &selected.archive_plan;
-            let recipe = core_archive_recipe("out", plan, Some("links.rs"))?;
+            let recipe = match origin {
+                Some(_) => origin_flags(plan).into_iter().map(String::from).collect(),
+                None => core_archive_recipe("out", plan, Some("links.rs"))?,
+            };
             uniform_archive(&plan.target, &recipe, &config.minimum_os, options.release, &local_work)
         })
         .transpose());
