@@ -37,7 +37,7 @@ const APP: &str = r##"component App:
       box height=20 background-color=((told ?? "") == "ZOË!" ? "#00ff00" : "#ff0000")
       box height=20 background-color=(answer == "yes" ? "#00ff00" : "#ff0000")
       button "Tap" press=tap appearance="none" height=40
-      input value=name input=write submit=shout aria-label="Name" height=40
+      input value=name input=write submit=shout aria-label="Name" placeholder="@" height=40
       button "Ask" press=ask appearance="none" height=40
       button "Open" press=open appearance="none" height=40
       text "  Hello  ǀǀǀ\nǀ" white-space="pre-line" height=40 color="#ffffff"
@@ -266,7 +266,9 @@ impl Drop for Phone {
 }
 
 fn compiled() -> (Vec<u8>, Vec<u8>) {
-    let plan = contract::compile(APP).unwrap_or_else(|why| panic!("{why:?}"));
+    let hint = format!("placeholder=\"l{}\"", "\u{a0}".repeat(200));
+    let app = APP.replace("placeholder=\"@\"", &hint);
+    let plan = contract::compile(&app).unwrap_or_else(|why| panic!("{why:?}"));
     let script = exact_js_ibex_compile::compile_module("app.ts", SCRIPT).unwrap();
     (plan.encode(), script.bytes)
 }
@@ -316,11 +318,13 @@ fn use_app((plan, script): &(Vec<u8>, Vec<u8>), seed: Option<Seed>) -> Result<()
         text.is_empty() && rect.y >= 120. && rect.y + rect.height <= 160.,
         "keyboard",
     )?;
-    // Only the end of this text has ink. The field keeps it in view.
+    // Only the start of the placeholder has ink, and only the end of the text. Both are in view.
+    let faint = |x: usize| (125..155).any(|y| phone.at(x, y)[0] < 0xc0);
+    check((2..30).any(faint), "placeholder")?;
     phone.write(node, &format!("{}l", " ".repeat(200)), false);
     phone.frame();
     let dark = |x: usize| (125..155).any(|y| phone.at(x, y)[0] < 0x80);
-    check((200..310).any(dark), "end of a long text")?;
+    check((200..310).any(dark), "typing")?;
     phone.write(node, "Zo", true);
     phone.write(node, "Zoë", false);
     phone.frame();

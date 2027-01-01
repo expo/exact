@@ -50,7 +50,7 @@ In Rust, OpenHarmony is `target_os = "linux"` with `target_env = "ohos"`. Code t
 ### What it does not do yet
 
 - It has no network, no pictures, no canvas, no animation, and no date, time zone or language from the system.
-- Text has no ellipsis, no balanced lines, no highlight, no inline picture, no color emoji, and no glyphs that depend on the language, such as the Chinese and Japanese forms of one character.
+- Text has no ellipsis, no balanced lines, no background behind a part of a line, no inline picture, no color emoji, and no glyphs that depend on the language, such as the Chinese and Japanese forms of one character.
 - A field shows its text without a caret or a selection.
 - A screen reader finds nothing. The scene has the names and roles for one.
 - The processor paints every picture whole. No device has been measured.
