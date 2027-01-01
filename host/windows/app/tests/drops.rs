@@ -310,6 +310,16 @@ fn only_files_that_the_picker_would_return_have_names() {
     };
     // A shortcut gives the file that it points to.
     assert_eq!(named(&all), ["a.txt", "a.txt"]);
+    let second = files(root, &["second.lnk"]).pop().unwrap();
+    let chain = names(vec![second], |path| {
+        Some(if path == all[1] {
+            all[0].clone()
+        } else {
+            all[1].clone()
+        })
+    });
+    assert_eq!(chain, Names::Files(vec![(all[0].clone(), "a.txt".into())]));
+    assert_eq!(names(vec![all[1].clone()], |p| Some(p.into())), Names::None);
     let broken = names(vec![all[1].clone()], |_| None);
     assert_eq!(broken, Names::None);
     let to_folder = names(vec![all[1].clone()], |_| Some(root.into()));
@@ -443,4 +453,111 @@ fn no_target_takes_a_drag_while_files_are_copied() {
     stand.turn();
     assert_eq!(stand.log(&mut seen), "pictures one.png:image/png:7");
     assert_eq!(stand.hold(plain), Some("text/plain"));
+}
+
+#[test]
+fn a_drop_uses_the_visible_part_and_the_local_coordinates_of_a_box() {
+    let source = r#"component App:
+  state log = ""
+  action receive(e: DragEvent):
+    log = e.offsetX.toString() + "," + e.offsetY.toString()
+  view:
+    column width=400 height=400:
+      box position="absolute" left=100 top=50 width=40 height=20 scale="2 1":
+        view width=40 height=20 drop=receive dropAccept="text/plain"
+      box position="absolute" left=100 top=100 width=40 height=40 rotate=45:
+        view width=40 height=40 drop=receive dropAccept="text/plain"
+      box position="absolute" left=100 top=200 width=40 height=40 overflow="hidden" border-radius=20:
+        view width=40 height=40 drop=receive dropAccept="text/plain"
+      text log testId="log" position="absolute" top=300
+"#;
+    let mut stand = Stand::new(source);
+    stand.carry(Names::None, true, false);
+    assert_eq!(stand.hold((84, 60)), Some("text/plain"));
+    stand.release_text((84, 60), Some("Example"), None);
+    let offset = text(&stand.page, "log");
+    assert_eq!(stand.hold((120, 120)), Some("text/plain"));
+    let turned = stand.hold((95, 95));
+    assert_eq!(stand.hold((120, 220)), Some("text/plain"));
+    let rounded = stand.hold((101, 201));
+    assert_eq!((offset.as_str(), turned, rounded), ("2,10", None, None));
+}
+
+#[test]
+fn a_parent_keeps_its_preview_when_a_child_also_takes_the_link() {
+    let source = r#"component App:
+  state log = ""
+  action enter(e: DragEvent):
+    log = log + " enter " + e.types.join("+")
+  action over(e: DragEvent):
+    log = log + " over " + e.types.join("+")
+  action leave(e: DragEvent):
+    log = log + " leave " + e.types.join("+")
+  action receive:
+    log = log + " drop"
+  view:
+    column:
+      column height=120 drop=receive dropAccept="text/plain" dragenter=enter dragover=over dragleave=leave:
+        row height=60 drop=receive dropAccept="text/uri-list, text/plain" dragenter=enter dragleave=leave
+      text log testId="log"
+"#;
+    let mut stand = Stand::new(source);
+    let mut seen = 0;
+    stand.carry(Names::None, true, true);
+    assert_eq!(stand.hold((30, 90)), Some("text/plain"));
+    assert_eq!(stand.log(&mut seen), "enter text/plain over text/plain");
+    assert_eq!(stand.hold((30, 30)), Some("text/uri-list,text/plain"));
+    assert_eq!(
+        stand.log(&mut seen),
+        "over text/plain enter text/uri-list+text/plain"
+    );
+    stand.hold((30, 90));
+    assert_eq!(
+        stand.log(&mut seen),
+        "leave text/uri-list+text/plain over text/plain"
+    );
+}
+
+#[test]
+fn unreadable_text_and_links_close_the_preview_and_report_the_failure_once() {
+    let source = r#"component App:
+  state log = ""
+  action receive:
+    log = log + " drop"
+  action leave:
+    log = log + " leave"
+  action failed(reason: string):
+    log = log + " " + reason
+  view:
+    column:
+      row height=60 drop=receive dropAccept="text/plain" dragleave=leave error=failed
+      row height=60 drop=receive dropAccept="text/uri-list" dragleave=leave
+      text log testId="log"
+"#;
+    let mut stand = Stand::new(source);
+    let mut seen = 0;
+    for (y, kind) in [(30, "text/plain"), (90, "text/uri-list")] {
+        stand.carry(Names::None, true, true);
+        let at = (30, y);
+        assert_eq!(stand.hold(at), Some(kind));
+        // OLE returned no readable data for either advertised format.
+        stand.let_go(at, None, None, None);
+        let message = stand.turn();
+        if y == 30 {
+            assert_eq!(message, None);
+            assert_eq!(stand.log(&mut seen), "leave copy-failed");
+        } else {
+            assert!(message.unwrap().contains("64 KiB"));
+            assert_eq!(stand.log(&mut seen), "leave");
+        }
+        assert_eq!(stand.turn(), None);
+        assert_eq!(stand.log(&mut seen), "");
+    }
+}
+
+#[test]
+fn a_page_without_a_drop_target_does_not_wake_for_a_drag() {
+    let page = open("component App:\n  view:\n    text \"Offline\"\n");
+    let offer = Offer::new(Names::None, true, false);
+    assert!(!page.targets().drag_over(&offer, (10, 10)));
 }

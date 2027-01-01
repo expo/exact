@@ -253,8 +253,12 @@ struct Names {
     active: bool,
 }
 
-#[derive(Clone, Default)]
-pub(super) struct Slot(Arc<Mutex<Weak<Mutex<Shown>>>>);
+#[derive(Default)]
+pub(super) struct Slot {
+    watcher: Mutex<Weak<Mutex<Shown>>>,
+    #[cfg(feature = "drops")]
+    pub(super) drops: Option<Box<drops::Slot>>,
+}
 
 /// The tree exists while a client holds this.
 #[derive(Clone)]
@@ -263,7 +267,7 @@ pub struct Watch(Arc<Mutex<Shown>>);
 impl Targets {
     /// Send [`Input::Expose`] afterwards to fill the tree of an idle window.
     pub fn watch(&self) -> Watch {
-        let mut slot = self.tree.0.lock().unwrap();
+        let mut slot = self.tree.watcher.lock().unwrap();
         let shown = slot.upgrade().unwrap_or_default();
         *slot = Arc::downgrade(&shown);
         Watch(shown)
@@ -298,17 +302,23 @@ impl Viewport {
         #[cfg(not(feature = "tray"))]
         let beside = false;
         #[cfg(feature = "drops")]
-        let beside = beside || self.targets.drops.aims();
+        let beside = beside
+            || self
+                .targets
+                .tree
+                .drops
+                .as_ref()
+                .is_some_and(|slot| slot.aims());
         host.keep_places(
             beside
                 || cfg!(feature = "authored-tests")
-                || self.targets.tree.0.lock().unwrap().strong_count() > 0,
+                || self.targets.tree.watcher.lock().unwrap().strong_count() > 0,
         );
     }
 
     /// Describe the frame that has just been shown, while `host` still holds it.
     pub(super) fn publish_tree<C: Sources>(&self, host: &Host<C>, places: &[Control]) {
-        let Some(slot) = self.targets.tree.0.lock().unwrap().upgrade() else {
+        let Some(slot) = self.targets.tree.watcher.lock().unwrap().upgrade() else {
             return;
         };
         // Hiding the last element publishes an empty tree to existing clients.

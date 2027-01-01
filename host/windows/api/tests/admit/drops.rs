@@ -24,6 +24,7 @@ fn windows_admits_what_another_application_drags_in_the_standard_program() {
     for body in [
         r#"view drop=onDrop dropAccept="image/*""#,
         r#"view drop=onDrop dropAccept="files" error=failed"#,
+        r#"view drop=onDrop dropAccept="text/plain" error=failed"#,
         r#"button "Import" press=over drop=onDrop dropAccept="text/csv,.csv""#,
         r#"scroll drop=onDrop dropAccept="text/plain" height=40"#,
         r#"column dragenter=over dragover=over dragleave=over drop=onDrop dropAccept="text/uri-list, text/plain, image/*""#,

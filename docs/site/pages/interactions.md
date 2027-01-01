@@ -3121,7 +3121,7 @@ component App:
 - In `dropAccept`, `text/plain` takes dragged text and `text/uri-list` takes a link. For text files, write `.txt`. Each text arrives in `e.items` as a record with its `type` and `data`, in the order of the list. It can have 64 KiB. A drag with files that match gives only the files.
 - `e.files` has the records of a [file input](contract-grammar.md#records-and-lists). `path` names a copy, such as `app:/tmp/picked/…/0`. The app cannot read the original, its folder or any other file there. The copies stay until the window closes.
 - One drop can have 64 files. Dropped and chosen files together share the limits of the window, 10,000 files and 512 MiB.
-- A shortcut gives the file that it points to. A folder, a symbolic link or a junction shows the no-entry sign.
+- Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
 - If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
 - While files are copied, the element keeps its highlight, and the window takes no other drag.
 - Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.

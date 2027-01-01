@@ -68,3 +68,20 @@ fn an_offer_names_each_format_and_every_path() {
         assert_eq!(paths.unwrap(), [r"C:\note.txt", &long].map(PathBuf::from));
     });
 }
+
+#[test]
+fn empty_and_oversized_formats_have_no_data_at_release() {
+    source(|source| {
+        let plain = clipboard::drag_format();
+        let link = link_format();
+        give(&source, &plain, &wide(""));
+        give(
+            &source,
+            &link,
+            &wide(&"x".repeat(clipboard::DRAG_BYTES + 1)),
+        );
+        assert!(offered(&source).is_some());
+        assert_eq!(text(&source, &plain), None);
+        assert_eq!(text(&source, &link), None);
+    });
+}

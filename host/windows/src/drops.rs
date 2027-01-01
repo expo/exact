@@ -63,18 +63,23 @@ pub fn names(paths: Vec<PathBuf>, follow: impl Fn(&Path) -> Option<PathBuf>) -> 
     if paths.is_empty() || paths.len() > MAX_BATCH {
         return Names::None;
     }
-    let regular = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|kind| kind.is_file());
-    let file = |path: PathBuf| {
-        // A link of the file system can have the name of a shortcut.
-        if !regular(&path) {
-            return None;
+    let file = |mut path: PathBuf| {
+        // A shortcut can lead to another shortcut, including itself.
+        let mut remaining = 8u8;
+        loop {
+            if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+                return None;
+            }
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+            {
+                let name = path.file_name()?.to_str()?.to_owned();
+                return Some((path, name));
+            }
+            remaining = remaining.checked_sub(1)?;
+            path = follow(&path)?;
         }
-        let shortcut = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"));
-        let path = if shortcut { follow(&path)? } else { path };
-        let name = path.file_name()?.to_str()?.to_owned();
-        regular(&path).then_some((path, name))
     };
     let files = paths.into_iter().map(file).collect::<Option<_>>();
     files.map_or(Names::None, Names::Files)
@@ -98,8 +103,8 @@ const LINK: &str = "text/uri-list";
 
 const UNREAD: &str = "The text or the link is empty, or larger than 64 KiB.";
 
-#[derive(Clone, Default)]
-pub(crate) struct Slot(Arc<Mutex<Pending>>);
+#[derive(Default)]
+pub(crate) struct Slot(Mutex<Pending>);
 
 #[derive(Default)]
 struct Pending {
@@ -110,6 +115,7 @@ struct Pending {
     /// The engine has not seen the last change.
     changed: bool,
     /// Why the last drop failed, for the window to say.
+    #[cfg(windows)]
     failure: Option<String>,
 }
 
@@ -122,10 +128,16 @@ impl Slot {
 }
 
 impl Targets {
+    fn pending_drop(&self) -> Option<std::sync::MutexGuard<'_, Pending>> {
+        Some(self.tree.drops.as_ref()?.0.lock().unwrap())
+    }
+
     /// The pointer of a drag is at a client pixel. Like the functions below, it returns whether the
     /// engine needs a turn. One waiting turn sees every change.
     pub fn drag_over(&self, offer: &Arc<Offer>, at: Place) -> bool {
-        let mut pending = self.drops.0.lock().unwrap();
+        let Some(mut pending) = self.pending_drop() else {
+            return false;
+        };
         let held = pending.hover.as_ref();
         let same = held.is_some_and(|(held, _)| Arc::ptr_eq(held, offer));
         if same && held.is_some_and(|(_, last)| *last == at) {
@@ -141,26 +153,32 @@ impl Targets {
     /// The names of an offer that had `Names::Reading`.
     pub fn drag_named(&self, offer: &Offer, files: Names) -> bool {
         *offer.files.lock().unwrap() = files;
-        let mut pending = self.drops.0.lock().unwrap();
+        let Some(mut pending) = self.pending_drop() else {
+            return false;
+        };
         !std::mem::replace(&mut pending.changed, true)
     }
 
     pub fn drag_left(&self) -> bool {
-        let mut pending = self.drops.0.lock().unwrap();
+        let Some(mut pending) = self.pending_drop() else {
+            return false;
+        };
         pending.taken = None;
         pending.hover.take().is_some() && !std::mem::replace(&mut pending.changed, true)
     }
 
     /// What the element under the pointer takes: `Files`, or types of text separated by commas.
     pub fn takes_drop(&self, offer: &Arc<Offer>) -> Option<&'static str> {
-        let pending = self.drops.0.lock().unwrap();
+        let pending = self.pending_drop()?;
         let (taken, kind) = pending.taken.as_ref()?;
         Arc::ptr_eq(taken, offer).then_some(kind)
     }
 
     /// The person released `offer`.
     pub fn dropped(&self, offer: &Arc<Offer>, at: Place, data: Data) -> bool {
-        let mut pending = self.drops.0.lock().unwrap();
+        let Some(mut pending) = self.pending_drop() else {
+            return false;
+        };
         (pending.hover, pending.taken) = (None, None);
         pending.landed.push((offer.clone(), at, data));
         !std::mem::replace(&mut pending.changed, true)
@@ -170,11 +188,13 @@ impl Targets {
 #[cfg(windows)]
 impl Targets {
     pub(crate) fn drop_failed(&self, why: String) {
-        self.drops.0.lock().unwrap().failure = Some(why);
+        if let Some(mut pending) = self.pending_drop() {
+            pending.failure = Some(why);
+        }
     }
 
     pub(crate) fn drop_failure(&self) -> Option<String> {
-        self.drops.0.lock().unwrap().failure.take()
+        self.pending_drop()?.failure.take()
     }
 }
 
@@ -276,7 +296,10 @@ impl<C: Sources> Display<C> {
         wake: &(impl Fn() + Clone + Send + 'static),
     ) -> Result<Option<String>, String> {
         let mut refusal = self.finish_drop(drops, files)?;
-        let slot = self.view.targets.drops.clone();
+        let targets = self.view.targets.tree.clone();
+        let Some(slot) = &targets.drops else {
+            return Ok(refusal);
+        };
         let (landed, hover) = {
             let mut pending = slot.0.lock().unwrap();
             pending.changed = false;
@@ -327,21 +350,23 @@ impl<C: Sources> Display<C> {
             declared.then(|| receiver.list())
         });
         let kind = target.flatten().and_then(|accepted| held.kind(accepted));
-        if held.drag.as_ref().map(|(kind, _)| *kind) != kind {
-            if let Some((_, mut drag)) = held.drag.take() {
-                self.host.preview_drop(&mut drag, &[])?;
+        if let Some(kind) = kind {
+            let drag = held.drag.take().map(|(_, drag)| drag);
+            if let Some(mut drag) = drag.or_else(|| self.host.begin_drop(kind)) {
+                drag.set_kind(kind);
+                self.host
+                    .preview_drop(&mut drag, &path, |list| held.kind(list))?;
+                held.drag = Some((kind, drag));
             }
-            held.drag = kind.and_then(|kind| Some((kind, self.host.begin_drop(kind)?)));
-        }
-        if let Some((_, drag)) = &mut held.drag {
-            self.host.preview_drop(drag, &path)?;
+        } else if let Some((_, mut drag)) = held.drag.take() {
+            self.host.preview_drop(&mut drag, &[], |_| None)?;
         }
         Ok((held, path))
     }
 
     fn leave_drag(&mut self, drops: &mut Drops) -> Result<(), String> {
         match drops.hover.take().and_then(|held| held.drag) {
-            Some((_, mut drag)) => self.host.preview_drop(&mut drag, &[]),
+            Some((_, mut drag)) => self.host.preview_drop(&mut drag, &[], |_| None),
             None => Ok(()),
         }
     }
@@ -362,7 +387,7 @@ impl<C: Sources> Display<C> {
         // The elements around the target hear the end now. It keeps its preview until it has the
         // files.
         let here = [(receiver.clone(), point)];
-        self.host.preview_drop(&mut drag, &here)?;
+        self.host.preview_drop(&mut drag, &here, |_| Some(kind))?;
         let mut landing = Landing {
             drag,
             receiver,
@@ -383,7 +408,7 @@ impl<C: Sources> Display<C> {
         let Some(read) = texts(text.is_some(), link.is_some()) else {
             return self.refuse_drop(landing, UNREAD.into());
         };
-        landing.drag.narrow(read);
+        landing.drag.set_kind(read);
         let data = [link, text].into_iter().flatten().collect::<Vec<_>>();
         let Landing { drag, receiver, .. } = landing;
         self.host

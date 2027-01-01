@@ -36,7 +36,10 @@ pub(super) fn engine<C: crate::Sources>(
     #[cfg(feature = "sounds")]
     let sounds = app.calls.sounds().cloned();
     #[cfg(feature = "drops")]
-    let mut dropped = (C::DROPS && crate::drops::takes_drops(app.program.app.plan()))
+    let mut dropped = targets
+        .tree
+        .drops
+        .is_some()
         .then(Box::<crate::drops::Drops>::default);
     #[cfg(feature = "controls")]
     let files = exact_core_plan::needs_file_picker(app.program.app.plan());

@@ -533,7 +533,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         #[cfg(feature = "post-attention")]
         attention: C::POST_ATTENTION.is_some().then(Default::default),
-        ..Default::default()
+        ..Targets::for_program::<C>(&app.program)
     };
     #[cfg(all(feature = "titlebar", not(feature = "warp")))]
     let cutout = const {
@@ -672,7 +672,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let platform_events = cfg!(any(feature = "drops", feature = "system-theme"));
+    let platform_events = targets.platform_events();
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
     #[cfg(feature = "controls")]
@@ -681,7 +681,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
     #[cfg(feature = "drops")]
-    let _drops = (C::DROPS && crate::drops::takes_drops(app.program.app.plan()))
+    let _drops = targets
+        .tree
+        .drops
+        .is_some()
         .then(|| drops::register(hwnd, &targets, sender.clone()))
         .transpose()?;
     #[cfg(feature = "system-theme")]

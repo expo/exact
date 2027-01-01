@@ -174,9 +174,9 @@ pub struct LocalDrag {
 
 /// The listeners that have heard an enter and no leave, each with its last point.
 #[derive(Default)]
-struct Previews {
-    shown: Vec<(Site, [f64; 4])>,
-    scratch: Vec<(Site, [f64; 4])>,
+struct Previews<K = ()> {
+    shown: Vec<(Site, [f64; 4], K)>,
+    scratch: Vec<(Site, [f64; 4], K)>,
 }
 
 /// What another application drags over this session. The names of files stay with the host until it
@@ -184,12 +184,12 @@ struct Previews {
 pub struct FileDrag {
     session: Owner,
     kind: &'static str,
-    previews: Previews,
+    previews: Previews<&'static str>,
 }
 
 impl FileDrag {
-    /// Only these types of the text could be read. Call it before [`CoreEngine::drop_files`].
-    pub fn narrow(&mut self, kind: &'static str) {
+    /// The types accepted at the current target, or the subset read at release.
+    pub fn set_kind(&mut self, kind: &'static str) {
         self.kind = kind;
     }
 }
@@ -213,10 +213,10 @@ impl<'a> Item<'a> {
         }
     }
 
-    fn outside(drag: &'a FileDrag) -> Self {
+    fn outside(session: &'a Owner, kind: &'static str) -> Self {
         Self {
-            session: &drag.session,
-            kind: drag.kind,
+            session,
+            kind,
             data: "",
             effect: DropEffect::Copy,
         }
@@ -481,7 +481,7 @@ impl CoreEngine {
         };
         self.companion_event(m.site.node, EventKind::Drop, Some(payload))?;
         drag.performed = effect;
-        drag.previews.shown.retain(|&(s, _)| s != m.site);
+        drag.previews.shown.retain(|&(s, ..)| s != m.site);
         Ok(true)
     }
 
@@ -542,42 +542,43 @@ impl CoreEngine {
                 .find(|(r, _)| r.declared())
                 .is_some_and(|(r, _)| self.live_accepts(r, drag));
         let path = if eligible { path } else { &[] };
-        let accepts = |r: &DropReceiver| r.accepts_cached(source, &drag.encoded);
-        self.show_previews(&mut drag.previews, &Item::local(source), path, accepts)
+        let select = |r: &DropReceiver| {
+            (!r.declared() || r.accepts_cached(source, &drag.encoded)).then_some(())
+        };
+        self.show_previews(&mut drag.previews, path, select, |()| Item::local(source))
     }
 
-    fn show_previews(
+    fn show_previews<'a, K: Copy>(
         &mut self,
-        previews: &mut Previews,
-        item: &Item<'_>,
+        previews: &mut Previews<K>,
         path: &[(DropReceiver, [f64; 4])],
-        accepts: impl Fn(&DropReceiver) -> bool,
+        mut select: impl FnMut(&DropReceiver) -> Option<K>,
+        item: impl Fn(K) -> Item<'a>,
     ) -> Result<(), String> {
         let mut next = core::mem::take(&mut previews.scratch);
         next.clear();
         for (site, point) in path {
             let m = &site.mount;
-            if site.observes
-                && m.session == *item.session
-                && point.iter().all(|n| n.is_finite())
-                && self.matches_site(&m.session, m.site)
-                && (!site.declared() || accepts(site))
-            {
-                next.push((m.site, *point));
+            if !site.observes || !point.iter().all(|n| n.is_finite()) {
+                continue;
+            }
+            let Some(kind) = select(site) else { continue };
+            if m.session == *item(kind).session && self.matches_site(&m.session, m.site) {
+                next.push((m.site, *point, kind));
             }
         }
-        for &(s, point) in &previews.shown {
-            if !next.iter().any(|&(n, _)| n == s) {
-                self.notify_drag(item, s, point, EventKind::Dragleave)?;
+        for &(s, point, kind) in &previews.shown {
+            if !next.iter().any(|&(n, ..)| n == s) {
+                self.notify_drag(&item(kind), s, point, EventKind::Dragleave)?;
             }
         }
-        for &(s, point) in next.iter().rev() {
-            let before = previews.shown.iter().find(|&&(b, _)| b == s);
+        for &(s, point, kind) in next.iter().rev() {
+            let before = previews.shown.iter().find(|&&(b, ..)| b == s);
             if before.is_none() {
-                self.notify_drag(item, s, point, EventKind::Dragenter)?;
+                self.notify_drag(&item(kind), s, point, EventKind::Dragenter)?;
             }
-            if before.is_none_or(|&(_, p)| p != point) {
-                self.notify_drag(item, s, point, EventKind::Dragover)?;
+            if before.is_none_or(|&(_, p, _)| p != point) {
+                self.notify_drag(&item(kind), s, point, EventKind::Dragover)?;
             }
         }
         previews.scratch = core::mem::replace(&mut previews.shown, next);
@@ -611,14 +612,30 @@ impl CoreEngine {
         drag: &mut FileDrag,
         path: &[(DropReceiver, [f64; 4])],
     ) -> Result<(), String> {
+        let kind = drag.kind;
+        self.preview_outside(drag, path, |_| Some(kind))
+    }
+
+    /// Keep a preview for each listener with the types its own filter accepts. The same
+    /// offer can give a parent text and a child both the text and a link.
+    pub fn preview_outside(
+        &mut self,
+        drag: &mut FileDrag,
+        path: &[(DropReceiver, [f64; 4])],
+        mut select: impl FnMut(&str) -> Option<&'static str>,
+    ) -> Result<(), String> {
         let target = path.iter().find(|(r, _)| r.declared());
         let eligible = target.is_some_and(|(r, _)| self.takes_outside(r, drag.kind));
         let path = if eligible { path } else { &[] };
-        let accepts = |r: &DropReceiver| r.takes(drag.kind);
-        let mut previews = core::mem::take(&mut drag.previews);
-        let shown = self.show_previews(&mut previews, &Item::outside(drag), path, accepts);
-        drag.previews = previews;
-        shown
+        let accepted = |r: &DropReceiver| {
+            if !r.declared() {
+                return Some(drag.kind);
+            }
+            select(r.list()?).filter(|kind| r.takes(kind))
+        };
+        self.show_previews(&mut drag.previews, path, accepted, |kind| {
+            Item::outside(&drag.session, kind)
+        })
     }
 
     fn takes_outside(&self, receiver: &DropReceiver, kind: &str) -> bool {
@@ -656,7 +673,7 @@ impl CoreEngine {
         if taken {
             self.companion_event(node, EventKind::Drop, payload)?;
             let shown = &mut drag.previews.shown;
-            shown.retain(|&(s, _)| s != receiver.mount.site);
+            shown.retain(|&(s, ..)| s != receiver.mount.site);
         }
         self.preview_files(&mut drag, &[])?;
         if files.is_none() && self.takes_outside(receiver, drag.kind) {

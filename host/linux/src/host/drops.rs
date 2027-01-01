@@ -40,8 +40,9 @@ impl<C: Calls, H: Http> Host<C, H> {
         &mut self,
         drag: &mut FileDrag,
         path: &[(DropReceiver, [f64; 4])],
+        select: impl FnMut(&str) -> Option<&'static str>,
     ) -> Result<(), String> {
-        self.engine.preview_files(drag, path)?;
+        self.engine.preview_outside(drag, path, select)?;
         self.settle()
     }
 

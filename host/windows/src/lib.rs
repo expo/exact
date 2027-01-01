@@ -840,19 +840,39 @@ pub enum Input {
     Close,
 }
 
+impl Targets {
+    pub(super) fn for_program<C: Sources>(_program: &Program) -> Self {
+        let targets = Self::default();
+        #[cfg(feature = "drops")]
+        if C::DROPS && drops::takes_drops(_program.app.plan()) {
+            let mut targets = targets;
+            let tree = Arc::get_mut(&mut targets.tree).expect("a new window owns its targets");
+            tree.drops = Some(Box::default());
+            return targets;
+        }
+        targets
+    }
+
+    #[cfg(any(windows, all(test, feature = "web-pictures")))]
+    fn platform_events(&self) -> bool {
+        let events = cfg!(feature = "system-theme");
+        #[cfg(feature = "drops")]
+        let events = events || self.tree.drops.is_some();
+        events
+    }
+}
+
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
     #[cfg(all(windows, feature = "surfaces"))]
     canvas: Arc<std::sync::Mutex<Option<surfaces::composition::Target>>>,
     #[cfg(feature = "semantics")]
-    tree: tree::Slot,
+    tree: Arc<tree::Slot>,
     #[cfg(feature = "button-access")]
     buttons: buttons::Slot,
     #[cfg(feature = "picker-result")]
     picker: Option<&'static (char, &'static str)>,
-    #[cfg(feature = "drops")]
-    drops: drops::Slot,
     #[cfg(all(windows, feature = "post-attention"))]
     attention: Option<Arc<std::sync::Mutex<win32::attention::Attention>>>,
     #[cfg(all(windows, feature = "player"))]
@@ -1069,7 +1089,7 @@ impl<C: Sources> Display<C> {
         let targets = Targets {
             #[cfg(feature = "picker-result")]
             picker: C::PICKER_SHORTCUT,
-            ..Default::default()
+            ..Targets::for_program::<C>(&program)
         };
         Self::start(&program, calls, pixels, dpi, targets, wake)
     }
