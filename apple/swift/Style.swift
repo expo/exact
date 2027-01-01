@@ -219,12 +219,13 @@ class SceneBox: UIView {
   }
 }
 @inline(__always) private func cullRows(_: some UIScrollView) {}
+@inline(__always) private func skipHiddenLayer(_: some UIView) -> Bool { false }
 @MainActor @inline(__always) private func hiddenForHit(_ view: some UIView) -> Bool {
   view.isHidden
 }
 #if !VISUAL_STYLE
   @MainActor private func cssCanTraverse(_ view: UIView) -> Bool {
-    view.isUserInteractionEnabled && !hiddenForHit(view) && view.alpha > 0.01
+    view.isUserInteractionEnabled && !view.isHidden && view.alpha > 0.01
   }
   func cssCanReceive(_: UIView) -> Bool { true }
 #endif
@@ -313,6 +314,8 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
+  // Focus also uses cssCanTraverse and sees the row even when painting is suspended.
+  if skipHiddenLayer(view) { return nil }
   guard cssCanTraverse(view) || titleHit(view, point, event) else {
     // Keep a disabled boundary in the touch path without enabling its controls or children.
     return (disabledPanHit(view, event) || disabledCaptureHit(view, event))

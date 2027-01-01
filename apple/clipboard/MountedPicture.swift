@@ -35,13 +35,11 @@ extension SessionView {
   }
 }
 
-@MainActor func pictureReady(_ view: UIView) -> Bool {
-  guard let image = view as? UIImageView else { return true }
-  return resolvedSceneImage(image) != nil
-}
-
 /// Draws a view over what the page draws below it.
 @MainActor func renderSharePicture(_ view: UIView, _ drawn: UIImage? = nil) -> UIImage {
+  // UIKit may lay out the whole window while it draws. Keep rows in the picture
+  // visible through both drawing paths, but let other lists reveal rows that
+  // have just scrolled into view.
   let resume = pauseRowCull(view)
   defer { resume?() }
   let format = UIGraphicsImageRendererFormat.preferred()
@@ -54,6 +52,11 @@ extension SessionView {
       view.layer.render(in: context.cgContext)
     }
   }
+}
+
+@MainActor func pictureReady(_ view: UIView) -> Bool {
+  guard let image = view as? UIImageView else { return true }
+  return resolvedSceneImage(image) != nil
 }
 
 @MainActor @inline(__always)

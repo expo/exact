@@ -246,12 +246,15 @@ impl super::LayoutPan {
 impl SwiftHooks {
     pub(in crate::build) fn select_row_cull(
         &mut self,
-        app_dir: &Path,
+        manifest: &serde_json::Value,
         scroll: bool,
         sources: &mut Vec<PathBuf>,
     ) {
-        self.cull_rows =
-            scroll && enabled(app_dir, "EXACT_APPLE_CULL_ROWS", "/apple/cullRows", false);
+        self.cull_rows = scroll
+            && std::env::var_os("EXACT_APPLE_CULL_ROWS").map_or_else(
+                || manifest["apple"]["cullRows"] == true,
+                |value| value == "1",
+            );
         sources.swift(self.cull_rows, "row-cull/RowCull");
     }
 

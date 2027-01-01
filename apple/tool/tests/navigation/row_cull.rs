@@ -37,8 +37,8 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "the band missed 200 pt",
     ),
     (
-        "!hiddenForHit(view) && view.alpha > 0.01",
-        "!view.isHidden && view.alpha > 0.01",
+        "skipHiddenLayer(view)",
+        "false",
         "a culled row answered its own hit",
     ),
     (
@@ -92,6 +92,28 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "a moved paint layer stayed culled",
     ),
 ];
+const VISUAL_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "skipHiddenLayer(view)",
+        "false",
+        "a culled pass-through row accepted hits",
+    ),
+    (
+        "!view.isHidden",
+        "!view.layer.isHidden",
+        "a culled pass-through row blocked focus",
+    ),
+    (
+        "hiddenForPicture($0)",
+        "$0.isHidden",
+        "a viewless picture dropped culled paint",
+    ),
+    (
+        "showForPicture(layer)",
+        "()",
+        "a viewless picture drew blank paint",
+    ),
+];
 const REASON: &str = "sideways travel equals or exceeds vertical travel";
 const PLAIN: &str = r#"
 import UIKit
@@ -115,7 +137,18 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
     fs::write(&stubs, style_harness::source().replacen("@main\n", "", 1)).unwrap();
     let style = fs::read_to_string(apple.join("swift/Style.swift")).unwrap();
     let cull = fs::read_to_string(apple.join("row-cull/RowCull.swift")).unwrap();
-    let build = |name: &str, style: &str, cull: Option<&str>| {
+    // Use the sheet's picture source without presenting a sheet.
+    let share = include_str!("../../../swift/Share.swift");
+    let pictures = &share[share.find("@MainActor private func shareLayer").unwrap()
+        ..share.find("extension AppleShareDecoder.Request").unwrap()];
+    let parts = include_str!("../../../swift/ShareRequest.swift");
+    let parts = &parts[parts.find("extension Snapshot {").unwrap()..];
+    let paint = include_str!("../../../appearance/SessionAppearance.swift")
+        .lines()
+        .find(|line| line.contains("func shareLayer("))
+        .unwrap();
+    let appearance = include_str!("../../../swift/NativeAppearance.swift");
+    let build = |name: &str, style: &str, cull: Option<&str>, visual: Option<(&str, &str)>| {
         let s = tmp.path().join("Style.swift");
         let c = tmp.path().join("RowCull.swift");
         let probe = tmp.path().join("Probe.swift");
@@ -131,38 +164,57 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
             apple.join("reveal/RevealOffset.swift"),
         ];
         fs::write(&s, style).unwrap();
+        let mut flags = vec!["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
+        let mut source = format!("let rowCullDevelopment = true\n{PROBE}");
+        if let Some((appearance, pictures)) = visual {
+            flags.push("VISUAL_STYLE");
+            let native = tmp.path().join("NativeAppearance.swift");
+            fs::write(&native, format!("{appearance}\n{paint}")).unwrap();
+            files.extend([native, apple.join("swift/TakeFocus.swift")]);
+            source += &format!("\n{pictures}\n{parts}");
+        }
         if let Some(cull) = cull {
             fs::write(&c, cull).unwrap();
             files.extend([c, apple.join("row-cull/Hooks.swift")]);
-            fs::write(probe, format!("let rowCullDevelopment = true\n{PROBE}")).unwrap();
+            fs::write(probe, source).unwrap();
         } else {
             fs::write(probe, PLAIN).unwrap();
         }
         let bin = tmp.path().join(name);
         compile_swift(
             &files.iter().map(|p| p.as_path()).collect::<Vec<_>>(),
-            &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"],
+            &flags,
             &bin,
         );
         bin
     };
-    let plain = build("plain", &style, None);
-    let clean = build("row_cull", &style, Some(&cull));
-    let mut style = style;
-    let mut cull = cull;
-    for (i, &(anchor, fault, _)) in SEEDS.iter().enumerate() {
-        let choice = format!("(fault == {i} ? ({fault}) : ({anchor}))");
-        // The last visibility read in Style is the one in mayHit.
-        if let Some(at) = style.rfind(anchor) {
-            style.replace_range(at..at + anchor.len(), &choice);
-        } else {
-            assert!(cull.contains(anchor), "missing seed anchor {anchor}");
-            cull = cull.replace(anchor, &choice);
+    let plain = build("plain", &style, None, None);
+    let clean = build("row_cull", &style, Some(&cull), None);
+    let visual = build("visual", &style, Some(&cull), Some((appearance, pictures)));
+    let seeded = |name, seeds: &[(&str, &str, &str)], visual: bool| {
+        let mut style = style.clone();
+        let mut cull = cull.clone();
+        let mut pictures = pictures.to_owned();
+        let mut appearance = appearance.to_owned();
+        for (i, &(anchor, fault, _)) in seeds.iter().enumerate() {
+            let choice = format!("(fault == {i} ? {fault} : ({anchor}))");
+            let source = [&mut appearance, &mut pictures, &mut style, &mut cull]
+                .into_iter()
+                .find(|source| source.contains(anchor))
+                .unwrap_or_else(|| panic!("missing seed anchor {anchor}"));
+            *source = source.replace(anchor, &choice);
         }
-    }
-    let cull = cull.replace("explained = true", "explained = fault != -1");
-    let cull = format!("let fault = Int(CommandLine.arguments[1])!\n{cull}");
-    let seeded = build("seeded", &style, Some(&cull));
+        let cull = cull.replace("explained = true", "explained = fault != -1");
+        let cull = format!("let fault = Int(CommandLine.arguments[1])!\n{cull}");
+        build(
+            name,
+            &style,
+            Some(&cull),
+            visual.then_some((&appearance, &pictures)),
+        )
+    };
+    let visual_seeded = seeded("visual_seeded", VISUAL_SEEDS, true);
+    let seeded = seeded("seeded", SEEDS, false);
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -173,28 +225,30 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
         "{}",
         String::from_utf8_lossy(&off.stderr)
     );
-    let out = run_on_sim(&sim, &clean);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("ROW_CULL_PASSED"),
-        "{stderr}"
-    );
-    assert_eq!(
-        stdout.lines().next(),
-        String::from_utf8_lossy(&off.stdout).lines().next()
-    );
-    eprintln!("{stdout}");
-    assert_eq!(stderr.matches(REASON).count(), 1, "{stderr}");
-    let run = |fault: &str| {
+    for bin in [&clean, &visual] {
+        let out = run_on_sim(&sim, bin);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("ROW_CULL_PASSED"),
+            "{stderr}"
+        );
+        assert_eq!(
+            stdout.lines().next(),
+            String::from_utf8_lossy(&off.stdout).lines().next()
+        );
+        eprintln!("{stdout}");
+        assert_eq!(stderr.matches(REASON).count(), 1, "{stderr}");
+    }
+    let run = |bin: &std::path::Path, fault: &str| {
         Command::new("xcrun")
             .args(["simctl", "spawn", &sim.udid])
-            .arg(&seeded)
+            .arg(bin)
             .arg(fault)
             .output()
             .unwrap()
     };
-    let repeated = run("-1");
+    let repeated = run(&seeded, "-1");
     assert!(
         repeated.status.success()
             && String::from_utf8_lossy(&repeated.stderr)
@@ -204,13 +258,15 @@ fn row_cull_leaves_only_the_render_tree_with_w1_seeds() {
         "{}",
         String::from_utf8_lossy(&repeated.stderr)
     );
-    for (i, &(_, _, expected)) in SEEDS.iter().enumerate() {
-        let out = run(&i.to_string());
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            !out.status.success() && stderr.contains(expected),
-            "seed ({expected}): {stderr}"
-        );
-        eprintln!("refused: {expected}");
+    for (bin, seeds) in [(&seeded, SEEDS), (&visual_seeded, VISUAL_SEEDS)] {
+        for (i, &(_, _, expected)) in seeds.iter().enumerate() {
+            let out = run(bin, &i.to_string());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && stderr.contains(expected),
+                "seed ({expected}): {stderr}"
+            );
+            eprintln!("refused: {expected}");
+        }
     }
 }

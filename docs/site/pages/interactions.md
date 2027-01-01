@@ -1873,7 +1873,7 @@ A person with only a mouse cannot pull, so also offer a button such as `button "
 
 A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
-For a long feed, start with `virtualized=true`. For a day’s schedule where VoiceOver and find should reach every row, use a plain list. On iOS, you can keep every row mounted and reduce the work Core Animation does during a fling. Add this setting to `app.json` and rebuild the app.
+For a long feed, start with `virtualized=true`. For a day’s schedule where you want to keep every row mounted, use a plain list. On iOS, you can limit the rows Core Animation draws during a fling. Add this setting to `app.json` and rebuild the app.
 
 ```json
 {

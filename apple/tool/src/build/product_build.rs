@@ -567,7 +567,7 @@ pub(super) fn link(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
-        hooks.select_row_cull(app_dir, scroll, &mut sources);
+        hooks.select_row_cull(&manifest.json, scroll, &mut sources);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,

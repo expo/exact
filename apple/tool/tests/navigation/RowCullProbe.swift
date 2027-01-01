@@ -30,6 +30,9 @@ struct RowCullProbe {
 
   static func main() {
     print("sizes", class_getInstanceSize(SceneBox.self), class_getInstanceSize(SceneControl.self))
+    #if VISUAL_STYLE
+      visualStyle()
+    #endif
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let scroll = SceneScroll(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
     scroll.host = host
@@ -202,3 +205,103 @@ struct RowCullProbe {
     exit(0)
   }
 }
+
+#if VISUAL_STYLE
+  func nativeSearchField(_: UIView?) -> Bool { false }
+  func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+  extension Snapshot {
+    func acceptsTarget(_: UInt32, generation: UInt32) -> Bool { true }
+    func displayNone(_: UInt32) -> Bool { false }
+  }
+  extension SessionView {
+    func isNonInteractiveTextView(_ view: UIView) -> Bool { view is UILabel }
+  }
+  private final class KeyWindow: UIWindow { override var isKeyWindow: Bool { true } }
+  private final class Editor: UITextField {
+    override var canBecomeFirstResponder: Bool { true }
+    override func becomeFirstResponder() -> Bool { true }
+  }
+
+  extension RowCullProbe {
+    static func visualStyle() {
+      let window = KeyWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+      window.isHidden = false
+      let host = SessionView(frame: window.bounds)
+      window.addSubview(host)
+      let scroll = SceneScroll(frame: host.bounds)
+      scroll.host = host
+      host.addSubview(scroll)
+      scroll.contentSize = CGSize(width: 300, height: 2000)
+      let frame = CGRect(x: 0, y: 1000, width: 300, height: 44)
+      let row = SceneBox(frame: frame)
+      row.host = host
+      scroll.addSubview(row)
+      let editor = Editor(frame: row.bounds)
+      row.addSubview(editor)
+      let scene = host.snapshot!
+      for (id, view) in [(1, row), (2, editor)] as [(UInt32, UIView)] {
+        host.views[id] = view
+        view.tag = Int(id)
+        scene.nodes[id] = ExactSceneNode(node: id, flags: 0, frame: view.frame)
+      }
+      scene.effects[1] = ExactSceneEffect(interactive: 0)
+      host.applyNativeAppearance(1)
+      scroll.layoutIfNeeded()
+      check(row.layer.isHidden && !row.isUserInteractionEnabled, "missing pass-through cull")
+      let point = CGPoint(x: 10, y: 10)
+      check(row.hitTest(point, with: nil) == nil, "a culled pass-through row accepted hits")
+      check(host.takeFocus(2, editor), "a culled pass-through row blocked focus")
+      scroll.contentOffset.y = 900
+      scroll.layoutIfNeeded()
+      check(row.hitTest(point, with: nil) != nil, "a visible pass-through row blocked its editor")
+      scroll.contentOffset.y = 0
+      row.isHidden = true
+      check(!host.takeFocus(2, editor), "a scene hide allowed focus")
+
+      let sibling = SceneScroll(frame: scroll.bounds)
+      sibling.host = host
+      scroll.addSubview(sibling)
+      sibling.contentSize = scroll.contentSize
+      let peer = SceneBox(frame: frame)
+      sibling.addSubview(peer)
+      sibling.layoutIfNeeded()
+      check(peer.layer.isHidden, "the sibling never culled its row")
+
+      let paint = CALayer()
+      paint.frame = frame
+      paint.backgroundColor = UIColor.red.cgColor
+      scroll.layer.addSublayer(paint)
+      host.boxParent = scroll
+      host.layers[3] = paint
+      scene.nodes[3] = ExactSceneNode(node: 3, flags: 0, frame: frame)
+      scene.listChildren[3] = [1]
+      scroll.setNeedsLayout()
+      scroll.layoutIfNeeded()
+      check(paint.isHidden, "the picture paint was not culled")
+      guard let source = SharePictureSource(host, 3, window) else {
+        check(false, "a viewless picture dropped culled paint")
+        return
+      }
+      scroll.setNeedsLayout()
+      scroll.layoutIfNeeded()
+      let image = source.render()
+      let pixel = CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      pixel.draw(image.cgImage!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+      check(pixel.data!.load(as: UInt8.self) == 255, "a viewless picture drew blank paint")
+      check(peer.layer.isHidden, "a viewless picture revealed a sibling list")
+      scroll.layoutIfNeeded()
+      check(row.isHidden && paint.isHidden, "sharing lost a hide or did not resume culling")
+      host.layers[3] = nil
+      check(SharePictureSource(host, 3, window) == nil, "sharing included a scene hide")
+      row.isHidden = false
+      scroll.setNeedsLayout()
+      scroll.layoutIfNeeded()
+      check(
+        row.layer.isHidden && SharePictureSource(host, 3, window) != nil,
+        "a viewless picture dropped a culled child")
+    }
+  }
+#endif

@@ -32,7 +32,7 @@ extension SceneControl {
   private var pictures = 0
   private var explained = false
 
-  fileprivate static func owner(_ object: NSObject) -> RowCull? {
+  static func owner(_ object: NSObject) -> RowCull? {
     objc_getAssociatedObject(object, key()) as? RowCull
   }
 
@@ -45,6 +45,17 @@ extension SceneControl {
   private func show(_ layer: CALayer) {
     Self.release(layer)
     layer.isHidden = false
+  }
+
+  // A box without a view shares a parent with layers outside the picture.
+  // Reveal just the part about to draw. A prior item can have triggered layout.
+  static func showForPicture(_ layer: CALayer) {
+    guard let list = owner(layer) else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    list.show(layer)
+    CATransaction.commit()
+    list.scroll?.setNeedsLayout()
   }
 
   private static func lists(_ host: SessionView) -> NSHashTable<RowCull>? {
