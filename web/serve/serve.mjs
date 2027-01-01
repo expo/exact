@@ -191,6 +191,10 @@ export async function servePublication(args = process.argv.slice(2)) {
     console.error('serve: --preview-origin needs --publication');
     return 2;
   }
+  if (site && previewOrigin !== undefined && site !== previewOrigin) {
+    console.error('serve: --page-data must match --preview-origin on the preview listener');
+    return 2;
+  }
   const named = argv.filter(a => a !== '--lan' && a !== '--loopback');
   if (named.length !== (published ? 0 : 1) || named.some(a => a.startsWith('--'))) {
     console.error('serve: pass --publication <dir> or one static directory, with optional --port <n>, --loopback or --lan');

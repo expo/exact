@@ -42,7 +42,7 @@ pub fn preview_policy(policy: &str, editor: &str) -> String {
 
 pub(crate) struct Deployment {
     paths: String,
-    editor: String,
+    pub editor: String,
 }
 
 impl Deployment {
@@ -538,15 +538,12 @@ impl Previews {
         served: bool,
         protected: bool,
     ) -> Result<Option<Box<Deployment>>, Box<exact_diag::Diagnostic>> {
-        let Some(paths) = manifest["web_previews"]["paths"]
-            .as_str()
-            .filter(|_| !served)
-        else {
+        let Some(paths) = self.paths.as_ref().filter(|_| !served) else {
             return Ok(None);
         };
         match manifest["web_previews"]["editor"].as_str() {
-            Some(editor) if self.separate() || protected => Ok(Some(Box::new(Deployment {
-                paths: paths.to_owned(),
+            Some(editor) => Ok(Some(Box::new(Deployment {
+                paths: paths.clone(),
                 editor: editor.to_owned(),
             }))),
             None if protected => Err(crate::diagnostic::invalid(

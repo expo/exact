@@ -270,8 +270,7 @@ impl DevServer {
                     .map_err(|e| format!("read bound address: {e}"))?
                     .port();
                 let editor = if self.proxied {
-                    let page = url::Url::parse(&self.public_url).unwrap();
-                    PreviewOrigin::Public(page.origin().ascii_serialization())
+                    PreviewOrigin::Public(origins::editor_origin(&self.public_url)?)
                 } else {
                     PreviewOrigin::Port(self.port())
                 };

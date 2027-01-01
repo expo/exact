@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {staticPublication, webContentType} from '../serve/serve.mjs';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {checkResponsePolicy, withPublicationHost} from './route-loading/publication-host.mjs';
+import {checkResponsePolicy, refusesToListen, withPublicationHost} from './route-loading/publication-host.mjs';
 import {publishedPage, scriptIn, webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
@@ -144,20 +144,23 @@ test('exact dev serves previews from an origin of their own on every address', a
   }
 }, 90_000);
 
-test('behind a proxy, exact dev writes the preview origin that the environment names', async () => {
+for (const publicPage of [false, true]) test(`exact dev behind a proxy with a ${publicPage ? 'public' : 'local'} editor`, async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-gallery-proxy-'));
   let dev;
   try {
     writeGallery(app, 'dev');
     let port;
-    ({dev, port} = serve(app, [], {EXACT_DEV_PREVIEW_URL:'https://stories.example/'}));
-    const main = await port(/serving http:\/\/127\.0\.0\.1:(\d+)/);
-    const html = await (await fetch(`http://127.0.0.1:${main}/`)).text();
+    ({dev, port} = serve(app, [], {
+      EXACT_DEV_PUBLIC_URL:publicPage ? editor + '/gallery/' : '', EXACT_DEV_PREVIEW_URL:'https://stories.example/',
+    }));
+    const preview = await port(/serving previews on port (\d+)/);
+    const local = number => 'http://127.0.0.1:' + number;
+    const main = publicPage ? editor : local(await port(/serving http:\/\/127\.0\.0\.1:(\d+)/));
+    const reply = await fetch(local(preview) + '/story', {method:publicPage ? 'GET' : 'HEAD'});
+    const html = publicPage ? await reply.text() : await (await fetch(main)).text();
     expect(html).toContain('content="frame-src https://stories.example"');
     expect(html).toContain('data-preview-paths="https://stories.example"');
-    const preview = await port(/serving previews on port (\d+)/);
-    const reply = await fetch(`http://127.0.0.1:${preview}/story`, {method:'HEAD'});
-    expect(reply.headers.get('content-security-policy')).toContain('frame-ancestors http://127.0.0.1:' + main);
+    expect(reply.headers.get('content-security-policy')).toEndWith('frame-ancestors ' + main);
   } finally {
     dev?.kill();
     await dev?.exited;
@@ -254,13 +257,13 @@ test('a publication loads preview paths only from the origin that app.json names
   }
 });
 
-function writeReader(app, web_previews, worker = true) {
+function writeReader(app, web_previews, worker = true, settings = {}) {
   mkdirSync(join(app, 'modules/web'), {recursive:true});
   writeFileSync(join(app, 'modules/web/index.mjs'), 'export function implementation(){return {label:()=>"Child"}}');
   writeFileSync(join(app, 'modules/web/work.mjs'), 'postMessage("ok")');
   writeFileSync(join(app, 'app.json'), JSON.stringify({
     app:{id:'org.example.preview', name:'Preview'}, web_previews,
-    web_routes:{client_shell:true},
+    web_routes:{client_shell:true}, ...settings,
     ...(worker ? {modules:['app-sources'], web_source_worker:'work.mjs'} : {web_live_markdown:true}),
   }));
   writeFileSync(join(app, 'app.contract'), `routes nav:
@@ -284,6 +287,32 @@ component Story:
       text message markup="markdown"`}
 `);
 }
+
+function publishReader(app, name, release = false) {
+  const site = join(app, name);
+  const command = release ? ['build', 'web', '--release'] : ['--static-web', 'build', app];
+  const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...command, '--out', site, '--json'], {cwd:app});
+  expect(built.exitCode, built.stdout.toString().slice(0,1000)).toBe(0);
+  writeFileSync(site + '.json', built.stdout);
+  return site;
+}
+
+test('a reader that uses only a literal server URL needs no editor', () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-literal-'));
+  try {
+    for (const origin of ['dev', paths]) {
+      writeReader(app, {paths:origin, origin:stranger}, origin === 'dev');
+      const source = join(app, 'app.contract');
+      writeFileSync(source, readFileSync(source, 'utf8').replace('path("story")', `"${stranger}/"`));
+      const site = publishReader(app, 'site-' + (origin === 'dev'));
+      const {result} = JSON.parse(readFileSync(site + '.json'));
+      expect(result.reader_policies['index.html']).toContain("frame-ancestors 'self'");
+      expect(result.preview_policies).toBeUndefined();
+    }
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+});
 
 test('a published reader with preview paths requires a separate HTTPS editor', () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-preview-refusal-'));
@@ -311,6 +340,66 @@ test('a published reader with preview paths requires a separate HTTPS editor', (
     rmSync(app, {recursive:true, force:true});
   }
 });
+
+test('a preview listener resolves opening requests against the frame origin', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-data-'));
+  try {
+    writeReader(app, {paths, editor});
+    const site = publishReader(app, 'site');
+    const mode = origin => ['--preview-origin', paths, '--page-data', origin, '--publication'];
+    await refusesToListen(site, /--page-data.*--preview-origin/, {mode:mode(editor)});
+    await withPublicationHost(site, async url => {
+      expect((await fetch(url, {method:'HEAD'})).headers.get('content-security-policy'))
+        .toContain('frame-ancestors ' + editor);
+    }, {mode:mode(paths)});
+  } finally {
+    rmSync(app, {recursive:true, force:true});
+  }
+});
+
+test('a new editor replaces the framing policy of a story stored offline', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-preview-offline-'));
+  let server, browser;
+  try {
+    const build = (name, editor) => {
+      writeReader(app, {paths, editor}, true, {host:{web:{offline:true}}});
+      return staticPublication(publishReader(app, name), {previewOrigin:paths});
+    };
+    let serve = build('first', editor);
+    server = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+      const {found, status} = await serve(new URL(request.url).pathname);
+      const headers = {'Content-Type':webContentType(found.route)};
+      if (found.policy) headers['Content-Security-Policy'] = found.policy;
+      return new Response(found.body, {status, headers});
+    }});
+    browser = await suiteBrowser('chromium');
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const url = new URL('/story', server.url).href;
+    await page.goto(url);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    const stored = await page.reload();
+    expect(stored.fromServiceWorker()).toBe(true);
+    expect(stored.headers()['content-security-policy']).toContain('frame-ancestors ' + editor);
+    serve = build('second', stranger);
+    await page.evaluate(async () => {
+      const site = await navigator.serviceWorker.ready;
+      await site.update();
+      const next = site.installing;
+      if (next) await new Promise(done => next.addEventListener('statechange', () => {
+        if (['installed', 'redundant'].includes(next.state)) done();
+      }));
+    });
+    await page.close();
+    const reopened = await (await context.newPage()).goto(url);
+    expect(reopened.fromServiceWorker()).toBe(true);
+    expect(reopened.headers()['content-security-policy']).toContain('frame-ancestors ' + stranger);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 30_000);
 
 async function checkFrames(engine, main, frames, module) {
   const browser = await suiteBrowser(engine);
@@ -356,12 +445,8 @@ test('only the editor can frame the published reader, with its original scripts 
   try {
     for (const worker of [true, false]) {
       writeReader(app, {paths, editor}, worker);
-      const site = join(app, 'site-' + worker);
-      const command = worker ? ['--static-web', 'build', app] : ['build', 'web', '--release'];
-      const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...command, '--out', site, '--json'], {cwd:app});
-      expect(built.exitCode, built.stdout.toString().slice(0,1000)).toBe(0);
-      writeFileSync(site + '.json', built.stdout);
-      const record = JSON.parse(built.stdout);
+      const site = publishReader(app, 'site-' + worker, !worker);
+      const record = JSON.parse(readFileSync(site + '.json'));
       const normal = record.result.reader_policies['index.html'];
       expect(normal).toContain("frame-ancestors 'self'");
       expect(normal).toContain(worker ? "worker-src 'self';" : "worker-src 'none';");
@@ -373,6 +458,9 @@ test('only the editor can frame the published reader, with its original scripts 
       const frames = staticPublication(site, {previewOrigin:paths});
       expect((await main('/story')).found.policy).toBe(normal);
       expect((await frames('/story')).found.policy).toBe(preview);
+      const missing = (await main('/missing')).found.policy;
+      expect(missing).toContain("frame-ancestors 'self'");
+      expect((await frames('/missing')).found.policy).toBe(missing.replace("frame-ancestors 'self'", 'frame-ancestors ' + editor));
       expect(() => staticPublication(site, {previewOrigin:editor})).toThrow();
       await withPublicationHost(site, origin => checkResponsePolicy(origin + 'story', preview),
         {mode:['--preview-origin', paths, '--publication']});

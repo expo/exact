@@ -34,6 +34,7 @@ fn dev_server_reads_public_url_from_environment() {
         "https://localhost:8888/",
     );
     check("file:///tmp/index.html".as_ref(), "");
+    check("http://my_app.example/".as_ref(), "http://my_app.example/");
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;

@@ -621,6 +621,12 @@ fn prepare_inner(
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
     let previews =
         preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
+    // Framing applies to every document, including a scriptless not-found page.
+    if previews.separate()
+        && (census.dev_previews || manifest["web_previews"]["editor"].is_string())
+    {
+        collected.head_sources.scripts();
+    }
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
         literal_mode,
@@ -1267,9 +1273,21 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
-    offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
-        .map_err(input_error("Correct the list in app.json"))?;
+    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
+    let deployment = previews.deployment(
+        manifest,
+        census.dev_previews,
+        needs_reader_policy || head_policy || census.regions.is_some(),
+    )?;
+    offline::finish(
+        &mut files,
+        &collected.fingerprints,
+        &offline.unwrap_or_default(),
+        app,
+        &plan.facts.modules,
+        deployment.as_ref().map(|d| d.editor.as_str()),
+    )
+    .map_err(input_error("Correct the list in app.json"))?;
     let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files
@@ -1310,18 +1328,7 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
-    let deployment = previews.deployment(
-        manifest,
-        census.dev_previews,
-        needs_reader_policy || (previews.separate() && (head_policy || census.regions.is_some())),
-    )?;
-    let protect_previews = deployment.is_some() || (census.dev_previews && previews.separate());
-    let head_policies = if (head_policy
-        || (protect_previews && !needs_reader_policy && census.regions.is_none()))
-        && !census.edit_only
-        && !uses_sdui
-    {
+    let head_policies = if head_policy && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {

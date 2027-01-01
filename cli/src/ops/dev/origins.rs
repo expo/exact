@@ -48,9 +48,21 @@ pub(super) fn public_url_for(port: u16, override_url: Option<&str>) -> Result<St
     };
     url::Url::parse(value)
         .ok()
-        .filter(|url| web_origin(url) && !value.chars().any(char::is_control))
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https") && !value.chars().any(char::is_control)
+        })
         .map(String::from)
         .ok_or_else(|| {
             "Set EXACT_DEV_PUBLIC_URL to an HTTP or HTTPS URL, or unset it to use loopback.".into()
+        })
+}
+
+pub(super) fn editor_origin(public_url: &str) -> Result<String, String> {
+    url::Url::parse(public_url)
+        .ok()
+        .filter(web_origin)
+        .map(|url| url.origin().ascii_serialization())
+        .ok_or_else(|| {
+            "For separate previews, set EXACT_DEV_PUBLIC_URL to a URL with a hostname that a frame policy can name, such as https://gallery.example.".into()
         })
 }
