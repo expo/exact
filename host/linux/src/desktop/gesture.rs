@@ -59,7 +59,31 @@ pub(super) struct Rest {
     held: Cell<Option<Held>>,
     /// The last contact began a drag of the height.
     resizes: Cell<bool>,
-    returning: Cell<Option<gtk4::TickCallbackId>>,
+    returning: RefCell<Option<Return>>,
+    clock: Cell<Option<gtk4::TickCallbackId>>,
+}
+
+/// A released swipe on its way back. Its engine owns both coordinates.
+struct Return {
+    key: u64,
+    released: f64,
+    engine: Engine,
+    runtime: GestureRuntime,
+}
+
+impl Return {
+    /// Where the element is this many seconds after the release, until it rests.
+    fn at(&mut self, elapsed: f64, mut held: Held) -> Option<Held> {
+        let translate = exact_motion::Property::Translate;
+        self.engine.advance(self.released + elapsed).ok()?;
+        if !self.engine.is_active(self.key, translate) {
+            return None;
+        }
+        let at = self.engine.value(self.key, translate)?;
+        held.offset = [at.x as f32, at.y as f32];
+        held.swipe = self.runtime.swipe_percent(&self.engine, self.key, at.x);
+        Some(held)
+    }
 }
 
 /// Where a contact begins.
@@ -90,7 +114,8 @@ impl Rest {
             origin: Cell::new(origin),
             held: Cell::default(),
             resizes: Cell::default(),
-            returning: Cell::default(),
+            returning: RefCell::default(),
+            clock: Cell::default(),
         }
     }
 
@@ -121,26 +146,83 @@ impl Rest {
     }
 
     fn stop_return(&self) -> bool {
-        if let Some(tick) = self.returning.take() {
-            tick.remove();
-            self.held.take();
-            return true;
+        if let Some(clock) = self.clock.take() {
+            clock.remove();
         }
-        false
+        let returned = self.returning.take().is_some();
+        if returned {
+            self.held.take();
+        }
+        returned
     }
 
-    pub fn interrupt(
+    /// Let a released swipe return by frames. Without animations, or if it has nowhere to go,
+    /// it rests at once and this is false.
+    pub fn release(
+        &self,
+        key: u64,
+        engine: Engine,
+        runtime: GestureRuntime,
+        animations: bool,
+    ) -> bool {
+        self.stop_return();
+        let returns = animations
+            && runtime.swipe_follows_y(key)
+            && engine.is_active(key, exact_motion::Property::Translate);
+        if returns {
+            self.returning.replace(Some(Return {
+                key,
+                released: engine.now(),
+                engine,
+                runtime,
+            }));
+        } else {
+            self.held.take();
+        }
+        returns
+    }
+
+    /// The place of a returning swipe this many seconds after its release. At the end, or when
+    /// animations go off, that is where the element rests.
+    pub fn frame(&self, elapsed: f64, animations: bool) -> Held {
+        let home = self.origin().pose.held();
+        let held = self
+            .returning
+            .borrow_mut()
+            .as_mut()
+            .filter(|_| animations)
+            .and_then(|returning| returning.at(elapsed, home));
+        if held.is_none() {
+            self.returning.take();
+        }
+        self.held.set(held);
+        held.unwrap_or(home)
+    }
+
+    pub fn returning(&self) -> bool {
+        self.returning.borrow().is_some()
+    }
+
+    /// End a return for a new press. The element and what follows it take this place.
+    pub fn interrupt(&self) -> Option<Held> {
+        self.stop_return().then(|| self.origin().pose.held())
+    }
+
+    pub fn catch(
         &self,
         parent: &Fixed,
         widget: &Widget,
         target: Target,
         follow: Option<&motion::Dragged>,
     ) {
-        if self.stop_return() {
-            self.show(parent, widget);
-            if let Some(follow) = follow {
-                follow(target, self.origin().pose.offset.map(f64::from), 0.);
-            }
+        let Some(home) = self.interrupt() else { return };
+        self.show(parent, widget);
+        if let Some(follow) = follow {
+            follow(
+                target,
+                home.offset.map(f64::from),
+                home.swipe.unwrap_or_default(),
+            );
         }
     }
 
@@ -230,61 +312,43 @@ impl Drag {
     }
 
     fn finish(&mut self, rest: &Rc<Rest>, parent: &Fixed, widget: &Widget) {
-        rest.stop_return();
         let target = self.target;
-        let key = u64::from(target.node);
-        let translate = exact_motion::Property::Translate;
-        if !self.runtime.swipe_follows_y(key)
-            || !self.engine.is_active(key, translate)
-            || !widget.settings().is_gtk_enable_animations()
-        {
+        // The hit widget and the timer belong to the contact, so the frame callback keeps
+        // neither.
+        let engine = std::mem::take(&mut self.engine);
+        let runtime = std::mem::take(&mut self.runtime);
+        let animations = widget.settings().is_gtk_enable_animations();
+        if !rest.release(u64::from(target.node), engine, runtime, animations) {
             self.restore(rest, parent, widget);
             return;
         }
-        // Keep the engine that owns both coordinates. The hit widget and timer
-        // belong to the contact and must not be retained by the frame callback.
-        let released = self.engine.now();
-        let engine = RefCell::new(std::mem::take(&mut self.engine));
-        let runtime = std::mem::take(&mut self.runtime);
         let follow = self.follow.take();
         let start = std::time::Instant::now();
         let shown = Rc::downgrade(rest);
-        let tick = widget.add_tick_callback(move |widget, _| {
+        let clock = widget.add_tick_callback(move |widget, _| {
             let Some(shown) = shown.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
-                shown.returning.take();
-                shown.hold(None);
-                return glib::ControlFlow::Break;
-            };
-            let mut engine = engine.borrow_mut();
-            let running = widget.settings().is_gtk_enable_animations()
-                && engine
-                    .advance(released + start.elapsed().as_secs_f64())
-                    .is_ok()
-                && engine.is_active(key, translate);
-            let mut held = shown.origin().pose.held();
-            if running {
-                let at = engine.value(key, translate).unwrap();
-                held.offset = [at.x as f32, at.y as f32];
-                held.swipe = runtime.swipe_percent(&engine, key, at.x);
-            } else {
-                shown.returning.take();
+            let parent = widget.parent().and_downcast::<Fixed>();
+            let animations = parent.is_some() && widget.settings().is_gtk_enable_animations();
+            let held = shown.frame(start.elapsed().as_secs_f64(), animations);
+            if let Some(parent) = parent {
+                shown.show(&parent, widget);
+                if let Some(follow) = &follow {
+                    follow(
+                        target,
+                        held.offset.map(f64::from),
+                        held.swipe.unwrap_or_default(),
+                    );
+                }
             }
-            drop(engine);
-            shown.hold(running.then_some(held));
-            shown.show(&parent, widget);
-            if let Some(follow) = &follow {
-                follow(
-                    target,
-                    held.offset.map(f64::from),
-                    held.swipe.unwrap_or_default(),
-                );
+            if shown.returning() {
+                return glib::ControlFlow::Continue;
             }
-            running.into()
+            shown.clock.take();
+            glib::ControlFlow::Break
         });
-        rest.returning.set(Some(tick));
+        rest.clock.set(Some(clock));
     }
 
     /// Take the animations that name this drag where it is.
@@ -400,6 +464,14 @@ fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
     Some((widget.parent()?.downcast().ok()?, widget))
 }
 
+/// The recognizers of an element. A swipe here returns on release, so `commit` moves nothing.
+pub(super) fn register(key: u64, spec: &str) -> Option<GestureRuntime> {
+    let mut runtime = GestureRuntime::new();
+    runtime.register_dsl(key, spec).ok()?;
+    runtime.return_swipes(key);
+    Some(runtime)
+}
+
 /// Names the gesture of an element that a held finger is for.
 pub(super) const HOLDS: &str = "exact-holds";
 
@@ -465,13 +537,12 @@ pub(super) fn attach(
         let Some(down) = sample(&event, Phase::Down, event.time()) else {
             return;
         };
-        let mut runtime = GestureRuntime::new();
-        let mut engine = Engine::new();
-        if runtime.register_dsl(key, &spec).is_err() {
+        let Some(mut runtime) = register(key, &spec) else {
             g.set_state(EventSequenceState::Denied);
             return;
-        }
-        shown.interrupt(&parent, &widget, target, follow.as_ref());
+        };
+        let mut engine = Engine::new();
+        shown.catch(&parent, &widget, target, follow.as_ref());
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
         let resizes = runtime.has_height_program(key);

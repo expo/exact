@@ -80,7 +80,8 @@ extension ExactMacAppDelegate {
     for still in [true, false] {
       exact_gesture_set_still(host.pointerInput.raw, still)
       send(.leftMouseDown, 0)
-      send(.leftMouseDragged, 16)
+      send(.leftMouseDragged, 20, 8)
+      guard card.frame.minY == top + 8 else { fail("vertical travel of the first drag") }
       for x: CGFloat in [32, 64, 32, 0, -32, 32] {
         send(.leftMouseDragged, x, 120)
         guard card.frame.minY == top + 120 else { fail("vertical travel at \(x)") }

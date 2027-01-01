@@ -1241,3 +1241,57 @@ fn curved_swipe_refuses_to_switch_axes_during_a_hold() {
         assert!(!changed);
     }
 }
+
+/// AppKit measures a swipe from the press. Other hosts measure it from where the swipe won.
+#[test]
+fn curved_swipe_measures_both_axes_from_the_same_point() {
+    use PointerPhase::*;
+    let mut engine = Engine::new();
+    seed_all(&mut engine, 1, None);
+    let mut rt = GestureRuntime::new();
+    rt.register_dsl(1, "swipe(both, knee=90, follow=both)")
+        .unwrap();
+    let sample = |phase, x, y, t| PointerSample::new(1, phase, x, y, t);
+    rt.step_down(sample(Down, 0., 0., 0.), &[1], &mut engine)
+        .unwrap();
+    for (x, y, t) in [(20., 8., 0.01), (60., 120., 0.02)] {
+        rt.step(sample(Move, x, y, t), &mut engine).unwrap();
+        let [from_x, from_y] = if cfg!(exact_mac_swipes) {
+            [0., 0.]
+        } else {
+            [20., 8.]
+        };
+        assert_eq!(
+            engine.value(1, Property::Translate),
+            Some(Value::new(x - from_x, y - from_y))
+        );
+    }
+}
+
+#[test]
+fn a_host_that_returns_every_swipe_ignores_the_committed_offset() {
+    use PointerPhase::*;
+    for returns in [false, true] {
+        let mut engine = Engine::new();
+        seed_all(&mut engine, 1, None);
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, "swipe(both, knee=64, commit=110)")
+            .unwrap();
+        if returns {
+            rt.return_swipes(1);
+        }
+        let sample = |phase, x, t| PointerSample::new(1, phase, x, 0., t);
+        rt.step_down(sample(Down, 0., 0.), &[1], &mut engine)
+            .unwrap();
+        rt.step(sample(Move, 20., 0.01), &mut engine).unwrap();
+        rt.step(sample(Move, 110., 0.02), &mut engine).unwrap();
+        let events = rt.step(sample(Up, 110., 0.3), &mut engine).unwrap();
+        assert_eq!(commits(&events)[0].kind, GestureCommitKind::SwipeRight);
+        engine.advance(5.).unwrap();
+        let rest = if returns { 0. } else { 110. };
+        assert_eq!(
+            engine.value(1, Property::Translate),
+            Some(Value::new(rest, 0.))
+        );
+    }
+}
