@@ -107,6 +107,20 @@ pub(super) fn admit(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        if let Some(cache) =
+            images::PictureCache::read(&manifest.json, "ios").map_err(Failure::check)?
+        {
+            reject_if!(own.embedded =>
+                Failure::check("Remove host.ios.pictureCache or build a standalone app. An embedded session supplies its own transport."));
+            cache
+                .check_ios(
+                    &compiled.0,
+                    origin.is_some(),
+                    origin.as_ref().is_some_and(|o| o.account.is_some()),
+                )
+                .map_err(Failure::check)?;
+            own.config.picture_cache = true;
+        }
         if let Some(origin) = &mut origin {
             own.leave_core(manifest)?;
             // An account needs a sign-out path that clears the shared snapshots.
@@ -194,6 +208,8 @@ pub(super) fn admit(
         reject_if!(gpu && resident.is_some() =>
             Failure::check(super::resident::DRAWS_IN_RUST));
         own.set_worlds(gpu);
+        own.config.world_models =
+            check_model_calls(app_dir, &compiled.0, app_worlds, "ios").map_err(Failure::check)?;
         if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
             return Err(Failure::check(why));
         }
@@ -216,6 +232,21 @@ pub(super) fn admit(
                 .map_err(|error| Failure::finding(error, &fix))?;
         }
         let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
+        if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
+            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
+                refusals.push(message.into());
+            }
+            let draws = !has_canvas && !gpu;
+            if draws && (origin.is_some() || own.is_tier2() || own.promote_tier2()) {
+                own.config.uniform = true;
+            } else {
+                refusals.push(
+                    "The uniform renderer draws no iOS app with a canvas yet. \
+                     Remove `renderer` from app.json."
+                        .into(),
+                );
+            }
+        }
         let tier2_promotions = if resident.is_none() && !reference {
             selection::tier2_text_promotions(&compiled.0)
         } else {
@@ -233,21 +264,6 @@ pub(super) fn admit(
                 ));
             } else if own.promote_tier2() {
                 eprintln!("exact-apple-tool: {diagnostic}");
-            }
-        }
-        if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
-            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
-                refusals.push(message.into());
-            }
-            let ordinary = origin.is_none() && !has_canvas && !gpu;
-            if ordinary && (own.is_tier2() || own.promote_tier2()) {
-                own.config.uniform = true;
-            } else {
-                refusals.push(
-                    "The uniform renderer draws no iOS app with a canvas or a collection yet. \
-                     Remove `renderer` from app.json."
-                        .into(),
-                );
             }
         }
         let styles = selection::style_refusals_for_product(&compiled.0, own.is_tier2(), has_canvas);

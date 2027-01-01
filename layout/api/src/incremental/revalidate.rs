@@ -124,10 +124,12 @@ impl LayoutJob {
                 })
             };
             let obs = self.state.caches.observation(&node);
+            let (tree, arena) = (&self.tree, &self.state.arena);
+            let same_height = style.max_size[1].is_auto();
             if gives
                 && obs.is_some_and(|obs| !asked(obs))
-                && (!stands_at_content_height(&self.tree, &self.state.arena, node, false)
-                    || reads_percent_inside(&self.tree, &info, 1, style.max_size[1].is_auto()))
+                && (!stands_at_content_height(tree, arena, node, false)
+                    || reads_percent_inside(tree, arena, (node, &info), 1, same_height))
             {
                 return true;
             }
@@ -503,7 +505,12 @@ impl LayoutJob {
                     let parent = self.asker(node, slices).await;
                     self.touch_local_with_undo(node);
                     if let Some(p) = parent.filter(|&p| self.tree.contains(p)) {
-                        if walked == Some(true) {
+                        // Only the box that asked `node` is known to be of the accepted layout: a
+                        // span between them keeps an older record.
+                        let asked = |obs: &ObservedNode| obs.parent() == Some(p);
+                        if walked == Some(true)
+                            && self.state.caches.observation(&node).is_some_and(asked)
+                        {
                             self.state.txn.walked = Some((p, self.height_follows(node, p)));
                         }
                         self.queue_above((depth, node), p, &mut heap, slices).await;
@@ -536,7 +543,11 @@ impl LayoutJob {
                 });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions, &mut answers);
                 for ans in updated.answers.iter_mut() {
-                    let solver = ans.solver();
+                    let mut solver = ans.solver();
+                    // The edit can have taken the columns away that answered last.
+                    if solver == Solver::Columns && !self.tree.style(node).establishes_columns() {
+                        solver = self.tree.style(node).display.child_solver();
+                    }
                     let qkind = match *ans {
                         ObservedEntry::Box(CacheKind::Layout, ..) => {
                             QuestionKind::Layout(ans.space(&self.state.arena).unwrap())

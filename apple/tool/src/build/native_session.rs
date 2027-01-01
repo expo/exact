@@ -505,6 +505,7 @@ impl Host {
         hooks.select_system_actions(plan, false);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
+        hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
@@ -526,6 +527,7 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
+        hooks.popover_toggle = selection::popover_toggle(plan);
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
@@ -626,6 +628,7 @@ impl Host {
                 (hooks.keyboard_context, "exact_keyboard_context"),
                 (hooks.focus_pairs, "exact_focus_pairs"),
                 (hooks.control_focus, "exact_control_focus"),
+                (hooks.field_keys, "exact_key_routes"),
                 (hooks.control_events, "exact_control_events"),
                 (hooks.choice_keys, "exact_choice_keys"),
                 (number, "exact_number_field"),
@@ -722,7 +725,7 @@ impl Host {
             "text-size/TextSizeCategory",
         );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
-        files.swift(hooks.text_line_ink, "fonts/TextLineInk");
+        super::text_language::link_ink(hooks, files);
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);

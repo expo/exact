@@ -121,9 +121,12 @@ pangocairo = { version = "0.21", optional = true }
 futures-channel = { version = "0.3", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 rustix = { version = "1.1", features = ["event", "fs", "time"] }
+x11rb = { version = "0.14", default-features = false, features = ["randr"], optional = true }
+
+# OpenHarmony is Linux to the compiler and has no Wayland (LLP 1284).
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 wayland-client = "0.31"
 xcursor = "0.3.12"
-x11rb = { version = "0.14", default-features = false, features = ["randr"], optional = true }
 # `staging` and `unstable` hold the protocol that gives the pointer its image.
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
@@ -166,7 +169,7 @@ exact-js-value = { path = "../../js/value" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
-bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer"] }
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer", "world-models"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
@@ -235,6 +238,8 @@ kept-window = ["exact-core-engine/kept-window"]
 full-screen = ["exact-core-engine/full-screen"]
 # `truncationchange` in a window that paints itself.
 text-cuts = ["exact-core-engine/text-cuts"]
+# `resize` in a window that paints itself.
+box-sizes = ["text-cuts", "exact-core-engine/box-sizes"]
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
@@ -256,6 +261,8 @@ list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
+# `contextPopover` in a window that shows its menus in those of the system (LLP 1271.005 D13).
+context-popovers = ["pointer-events", "status-item", "exact-core-engine/shortcut-menu"]
 status-item = []
 # `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
 popover-actions = []
@@ -274,7 +281,7 @@ video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
 slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
-focus-groups = ["pointing"]
+focus-groups = ["pointing", "exact-scene/choice_keys"]
 # Checkboxes, switches, file inputs and colour inputs for a window that paints itself (LLP 1271.002).
 toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
@@ -283,8 +290,10 @@ contrast = []
 clear-ground = []
 # A frame records where it was drawn on, for a painter that uses its memory again.
 drawn-tiles = []
+# The colour and the place that the lines of a text have of their own, for a host that paints itself.
+line-looks = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
-frames = ["clear-ground", "dialogs", "motion", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo"]
+frames = ["line-looks", "clear-ground", "dialogs", "motion", "smooth-pictures", "web-links", "dep:pango", "dep:pangocairo"]
 # Boxes drawn away from their layout, such as those with a `scale`.
 poses = ["exact-core-engine/painted-motion"]
 # Play `transition` and `animation` in a window that paints itself (LLP 1271.005 D5).
@@ -372,10 +381,13 @@ sounds = ["desktop", "exact-linux-api/sounds", "sound-turns", "exact-sounds/play
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop", "motion-answer"]
+# The models that a page loads into the places of its game (LLP 1183.007 L6).
+world-models = ["dep:ureq"]
 # Tells a game that asks for a motion sensor that there is none. Other apps cannot ask.
 motion-answer = []
 canvas-trial = ["query-clock", "exact-core-engine/canvas-draw"]
 world-provider = ["world-trial"]
+preview-trial = ["world-trial", "world-models", "http-tls"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
@@ -437,7 +449,7 @@ documents = ["script", "documents-host"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "exact-scene/choice_keys", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The store of `pictureCache`, for a window with requests (LLP 1162.003 D3).

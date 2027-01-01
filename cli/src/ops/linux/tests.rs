@@ -1,5 +1,6 @@
 mod actor;
 mod notebook;
+mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
@@ -134,6 +135,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         World(Scene::ChronoBounce),
         World(Scene::VectorSwarm),
         World(Scene::PlantLife),
+        World(Scene::AnimatedPreview),
         Regions,
         Script,
         MotionWindow(Window::Script),
@@ -976,8 +978,9 @@ fn drawing() -> super::api::activity::Drawing {
 fn seeded_every_presenter_opens_what_the_packager_accepts() {
     use super::api;
     /// The windows that draw an `aside` in the page.
-    const PAGED: [&str; 6] = [
+    const PAGED: [&str; 7] = [
         "account",
+        "animated-preview",
         "chronobounce",
         "drawing",
         "origin",
@@ -1114,6 +1117,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "exact-linux-regions",
             read("apps/sdui-demo/app.contract"),
             "apps/sdui-demo",
+            "",
+        ),
+        (
+            "exact-linux-animated-preview",
+            read("game/trials/linux/preview/app.contract"),
+            "game/trials/linux/preview",
             "",
         ),
         (
@@ -1281,6 +1290,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
             let parts = super::parts(&app, &plan);
+            programs::check(app.provider(&plan).runner(), &parts);
             assert_eq!(
                 parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)),
                 kept,
@@ -1348,6 +1358,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-commands", "popover action"),
         ("exact-linux-query-commands", "popover action"),
         ("exact-linux-script", "popover action"),
+        ("exact-linux-origin-commands", "popover action"),
         ("exact-linux-origin-commands", "panel"),
         ("exact-linux-queries", "panel"),
         ("exact-linux-query-commands", "panel"),
@@ -1469,31 +1480,4 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let mut lines = list.lines();
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
-}
-
-#[test]
-fn only_an_app_that_opens_an_address_asks_for_a_presenter_with_web_links() {
-    let made = tempfile::tempdir().unwrap();
-    let root = made.path();
-    let manifest = r#"{"app":{"id":"org.example.help","name":"Help"}}"#;
-    std::fs::write(root.join("app.json"), manifest).unwrap();
-    for (action, wanted) in [
-        ("openURL(\"https://help.example/\")", true),
-        ("asked = true", false),
-    ] {
-        let source = format!("component App:\n  state asked = false\n  action help:\n    {action}\n  view:\n    button \"Help\" press=help aria-keyshortcuts=\"Control+H\"\n");
-        std::fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        assert_eq!(
-            app.provider(&plan),
-            exact_linux_api::Provider::Commands,
-            "{action}"
-        );
-        let mut parts = super::parts(&app, &plan).into_iter();
-        assert_eq!(
-            parts.any(|(part, _)| part == exact_linux_api::LINKS),
-            wanted,
-            "{action}"
-        );
-    }
 }

@@ -353,6 +353,10 @@ fn publish_request_adoption() {
     let long = "long ".repeat(110_000);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        (
+            "scroll",
+            include_str!("request-adoption/scroll.contract").to_owned(),
+        ),
         ("root", root_state()),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
@@ -426,6 +430,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
+            if name == "scroll" && page != "answered" {
+                continue;
+            }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
                 "bare" => "/products/7?",
@@ -518,6 +525,33 @@ fn publish_public_sources() {
         )
     };
     let (number, number_paged) = (numbered(source), numbered(&paged));
+    let optional = replace(
+        &number,
+        &[
+            ("price([0 / 0])", "price(bad ? some(0 / 0) : none)"),
+            (
+                "  action again:",
+                "  state bad = false\n  action again:\n    bad = !bad",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${cost} ${current(cost)} ${failed(cost)}`"#,
+            ),
+        ],
+    );
+    let members = replace(
+        &number,
+        &[
+            (
+                "price([0 / 0]) when open",
+                "price(id == 0 ? some(0 / 0) : none) for id in (open ? [0, 1] : [])",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${failed(cost)} ${cost.map(n => n.toString()).join(" ")}`"#,
+            ),
+        ],
+    );
     let number_pages = replace(
         &number_paged,
         &[(
@@ -546,8 +580,21 @@ fn publish_public_sources() {
         format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
     let price = "export async function price(of: number[]) { return of.length; }\nexport async function costs(from: number) { return {next: null}; }\n";
     let (priced, priced_pages) = (format!("export async function lookup(id: string) {{ return {{title: `Browser ${{id}}`}}; }}\n{price}"), format!("{pages}{price}"));
+    let priced_members = priced.replace(
+        "of: number[]) { return of.length;",
+        "of: number | null) { return of ?? 9;",
+    );
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
+    let mixed = include_str!("../../modules/packages/notifications/tests/request/app.json")
+        .replacen('{', r#"{"modules":["app-sources"],"#, 1);
+    let package = include_str!("../../modules/packages/notifications/tests/request/app.contract");
+    let import = package.lines().next().unwrap();
+    let notifications = replace(source, &[
+        ("routes nav:", &format!("{import}\n\nroutes nav:")),
+        ("  action again:", "  resource status = notificationStatus() when !open as shape NotificationStatus else empty()\n  action again:"),
+        ("        link href=\"/details/7\"", "        text status.state testId=\"permission\"\n        link href=\"/details/7\""),
+    ]);
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
     let shared = manifest.replacen(
         '{',
@@ -556,6 +603,13 @@ fn publish_public_sources() {
     );
     for (name, source, app_ts, manifest, public) in [
         ("public", source, app, manifest, &["lookup"][..]),
+        (
+            "public-mixed",
+            &notifications,
+            "export {lookup} from './detail';",
+            &mixed,
+            &["lookup"],
+        ),
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
@@ -571,6 +625,20 @@ fn publish_public_sources() {
             "public-numbered",
             &number,
             &priced,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-optional",
+            &optional,
+            &priced_members,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-members",
+            &members,
+            &priced_members,
             manifest,
             &["lookup", "price"],
         ),
@@ -593,6 +661,9 @@ fn publish_public_sources() {
     ] {
         let app = temp.path().join(name);
         fs::create_dir_all(app.join("modules/link/web")).unwrap();
+        if name == "public-mixed" {
+            fs::write(app.join("detail.ts"), include_str!("request-public/app.ts")).unwrap();
+        }
         for (file, text) in [
             ("app.contract", source),
             ("app.ts", app_ts),
@@ -630,6 +701,12 @@ fn publish_public_sources() {
                         "not in the map",
                     )),
                     (_, "access") => Ok(json!(true)),
+                    (_, "price")
+                        if matches!(name, "public-numbered-members" | "public-optional") =>
+                    {
+                        assert_eq!(ask.args[0], json!(null));
+                        Ok(json!(1))
+                    }
                     (_, "lookup") => Ok(json!({
                         "title": format!("Host {}", ask.args[0].as_str().unwrap()),
                         "next": "two",

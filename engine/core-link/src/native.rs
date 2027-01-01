@@ -281,7 +281,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         &mut Vec::new(),
         |_, _, _| Some(()),
     )
-    .map(|(styles, _)| styles)
+    .map(|(styles, _, _)| styles)
 }
 
 fn update_literal(host: AdmissionHost) -> exact_core_plan::StyleLink {
@@ -402,8 +402,12 @@ pub fn enable_plan_updates(links: &mut String) {
         OUT_OF_FLOW,
         DIALOG_ROWS,
         LAYOUT_READS,
+        PANE_QUERIES,
+        TAB_STACK_READS,
+        COMPONENT_CALLS,
         LEAF_REFRESH,
         NATIVE_SLOTS,
+        POINTER_CAPTURE,
         TEXT_FIT,
         TEXT_TRANSFORM,
         HYPHENS,

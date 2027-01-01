@@ -13,8 +13,7 @@ pub(super) fn support<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let control_host = controls().then_some(host);
     for (key, &n) in &a.used {
-        // The page draws a dial's colours. Its value is a slot and a derive here.
-        if DOCUMENT && key == "table.dials" {
+        if DOCUMENT && in_browser(key) {
             continue;
         }
         if (duplicate_layout && key == "style-binding.duplicate-computed")
@@ -34,6 +33,33 @@ pub(super) fn support<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>
     {
         a.count_str("fetches.failure-unlinked", 1, false);
     }
+}
+
+/// The publisher checks the view and its actions. Only an action can use a command,
+/// a layout read or a host send. A dial settles as a slot and a derive. The graph still
+/// evaluates package gates and the renderer refuses released calls (LLP 1153.004 §8).
+fn in_browser(key: &str) -> bool {
+    key.starts_with("command.")
+        || key.starts_with("handlers.event.")
+        || matches!(
+            key,
+            "stdlib.elementFromPoint"
+                | "stdlib.elementsFromPoint"
+                | "stdlib.querySelectorAll"
+                | "stdlib.rangeFrame"
+                | "stdlib.scrollMetrics"
+                | "table.dials"
+                | "table.sounds"
+                | "table.tools"
+                | "modules.send"
+                | "send.modules"
+                | "resource.modules"
+                | "completion.modules"
+                | "send.@share"
+                | "completion.@share"
+                | "send.commitTextRange"
+                | "completion.commitTextRange"
+        )
 }
 
 pub(super) fn code_counts<'a, const DATA: bool, const SELECT: u32>(

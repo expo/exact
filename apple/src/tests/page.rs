@@ -190,3 +190,138 @@ fn world_motion_answers_reach_the_page_through_the_session_abi() {
         assert!(text(&mut session).contains(expected), "{expected}");
     }
 }
+
+#[test]
+fn model_calls_keep_their_canvas_and_mutation_until_the_worker_answers() {
+    use crate::window::{exact_session_answer_model, exact_session_take_model};
+    let source = r#"component App:
+  state open = true
+  mutation shown as shape bool
+  action load:
+    send shown = loadModel("other", "stage", "https://example.org/fox.model")
+  action clear:
+    send shown = unloadModel("other", "stage")
+  action leave:
+    open = false
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      if open:
+        canvas surface=other() width=80 height=48
+      button "Load" press=load testId="load"
+      button "Clear" press=clear testId="clear"
+      button "Leave" press=leave testId="leave"
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : (shown ?? false) ? "loaded" : "empty")
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session = Session::boot::<true>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    presented(&mut session);
+    let take = |s: &mut Session, action: &str| {
+        assert_eq!(pressed(s, action), Verdict::Accepted);
+        if action == "clear" {
+            // Replacing a pending load leaves the same label on screen.
+            assert!(s.take().is_none());
+        } else {
+            assert!(text(s).contains("waiting"));
+        }
+        let (mut node, mut generation, mut place, mut count, mut url, mut len) =
+            (0, 0, ptr::null(), 0, ptr::null(), 0);
+        // SAFETY: Each request owns the strings until its answer below.
+        unsafe {
+            let request = exact_session_take_model(
+                (s as *mut Session).cast(),
+                &mut node,
+                &mut generation,
+                &mut place,
+                &mut count,
+                &mut url,
+                &mut len,
+            );
+            assert!(!request.is_null() && node != u32::MAX);
+            assert_eq!(std::slice::from_raw_parts(place, count), b"stage");
+            if action == "load" {
+                assert_eq!(
+                    std::slice::from_raw_parts(url, len),
+                    b"https://example.org/fox.model"
+                );
+            } else {
+                assert!(url.is_null());
+            }
+            request
+        }
+    };
+    let answer = |s: &mut Session, request, shown| unsafe {
+        exact_session_answer_model((s as *mut Session).cast(), request, shown, ptr::null(), 0)
+    };
+    let first = take(&mut session, "load");
+    let second = take(&mut session, "clear");
+    assert!(answer(&mut session, second, false));
+    assert!(!answer(&mut session, first, true));
+    assert!(text(&mut session).contains("empty"));
+    let load = take(&mut session, "load");
+    assert!(answer(&mut session, load, true));
+    assert!(text(&mut session).contains("loaded"));
+    let last = take(&mut session, "load");
+    assert_eq!(pressed(&mut session, "leave"), Verdict::Accepted);
+    presented(&mut session);
+    assert!(answer(&mut session, last, true));
+    assert!(text(&mut session).contains("failed"));
+}
+
+#[test]
+fn a_loaded_model_lists_clips_and_posts_the_second_one_to_its_canvas() {
+    use crate::window::{exact_session_answer_model, exact_session_take_model};
+    let source = r#"component App:
+  mutation model as shape LoadedModel
+  action load:
+    send model = loadModel("world", "stage", "https://example.org/moving.model")
+  action play(clip: ModelClip):
+    postMessage(`play ${clip.duration} ${clip.name}`, "world")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Load" press=load testId="load"
+      for clip in (model?.clips ?? []) key=clip.name:
+        button `${clip.name}, ${clip.duration} s` press=play(clip) testId=clip.name
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session = Session::boot::<true>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    presented(&mut session);
+    assert_eq!(pressed(&mut session, "load"), Verdict::Accepted);
+    let raw = (&mut session as *mut Session).cast();
+    let (mut place, mut url) = (ptr::null(), ptr::null());
+    unsafe {
+        let request =
+            exact_session_take_model(raw, &mut 0, &mut 0, &mut place, &mut 0, &mut url, &mut 0);
+        assert!(!request.is_null());
+        for (name, seconds) in [("Left", 0.5), ("Look up ↑", 1.25), ("Right", 2.0)] {
+            crate::window::exact_session_add_model_clip(
+                request,
+                name.as_ptr(),
+                name.len(),
+                seconds,
+            );
+        }
+        assert!(exact_session_answer_model(
+            raw,
+            request,
+            true,
+            ptr::null(),
+            0
+        ));
+    }
+    let labels = text(&mut session);
+    assert!(
+        labels.contains("Left, 0.5 s") && labels.contains("Look up ↑, 1.25 s"),
+        "{labels}"
+    );
+    assert_eq!(pressed(&mut session, "Look up ↑"), Verdict::Accepted);
+    let message = session
+        .engine()
+        .unwrap()
+        .engine
+        .pop_surface_message()
+        .unwrap();
+    assert_eq!(message.target, "world");
+    assert_eq!(message.text, "play 1.25 Look up ↑");
+}

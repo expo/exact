@@ -908,6 +908,7 @@ version = "0.1.0"
 dependencies = [
  "exact-motion",
  "exact-num",
+ "nix",
 ]
 
 [[package]]
@@ -1889,6 +1890,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-origin",
  "exact-image-api",
+ "exact-js-ibex-compile",
  "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
@@ -2264,6 +2266,7 @@ dependencies = [
  "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-schema",
  "exact-session",
@@ -3184,6 +3187,7 @@ name = "exact-js-ts-build"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-filesystem",
  "exact-grants",
  "exact-js-admit",
  "exact-js-api",
@@ -3840,6 +3844,7 @@ dependencies = [
 name = "exact-native-cache"
 version = "0.1.0"
 dependencies = [
+ "exact-filesystem",
  "libc",
  "serde_json",
  "sha2 0.10.9",
@@ -3851,10 +3856,33 @@ name = "exact-num"
 version = "0.1.0"
 
 [[package]]
+name = "exact-ohos"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-js-ibex-compile",
+ "exact-layout",
+ "exact-linux",
+ "exact-plan",
+ "exact-scene",
+ "exact-text",
+ "exact-text-tables",
+ "exact-text-typeset",
+ "exact-uniform-text",
+ "harfrust",
+ "skrifa 0.44.0",
+]
+
+[[package]]
 name = "exact-op"
 version = "0.1.0"
 dependencies = [
  "exact-diag",
+ "libc",
  "serde",
  "serde_json",
 ]

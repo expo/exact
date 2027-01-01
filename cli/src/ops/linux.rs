@@ -4,6 +4,7 @@ mod app_code;
 mod drawing;
 mod images;
 mod live;
+mod models;
 mod package;
 mod programs;
 mod providers;
@@ -26,6 +27,7 @@ use package::recommends;
 use package::{debian, debian_dependencies};
 use serde_json::json;
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
@@ -192,6 +194,7 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
+    models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
     let actor = actor::sources(root, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
@@ -344,6 +347,7 @@ pub(super) fn check(
         exact_library_build::Host::Linux,
         plan,
     )?;
+    models::check(map.compiled_app_root(), plan)?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
         draws(map.compiled_app_root(), &app)?;
@@ -625,7 +629,7 @@ pub(super) fn compile_script_with_direct(
         return Err("Linux app.ts needs declared app sources".into());
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
-    map.declare_stream_reads(plan, &mut declarations);
+    map.declare_stream_reads(plan, &mut declarations, false);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),
@@ -649,23 +653,35 @@ fn compile(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let (app, plan, extras) = compiled(root, dev, release)?;
+    compile_in(&mut contract::CompileSession::new(), root, dev, release)
+}
+
+/// As [`compile`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(session, root, dev, release)?;
     draws(root, &app)?;
     Ok((app, plan, extras))
 }
 
 fn compiled(
+    session: &mut contract::CompileSession,
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let compiled = contract::CompileSession::new()
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
             stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
+            models::check(root, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
@@ -1223,8 +1239,9 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &r.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let build = || {
-        let (app, plan, mut extras) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile_in(&mut session.borrow_mut(), root, true, None)?;
         for why in app.images.photos.left_out() {
             eprintln!("exact dev (linux): {why}");
         }

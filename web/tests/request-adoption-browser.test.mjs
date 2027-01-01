@@ -40,7 +40,7 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
@@ -100,6 +100,22 @@ for (const [session, asks] of Object.entries({component: again, root: again, laz
     assert.deepEqual(asked.toSorted(), asks, 'a later visit asks for itself');
   }, {session}), 30000);
 }
+
+test('a request page observes its scroll box and reveals its last item', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  const box = page.locator('#items');
+  await reads('size', '150');
+  await reads('visible', 'outside');
+  assert.equal(await box.evaluate(e => e.scrollTop), 0);
+  await page.getByRole('button', {name: 'Nudge'}).click();
+  await page.waitForFunction(() => document.querySelector('#items').scrollTop === 10);
+  await page.getByRole('button', {name: 'Reveal'}).click();
+  await reads('result', 'arrived');
+  await reads('visible', 'inside');
+  assert.ok(await box.evaluate(e => e.scrollTop > 10));
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+  assert.deepEqual(asked, []);
+}, {session: 'scroll'}), 30000);
 
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);
@@ -269,6 +285,17 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
+test('a mixed page keeps the public answer and reads notification status on the list', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page));
+  await page.locator('[data-testid="again"]').click();
+  await reads('title', 'Browser 7');
+  await page.locator('[data-testid="back"]').click();
+  const permission = await page.evaluate(() => globalThis.Notification?.permission);
+  await reads('permission', permission === 'default' ? 'prompt' : permission ?? 'denied');
+}, {...details, session: 'public-mixed'}), 30000);
+
 test('a failed read of the host stays failed until a refresh', () => visit(async (page, reads) => {
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
@@ -320,6 +347,7 @@ for (const [session, id, text, options = {}] of [
   ['numbered-paged', 'left', 'Ask in the shop'],
   ['numbered-pages', 'count', 'No reviews'],
   ['public-numbered', 'cost', 'No price', details],
+  ['public-numbered-members', 'cost', 'true 0 1', details],
   ['public-numbered-paged', 'cost', 'No price', details],
   ['public-numbered-pages', 'cost', 'No price', details],
 ]) test('the browser does not ask for a read that failed for its argument: ' + session, () => visit(async (page, reads) => {
@@ -333,15 +361,33 @@ for (const [session, id, text, options = {}] of [
   assert.deepEqual(asked, []);
 }, {...options, session}), 30000);
 
-test('a press that asks with a number that is not finite is refused, and nothing is sent', () => visit(async (page, reads) => {
-  await page.locator('[data-testid="again"]').click();
+test('the answer to none is stale for a non-finite number', () => visit(async (page, reads) => {
+  await reads('cost', '1 true false');
+  await page.getByTestId('again').click();
+  await reads('title', 'Browser 7');
+  assert.equal(await page.getByTestId('cost').textContent(), '1 false true');
+  await page.getByTestId('again').click();
+  await reads('cost', '9 true false');
+}, {...details, session: 'public-optional'}), 30000);
+
+test('a press commits when its read fails for a number that is not finite', () => visit(async (page, reads) => {
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/product/7')),
+    page.getByTestId('again').click(),
+  ]);
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
-  await reads('left', '3 left');
-  assert.deepEqual(asked, []);
+  await reads('left', 'Ask in the shop');
+  assert.deepEqual(asked, ['/api/product/7']);
 }, {session: 'numbered-later'}), 30000);
 
-test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
+for (const session of ['public', 'public-numbered', 'public-numbered-members', 'public-numbered-pages'])
+  test('a page at another address calls app.ts only with valid arguments: ' + session, () => visit(async (page, reads) => {
+    await reads('title', 'Browser 8');
+    if (session !== 'public') await reads('cost', session.endsWith('members') ? 'true 0 9' : 'No price');
+    await page.getByTestId('save').click();
+    await reads('save', 'Saved');
+  }, {session, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
 for (const [what, seed, address, session] of [

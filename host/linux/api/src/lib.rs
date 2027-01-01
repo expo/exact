@@ -570,7 +570,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     #[cfg(feature = "popover-commands")]
     if popovers::used(p) {
-        if collection || !presenter.context_menus() {
+        if collection && !COLLECTION_MENUS || !presenter.context_menus() {
             return Err(popovers::REFUSAL.into());
         }
         popovers::check(p, &hints::named(p))?;
@@ -624,6 +624,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let game = world.descriptor();
         if keydown(p) {
             return Err(presenter::GAME_KEYS_REFUSAL.into());
         }
@@ -640,16 +641,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.is_empty()
             || p.sources
                 .iter()
-                .any(|s| !["exactSurface", exact_plan::PERMISSION_SEND].contains(&p.str(s.name)))
+                .any(|s| p.str(s.name) != "exactSurface" && !game.takes_send(p.str(s.name)))
             || !p.fetches.is_empty()
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
         }
         presenter::refuse_close(p)?;
-        world.descriptor().admit(p)?;
+        game.admit(p)?;
     }
     #[cfg(feature = "providers")]
     let linked = presenter == Provider::Providers;
@@ -1177,6 +1177,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
+                    if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
                     let name = prop.name();

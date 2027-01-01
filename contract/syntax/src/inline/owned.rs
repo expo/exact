@@ -24,7 +24,10 @@ use crate::ast::{BinOp, ResourceEach};
 
 #[derive(Clone)]
 pub(super) struct Row {
+    /// For the root, whose reads stand outside the view's `let`s.
     each: ResourceEach,
+    /// For a read in the row.
+    pub(super) key: Expr,
     index: Option<String>,
 }
 
@@ -95,6 +98,7 @@ pub(super) fn inline_each(
                 key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
+            key: key.clone(),
             index: index.clone(),
         }));
     }
@@ -105,9 +109,13 @@ pub(super) fn inline_each(
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
-        Gate::Row
+        let tabs = ctx.file.routes.as_ref().is_some_and(|router| {
+            matches!(&list, Expr::Member(base, field, _) if field == "tabs"
+                && matches!(&**base, Expr::Ident(name, _) if name == &router.slot))
+        });
+        Gate::Row { tabs }
     };
-    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_children(body, 0, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -204,7 +212,8 @@ impl Row {
             vec![
                 Expr::Ident(name.into(), span),
                 Expr::Ident(index.clone(), span),
-            ],
+            ]
+            .into(),
             span,
         );
         Expr::Match {
@@ -290,22 +299,34 @@ pub fn or_shared<T, E: Refusal>(
 
 /// Whether a virtualized list takes its rows directly from the caller.
 pub fn draws_window_rows(c: &Component) -> bool {
-    Node::walk(&c.view).any(|node| {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-            ..
-        } = node
-        else {
-            return false;
-        };
-        tag == "list"
-            && matches!(children.as_slice(), [Node::Children { .. }])
-            && attrs
+    Node::walk(&c.view).any(window_outlet)
+}
+
+fn window_outlet(node: &Node) -> bool {
+    matches!(node, Node::Element { tag, attrs, children, .. }
+        if tag == "list" && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs.iter().any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _))))
+}
+
+/// One `if` chooses between the only two outlets, outside any loop in the body.
+/// Each outlet mounts a fresh instance of the caller's rows.
+pub fn switches_window_rows(c: &Component) -> bool {
+    fn choice(node: &Node) -> bool {
+        match node {
+            Node::When {
+                then, otherwise, ..
+            } => [then, otherwise]
                 .iter()
-                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
-    })
+                .all(|arm| matches!(arm.as_slice(), [list] if window_outlet(list))),
+            Node::Element { children, .. } => children.iter().any(choice),
+            _ => false,
+        }
+    }
+    c.view.iter().any(choice)
+        && Node::walk(&c.view)
+            .filter(|node| matches!(node, Node::Children { .. }))
+            .count()
+            == 2
 }
 
 /// Whether [`or_shared`] can compile `file` twice.
@@ -494,16 +515,18 @@ impl Ctx<'_> {
         }
     }
 
-    // A loop supplied to one unconditional window owns the same row state
-    // whether the list around it is expanded or shared.
+    // One mounted window owns the rows. Each arm has its own slot identity.
     pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
         self.app_root
             && matches!(children, [Node::Each { .. }])
-            && !self.parts_fill(name)
-            && self
-                .component_index
-                .get(name)
-                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+            && self.component_index.get(name).is_some_and(|&i| {
+                let c = &self.file.components[i];
+                if self.parts_fill(name) {
+                    switches_window_rows(c)
+                } else {
+                    draws_window_rows(c)
+                }
+            })
     }
 
     // Lift an inlined child's state and mutations under the arms around
@@ -558,11 +581,34 @@ pub(super) enum Gate {
     Shown(Expr),
     Option,
     Keyed,
-    Row,
+    Row {
+        tabs: bool,
+    },
     Panel,
     /// One visit in an `outlet`.
     Visit,
     Local,
+}
+
+pub(super) fn check_reports(c: &Component, ctx: &mut Ctx<'_>) {
+    // A tab panel keeps its own stack even while another tab is selected.
+    // A virtualized panel has one child, the loop over its data rows.
+    let row = ctx.virtual_panel
+        || ctx.gates.iter().enumerate().any(|(i, gate)| match gate {
+            Gate::Row { tabs } => !tabs || !matches!(ctx.gates.get(i + 1), Some(Gate::Panel)),
+            _ => false,
+        });
+    if row {
+        for slot in &c.states {
+            if let Some(key) = slot.name.strip_prefix("@report:") {
+                ctx.refuse(
+                    "syntax-expected-section",
+                    format!("Cannot report `{key}` from a for row. Report `items.some(…)` from the enclosing component."),
+                    slot.span,
+                );
+            }
+        }
+    }
 }
 
 /// Requests retain their separate placement rules for repeated calls.
@@ -571,8 +617,34 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx.gates.iter().any(|g| {
             matches!(
                 g,
-                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
             )
+        })
+}
+
+/// The innermost guard mounts both the screen's timers and those of the
+/// component that supplies its page element.
+pub(super) fn guard_visit_tasks(ctx: &mut Ctx<'_>, first: usize, conditions: &[(u32, Expr)]) {
+    if let Some(&(tag, _)) = conditions.last() {
+        for (owner, _, _) in &mut ctx.visit_tasks[first..] {
+            *owner = Owner::Arm { tag, arm: 0 };
+        }
+    }
+}
+
+/// The screen expands this call to put the visit key on its element. Its timer
+/// therefore needs the same private mount as a timer written on the screen.
+pub(super) fn page_element(
+    ctx: &Ctx<'_>,
+    visit: &RouteVisit,
+    c: &Component,
+    span: crate::Span,
+) -> bool {
+    let caller = &ctx.instances[ctx.instance as usize];
+    caller.parent == Some(visit.parent_instance)
+        && matches!(c.view.as_slice(), [Node::Element { .. }])
+        && ctx.component_index.get(caller.component.as_str()).is_some_and(|&index| {
+            matches!(ctx.file.components[index].view.as_slice(), [Node::Use { span: call, .. }] if *call == span)
         })
 }
 
@@ -581,7 +653,9 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
     let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
     let inside = &ctx.gates[visit.unwrap_or(0)..];
-    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+    inside
+        .iter()
+        .any(|g| matches!(g, Gate::Row { .. } | Gate::Visit))
         && !inside
             .iter()
             .any(|g| matches!(g, Gate::Local | Gate::Panel))
@@ -830,9 +904,7 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
         } else {
             "Remove the test. A read without `when` is never idle."
         };
-        return Some(format!(
-            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
-        ));
+        return Some(format!("A row cannot test `{name} is Idle`. {remedy}"));
     }
     if r.keep
         || r.pages.is_some()
@@ -937,7 +1009,7 @@ pub(super) fn lift_tasks(
             false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local)),
+                .any(|g| matches!(g, Gate::Row { .. } | Gate::Local)),
         };
         let frame = if screen {
             let mut remedy = String::new();

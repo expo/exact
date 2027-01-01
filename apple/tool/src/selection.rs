@@ -778,6 +778,16 @@ pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
 
+/// Whether a popover of the plan handles `toggle`.
+pub(crate) fn popover_toggle(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Toggle)
+            && has_prop(plan, &node, PropId::Popover)
+    })
+}
+
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
         .iter()
@@ -1023,7 +1033,7 @@ pub fn reports(plan: &Plan) -> bool {
     exact_core_plan::geometry_scroll_phase(plan)
         || has_node(plan, NodeType::List)
         || has_node(plan, NodeType::ScrollView)
-            && exact_core_plan::host_facts::reads_visible_visits(plan)
+            && (plan.captures_down() || exact_core_plan::host_facts::reads_visible_visits(plan))
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)

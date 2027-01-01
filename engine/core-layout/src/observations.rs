@@ -80,18 +80,28 @@ impl Depths {
             .chain(sides)
     }
 
-    /// What the box takes after `pass`, in which it had `used` and measured these: at first what
-    /// its steps lead to. After that no length gets smaller, so that the layout settles.
-    fn settle(&mut self, pass: usize, [mut before, mut used, mut whole]: [Self; 3]) {
-        let known = before.lengths().zip(used.lengths()).zip(whole.lengths());
-        for (length, ((before, used), whole)) in self.lengths().zip(known) {
-            let [last, step] = [*used - *before, *length - *used].map(i64::from);
-            *length = if pass > MEASURED_PASSES || last * step < 0 {
-                let all = step > 0 && pass >= LAST_STEPS;
-                (*used).max(*length).max(if all { *whole } else { 0 })
-            } else if step.abs() < last.abs() {
+    /// What the box takes after `pass`, in which it had `used` and measured these. Before the limit
+    /// only even steps count, and at the limit all steps. After that no length gets smaller, so that
+    /// the layout settles.
+    fn settle(&mut self, pass: usize, [first, before, used, whole]: [&mut Self; 4]) {
+        let known = first.lengths().zip(before.lengths());
+        let known = known.zip(used.lengths()).zip(whole.lengths());
+        for (length, (((first, before), used), whole)) in self.lengths().zip(known) {
+            let steps = [*before - *first, *used - *before, *length - *used];
+            let [first, last, step] = steps.map(i64::from);
+            let smaller = last * step >= 0 && step.abs() < last.abs();
+            // Rounding changes each step by up to 1 unit. Where the steps hardly get smaller, that
+            // hides their end, which can then be far off.
+            let even = (first * step - last * last).abs() <= 4 * first.abs()
+                && 8 * step.abs() <= 5 * last.abs();
+            *length = if smaller && (pass == MEASURED_PASSES || pass < MEASURED_PASSES && even) {
                 let end = i64::from(*used) + step * last / (last - step);
                 end.clamp(0, i64::from(*whole)) as i32
+            } else if pass < MEASURED_PASSES {
+                *length
+            } else if pass > MEASURED_PASSES || last * step < 0 {
+                let all = step > 0 && pass >= LAST_STEPS;
+                (*used).max(*length).max(if all { *whole } else { 0 })
             } else if last == 0 || step.abs() < 16 {
                 // One step, or steps too small and rounded to tell more.
                 *length
@@ -145,6 +155,7 @@ impl Observations {
     }
 
     // Ask the host for the guide of each list here, and of no other.
+    #[cfg(exact_pane_queries)]
     fn read_guides(&mut self, lists: BTreeMap<SlotId, [i32; 2]>) {
         self.views.retain(|slot, view| {
             view.reads_guide = lists.contains_key(slot);
@@ -161,6 +172,7 @@ impl Observations {
 impl CoreLayoutDriver {
     /// The list whose readable width this node keeps to. The scroll of a row's swipe moves sideways
     /// alone, so the row looks past it.
+    #[cfg(exact_pane_queries)]
     fn readable_list<'a>(&'a self, mut node: &'a NodeMeta) -> Option<SlotId> {
         if !node.style.reads_list_margins() {
             return None;
@@ -216,6 +228,7 @@ impl CoreLayoutDriver {
     }
 
     // A header projected into the native bar is absent from the content hierarchy.
+    #[cfg(exact_pane_queries)]
     fn first_content_child(&self, node: &NodeMeta) -> bool {
         let tree = self.job.tree();
         match node.key.and_then(|key| tree.child_index(key)) {
@@ -230,6 +243,7 @@ impl CoreLayoutDriver {
         }
     }
 
+    #[cfg(exact_pane_queries)]
     fn compact_padding(node: &NodeMeta) -> bool {
         matches!(
             node.style.padding[0],
@@ -239,6 +253,7 @@ impl CoreLayoutDriver {
 
     // Pane constraints are fixed before layout. A fitted axis reads the
     // next fixed ancestor, even through an intervening scroll view.
+    #[cfg(exact_pane_queries)]
     pub(super) async fn refresh_queries(
         &mut self,
         slices: &LayoutCheckpoints,
@@ -433,7 +448,8 @@ impl CoreLayoutDriver {
             state.containers.remove(&id);
         }
         // An unchanged height expression can acquire a new percentage basis.
-        if owner.is_some_and(|o| o.minimum_margins.is_some())
+        if cfg!(exact_pane_queries)
+            && owner.is_some_and(|o| o.minimum_margins.is_some())
             && self
                 .nodes
                 .find(&slot_key(id))
@@ -445,6 +461,8 @@ impl CoreLayoutDriver {
             Some(r) => state.owners.insert(id, r).is_none(),
             None => state.owners.remove(&id).is_some(),
         };
+        // The layers in the page are published from its place, which changes with the controller.
+        self.refixed |= changed_space;
         if let Some(meta) = self
             .nodes
             .find(&slot_key(id))
@@ -653,7 +671,7 @@ impl CoreLayoutDriver {
         local_box: Option<(OwnerBlock, i64, i64)>,
         most: [i32; 4],
         pass: usize,
-        before: &mut BTreeMap<SlotId, Depths>,
+        before: &mut BTreeMap<(SlotId, usize), Depths>,
     ) -> Option<(Depths, Option<Depths>)> {
         let old = state.readers.get(&slot)?;
         let node = self.nodes.find(&slot_key(slot))?;
@@ -758,15 +776,24 @@ impl CoreLayoutDriver {
             return None;
         }
         let measured = seen.measured.clone();
-        if pass + 1 == MEASURED_PASSES {
-            before.insert(slot, old.clone());
-        }
         if pass < MEASURED_PASSES {
-            return Some((measured, None));
+            before.insert((slot, pass), old.clone());
+            if pass < 3 {
+                return Some((measured, None));
+            }
         }
         let mut next = measured.clone();
-        let before = before.get(&slot).unwrap_or(old).clone();
-        next.settle(pass, [before, old.clone(), seen.whole.clone()]);
+        let used = |ago| before.get(&(slot, pass - ago)).unwrap_or(old).clone();
+        let known = [
+            &mut used(2),
+            &mut used(1),
+            &mut old.clone(),
+            &mut seen.whole.clone(),
+        ];
+        next.settle(pass, known);
+        if pass < MEASURED_PASSES {
+            return Some((next, None));
+        }
         if pass == MEASURED_PASSES {
             return Some((measured, Some(next)));
         }
@@ -797,10 +824,15 @@ impl CoreLayoutDriver {
         };
         let mut from = 0;
         let mut around = above(meta);
-        if POSITION[usize::from(meta.style.position)] == Position::Fixed {
+        let fixed = |meta: &NodeMeta| POSITION[usize::from(meta.style.position)] == Position::Fixed;
+        if fixed(meta) {
             // Only the box that contains a fixed one scrolls it. The host adds up the offsets of
             // the boxes between them, so this one takes back what those have moved.
             while let Some(up) = around.filter(|up| !contains_fixed(up.kind, &up.style)) {
+                // A fixed box and those around it together move by the container's own travel.
+                if fixed(up) {
+                    return -from;
+                }
                 from += self.moved_right(up);
                 around = above(up);
             }
@@ -888,7 +920,7 @@ impl CoreLayoutDriver {
         slices: &LayoutCheckpoints,
         dirty_emit: &mut Vec<SlotId>,
         released: &mut BTreeMap<SlotId, u8>,
-        before: &mut BTreeMap<SlotId, Depths>,
+        before: &mut BTreeMap<(SlotId, usize), Depths>,
         pass: usize,
     ) -> Result<bool, CoreFault> {
         let Some(state) = self.observations.as_ref().filter(|s| {
@@ -943,48 +975,60 @@ impl CoreLayoutDriver {
                 }
             }
         }
-        let mut margins = Vec::new();
-        for (&port, &old) in &state.card_ports {
-            slices.charge().await;
-            let mut next = [0; 2];
-            if let (Some((owner, x, _)), _) = self.allocation(state, port, &mut cache, slices).await
-            {
-                if let (Some([left, right]), Some(floor)) =
-                    (owner.minimum_margins, owner.grouped_card_floor)
+        #[cfg(exact_pane_queries)]
+        let margins = {
+            let mut margins = Vec::new();
+            for (&port, &old) in &state.card_ports {
+                slices.charge().await;
+                let mut next = [0; 2];
+                if let (Some((owner, x, _)), _) =
+                    self.allocation(state, port, &mut cache, slices).await
                 {
-                    let width = self.nodes.find(&slot_key(port)).unwrap().size.width.raw();
-                    let end = i64::from(owner.size.width) - x - i64::from(width);
-                    let credit =
-                        |gap: i64, side: i32| gap.clamp(0, i64::from((side - floor).max(0))) as i32;
-                    next = [credit(x, left), credit(end, right)];
+                    if let (Some([left, right]), Some(floor)) =
+                        (owner.minimum_margins, owner.grouped_card_floor)
+                    {
+                        let width = self.nodes.find(&slot_key(port)).unwrap().size.width.raw();
+                        let end = i64::from(owner.size.width) - x - i64::from(width);
+                        let credit = |gap: i64, side: i32| {
+                            gap.clamp(0, i64::from((side - floor).max(0))) as i32
+                        };
+                        next = [credit(x, left), credit(end, right)];
+                    }
+                }
+                if old != next && pass < LAST_STEPS {
+                    margins.push((port, next));
                 }
             }
-            if old != next && pass < LAST_STEPS {
-                margins.push((port, next));
-            }
-        }
+            margins
+        };
         drop(cache);
-        // The list can clear a side itself, as its padding does beside a display's cutout.
-        let mut readable = Vec::new();
-        for (&list, &old) in &state.readable_lists {
-            slices.charge().await;
-            let guide = state.views.get(&list).and_then(|v| v.guide);
-            let ([_, r, _, l], [_, right, _, left]) = (
-                guide.unwrap_or_default(),
-                self.settled_padding(list).map(|p| p.0).unwrap_or_default(),
-            );
-            let next = [(l - left).max(0), (r - right).max(0)];
-            if old != next && pass < LAST_STEPS {
-                readable.push((list, next));
+        #[cfg(not(exact_pane_queries))]
+        let mut dirty = false;
+        #[cfg(exact_pane_queries)]
+        let mut dirty = {
+            // The list can clear a side itself, as its padding does beside a display's cutout.
+            let mut readable = Vec::new();
+            for (&list, &old) in &state.readable_lists {
+                slices.charge().await;
+                let guide = state.views.get(&list).and_then(|v| v.guide);
+                let ([_, r, _, l], [_, right, _, left]) = (
+                    guide.unwrap_or_default(),
+                    self.settled_padding(list).map(|p| p.0).unwrap_or_default(),
+                );
+                let next = [(l - left).max(0), (r - right).max(0)];
+                if old != next && pass < LAST_STEPS {
+                    readable.push((list, next));
+                }
             }
-        }
-        let mut dirty = !margins.is_empty() || !readable.is_empty();
-        if dirty {
-            let state = Rc::make_mut(self.observations.as_mut().unwrap());
-            state.card_ports.extend(margins);
-            state.readable_lists.extend(readable);
-            self.refresh_queries(slices).await?;
-        }
+            let dirty = !margins.is_empty() || !readable.is_empty();
+            if dirty {
+                let state = Rc::make_mut(self.observations.as_mut().unwrap());
+                state.card_ports.extend(margins);
+                state.readable_lists.extend(readable);
+                self.refresh_queries(slices).await?;
+            }
+            dirty
+        };
         #[cfg(exact_view_that_fits)]
         {
             dirty |= pass < MEASURED_PASSES && self.hold_insets(&mut changed, pass == 1)?;
@@ -998,6 +1042,7 @@ impl CoreLayoutDriver {
                 // in its subtree without invalidating the solver's sizes.
                 if old.shift() != new.shift() {
                     dirty_emit.push(id);
+                    self.refixed = true;
                     dirty = true;
                     if depth.is_none() {
                         continue;
@@ -1019,6 +1064,18 @@ impl CoreLayoutDriver {
             }
         }
         Ok(dirty)
+    }
+
+    /// Whether all that boxes read is as two rounds ago, from what those that changed had `before`.
+    /// Expansions and the margins of lists are not in it, so a page with them never is.
+    pub(super) fn swings(&self, before: &BTreeMap<(SlotId, usize), Depths>, pass: usize) -> bool {
+        let state = self.observations.as_ref().filter(|s| {
+            s.expansions.is_empty() && s.card_ports.is_empty() && s.readable_lists.is_empty()
+        });
+        let mut had = before.iter().filter(|&(&(id, at), _)| {
+            at + 1 == pass || at == pass && !before.contains_key(&(id, pass - 1))
+        });
+        state.is_some_and(|s| had.all(|((id, _), had)| s.readers.get(id) == Some(had)))
     }
 
     /// Whether a box starts the turn with insets or margins from the one before.
@@ -1100,9 +1157,14 @@ impl CoreLayoutDriver {
         let old = self
             .observations
             .as_ref()
-            .and_then(|s| s.expansions.get(&id));
+            .and_then(|s| s.expansions.get(&id))
+            .copied();
         if old.map_or(0, |e| e.policy) == policy {
-            return old.copied();
+            return old;
+        }
+        if old.is_some_and(|e| e.shift() != 0) {
+            self.releafed.push(id);
+            self.refixed = true;
         }
         let state = Rc::make_mut(self.observations.get_or_insert_with(Default::default));
         if policy == 0 {
@@ -1211,6 +1273,7 @@ impl CoreLayoutDriver {
             style.flex_outset = Some(Box::new(FlexOutset {
                 by: by.map(LayoutUnit::from_raw),
                 fixed: LayoutUnit::ZERO,
+                unheld: LayoutUnit::ZERO,
             }));
         } else {
             for (i, amount) in by.into_iter().enumerate() {
@@ -1241,7 +1304,7 @@ impl CoreLayoutDriver {
                 let credit = raw_px(style.padding[i], self.job.tree().calc_table())?;
                 // Only padding gained from this extension has already
                 // reduced the original border-box shrink weight.
-                if main && border && credit > 0 && by[i] > 0 {
+                if credit > 0 && by[i] > 0 {
                     if let Some(input) = authored.padding[i].math_input() {
                         let original = self
                             .resolve_before_extension(input, false, LengthValue::Px(0.), None, by)?
@@ -1256,9 +1319,25 @@ impl CoreLayoutDriver {
                     (by[i] - credit).max(0)
                 };
             }
+            let pads = size.is_auto_or_intrinsic() && !based && uncovered > 0 && {
+                // Stretch already fills the released space. In an intrinsic
+                // direction reserve the unused part after the content.
+                if style.position == Position::Absolute {
+                    indices.iter().any(|&i| style.inset[i] == LengthValue::Auto)
+                } else {
+                    expansion
+                        .main
+                        .map_or(axis == 1, |_| main || !expansion.stretch)
+                }
+            };
             // Definite border-box constraints include padding even when the
-            // preferred size is automatic. Only content lengths get credit.
-            let extra = LayoutUnit::from_raw(if border { full } else { uncovered });
+            // preferred size is automatic. Only content lengths get credit, and
+            // none where padding holds the extension.
+            let extra = LayoutUnit::from_raw(match (border, pads) {
+                (true, _) => full,
+                (false, true) => 0,
+                (false, false) => uncovered,
+            });
             for length in [
                 &mut style.size[axis],
                 &mut style.min_size[axis],
@@ -1266,6 +1345,12 @@ impl CoreLayoutDriver {
             ] {
                 if !length.is_auto_or_intrinsic() {
                     *length = self.job.add_length(*length, extra, LayoutUnit::ZERO);
+                }
+            }
+            let calc = self.job.tree().calc_table();
+            if axis == 0 && !pads && (size.is_auto_or_intrinsic() || size.reads_basis(calc)) {
+                if let Some(outset) = &mut style.flex_outset {
+                    outset.unheld = LayoutUnit::from_raw(fixed);
                 }
             }
             if main && (based || !size.is_auto_or_intrinsic()) {
@@ -1276,22 +1361,10 @@ impl CoreLayoutDriver {
                     let basis = style.flex_basis;
                     style.flex_basis = self.job.add_length(basis, extra, LayoutUnit::ZERO);
                 }
-            } else if size.is_auto_or_intrinsic() && uncovered > 0 {
+            } else if pads {
                 let extra = LayoutUnit::from_raw(uncovered);
-                // Stretch already fills the released space. In an intrinsic
-                // direction reserve the unused part after the content.
-                let end = indices[1];
-                let intrinsic = if style.position == Position::Absolute {
-                    indices.iter().any(|&i| style.inset[i] == LengthValue::Auto)
-                } else {
-                    expansion
-                        .main
-                        .map_or(axis == 1, |_| main || !expansion.stretch)
-                };
-                if intrinsic {
-                    let padding = style.padding[end];
-                    style.padding[end] = self.job.add_length(padding, extra, LayoutUnit::ZERO);
-                }
+                let padding = &mut style.padding[indices[1]];
+                *padding = self.job.add_length(*padding, extra, LayoutUnit::ZERO);
             }
         }
         Ok(())

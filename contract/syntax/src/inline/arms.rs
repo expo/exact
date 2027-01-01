@@ -5,20 +5,42 @@ use super::*;
 /// Which arms of a constant condition to expand.
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
-    Full,
+    Full(Places),
     /// What the checks read: [`Self::Full`] with one body of each component it retains
-    /// ([`Expanded::unexpanded`]) and one expansion of a repeated fill ([`Expanded::repeats`]).
+    /// ([`Expanded::unexpanded`]).
     Checked {
         bodies: bool,
-        repeats: bool,
+        places: Places,
     },
     Typed,
     /// Without an arm that a call's argument excludes. Unless `owning`, a taken arm can also
     /// replace its condition ([`Ctx::folds`]).
     Pruned {
         owning: bool,
-        repeats: bool,
+        places: Places,
     },
+}
+
+/// What an expansion holds for the places that draw one fill.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Places {
+    /// Nodes of their own, as lowering needs them.
+    Own,
+    /// The nodes of the first ([`Expanded::repeats`]).
+    Shared,
+    /// Those too, in an expansion for the checks ([`Expanded::thunks_left_out`]).
+    Checked,
+}
+
+impl Places {
+    /// For an expansion that the checks read.
+    pub(super) fn checked(repeats: bool) -> Self {
+        if repeats {
+            Self::Checked
+        } else {
+            Self::Own
+        }
+    }
 }
 
 impl Expansion {
@@ -26,11 +48,13 @@ impl Expansion {
         !matches!(self, Self::Pruned { owning: false, .. })
     }
 
-    pub(super) fn repeats(self) -> bool {
-        matches!(
-            self,
-            Self::Checked { repeats: true, .. } | Self::Pruned { repeats: true, .. }
-        )
+    pub(super) fn places(self) -> Places {
+        match self {
+            Self::Full(places) | Self::Checked { places, .. } | Self::Pruned { places, .. } => {
+                places
+            }
+            Self::Typed => Places::Own,
+        }
     }
 
     pub(super) fn prunes(self) -> bool {
@@ -171,10 +195,10 @@ pub(super) fn inline_when(
         }
     };
     let in_element = enter_shown(&opened, ctx);
-    let then = inline_nodes(opened.then, subst, ctx);
+    let then = inline_children(opened.then, 0, subst, ctx);
     ctx.leave_arm(in_element);
     let in_element = enter_hidden(&mut opened, provides, span, ctx);
-    let otherwise = inline_nodes(opened.otherwise, subst, ctx);
+    let otherwise = inline_children(opened.otherwise, 1, subst, ctx);
     ctx.leave_arm(in_element);
     push_when(opened, then, otherwise, span, out);
 }
@@ -275,6 +299,32 @@ fn push_when(
         cond,
         then: then.into(),
         otherwise: otherwise.into(),
+        span,
+    });
+}
+
+#[inline(never)]
+pub(super) fn inline_match(
+    subject: &Expr,
+    some: &(String, Nodes),
+    none: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) {
+    let tag = ctx.tag();
+    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+        inline_children(&some.1, 0, subst, ctx)
+    });
+    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| {
+        inline_children(none, 1, subst, ctx)
+    });
+    out.push(Node::Match {
+        tag,
+        subject: subst_expr(subject, subst),
+        some: (some.0.clone(), body.into()),
+        none: none.into(),
         span,
     });
 }

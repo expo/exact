@@ -1,11 +1,22 @@
 //! What a thread makes of a session's first scene while the host takes it.
 use crate::{colours, contrast, controls::is_control, looks::Looks};
-use exact_painted::{APART, Clipper, Drawing, Part, Read};
+use exact_painted::{APART, Clipper, Drawing, Part, Read, VIEWS};
 use exact_scene::{Revision, Snapshot, exgl};
 use exact_uniform::{
     Colours, Face, LetterKey, Manner, Page, Pictures, QuickSet, Scheme, Texts, Tiles, Vectors,
     in_scene, lower_rest,
 };
+
+/// What a part shows. A canvas is an empty box in an app with nothing that draws one.
+pub fn read(texts: &mut Texts, scene: &Snapshot, part: Part) -> Result<Read, String> {
+    let mut read = texts.read(scene, part)?;
+    if !cfg!(exact_app_canvas) {
+        let canvases = read.display.iter_mut();
+        let canvases = canvases.filter(|it| it.unread == Some(VIEWS[0]));
+        canvases.for_each(|it| it.unread = None);
+    }
+    Ok(read)
+}
 
 /// What a refresh shows a surface as.
 #[derive(Clone, Copy, PartialEq)]
@@ -18,6 +29,8 @@ pub struct Look {
     pub fill: Option<u32>,
     /// Whether it has the text fields in scrollers. The host draws them over tiles itself.
     pub fields: bool,
+    /// Whether a surface that is for a control has that. The host draws it over tiles itself.
+    pub face: bool,
 }
 
 impl Look {
@@ -97,7 +110,7 @@ impl First {
     pub fn read(revision: &Revision, ahead: Option<Ahead>) -> Option<Self> {
         let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
         scene.apply(revision).ok()?;
-        let page = texts.read(&scene, Part::default()).ok()?;
+        let page = read(&mut texts, &scene, Part::default()).ok()?;
         let letters = lent(revision);
         // Only the host has those.
         let ahead = ahead.filter(|_| letters.is_empty());
@@ -198,6 +211,7 @@ mod tests {
             by: [0.; 2],
             fill: None,
             fields: false,
+            face: false,
         };
         let tiles = Tiles::new(Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1));
         Ahead {

@@ -66,9 +66,19 @@ saved offset from the maximum travel.
 
 A keyed reveal takes its edge from `inline`, whose default is `nearest`. `block`
 names the edge of a vertical list. A reveal keeps clear the scroll padding of the list and
-the scroll margin of the item. On native hosts and in the test runner a key names the
-box that the window puts around an item, and the margin is read from the item inside it.
-On the web, a reveal first builds the item and
+the scroll margin of the item. Resolve percentage scroll padding against
+the current scrollport width for left and right and its height for top and
+bottom. The web uses the same dimensions when it adjusts a smooth scroll
+after measurement and when it checks for arrival. The shared cases in
+`engine/core-plan/src/state/list/reveal.csv` give the positions for a
+300-point scrollport. On either axis, align the item's border box.
+Ordinary margins affect the distance between items. They add no clearance.
+On native hosts and in the test runner a key names a wrapper, so subtract
+the distance from each wrapper edge to the item from that edge's scroll margin.
+The test runner still bypasses this adjustment for `start` when it moves the
+window itself. On the web a vertical list mounts the target before the jump
+and keeps it mounted while a smooth scroll follows its measurements.
+A strip first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with
 the arguments that the app gave, so scroll padding, scroll margins and the
 scrollers around the strip count as for any element.
@@ -195,6 +205,13 @@ A mark belongs to the key of its item. The browser stays on the mark when the it
 is built or removed, and follows it when a resize or an insertion moves it.
 `scrollsnapchange` names the item, not the mark.
 
+When the index knows the size of every item, the rail uses `contain: size layout`
+so inserting an item during a wheel step does not make WebKit snap twice.
+A measured rail lets its last items extend the scroll range as they grow.
+The marks sit outside the rail so the browser can still choose a destination
+past the mounted items. A keyed reveal keeps a mark on the destination item
+even when it lies outside the current bands.
+
 The items of a list are exact if they all have the same length along it:
 
 - a number of points
@@ -217,9 +234,11 @@ scroll on its items while that happens:
   during a scroll moves the content instead (`windowSlip`), and one write at rest
   returns it to its place.
 - The browser chose the end from the estimates and stops there, which can be between
-  two items by then. At `scrollend` the window asks for that same offset again, and
-  the browser moves on to the nearest item (`windowSettle`). It asks once for each
-  offset, because Firefox answers with another `scrollend`.
+  two items by then. At `scrollend` the window asks the browser to snap again
+  (`windowSettle`). It requests a point a quarter of a device pixel before the
+  stop because WebKit ignores a request for the current offset. The window
+  treats positions within one CSS pixel as the same stop because Firefox
+  answers with another `scrollend`.
 
 Unless `scroll-snap-stop="always"` ends it sooner, a fling ends within half an
 estimated item of its natural end, plus the error of the estimates of any items that

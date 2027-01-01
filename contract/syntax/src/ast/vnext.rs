@@ -35,9 +35,11 @@ impl Expr {
 }
 
 impl Action {
-    /// Whether the file declares it, rather than a prop's default or a run-time dial.
+    /// Whether the author wrote this action.
     pub fn is_authored(&self) -> bool {
-        !self.name.starts_with(NOOP) && !crate::scope::dial_word(&self.name)
+        !self.name.starts_with(NOOP)
+            && !self.name.starts_with("@read:")
+            && !crate::scope::dial_word(&self.name)
     }
 }
 
@@ -75,7 +77,7 @@ impl FieldDefault {
             FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),
             FieldLiteral::String(value) => Expr::Str(value.clone(), self.span),
             FieldLiteral::None => return Expr::None(self.span),
-            FieldLiteral::EmptyList => Expr::List(Vec::new(), self.span),
+            FieldLiteral::EmptyList => Expr::List(Default::default(), self.span),
         };
         if self.optional {
             Expr::Some(Box::new(scalar), self.span)
@@ -342,6 +344,9 @@ pub struct VNextSyntax {
     /// Keep the frame of a component that a call gives a key, also where its body loses a style
     /// of the caller. Set for a page that is refused otherwise.
     pub keep_keyed_calls: bool,
+    /// Expand each call for the checks ([`crate::inline::Shared`]). Set for a page with a finding
+    /// that could be needed at several calls.
+    pub expand_all_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).
@@ -789,7 +794,8 @@ impl crate::File {
         Some(self.bind_data(default.clone(), None))
     }
 
-    pub(crate) fn shadows_data(&self, c: &Component, name: &str) -> bool {
+    /// Whether a component member or visible route slot hides file data of this name.
+    pub fn shadows_data(&self, c: &Component, name: &str) -> bool {
         crate::members::declared(c).any(|(n, ..)| n == name)
             || self.routes.as_ref().is_some_and(|routes| {
                 let root = self

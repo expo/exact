@@ -55,6 +55,7 @@ exact-library-build = { path = "../app-library/build" }
 exact-macos = { path = "../host/macos" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-plan = { path = "../plan" }
+exact-plan-analysis = { path = "../plan/analysis" }
 exact-schema = { path = "../kernel/schema" }
 exact-vector = { path = "../vector" }
 exact-windows-api = { path = "../host/windows/api", features = ["picture-cache", "modules", "script", "app-code", "script-app-code", "pull-refresh", "share", "sounds", "surfaces", "video"] }
@@ -66,7 +67,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25.10", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps"] }
 exact-filesystem = { path = "../filesystem" }
 
 [target.'cfg(any(unix, windows))'.dependencies]
@@ -86,6 +87,7 @@ exact-apple-keychain = { path = "../apple/keychain" }
 # toml and serde_json: the operation table is TOML, with each output schema
 # as JSON, read once at build.
 [dev-dependencies]
+exact-js-ts-build = { path = "../js/ts-build", features = ["watch-counts"] }
 exact-static-web = { path = "../web", features = ["worker-counts"] }
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-studio-api = { path = "../studio/api" }

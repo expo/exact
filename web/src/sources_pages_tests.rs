@@ -46,24 +46,102 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
     crate::tests::run_js(&script);
 }
 
-/// A context of NaN has not changed, so the answer on its way is not asked again.
 #[test]
-fn gates_take_a_number_that_is_not_finite_only_after_a_document_with_one() {
-    let mut runtime = crate::routes::select_template(SCALAR, "reread", true);
-    any_number(&mut runtime).unwrap();
+fn an_ordinary_page_beside_a_stream_does_not_keep_a_reader() {
     let check = r#"
-let own='a',refused=0;
-const row={source:'stock',context:1,identity:null,active:null,gate:()=>true,inputs:()=>[own,0/0],request:()=>({url:'/stock'})};
-try{pageScalarGate(row,0,false);}catch{refused++;}
-if(!refused||row.active)throw Error('a client page took the argument');
-pageAny='1';
-if(!pageScalarGate(row,0,false)||pageScalarGate(row,0,false))throw Error('the same argument asked twice');
-row.active.capability=1;
-own='b';
-pageScalarGate(row,0,false);
-if(row.reread)throw Error('the same context is asked again');
+const forced=new Set(),$readers=new Map();
+const row=pages({pageLimit:2,gate:()=>true,query:()=>[],request:c=>c,next:v=>v[0]});
+pageGate(row,0);
+row.active.live=()=>true;
+pageAnswer(row,row.active,{value:[null]});
+if(row.reads||row.count!==1)throw Error('expected one page without a reader');
 "#;
-    crate::tests::run_js(&format!("{}{runtime}{check}", crate::derive::equality()));
+    crate::tests::run_js(&format!("{}{check}", page_runtime(true, true)));
+}
+
+#[test]
+fn more_during_a_head_retry_waits_for_the_new_tail_cursor() {
+    let check = r#"
+const forced=new Set(),$readers=new Map();
+const row=pages({pageLimit:3,gate:()=>true,query:()=>[],next:v=>v[0],request:c=>c});
+function ask(){
+  pageGate(row,0);
+  return row.active;
+}
+function send(entry,next){
+  $readers.set(entry,{});
+  pageAnswer(row,entry,{value:[next]});
+}
+const first=ask();
+send(first,'b');
+row.demandMore=true;
+send(ask(),'c');
+pageAnswer(row,first,{failure:['error','offline','']});
+row.demandRetry=true;
+const retry=ask();
+row.demandMore=true;
+ask();
+send(retry,'x');
+const second=ask();
+if(second.cursor!=='x')throw Error('wrong second page');
+send(second,'y');
+if(ask()?.cursor!=='y')throw Error('lost demand for the third page');
+"#;
+    crate::tests::run_js(&format!(
+        "{}{}{check}",
+        crate::derive::equality(),
+        page_runtime(true, true)
+    ));
+}
+
+#[test]
+fn a_refused_cursor_replacement_keeps_the_page_and_retries_the_new_cursor() {
+    let check = r#"
+const forced=new Set(),$readers=new Map(),console={error(){}},asked=[];
+const row=pages({source:'batch',pageLimit:2,gate:()=>true,query:()=>[],next:v=>v[0],
+  request:cursor=>{
+    asked.push(cursor);
+    return pageRequest([1/(cursor??1)],args=>({pageArgs:args}));
+  }});
+function answer(value){
+  pageGate(row,0);
+  const entry=row.active;
+  $readers.set(entry,{});
+  pageAnswer(row,entry,{value});
+  return entry;
+}
+const first=answer([2]);
+row.demandMore=true;
+answer([null]);
+pageAnswer(row,first,{value:[0]});
+for(const retry of [false,true]){
+  row.demandRetry=retry;
+  pageGate(row,0);
+  if(row.active||row.pendingMore||!row.failedMore||row.count!==2)throw Error('lost failure or page');
+  if(row.failureMore[1]!=='page 2: batch: source argument is not finite')throw Error(row.failureMore[1]);
+}
+if(!equal(asked,[null,2,0,0]))throw Error('wrong cursor '+asked);
+"#;
+    crate::tests::run_js(&format!(
+        "{}{}{check}",
+        crate::derive::equality(),
+        page_runtime(true, true)
+    ));
+}
+
+#[test]
+fn a_bad_context_settles_once_and_recovers() {
+    let runtime = crate::routes::select_template(SCALAR, "reread", true);
+    let check = r#"
+let context=NaN;
+const messages=[],console={error:text=>messages.push(text)};
+const row={source:'stock',context:1,identity:null,active:null,gate:()=>true,inputs:()=>['a',[context]],request:()=>({url:'/stock'})};
+if(!pageScalarGate(row,0,false)||pageScalarGate(row,0,false))throw Error('the same argument asked twice');
+if(row.active||row.pending||!row.failed||messages.length!==1||!messages[0].includes(row.failure[1]))throw Error('missing failure');
+context=1;
+if(!pageScalarGate(row,0,false)||!row.active||!row.pending||row.failed||row.failure)throw Error('did not recover');
+"#;
+    crate::tests::run_js(&format!("{runtime}{check}"));
 }
 
 #[test]
@@ -82,16 +160,23 @@ fn seeded_page_hooks_need_one_live_transaction_site() {
         }
     }
     members(&mut keyed, false).unwrap();
-    let wired = wire(keyed.clone(), true, false, false).unwrap();
+    let wired = wire(keyed.clone(), true, false, false, false).unwrap();
     assert!(wired.contains("if(pageScalarGate(row,index,forced.has(family)"));
     let anchor = "if(!f.entries)return;";
     for replacement in [String::new(), anchor.repeat(2)] {
         assert!(
-            wire(keyed.replace(anchor, &replacement), true, false, false).is_err(),
+            wire(
+                keyed.replace(anchor, &replacement),
+                true,
+                false,
+                false,
+                false
+            )
+            .is_err(),
             "{anchor}"
         );
     }
-    let wired = wire(template.clone(), false, true, false).unwrap();
+    let wired = wire(template.clone(), false, true, false, false).unwrap();
     assert!(wired.contains("function releasePageApp("));
     for anchor in [
         "for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){",
@@ -103,7 +188,7 @@ fn seeded_page_hooks_need_one_live_transaction_site() {
     ] {
         for replacement in [String::new(), anchor.repeat(2)] {
             let seeded = template.replace(anchor, &replacement);
-            assert!(wire(seeded, false, true, false).is_err(), "{anchor}");
+            assert!(wire(seeded, false, true, false, false).is_err(), "{anchor}");
         }
     }
 }
@@ -424,8 +509,7 @@ $appLoad=async()=>({batch:({after})=>{
   return {token:after===null?{ids:[2,1]}:1,items:['item']};
 }});
 const r=resources[0];
-let refusal;
-try{r.request([[1,Infinity]]);}catch(error){refusal=error.message;}
+const {refusal}=r.request([[1,Infinity]]);
 if(refusal!=='source argument is not finite'||seen.length)throw Error('nested module argument');
 async function ask(){
   if(!pageGate(r,0))throw Error('expected a request');
@@ -493,7 +577,7 @@ if(row.count!==1||row.hasMore)throw Error('new head budget');
 #[test]
 fn seeded_page_snapshots_keep_the_committed_prefix_on_rollback() {
     let template = crate::mutation::full_transaction();
-    let runtime = wire(template, false, false, false).unwrap();
+    let runtime = wire(template, false, false, false, false).unwrap();
     let snapshot = &runtime
         [runtime.find("function snapshot(").unwrap()..runtime.find("function basis(").unwrap()];
     let check = r#"
@@ -830,7 +914,7 @@ function turn(apply){
   apply();
   try{
     if(meta.failed||feed.failedMore||feed.count>1&&block)throw Error('refused view');
-    pageArgument([1/(1-meta.value)]);
+    if(!Number.isFinite(1/(1-meta.value)))throw Error('refused derive');
   }catch(error){
     turn.error=error;
     resources.splice(0,2,...saved);

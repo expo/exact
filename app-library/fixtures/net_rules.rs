@@ -4,8 +4,9 @@
 
 use exact_library_abi as abi;
 use exact_library_carrier::{
-    Carrier, ClockSample, Failure, HttpStreamEvent, Library, PackageEvent, PackageReply, Replies,
-    Request, ServiceError, ServiceOp, ServiceReply, Services, Table, Token, WsEventWire,
+    Carrier, ClockSample, Failure, HttpStreamEvent, Library, MainClosure, PackageEvent,
+    PackageReply, Replies, Request, ServiceError, ServiceOp, ServiceReply, Services, Table, Token,
+    WsEventWire,
 };
 use exact_plan::Value;
 use std::{
@@ -77,9 +78,13 @@ impl Host {
     }
 
     fn ask(&self, source: &str) -> Asked {
+        self.ask_tables(source, vec![])
+    }
+
+    fn ask_tables(&self, source: &str, tables: Vec<Table>) -> Asked {
         let (tx, rx) = channel();
         let args = Value::list(vec![]).to_bytes();
-        let id = self.carrier.ask(source, args, vec![], move |answer| {
+        let id = self.carrier.ask(source, args, tables, move |answer| {
             let _ = tx.send(match answer {
                 Ok(answer) => {
                     let value = Value::from_bytes(answer.bytes()).unwrap();
@@ -90,6 +95,27 @@ impl Host {
             });
         });
         Asked(id, rx)
+    }
+
+    /// The answer of a language's own source, which is none of the rules.
+    #[allow(dead_code)]
+    pub fn ask_with(&self, source: &str, tables: Vec<Table>) -> String {
+        self.ask_tables(source, tables).answer()
+    }
+
+    /// What `source` wants to run on the main thread.
+    #[allow(dead_code)]
+    pub fn main_closure(&self, source: &str) -> MainClosure {
+        let _ = self.ask(source);
+        let ServiceOp::PlatformMain { closure, .. } = self.next() else {
+            panic!("expected a closure for the main thread")
+        };
+        closure
+    }
+
+    #[allow(dead_code)]
+    pub fn close(self) {
+        self.carrier.close();
     }
 
     /// The next thing the library asks for. A timer it clears is not one.
@@ -196,6 +222,23 @@ pub fn two_tasks_read_one_socket(host: Host) {
     let socket = host.open_socket();
     host.message(socket, "one");
     host.message(socket, "two");
+    assert_eq!(asked.answer(), "one two");
+}
+
+/// The host gives two tasks a message each in one read. The first one stops the second before it
+/// runs, and a third gets the message. Only `kotlinx.coroutines` can stop a task that late.
+#[allow(dead_code)]
+pub fn stopped_reader_leaves_its_message(host: Host) {
+    let asked = host.ask("stoppedReader");
+    let (opening, socket) = host.open_socket();
+    let ServiceOp::WsRead { .. } = host.next() else {
+        panic!("the library reads nothing from the socket")
+    };
+    let messages = WsEventWire::Message {
+        kind: 0,
+        payload: Some(Table::new(b"\x01\x03\0\0\0one\x01\x03\0\0\0two")),
+    };
+    host.replies.push_ws(opening, socket, messages);
     assert_eq!(asked.answer(), "one two");
 }
 

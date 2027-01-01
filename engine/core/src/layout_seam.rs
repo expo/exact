@@ -29,7 +29,7 @@ pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, RunElement, TextRequest};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
@@ -48,6 +48,56 @@ pub struct AtomSource {
     pub kinds: alloc::string::String,
     pub faces: alloc::string::String,
 }
+/// A native view factory answers a width in points from the tag and the current props.
+/// The optional baseline is measured from the top of the returned height.
+#[cfg(exact_native_measure)]
+pub type NativeMeasure = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+
+#[cfg(exact_native_measure)]
+impl crate::Turn<'_> {
+    /// Native leaves use the driver's transactional text and reservation for their two inputs.
+    pub fn native_measure_input(
+        &mut self,
+        id: SlotId,
+        tag: bool,
+        value: Option<&str>,
+    ) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                if tag {
+                    driver.set_text_reservation(id, value)?;
+                } else {
+                    while !driver.set_text(id, value.unwrap_or("{}"))? {}
+                }
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+))]
+impl crate::Turn<'_> {
+    pub fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s.layout.rows.get(id).is_some_and(|row| {
+                matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                    && row.style.get().content_sized_field()
+            }) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_hint_size(id, size)?;
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
 mod session;
 mod shift;
 #[cfg(exact_text_limit)]

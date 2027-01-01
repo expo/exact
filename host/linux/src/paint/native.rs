@@ -59,6 +59,10 @@ impl Label<'_> {
 }
 
 pub trait Native {
+    /// A later control or opaque surface intercepts selection on earlier labels.
+    #[cfg(windows)]
+    fn cover_selection(&mut self, _seen: Rect) {}
+
     /// Additional visible boxes that expose the same system backdrop as the panel.
     fn is_backdrop(&self, _node: u32) -> bool {
         false
@@ -141,6 +145,11 @@ pub trait Native {
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> bool {
         self.label(view, frame, label, batch)
+    }
+
+    /// The platform shows this open dialog itself. The page under it still takes no input.
+    fn presents(&self, _dialog: u32) -> bool {
+        false
     }
 
     /// Whether a paragraph's label can hold runs of any kind, such as links.

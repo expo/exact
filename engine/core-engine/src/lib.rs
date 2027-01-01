@@ -87,7 +87,7 @@ pub use clock_arm::{ParkedInput, PostedInputs};
 pub use data::events::{StreamCommand, StreamInput, StreamTurn};
 #[cfg(exact_engine_development)]
 pub use development::{
-    Compiled, Declaration, Detail, Exclusion, Hit, Place, SelectionMount, SourceSites,
+    Compiled, Declaration, Detail, Exclusion, Hit, MenuMiss, Place, SelectionMount, SourceSites,
 };
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
@@ -273,6 +273,8 @@ mod terminal_motion;
 mod terminal_reload;
 #[cfg(feature = "text-cuts")]
 pub use content_box::Cuts;
+#[cfg(feature = "box-sizes")]
+pub use content_box::Sizes;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
 #[cfg(feature = "intersections")]
@@ -422,7 +424,7 @@ pub struct CoreEngine<
     view: PublicationState<SELECT>,
     kept: Option<Box<KeptStore>>,
     #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-    kept_mutations: kept_mutations::Local,
+    kept_mutations: Box<kept_mutations::Local>,
     /// Present in the engine of a document that a server renders for a request.
     #[cfg(feature = "ssr")]
     pub document: Option<Box<data::DocumentReads>>,
@@ -969,6 +971,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Set the display grid before opening this session. Sibling scenes inherit it.
     pub fn set_border_grid(&mut self, grid: exact_core::style_ir::BorderGrid) {
         self.host.border_grid = Some(grid);
+    }
+
+    /// Supply the selected native view factories before opening the session.
+    #[cfg(exact_native_measure)]
+    pub fn set_native_view_measure(&mut self, measure: exact_core::layout_seam::NativeMeasure) {
+        self.host.native_measure = Some(measure);
     }
 
     /// Install a host preference store before the first open. A store is

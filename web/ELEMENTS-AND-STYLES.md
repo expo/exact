@@ -67,6 +67,20 @@ component App:
         text item
 ```
 
+A virtualized list can fetch pictures before their rows appear. For example, serve 60 photos at `/photos/0.jpg` through `/photos/59.jpg` and give each row a height of 200 pixels.
+
+```contract
+component App:
+  view:
+    list virtualized=true listStyle="none" height=400 estimated-item-height=200 overflow-y="auto":
+      for n in range(60) key=n:
+        column height=200:
+          image `/photos/${n}.jpg` width=180 height=180 alt=""
+          text `Photo ${n + 1}`
+```
+
+The list shows two rows. It waits up to two seconds for idle time, then requests the next photos at low priority from the current scroll position. Each pass looks ahead at most 24 rows and 2,500 pixels past the visible area. A hidden page or a browser with data saving on skips this step.
+
 For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
 
 ```contract
@@ -124,6 +138,8 @@ component App:
 Keep links, buttons and other labels outside the `label`. Put conditions, loops, `let` and `with style` outside it too. A `select` can still use them for its options.
 
 If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` on the field to that ID. The browser uses `aria-labelledby` first, then a nonempty `aria-label`, then the wrapping label’s title.
+
+A fixed single-line input can offer [several hints](../docs/site/pages/controls.md#text-fields), as in `input type="search" aria-label="Search books" placeholder=["Search by title or author", "Search"]`. The HTML starts with “Search”. The browser measures the hints in order using the `::placeholder` font and the space inside the padding. It chooses again when the field, font or hints change.
 
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
 
