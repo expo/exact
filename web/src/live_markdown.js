@@ -38,10 +38,11 @@ async function askReader(){
   if(liveReader!==undefined||readerAsks||hidden)return;
   for(const node of readerNodes)if(!r.contains(node))readerNodes.delete(node);
   /*covered{*/readerCover?.disconnect();
-  // A page under a sheet is inert but in view, so only its style tells.
+  // A page under a sheet is inert but in view, so only its style tells. The page above
+  // it can leave or become a sheet, and a wider window can have room for a list.
   if(readerNodes.size&&[...readerNodes].every(node=>node.closest('COVERED')?.checkVisibility({visibilityProperty:true})===false)){
     readerCover??=new MutationObserver(askReader);
-    readerCover.observe(r,{subtree:true,childList:true,attributeFilter:['inert']});
+    readerCover.observe(r,{subtree:true,childList:true,attributeFilter:['inert','navigationpresentation','data-route-list']});
     return;
   }
   /*}else{*//*}covered*/if(!readerNodes.size)return;

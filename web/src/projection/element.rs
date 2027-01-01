@@ -223,6 +223,8 @@ pub(super) fn open(
     } else {
         None
     };
+    // A covered page can itself be the text or the field.
+    let live_markdown_before = page.shows_live_markdown;
     let mut saved_live_markdown = None;
     page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
@@ -470,7 +472,7 @@ pub(super) fn open(
         });
         attrs.push_str(&format!(r#" data-route-top="{top}""#));
         if !top {
-            saved_live_markdown = Some(page.shows_live_markdown);
+            saved_live_markdown = Some(live_markdown_before);
             collect_links = false;
             if node.props.bool(PropId::Inert) != Some(true) {
                 interactive = false;
@@ -593,7 +595,7 @@ pub(super) fn open(
                         page.covered = true;
                         collect_links = false;
                         if !shown || modal.is_some() {
-                            saved_live_markdown = Some(page.shows_live_markdown);
+                            saved_live_markdown = Some(live_markdown_before);
                             attrs.push_if(!*split, " data-route-pane");
                             if !*split
                                 && crate::page_scroll::modal_presenter(plan)
