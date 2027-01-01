@@ -182,6 +182,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
     }
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
+    flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     flags.extend(cfgs([
         (
             plan.ibex_carrier && plan.uikit.delivery_check,
@@ -195,16 +196,6 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
-        (plan.app_services.timers, "exact_app_timers"),
-        (plan.app_services.life, "exact_app_life"),
-        (plan.app_services.secrets, "exact_app_library_secrets"),
-        (plan.app_services.files, "exact_app_files"),
-        (plan.app_services.background, "exact_app_background"),
-        (plan.app_services.packages, "exact_app_packages"),
-        (plan.app_services.platform, "exact_app_platform"),
-        (plan.app_services.streams, "exact_app_streams"),
-        (plan.app_services.refresh, "exact_app_refresh"),
-        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -343,6 +334,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.hint_size, "exact_apple_hint_size"),
+            (plan.uikit.hint_choices, "exact_apple_hint_choices"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -435,6 +427,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
         (true, "exact_apple_hint_size"),
+        (true, "exact_apple_hint_choices"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
         (true, "exact_platform_paint"),
@@ -630,6 +623,7 @@ pub struct UIKitFeatures {
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) inline_cancel: bool,
+    pub(super) hint_choices: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) brightness: bool,
