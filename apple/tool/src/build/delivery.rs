@@ -414,6 +414,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(super::images::uses_images(plan).then(|| PICTURES.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain((models != Ok(None)).then(|| WORLD_MODELS.into()))
@@ -475,6 +476,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const PICTURES: &str = "host.ios.v1.pictures";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
@@ -661,6 +663,15 @@ pub fn check_ios_update(
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
+    if needs.contains(PICTURES)
+        && !listed.contains(PICTURES)
+        && manifest
+            .assets
+            .keys()
+            .any(|name| name.starts_with("assets/") || name.starts_with("ExactImages/"))
+    {
+        return Err(format!("The update brings pictures without listing {PICTURES}. Ship an iOS build with the release picture reader. {COPY}"));
     }
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));

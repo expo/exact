@@ -328,3 +328,54 @@ fn delivery_links_only_the_lookups_the_app_uses() {
         assert_ne!(folder(&args), folder(&view));
     }
 }
+
+#[test]
+fn signed_pictures_need_a_reader_and_keep_their_vectors() {
+    let (plan, mut update) = drawing(
+        r#"component App:
+  view:
+    column:
+      image "assets/mark.png" alt=""
+      svg width=24 height=24 viewBox="0 0 24 24":
+        path d="M5 12h14"
+"#,
+    );
+    let capability = "host.ios.v1.pictures";
+    let mut old = update.linked_capabilities.clone();
+    assert!(old.remove(capability));
+    assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
+    for path in ["assets/mark.png", "ExactImages/assets/icon.svg.3x.png"] {
+        update.assets.insert(path.into(), blob(b"image"));
+        check_ios_update(None, &plan, &update).unwrap();
+        update.linked_capabilities.remove(capability);
+        let error = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(error.contains(capability), "{error}");
+        update.linked_capabilities.insert(capability.into());
+        update.assets.remove(path);
+    }
+    update.assets.remove("vectors.bin");
+    assert!(check_ios_update(None, &plan, &update)
+        .unwrap_err()
+        .contains("vectors.bin"));
+    assert!(
+        !ios_needs(&contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap())
+            .contains(capability)
+    );
+    for (images, delivery) in [(true, true), (true, false), (false, true)] {
+        let mut swift = String::new();
+        swift_hooks::SwiftHooks {
+            images,
+            delivery: if delivery {
+                swift_hooks::DeliveryHooks::View
+            } else {
+                swift_hooks::DeliveryHooks::None
+            },
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        assert_eq!(
+            swift.contains("func releasePictureReader("),
+            images && delivery
+        );
+    }
+}
