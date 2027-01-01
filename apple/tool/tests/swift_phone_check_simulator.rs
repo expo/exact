@@ -75,7 +75,11 @@ fn swift_standalone_release_phone_check_on_ios_simulator() {
     .expect("build standalone unsigned release iOS device app for Swift");
     std::env::remove_var("EXACT_PHONE_CHECK_SWIFT_KEY");
 
-    let dest_sim = repo_root().join("target/phone-check/ios/PhoneCheckSwift.app");
+    let staging = std::env::var_os("EXACT_HOURLY_PRODUCTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root().join("target"))
+        .join("phone-check");
+    let dest_sim = staging.join("ios/PhoneCheckSwift.app");
     copy_bundle(&sim_product.bundle, &dest_sim);
     let plutil_sim = Command::new("/usr/bin/plutil")
         .args(["-lint", "-s"])
@@ -88,7 +92,7 @@ fn swift_standalone_release_phone_check_on_ios_simulator() {
         dest_sim.display()
     );
 
-    let dest_dev = repo_root().join("target/phone-check/ios-device/PhoneCheckSwift.app");
+    let dest_dev = staging.join("ios-device/PhoneCheckSwift.app");
     copy_bundle(&dev_product.bundle, &dest_dev);
     if let Some(ent) = dev_product
         .bundle
@@ -96,11 +100,8 @@ fn swift_standalone_release_phone_check_on_ios_simulator() {
         .map(|p| p.join("entitlements.plist"))
         .filter(|p| p.is_file())
     {
-        fs::copy(
-            &ent,
-            repo_root().join("target/phone-check/ios-device/entitlements.plist"),
-        )
-        .expect("copy device entitlements.plist");
+        fs::copy(&ent, staging.join("ios-device/entitlements.plist"))
+            .expect("copy device entitlements.plist");
     }
     let plutil_dev = Command::new("/usr/bin/plutil")
         .args(["-lint", "-s"])

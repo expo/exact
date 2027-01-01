@@ -19,7 +19,8 @@ cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --ex
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact account::only_the_confirmed_bearer_reaches_its_origin
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact library_services::library_services_kotlin_teardown_cancellation_and_rotation
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact kept_secrets::kept_secrets_seal_with_a_device_key_and_refuse_each_seed
-cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::face_tracking_follows_the_camera_and_activity provider::recognition_keeps_the_last_words_of_one_foreground_take
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::face_tracking_follows_the_camera_and_activity
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::recognition_keeps_the_last_words_of_one_foreground_take
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact speech_ranges_belong_to_the_current_utterance
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::kv_storage_keeps_drafts_in_the_session_and_preferences_in_app_files
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact audio_mixes_before_replacement_and_retires_pending_starts

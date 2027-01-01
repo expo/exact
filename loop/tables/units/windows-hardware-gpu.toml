@@ -26,4 +26,4 @@ requires = [
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Use a desktop with an H.264 decoder, hardware HEVC encoding and ffmpeg to check video seeks, frame detail, keyframes and encoder backpressure. Check process loopback on a message-only window. Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."
+reason = "Check HLS playback and starting resolution on an unmetered connection. Use a desktop with an H.264 decoder, hardware HEVC encoding and ffmpeg to check video seeks, frame detail, keyframes and encoder backpressure. Check process loopback on a message-only window. Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."

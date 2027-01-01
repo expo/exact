@@ -11,6 +11,16 @@ daily = true
 platform = "macos"
 package = "exact-cli"
 paths = ["app-library", "cli/tests", "session", "web", "tools/browser"]
-requires = ["command -v bun", "xcrun --find swiftc", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc-js"']
+requires = [
+    "command -v bun", "xcrun --find swiftc",
+    'test -x "$EXACT_JAVA_HOME/bin/java"',
+    'test -x "$EXACT_JAVA_HOME/bin/javac"',
+    'test -x "$EXACT_JAVA_HOME/bin/jar"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+    'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc-js"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-compiler.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar"',
+    'test -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib-wasm-js.klib"',
+]
 
 reason = "Exercise the capability suite in both languages on the host and the web."
