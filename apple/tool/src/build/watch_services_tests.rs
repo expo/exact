@@ -108,6 +108,10 @@ fn watch_release_without_services() {
         "exact_library_http_install",
         "LibraryBackgroundTransferManager",
         "ExactDeviceSession",
+        "ExactNotificationsSession",
+        "ExactMediaSession",
+        "ExactAuthSessionSlice",
+        "WatchProviders",
     ] {
         assert!(!symbols.contains(feature), "{feature}");
     }
@@ -137,7 +141,7 @@ const SERVICES: &[&str] = &[
 // The shared rows cover foreground state and private files. Keep the Watch-only
 // delegate transitions, asset lookup, file notification and picker refusal.
 fn row_path(row: &str) -> PathBuf {
-    if matches!(row, "supplement" | "shared" | "modules") {
+    if matches!(row, "supplement" | "shared" | "modules" | "providers") {
         root()
             .join("apple/tool/tests/fixtures")
             .join(format!("watch-{row}"))
@@ -152,6 +156,7 @@ fn rows(lang: &str) -> impl Iterator<Item = &'static str> {
         .copied()
         .chain((lang == "rs").then_some("supplement"))
         .chain((lang == "rs").then_some("shared"))
+        .chain((lang == "rs").then_some("providers"))
         .chain((lang == "swift").then_some("modules"))
 }
 
@@ -202,7 +207,7 @@ fn suite_app(dir: &Path, row: &str, ext: &str, port: u16) -> contract::Manifest 
 
 #[test]
 fn watch_links_the_services_each_program_uses() {
-    for &row in SERVICES {
+    for &row in SERVICES.iter().chain(["providers"].iter()) {
         let tmp = tempfile::tempdir().unwrap();
         let m = suite_app(tmp.path(), row, "rs", 8080);
         let product = plan(tmp.path(), &m.watch().unwrap().unwrap(), false)
@@ -212,6 +217,25 @@ fn watch_links_the_services_each_program_uses() {
         let flags = args.join(" ");
         for cfg in product.services.cfgs() {
             assert!(flags.contains(cfg), "{row}: missing {cfg} in {flags}");
+        }
+        if row == "providers" {
+            let mut info = json!({});
+            product.modules.properties(&mut info);
+            assert_eq!(info["NSBonjourServices"], json!(["_speaker._tcp"]));
+            assert!(info.get("NSFaceIDUsageDescription").is_none());
+            assert_eq!(info["ExactWatchAPNs"], "production");
+            assert_eq!(info["ExactWatchAppleSignIn"], true);
+            for package in m.json["packages"].as_array().unwrap() {
+                let id = package.as_str().unwrap();
+                assert!(
+                    product.plan.modules.iter().any(|row| {
+                        exact_module_schema::local::provider_interface(
+                            product.plan.str(row.package),
+                        ) == id
+                    }),
+                    "missing Watch provider for {id}"
+                );
+            }
         }
         if row == "packages" {
             assert!(flags.contains("app-modules"), "{flags}");
@@ -225,7 +249,7 @@ fn watch_links_the_services_each_program_uses() {
 }
 
 #[test]
-#[ignore = "builds a release Watch entry beside a phone-only clipboard call"]
+#[ignore = "links a shared entry and all Watch packages in release apps"]
 fn watch_names_a_package_it_cannot_link() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -269,6 +293,16 @@ component App:
         why.contains("@exact/clipboard") && why.contains("watchOS"),
         "{why}"
     );
+    let tmp = tempfile::tempdir().unwrap();
+    suite_app(tmp.path(), "providers", "rs", 8080);
+    let (bundle, _) = build_watch_bundle_mode(
+        tmp.path(),
+        "dev.exact.providers",
+        "Providers",
+        true,
+        &tmp.path().join("out"),
+    );
+    assert!(bundle.join("Providers").is_file());
 }
 
 fn all_services(app: &Path, entry: &contract::WatchEntry) -> Product {
@@ -325,7 +359,7 @@ fn build_row(work: &Path, bundle: &Path, row: &str, lang: &str, port: u16) {
         "http_transfer" => product.app_http && selected.transfers,
         "websocket" => selected.sockets,
         "tcp_udp" => selected.life,
-        "packages" => selected.packages && product.provider_inputs().next().is_some(),
+        "packages" | "providers" => selected.packages && product.provider_inputs().next().is_some(),
         "platform" => selected.platform,
         "streams" => selected.streams,
         "refresh" => selected.refresh,
@@ -386,7 +420,7 @@ fn watch_suite() {
 }
 
 fn run_programs(work: &Path, bundle: &Path, port: u16) {
-    let app = work.join("rs-packages");
+    let app = work.join("rs-providers");
     let manifest = contract::Manifest::read(&app).unwrap();
     let entry = manifest.watch().unwrap().unwrap();
     let mut product = all_services(&app, &entry);
