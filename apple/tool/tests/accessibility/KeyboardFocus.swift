@@ -192,7 +192,7 @@ extension AccessibilityChecks {
       press("Next")
     case 7:
       expect("Next")
-      if host.gridCommands != nil || !individualStop("Next") {
+      if host.controlCommands != nil || !individualStop("Next") {
         failures.append("The toolbar with a key action lost its own Tab order")
       }
       let toolbar = scene.all.first { scene.role($0) == .toolbar && scene.name($0) == "Actions" }
@@ -241,7 +241,9 @@ extension AccessibilityChecks {
       press("Lose", key: " ")
     case 8:
       expect("Remain")
-      if !individualStop("Remain", beside: "Skip") || host.gridCommands != nil {
+      if !individualStop("Remain", beside: "Skip")
+        || Set(host.controlCommands?.compactMap(\.input) ?? []) != [" ", "\r"]
+      {
         failures.append("Kept the Tab stop after the toolbar became a group")
       }
       priority("1", "3")
@@ -315,7 +317,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputHome, "1", .control)
       move(UIKeyCommand.inputEnd, "6", .control)
       move(UIKeyCommand.inputUpArrow, "3")
-      press("3")
+      press("3", key: "\r")
     case 10:
       expect("6")
       expectLeft("5", of: "4")
@@ -324,7 +326,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "5")
       move(UIKeyCommand.inputRightArrow, "4")
       move(UIKeyCommand.inputEnd, "6")
-      if !focus("Today") || host.gridCommands != nil || !individualStop("Today") {
+      if !focus("Today") || host.controlCommands != nil || !individualStop("Today") {
         failures.append("The app's grid lost its own keys or Tab order")
       }
       for name in ["Visit", "Action"] where !focus(name) {
@@ -399,7 +401,7 @@ extension AccessibilityChecks {
         }
       } else {
         guard
-          let home = host.gridCommands?.first(where: {
+          let home = host.controlCommands?.first(where: {
             $0.input == UIKeyCommand.inputHome && $0.modifierFlags.isEmpty
           })
         else {
@@ -479,7 +481,7 @@ extension AccessibilityChecks {
       send(" ")
       paint("Apply", [0, 255, 0])
       control("Apply")?.removeTarget(nil, action: nil, for: .allEvents)
-      if host.gridCommands?.contains(where: { $0.input == " " || $0.input == "\r" }) == true {
+      if host.controlCommands?.contains(where: { $0.input == " " || $0.input == "\r" }) == true {
         failures.append("A button without a target took the activation keys")
       }
       move(UIKeyCommand.inputRightArrow, "Mark")

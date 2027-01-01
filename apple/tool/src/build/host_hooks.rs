@@ -39,13 +39,11 @@ impl SwiftHooks {
         } else if self.grid_keys || self.toolbar_keys {
             swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
         }
-        if self.grid_keys && !self.toolbar_keys {
+        if !self.grid_keys && !self.toolbar_keys {
+            swift.push_str("extension SessionView { func navigationKeys(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand]? { [] } }\n");
+        } else if !self.toolbar_keys {
             swift.push_str(
                 r#"extension SceneRole { var pageToolbar: Bool { false } }
-extension UIControl {
-  var canActivateToolbarItem: Bool { false }
-  func activateToolbarItem() {}
-}
 extension FocusGroup {
   func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
 }
@@ -70,13 +68,14 @@ extension FocusGroup {
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     preferredControl ?? super.preferredFocusEnvironments
   }
+  override var keyCommands: [UIKeyCommand]? { host?.controlCommands ?? super.keyCommands }
+  @objc func activateControl(_ key: UIKeyCommand) { host?.activateControl(key) }
 }
 "#,
             );
             if self.grid_keys || self.toolbar_keys {
                 swift.push_str(
                     r#"extension SceneContent {
-  override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }
   @objc func moveGrid(_ key: UIKeyCommand) { host?.moveGrid(key) }
 }
 "#,
