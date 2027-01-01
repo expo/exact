@@ -1322,3 +1322,37 @@ fn report_axis_keeps_authored_offsets_on_resize() {
 
 #[path = "authored_scroll_inset_tests.rs"]
 mod insets;
+
+#[test]
+fn live_scroll_pairs_follow_ids_keys_and_unnamed_places() {
+    let page = r#"component App:
+  view:
+    column:
+      scroll width=200 height=60 testId="plain":
+        text "Old" height=300
+      column:
+        scroll width=200 height=60 id="article" testId="long":
+          scroll width=200 height=40 id="aside" testId="inner":
+            text "Nested" height=200
+        list height=100 virtualized=true id="results" testId="list" estimated-item-height=40:
+          for i in range(40) key=i:
+            text `Row ${i}` height=40
+      for key in ["a", "b"] key=key:
+        scroll height=40 testId=key:
+          text key height=100
+"#;
+    let edited = page
+        .replace("Old", "New")
+        .replace("      column:", "      text \"Above\"\n      view:")
+        .replace("[\"a\", \"b\"]", "[\"b\", \"c\", \"a\"]")
+        .replace("id=\"aside\"", "id=\"new\"");
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&edited, false);
+    let mut expected: Vec<_> = ["plain", "long", "list", "a", "b"]
+        .map(|name| (node(&mut old, name), node(&mut new, name)))
+        .into();
+    expected.sort_unstable();
+    let mut pairs = old.live_scroll_pairs(&new);
+    pairs.sort_unstable();
+    assert_eq!(pairs, expected);
+}

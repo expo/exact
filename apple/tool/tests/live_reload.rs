@@ -135,7 +135,16 @@ final class PollDelegate: NSObject, URLSessionDelegate {{
   }}
 }}
 
+func exact_live_scroll_pairs(
+  _ old: UnsafeMutableRawPointer, _ new: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer,
+  _ visit: (UnsafeMutableRawPointer?, UInt32, UInt32) -> Void
+) {{
+  visit(context, 7, 9)
+}}
+func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {{ false }}
+
 final class SessionView: UIView {{
+  var views: [UInt32: UIView] = [:]
   var session = UnsafeMutableRawPointer(bitPattern: 1)
   var failure: String?
   var disposed = false
@@ -144,6 +153,13 @@ final class SessionView: UIView {{
   var transport = NSObject()
   func openInteractive(_ path: String, staging: Bool = false) {{
     if staging {{ removeFromSuperview() }}
+    for id: UInt32 in [7, 9] {{
+      let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+      scroll.contentInset = UIEdgeInsets(top: 12, left: 8, bottom: 0, right: 0)
+      scroll.contentSize = CGSize(width: 500, height: 300)
+      scroll.contentOffset = CGPoint(x: -8, y: -12)
+      views[id] = scroll
+    }}
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
   }}
@@ -244,6 +260,11 @@ struct LiveReloadCheck {{
 
     let old = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
     old.interactiveLocation = "/detail?q=1"
+    let source = UIScrollView(frame: old.bounds)
+    source.contentSize = CGSize(width: 800, height: 2400)
+    source.contentInset.top = 20
+    source.contentOffset = CGPoint(x: 90, y: 720)
+    old.views[7] = source
     let transport = old.transport
     screen.sessions = [old]
     screen.view.addSubview(old)
@@ -265,6 +286,7 @@ struct LiveReloadCheck {{
     check(screen.candidate?.failure == "open refused", "missed the refusal after allocation")
     check(screen.candidate?.disposed == true && screen.candidate?.superview == nil, "kept refused view")
     check(screen.launchTransports.isEmpty, "kept unused transport after refusal")
+    check(source.contentOffset == CGPoint(x: 90, y: 720), "refused edit moved the old page")
     check(reloader.currentRevision?.id == "rev-1", "lost previous revision")
     screen.refuse = false
     let ok3 = await reloader.pollOnce(base: base) {{ rev in
@@ -276,6 +298,11 @@ struct LiveReloadCheck {{
     check(screen.sessions.first?.transport !== transport, "reused retired transport")
     check(old.disposed && old.superview == nil, "kept replaced session")
     check(screen.sessions.first?.superview === screen.view, "left the new session detached")
+    let views = screen.sessions[0].views
+    check((views[9] as? UIScrollView)?.contentOffset == CGPoint(x: 82, y: 200),
+          "lost the scroller or failed to clamp to the shorter page")
+    check((views[7] as? UIScrollView)?.contentOffset == CGPoint(x: -8, y: -12),
+          "a new scroller inherited a reused node number")
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     precondition(ok3, "rev-3 should recover and commit")
     precondition(commits.count == 2, "expected 2 commits total after rev-3")
