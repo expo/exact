@@ -64,11 +64,11 @@ const watch = () => {
   };
   requestAnimationFrame(frame);
 };
-async function open(name, source, flags, run) {
+async function open(name, source, flags, run, manifest = {}) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), '{"app":{"name":"Fits","id":"org.example.fits"}}');
+  writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { name: 'Fits', id: 'org.example.fits' }, ...manifest }));
   const page = await publishedPage(app, join(app, 'out'), browser, { flags, init: watch });
   try {
     await run(page);
@@ -537,3 +537,55 @@ test('vertical maximum height keeps margins inside and lets percentages follow c
   await press(page, 'resize');
   expect([initial, smaller, await sizes()]).toEqual([[100, 80, 0, 50], [20, 0, 20, 50], [100, 80, 0, 50]]);
 }), 60000);
+
+test('sibling buttons keep focus and shortcuts when only the first label runs out of room', () => open('actions', `component App:
+  state presses = 0
+  action add:
+    presses = presses + 1
+  view:
+    column:
+      row gap=8 testId="pair" width=232:
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="First" aria-keyshortcuts="F3":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="one":
+              text "+" width=16
+              text "First" width=80
+            row gap=2 testId="a":
+              text "+" width=16
+              text "A"
+        button appearance="none" flex=1 min-width=0 padding=4 press=add aria-label="Second" aria-keyshortcuts="F2" testId="second":
+          view -exact-view-that-fits="horizontal-group":
+            row gap=8 testId="two":
+              text "+" width=16
+              text "Next" width=42
+            row gap=2 testId="b":
+              text "+" width=16
+              text "B"
+      text \`\${presses}\` testId="count"
+`, [], async page => {
+  await page.getByTestId('second').evaluate(button => {
+    button.focus();
+    button.onblur = () => window.errors.push('lost focus');
+  });
+  let count = 0;
+  for (const w of [232, 230, 232]) {
+    await page.getByTestId('pair').evaluate((pair, w) => pair.style.width = w + 'px', w);
+    await frames(page);
+    expect(await width(page, 'second')).toBe((w - 8) / 2);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(w === 232 ? ['one', 'two'] : ['a', 'b']);
+    expect(await page.getByRole('button').count()).toBe(2);
+    expect(await page.getByTestId('second').evaluate(b => b === document.activeElement)).toBe(true);
+    for (const key of ['F2', 'F3']) {
+      expect(await page.locator(`button[aria-keyshortcuts="${key}"]`).count()).toBe(1);
+      await page.keyboard.press(key);
+      await frames(page);
+      expect(await page.getByTestId('count').textContent()).toBe(String(++count));
+    }
+  }
+  // Editing one full label must update its peer, even when neither box resizes.
+  for (const size of [81, 80]) {
+    await page.getByTestId('one').evaluate((row, n) => row.lastElementChild.style.width = n + 'px', size);
+    await frames(page);
+    expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(size === 80 ? ['one', 'two'] : ['a', 'b']);
+  }
+}, { web_shortcuts: {} }));
