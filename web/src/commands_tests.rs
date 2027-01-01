@@ -7,6 +7,8 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
         ("scroll-padding-top=20", false, false),
         ("scroll-padding-top=(size / 5)", false, false),
         ("scroll-padding-top=`calc(100% / ${size})`", true, false),
+        ("scroll-padding-top=`calc(10% + ${size}px)`", true, true),
+        ("scroll-padding-top=pad", true, true),
         (
             r#"scroll-padding-top=(size > 0 ? "10%" : "20%")"#,
             true,
@@ -24,6 +26,7 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
             r#"component App:
   state result = ""
   state size = 100
+  derive pad = size > 0 ? some("10%") : some("calc(10% + 4px)")
   action done(status: string):
     result = status
     size = 0
@@ -47,10 +50,7 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
     }
 }
 
-#[test]
-fn probing_scroll_padding_selects_no_expression_helpers() {
-    let compiled = contract::compile(
-        r#"component App:
+const REVEAL_MARK: &str = r#"component App:
   state size = 10
   action change:
     size = 5
@@ -58,15 +58,65 @@ fn probing_scroll_padding_selects_no_expression_helpers() {
   action done(status: string):
     size = 2
   view:
-    scroll height=300 scroll-padding-top=(range(min(size, 20)).length > 5 ? "10%" : "20%"):
+    scroll height=300 PADDING:
       button "Change" press=change
       view id="mark" height=300
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    assert_eq!(reveal_padding(&plan), (true, false));
-    assert!(!crate::expr::Helper::Range.needed(&plan));
+"#;
+
+#[test]
+fn probing_scroll_padding_selects_no_expression_helpers() {
+    for (padding, math) in [
+        (
+            r#"(range(min(size, 20)).length > 5 ? "10%" : "20%")"#,
+            false,
+        ),
+        ("`calc(10% + ${size}px)`", true),
+    ] {
+        let source = REVEAL_MARK.replace("PADDING", &format!("scroll-padding-top={padding}"));
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        assert_eq!(reveal_padding(&plan), (true, math));
+        assert!(!crate::expr::Helper::Range.needed(&plan));
+    }
+}
+
+#[test]
+fn arrival_checks_read_scroll_padding_from_the_page_head() {
+    use std::fs;
+    let source = REVEAL_MARK.replace(" PADDING", "");
+    for (inline, linked, needed) in [
+        (
+            "html{width:100%}",
+            "html{scroll-padding-top:12px;width:100%}",
+            false,
+        ),
+        ("html{scroll-padding-top:10%}", "", true),
+        ("", "html{scroll-padding-top:var(--pad)}", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let manifest = serde_json::json!({
+            "app":{"id":"org.example.list","name":"List"},
+            "host":{"web":{"head":[{"style":{"text":inline}},
+                {"link":{"rel":"stylesheet","href":"assets/site.css"}}]}}
+        });
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(app.join("app.contract"), &source).unwrap();
+        fs::create_dir(app.join("assets")).unwrap();
+        fs::write(app.join("assets/site.css"), linked).unwrap();
+        let mut session = crate::DevSession::default();
+        for out in ["first", "cached"] {
+            let options = crate::tests::options(app, &app.join(out));
+            let result = crate::build_dev(&options, &mut session);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+            assert_eq!(
+                page.contains("revealPercent"),
+                needed,
+                "{out} {inline} {linked}"
+            );
+        }
+    }
 }
 
 #[test]

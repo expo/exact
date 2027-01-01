@@ -47,6 +47,32 @@ published('a fragment checks arrival against the host scroll padding', 'fragment
     expect(await page.getByTestId('result').textContent()).toBe('arrived');
   }, ['--fragment', 'mount']);
 
+published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 70, block="start", behavior="instant", then=done)
+  view:
+    column width=320:
+      button "Jump" press=jump
+      text result testId="result"
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40 scroll-padding-top="10%":
+        for i in range(100) key=i:
+          view height=40 testId=\`row-\${i}\`
+`, '/', async page => {
+    await page.setViewportSize({width: 800, height: 600});
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    expect(await page.getByTestId('row-70').evaluate(row => row.getBoundingClientRect().top)).toBe(64);
+  }, [], {
+    'app.json': JSON.stringify({app: {id: 'org.example.list', name: 'List'},
+      host: {web: {head: [{link: {rel: 'stylesheet', href: '/assets/list.css'}}]}}}),
+    'assets/list.css': 'html{scroll-padding-top:calc(10% + 4px)}',
+  });
+
 published('a reveal resolves percentage padding against the current scrollport', 'percent-padding',
   `component App:
   state height = 200

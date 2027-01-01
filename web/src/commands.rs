@@ -1009,8 +1009,9 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
 fn reveal_padding(plan: &Plan) -> (bool, bool) {
     use exact_kernel_style::{NodeType, PropId, StyleId::*};
     use std::cell::LazyCell;
-    // An embedding page can supply scroll padding on an ancestor of the app.
-    if plan.facts.route_options.hosted {
+    // A host or site stylesheet can set padding outside the Contract tree.
+    let options = &plan.facts.route_options;
+    if options.hosted || options.head_scroll_padding {
         return (true, true);
     }
     let selection = selected(plan);
@@ -1050,6 +1051,10 @@ fn reveal_padding(plan: &Plan) -> (bool, bool) {
             scope.optional_style = true;
             scope.string_choices = true;
             let choices = crate::expr::finite(&probe, b.expr, &scope, &mut |value| {
+                let value = match value {
+                    exact_plan::Value::Option(Some(inner)) => inner.as_ref(),
+                    value => value,
+                };
                 if let Some(text) = value.as_str().filter(|s| s.contains('%')) {
                     percent = true;
                     math |= text.contains('(');
@@ -1202,6 +1207,7 @@ pub(crate) fn wire(
             ] {
                 row = select_template(&row, choice, taken);
             }
+            // ACROSS also turns the percentage basis in reveal-row.js from height to width on strips.
             let row = crate::list_window::turned(row, across);
             let leftward = crate::list_window::leftward(plan);
             script.push_str(&crate::list_window::mirrored(row, leftward));
