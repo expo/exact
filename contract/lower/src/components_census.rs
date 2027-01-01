@@ -424,7 +424,13 @@ pub(crate) fn record_pruned(
         return;
     };
     for name in before.difference(after) {
-        let reason = if scrolled.forwards_window(name) {
+        let rejected = |child: &str| {
+            !after.contains(child)
+                && c.components.iter().any(|row| {
+                    row.name == child && row.context_counts.contains_key("scroller_reads_children")
+                })
+        };
+        let reason = if scrolled.forwards_window(name, rejected) {
             "virtual-list-forwarded-children"
         } else {
             "nested-dag-pruned"

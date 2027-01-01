@@ -115,13 +115,13 @@ impl<'a> Scrolled<'a> {
         self.row_windows.contains(name)
     }
 
-    pub(crate) fn forwards_window(&self, name: &str) -> bool {
+    pub(crate) fn forwards_window(&self, name: &str, rejected: impl Fn(&str) -> bool) -> bool {
         let Some(c) = self.file.components.iter().find(|c| c.name == name) else {
             return false;
         };
         Node::walk(&c.view).any(|n| {
             matches!(n, Node::Use { name, children, .. }
-                if self.in_window(name) && draws(children))
+                if self.in_window(name) && draws(children) && rejected(name))
         })
     }
 
@@ -239,8 +239,17 @@ pub(crate) fn check_window(
     children: &[Node],
 ) -> Result<(), &'static str> {
     let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
-    if slots.count() > 1 && !contract_syntax::inline::switches_window_rows(c) {
-        return Err("virtual-list-children-in-multiple-places");
+    if slots.count() > 1 {
+        if !contract_syntax::inline::switches_window_rows(c) {
+            return Err("virtual-list-children-in-multiple-places");
+        }
+        if Node::walk(&c.view).any(|node| {
+            matches!(node, Node::Element { attrs: other, children, .. }
+                if matches!(&children[..], [Node::Children { .. }])
+                    && !same_window_policy(attrs, other))
+        }) {
+            return Err("placed-scroller");
+        }
     }
     let shared = matches!(children, [Node::Children { .. }])
         && attrs.iter().any(|a| a.name == "estimated-item-height")
@@ -251,6 +260,27 @@ pub(crate) fn check_window(
             )
         });
     shared.then_some(()).ok_or("placed-scroller")
+}
+
+/// Contextual hosts decide once per loop whether to mount every row.
+/// Both outlets must agree on the inputs to `fallback_eager`.
+fn same_window_policy(left: &[Attr], right: &[Attr]) -> bool {
+    fn policy(attrs: &[Attr]) -> impl Iterator<Item = &Attr> {
+        attrs.iter().filter(|a| {
+            let name = property(a);
+            name.starts_with("padding")
+                || matches!(
+                    name,
+                    "scroll-start" | "scroll-restoration" | "gap" | "row-gap" | "column-gap"
+                )
+        })
+    }
+    let mut other = policy(right);
+    policy(left).all(|a| {
+        other
+            .next()
+            .is_some_and(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
+    }) && other.next().is_none()
 }
 
 /// The property that `a` sets, without its condition.

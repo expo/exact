@@ -58,12 +58,9 @@ impl Window {
         (!self.measured).then_some(self.pitch)
     }
 
-    /// What a call adds to its rows, for a list whose calls supply rows of different heights.
-    pub fn of_call(self, rows: String) -> String {
-        match self.height().filter(|_| self.by_call) {
-            Some(height) => format!("Object.assign({rows},{{pitch:{height}}})"),
-            None => rows,
-        }
+    /// A fixed pitch belongs to the call if another call supplies different rows.
+    pub fn call_pitch(&self) -> Option<f64> {
+        self.height().filter(|_| self.by_call)
     }
 }
 
@@ -179,15 +176,14 @@ pub(crate) fn loops<'a>(plan: &'a Plan, list: NodesId) -> Vec<&'a RegionsRow> {
         .collect()
 }
 
-/// The row factory needs only the loop's pitch and lazy rendering mode.
-/// The mounted list supplies its own scroll policy.
-pub(crate) fn filled(plan: &Plan, arm: Option<ArmsId>) -> Option<(NodesId, Window)> {
-    let arm = arm?;
-    let fills = &all_windows(plan).fills;
-    let (&(_, list), &window) = fills
-        .range((arm, NodesId(0))..=(arm, NodesId(u32::MAX)))
-        .next()?;
-    Some((list, window.keyed(plan, list)))
+/// Every window that can mount the rows supplied by this call.
+pub(crate) fn filled<'a>(plan: &'a Plan, arm: Option<ArmsId>) -> impl Iterator<Item = Window> + 'a {
+    arm.into_iter().flat_map(move |arm| {
+        all_windows(plan)
+            .fills
+            .range((arm, NodesId(0))..=(arm, NodesId(u32::MAX)))
+            .map(|(&(_, list), window)| window.keyed(plan, list))
+    })
 }
 
 /// The window of the list at `view`, with the height and the rows that its call gives it.
@@ -275,6 +271,9 @@ component Feed:
         let raw = contract::compile(&source).unwrap();
         let plan = super::Plan::new(&raw);
         assert_eq!(raw.component_slots.len(), 2);
+        for call in &raw.component_use_frames {
+            assert_eq!(super::filled(&plan, call.slot_arm).count(), 2);
+        }
         for slot in &raw.component_slots {
             assert_eq!(super::loops(&plan, slot.parent.unwrap()).len(), 4);
         }

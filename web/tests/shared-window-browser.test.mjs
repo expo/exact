@@ -3,9 +3,9 @@ import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {documentFor} from './routes-publication.mjs';
-import {press, publishedPages} from './support/published-pages.mjs';
+import {press, prose, publishedPages, text} from './support/published-pages.mjs';
 
-const {newPage, publish} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
+const {newPage, publish, published} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
 
 const indent = (text, by) => text.replaceAll('\n', '\n' + ' '.repeat(by));
 const labels = `for i in range(count) key=i:
@@ -196,6 +196,7 @@ const arms = page('height=150')
 const turn = page => page.getByRole('button', {name: 'Turn'}).evaluate(node => node.click());
 const switchSteps = [
   ['the first rows', () => {}],
+  ['a measured row', page => press(page, 'Note 1 0')],
   ['one end', scroll('more', 1e6)],
   ['the other end', scroll('labels', 1e6)],
   ['append', page => press(page, 'Add')],
@@ -212,3 +213,67 @@ const switchSteps = [
 ];
 for (const mode of ['release', 'development']) test(`${mode}: switching the list around a supplied loop matches copies`,
   () => compare(arms, mode, 'arms', switchSteps), 120000);
+
+// The second route supplies both fixed and measured rows. An edge callback on
+// one list must not interrupt another list's jump to its last measured row.
+const feeds = [0, 1, 2, 3].map(i => `          Feed(id="f${i}", end=${i % 2 ? '!' : ''}tail, more=load("${i}")):
+            for n in range(100) key=n:
+              ${i < 2 ? 'text `Row ${n}` height=30' : 'column min-height=36:\n                text `Row ${n}`'}`).join('\n');
+const edges = `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+component App:
+  state tail = false
+  state loads = ""
+  action flip:
+    tail = !tail
+  action load(id: string):
+    loads = \`\${loads}\${id}\`
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      link "Other" href="/other"
+      if top(nav).name == "home":
+        button "Flip" press=flip
+${prose}
+      if top(nav).name == "other":
+        column:
+          text loads testId="loads"
+          button "Flip" press=flip
+${feeds}
+${prose}
+      if top(nav).name == "notfound":
+        text "404"
+component Feed(id: string, end: bool, more: action):
+  slot
+  view:
+    if end:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30 reachstart=more:
+        children
+    else:
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=55 border-width=2 reachend=more scrollFollowEnd=true:
+        children
+`;
+published('only the mounted list reports its edge', 'window-edges', edges, '/', async page => {
+  await page.getByRole('link', {name: 'Other'}).click();
+  await page.getByTestId('f0').waitFor();
+  let seen = '';
+  for (const [starts, ends, measured] of [['13', '02', 'f3'], ['02', '13', 'f2']]) {
+    if (seen) await press(page, 'Flip');
+    for (const expected of [starts, ends]) {
+      if (expected === ends) {
+        await page.evaluate(() => {
+          for (const list of document.querySelectorAll('[data-testid^=f]')) list.scrollTop = 1e6;
+        });
+      }
+      await settle(page);
+      const loaded = await text(page, 'loads');
+      expect([...loaded.slice(seen.length)].sort().join('')).toBe(expected);
+      seen = loaded;
+    }
+    const gap = await page.getByTestId(measured).evaluate(list => list.scrollHeight - list.clientHeight - list.scrollTop);
+    expect(gap).toBeLessThanOrEqual(1);
+  }
+});

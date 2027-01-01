@@ -1070,7 +1070,15 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     let children = if tag == "select" || boundary {
-                        crate::bindings::options(plan, id, scope, children, census)?
+                        crate::bindings::kept_children(
+                            plan,
+                            &format!("'o{id}'"),
+                            Some(NodesId(id as u32)),
+                            node.arm,
+                            scope,
+                            children,
+                            census,
+                        )?
                     } else {
                         children
                     };

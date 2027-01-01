@@ -505,11 +505,30 @@ fn only_exclusive_windows_can_share_the_same_rows() {
         children
 "#
     );
+    let stateful = source.replace("text `${n}` height=30", "Counter()")
+        + r#"component Counter:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button `${taps}` height=30 appearance="none" press=tap
+"#;
+    let padded = source.replace(
+        "scrollFollowEnd=true",
+        "scrollFollowEnd=true padding-left=8",
+    );
+    let both_padded = source.replace("height=90", "height=90 padding-left=8");
     let together = source
         .replace("if end:", "column:")
         .replace("    else:\n", "");
     for web in [true, false] {
         assert_eq!(feed_copied(&source, web), None);
+        assert_eq!(feed_copied(&stateful, web), None);
+        assert_eq!(feed_copied(&both_padded, web), None);
+        assert_eq!(
+            feed_copied(&padded, web).as_deref(),
+            Some("placed-scroller")
+        );
         assert_eq!(
             feed_copied(&together, web).as_deref(),
             Some("virtual-list-children-in-multiple-places")
@@ -538,10 +557,22 @@ component Inner:
 "#,
         call.repeat(4)
     );
+    let sibling = source.replace(
+        "    Inner():\n      children",
+        "    column:\n      Other()\n      Inner():\n        children",
+    );
+    let unkept = sibling.clone() + "component Other:\n  view:\n    text \"Other\" role=\"group\"\n";
+    let injected = sibling.replace(
+        "component App:",
+        "component App:\n  provide:\n    label = \"Hi\"",
+    ) + "component Other:\n  inject:\n    label: string\n  view:\n    text label\n";
     for web in [true, false] {
         assert_eq!(
             feed_copied(&source, web).as_deref(),
             Some("virtual-list-forwarded-children")
         );
+        for page in [&unkept, &injected] {
+            assert_eq!(feed_copied(page, web).as_deref(), Some("nested-dag-pruned"));
+        }
     }
 }

@@ -905,3 +905,45 @@ component Feed(id: string, end: bool):
     });
     assert_eq!(ours, theirs);
 }
+
+#[test]
+fn differing_window_eligibility_preserves_the_mounted_rows() {
+    let calls = ["end", "!end", "end", "!end"].map(|end|
+        format!("      Feed(end={end}):\n        for i in range(100) key=i:\n          text `Row ${{i}}` height=30\n")
+    ).concat();
+    for option in [
+        "padding-left=8",
+        "scroll-start=\"end\"",
+        "padding-top=7",
+        "scroll-restoration=\"manual\"",
+    ] {
+        let source = format!(
+            r#"component App:
+  state end = true
+  view:
+    column width=300 height=540:
+{calls}component Feed(end: bool):
+  slot
+  view:
+    if end:
+      list height=90 listStyle="none" virtualized=true estimated-item-height=30 {option}:
+        children
+    else:
+      list height=90 listStyle="none" virtualized=true estimated-item-height=30:
+        children
+"#
+        );
+        let [shared, copied] = both_forms(&source);
+        let [ours, theirs] = [&shared, &copied].map(|plan| {
+            let links = exact_core_link::development(plan, StyleColumn::Web, false);
+            let mut engine =
+                exact_core_engine::CoreEngine::selected(plan, 1, host(VIEWPORT), links).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            shown(&scene)
+        });
+        assert_eq!(ours.len(), theirs.len(), "{option}");
+        assert_eq!(ours, theirs, "{option}");
+    }
+}
