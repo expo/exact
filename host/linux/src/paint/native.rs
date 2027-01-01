@@ -44,6 +44,14 @@ impl Label<'_> {
                 kind == Kind::Field || cfg!(feature = "toggles") && kind == Kind::Select
             })
     }
+
+    /// The size of the hint that an empty field shows, if it is not that of the field's text.
+    pub fn hint_size(&self, view: &View<'_>) -> Option<u8> {
+        let data = view.companion.node(self.id)?.dataset.as_deref()?;
+        let size = exact_core_plan::native_tables::placeholder_size(data)?;
+        let value = super::field_value(view.snapshot, view.companion, view.typed, self.id);
+        value.is_empty().then_some(size)
+    }
 }
 
 pub trait Native {

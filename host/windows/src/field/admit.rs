@@ -2,6 +2,7 @@
 use super::Keyboard;
 use exact_core_plan::{
     direct,
+    native_tables::only_hint_size,
     vocab::{NodeType, PropId},
 };
 use exact_plan::{asm::Asm, BindingKind, EventKind, NodesRow, Opcode, Plan, SlotsId, TypeKind};
@@ -117,6 +118,7 @@ fn inspect(
             Some(Placeholder) if field => {
                 direct(code, Opcode::Str).ok_or("use a constant placeholder")?;
             }
+            Some(Dataset) if only_hint_size(plan, &node) => {}
             Some(Markup) if allow_markdown && field && !markdown => {
                 let id = direct(code, Opcode::Str).ok_or("use a constant markup mode")?;
                 if plan.str(exact_plan::StrId(id)) != "markdown" {

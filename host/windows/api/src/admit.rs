@@ -516,7 +516,9 @@ impl Report<'_> {
                             || exact_core_plan::backdrops::only_block(self.plan, node)
                             || exact_core_plan::presentation::only_fits_document(
                                 self.plan, node,
-                            )) => {}
+                            )
+                            || exact_core_plan::native_tables::only_hint_size(self.plan, node)) => {
+                }
                 false => self.binding(kind, &binding, site),
             }
         }

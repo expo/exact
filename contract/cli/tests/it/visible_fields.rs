@@ -747,6 +747,33 @@ fn apple_fields_accept_fixed_hint_sizes() {
 }
 
 #[test]
+fn windows_fields_accept_fixed_hint_sizes() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    for tag in ["input", "textarea", "input type=\"password\""] {
+        let check = |size| {
+            let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+            std::fs::write(&path, app("", &field)).unwrap();
+            contract::compile_path_ported_for_target(&path, "windows")
+        };
+        for size in ["1", "16", r#""127px""#] {
+            assert!(check(size).is_ok(), "{tag} {size}");
+        }
+        for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+            let errors = check(size).err().unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("`::placeholder font-size`")
+                        && e.message.contains("Windows")
+                        && e.message.contains("1 to 127")),
+                "{tag} {size}: {errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn placeholder_size_requires_a_supported_target() {
     let src = app("", "input\n  ::placeholder\n    font-size=16");
     for result in [contract::compile(&src), contract::compile_terminal(&src)] {
