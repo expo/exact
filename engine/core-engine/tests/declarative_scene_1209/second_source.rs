@@ -157,7 +157,7 @@ fn a_second_source_stands_in_until_the_first_answers() {
         assert_text(
             &mut engine,
             "why",
-            "first: the answer does not fit its type: string was declared, and 7 answered",
+            "first: the answer does not fit its type: expected a string, got a number",
         );
     }
 }
