@@ -439,7 +439,8 @@ bytes only for the duration of the native call.
 A direct release that reads either refusal field in `exactDelivery()`
 links the Apple refusal reader and lists it among its signed capabilities.
 Each window observes the delegate's check and stops observing when it retires.
-Only the primary window starts the check. The `mac_push` test serves a damaged
+The first window to draw starts the health timer and update checks once
+per launch, even if the primary window is closed. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
@@ -449,8 +450,12 @@ usual. Cancellation drops the request. At approved termination the host
 captures the open windows and their fenced navigation and state records
 (LLP 1212.000 D4). After clean shutdown it starts the installed executable
 with a private, single-use copy of those records. Ordinary launch selection
-and recovery still apply. The installed-app checks `relaunch_after_cancel`
-and `relaunch_windows` use a signed release from a loopback origin.
+and recovery still apply. Minimized windows stay minimized without taking
+focus. Settings keeps its opening URL so a request for the same window
+leaves the restored pane in place. The installed-app checks
+`relaunch_after_cancel` and `relaunch_windows` use a signed release from
+a loopback origin. The latter closes the primary window before restart,
+reuses Settings and waits for the new release to become healthy.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 

@@ -8,6 +8,7 @@ private struct RelaunchWindow: Codable {
   let miniaturized: Bool
   let hidden: Bool
   let name: String
+  let settingsRoot: String?
   let record: Data?
 
   @MainActor init?(_ window: NSWindow) {
@@ -19,6 +20,8 @@ private struct RelaunchWindow: Codable {
     miniaturized = window.isMiniaturized
     hidden = !window.isVisible && !miniaturized
     name = macSidebarWindowName(host)
+    // Reusing Settings compares its original request with the new one, even on a subpage.
+    settingsRoot = relaunchSettingsRoot(host)
     // Signed builds use a direct session, so the snapshot is ready before teardown.
     record = MacWindowReply(raw).bytes
   }
@@ -32,8 +35,11 @@ private struct RelaunchWindow: Codable {
   @MainActor func show(_ window: ExactWindow?) {
     guard let window, !ExactWindow.headless else { return }
     if hidden, hideMacWindowIfKept(window) { return }
-    showMacWindow(window)
-    if miniaturized { window.miniaturize(nil) }
+    if miniaturized {
+      window.miniaturize(nil)
+    } else {
+      showMacWindow(window)
+    }
   }
 }
 

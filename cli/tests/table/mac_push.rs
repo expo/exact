@@ -351,12 +351,17 @@ fn restart(cancel: bool) {
             .replace("  view:", "  state stopped = false\n  action review:\n    if !stopped:\n      stopped = true\n      preventDefault()\n  view:")
             + "      if stopped:\n        text \"Stayed\" testId=\"stayed\"\n"
     } else {
-        String::from("routes nav:\n  home \"/\"\n")
+        String::from("routes nav:\n  home \"/\":\n    settings \"/settings\"\n    account \"/settings/account\"\n")
             + &source.replace(
                 "  view:",
-                "  action another:\n    openWindow(\"/\", reuse=false)\n  view:",
+                "  action another:\n    openWindow(\"/\", reuse=false)\n  action account:\n    nav = go(nav, \"/settings/account\")\n  view:",
             )
-            + "      button \"Another\" press=another testId=\"another\"\n"
+            + r#"      button "Another" press=another testId="another"
+      link "Settings" href="/settings" target="settings" testId="settings"
+      button "Account" press=account testId="account"
+      text top(nav).url testId="url"
+      text release.checkStatus testId="status"
+"#
     };
     fs::write(dir.join("app.contract"), &source).unwrap();
     run("check macos");
@@ -383,13 +388,17 @@ fn restart(cancel: bool) {
             .unwrap(),
     );
     origin.set_nonblocking(true).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(40);
+    let deadline = Instant::now() + Duration::from_secs(75);
     while !dir.join("done").exists() {
         assert!(Instant::now() < deadline, "installed app did not relaunch");
         if let Some(status) = child.0.try_wait().unwrap() {
             assert!(status.success(), "{status}");
         }
-        serve_one(&origin, &files, false);
+        if dir.join("unstaged").exists() {
+            serve_one(&origin, &files, false);
+        } else {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     assert!(child.0.wait().unwrap().success());
     assert_eq!(

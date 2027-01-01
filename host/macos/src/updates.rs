@@ -257,18 +257,25 @@ pub(super) fn emit_checks(
     if delivery && selected.archive_plan.mac_relaunch {
         swift.push_str(include_str!("../swift/Relaunch.swift"));
         swift_sources!(swift; selected.multi_window => [r#"
+@MainActor private func relaunchSettingsRoot(_ host: SessionView) -> String? {
+  (host.window?.delegate as? MacWindowRegistry)?.settingsRoot(host.sessionId)
+}
 @MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) {
   guard let handle = app.appHandle else { return }
   let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
   registry.appHandle = handle
   let window = registry.openAuxiliaryWindow(
-    planData: app.planData, url: app.defaultStartURL, title: macAppName, size: saved.frame.size,
+    planData: app.planData, url: saved.settingsRoot ?? app.defaultStartURL,
+    title: macAppName, size: saved.frame.size,
     targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
     reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
   saved.show(window)
 }
-"#] else "private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) {}\n");
+"#] else r#"
+private func relaunchSettingsRoot(_: SessionView) -> String? { nil }
+private func reopenAuxiliary(_: ExactMacAppDelegate, _: RelaunchWindow) {}
+"#);
     } else {
         swift.push_str(
             r#"

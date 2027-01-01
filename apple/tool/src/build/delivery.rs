@@ -732,7 +732,10 @@ fn check_request(
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {
-        return Some((key, "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into()));
+        return Some((
+            exact_core_plan::DELIVERY_CHECK_KEY,
+            "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into(),
+        ));
     }
     match linked() {
         Ok(true) => None,
