@@ -510,3 +510,70 @@ fn a_release_that_several_roots_verify_counts_for_the_oldest() {
         assert_eq!(signatures.get(), u32::from(reaches));
     }
 }
+
+#[test]
+fn a_check_refuses_a_chain_that_starts_too_late_as_the_publication_does() {
+    let (f, shipped) = setup();
+    let resources = f.dir.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    let mut roots = only(&shipped);
+    for version in 2..=18 {
+        roots.push(later(&f, version, false)).unwrap();
+    }
+    // The chain holds roots 3 to 18, so it serves an app with root 2 but not one with root 1.
+    for (held, published, refused) in [
+        (1, None, Some(1)),
+        (2, None, None),
+        (18, Some(1), Some(1)),
+        (18, Some(2), None),
+    ] {
+        let mut boot = shipped.clone();
+        boot.root_version = held;
+        boot.root_text
+            .clone_from(&roots.roots()[held as usize - 1].0);
+        let origin = f.dir.path().join(format!("origin-{held}-{published:?}"));
+        fs::create_dir_all(origin.join("blobs")).unwrap();
+        for (name, bytes) in assets {
+            let hash = encode_hex(manifest.assets[name].sha256);
+            fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+        }
+        if let Some(version) = published {
+            let mut prior: host::SignedUpdateMetadata =
+                serde_json::from_slice(&signed(&f, 1, &manifest)).unwrap();
+            let chain = &roots.roots()[1..version];
+            prior.root_chain = chain.iter().map(|(text, _)| text.clone()).collect();
+            let head = serde_json::to_vec(&prior).unwrap();
+            fs::write(origin.join("update.json"), head).unwrap();
+        }
+        let candidate = (&manifest, &b"short"[..]);
+        let check = mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS, &roots);
+        let publication = publish_mac(
+            &origin,
+            &resources,
+            &boot,
+            b"shipped",
+            2,
+            &manifest,
+            NEEDS,
+            &roots,
+            |_| Ok(signed(&f, 2, &manifest)),
+        );
+        let check = check.map(|(compared, _)| compared);
+        let [check, publication] =
+            [check, publication].map(|result| result.map_err(|error| error.to_string()));
+        assert_eq!(check, publication);
+        assert_eq!(check.is_err(), refused.is_some(), "{check:?}");
+        if let (Err(error), Some(root)) = (check, refused) {
+            let reason = format!("root {root} is more than 16 renewals behind root 18");
+            assert!(error.contains(&reason), "{error}");
+            assert!(error.contains("Ship a new binary"), "{error}");
+        }
+    }
+}

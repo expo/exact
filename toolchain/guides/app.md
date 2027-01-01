@@ -249,7 +249,8 @@ wrote, so the result builds again. Then:
 1. Copy `../private/notes/delivery.json` into the app, for the next binary.
 2. Copy the files that the command lists from `../private/notes/release` to the
    release directory on the signing machine. `roots.json` is always one of them.
-   Leave the `sequence` file there as it is.
+   Leave the `sequence` file there as it is. Each renewal also lists the replaced
+   release keys that are in use, in case an earlier copy was missed.
 3. Publish a release with a higher sequence, even if the app did not change.
 
 Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
@@ -394,8 +395,11 @@ exact push macos --against ../shipped/Acme.app \
 ```
 
 After [renewing the root](#renew-the-root), add `--keys ../private/acme/release`
-to the check. It then reads `roots.json` there, and no key, to verify that the
-later roots follow the one in the shipped build.
+to the check. It then reads `roots.json` there, and no other file, to verify that
+the later roots follow the one in the shipped build. Add `--out ../origin` to
+compare with the release published there. Like the push, the check refuses when
+installed apps are too many renewals behind. Only the push looks at the key
+files, so only it notices one that is newer than `roots.json`.
 
 The check builds a private unsigned release. It compares the candidate's
 `linked_capabilities` with the shipped build and verifies the plan, drawings

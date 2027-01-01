@@ -822,3 +822,75 @@ fn a_release_reaches_the_root_before_it_under_the_list_it_is_signed_with() {
     assert_eq!(fs::read_to_string(release.join("sequence")).unwrap(), "0");
     assert_eq!(sign(&record[1]).unwrap().1, record[17]);
 }
+
+#[test]
+fn a_renewal_lists_the_release_keys_that_an_interrupted_one_left() {
+    for signed_head in [false, true] {
+        let mut stream = Stream::new(signed_head);
+        let dir = stream.dir();
+        let signer = stream.temp.path().join("signer");
+        fs::create_dir(&signer).unwrap();
+        for entry in fs::read_dir(dir.join("release")).unwrap() {
+            let path = entry.unwrap().path();
+            fs::copy(&path, signer.join(path.file_name().unwrap())).unwrap();
+        }
+        let given = stream.temp.path().join("given.json");
+        fs::write(&given, &stream.builds[0]).unwrap();
+        let interrupted = renew_with(&dir, &given, change("release"), NOW + 60, |path, _| {
+            let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+            Err(unwritten(path)(full).into())
+        });
+        assert!(why(interrupted).contains("cannot write delivery.json"));
+        assert_eq!(stream.record().len(), 2);
+
+        let renewal = stream.renew(Change::default(), NOW + 120);
+        let mut files = vec!["release/roots.json", "release/targets.2.pk8"];
+        if !signed_head {
+            files.push("release/timestamp.2.pk8");
+        }
+        assert_eq!(
+            renewal.release_files,
+            files.iter().map(PathBuf::from).collect::<Vec<_>>()
+        );
+        // Those files are all that the signing machine lacks.
+        for file in &renewal.release_files {
+            fs::copy(dir.join(file), signer.join(file.file_name().unwrap())).unwrap();
+        }
+        let (build, now) = (&stream.builds[0], NOW + 180);
+        let (bytes, _) = sign_manifest(&signer, build, MANIFEST.into(), 1, "r", now, None).unwrap();
+        let update = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(stream.install(0).take(&update, now), Ok(1));
+
+        // A key that the newest root no longer names is not copied again.
+        let renewal = stream.renew(change("release"), NOW + 240);
+        let files: Vec<_> = files
+            .iter()
+            .map(|name| name.replace(".2.", ".4."))
+            .collect();
+        assert_eq!(
+            renewal.release_files,
+            files.iter().map(PathBuf::from).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_check_reads_only_the_list_in_the_keys_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut stream = Stream::new(true);
+    stream.renew(change("release"), NOW + 60);
+    stream.renew(Change::default(), NOW + 60);
+    let app = |build: usize| {
+        DeliveryBootstrap::parse_for_launch(&stream.builds[build])
+            .unwrap()
+            .0
+    };
+    let release = stream.dir().join("release");
+    let mode = |mode| fs::set_permissions(&release, fs::Permissions::from_mode(mode)).unwrap();
+    // The list can be opened, and the names of the other files cannot be read.
+    mode(0o300);
+    let roots = Roots::between(Some(&release), &app(0), &app(2));
+    mode(0o700);
+    assert_eq!(roots.unwrap().newest().version, 3);
+}

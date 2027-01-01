@@ -159,7 +159,8 @@ fn published(
     Err(invalid(format!("no known root of this app verifies the published update.json: {refusal}. If the root was renewed, name the folder with the newest roots.json in --keys. If that list no longer reaches back to this release, ship a new binary with an origin of its own")))
 }
 
-/// Compare the shipped build and the newest runnable release before publishing.
+/// What a check and a publication refuse alike: saved states that the candidate cannot read, and
+/// a chain in `roots` that an installed app cannot follow.
 pub fn mac_saved_states(
     origin: &Path,
     installed: &DeliveryBootstrap,
@@ -169,9 +170,10 @@ pub fn mac_saved_states(
     roots: &RootList,
 ) -> Result<(String, Option<u64>)> {
     let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
-    Ok((compared, prior.map(|prior| prior.targets.sequence)))
+    Ok((compared, prior.map(|(sequence, _)| sequence)))
 }
 
+/// Also returns the sequence and the newest root of the published release.
 fn saved_states(
     origin: &Path,
     installed: &DeliveryBootstrap,
@@ -179,7 +181,7 @@ fn saved_states(
     candidate: (&BundleManifest, &[u8]),
     needs: PlanNeeds,
     roots: &RootList,
-) -> Result<(String, Option<VerifiedOutcome>)> {
+) -> Result<(String, Option<(u64, String)>)> {
     (needs.installed)(candidate.0, shipped, candidate.1, None, None).map_err(invalid)?;
     let mut newest = None;
     let mut published_release = None;
@@ -219,7 +221,17 @@ fn saved_states(
     }
     .to_owned();
     compared.push_str(status.unwrap_or(""));
-    Ok((compared, published_release))
+    roots.check_reaches(&installed.root_text)?;
+    let prior = match published_release {
+        Some(prior) => {
+            // An app can hold the newest root of that release.
+            let held = held_root(&prior)?;
+            roots.check_reaches(&held)?;
+            Some((prior.targets.sequence, held))
+        }
+        None => None,
+    };
+    Ok((compared, prior))
 }
 
 /// Serialize writers across sequence reservation and replacement of the head. `sign` gets the
@@ -240,16 +252,10 @@ pub fn publish_mac(
     let candidate = fs::read(resources.join(FEATURE_HOSTS[0].asset))?;
     let candidate = (manifest, &candidate[..]);
     let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
-    roots.check_reaches(&installed.root_text)?;
-    let mut before = None;
-    if let Some(prior) = prior {
-        if prior.targets.sequence >= sequence {
-            return Err(invalid("choose a sequence above the published Mac release"));
-        }
-        // An app can hold the newest root of that release.
-        roots.check_reaches(before.insert(held_root(&prior)?))?;
+    if prior.as_ref().is_some_and(|(last, _)| *last >= sequence) {
+        return Err(invalid("choose a sequence above the published Mac release"));
     }
-    let signed = sign(before.as_deref())?;
+    let signed = sign(prior.as_ref().map(|(_, held)| held.as_str()))?;
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

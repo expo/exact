@@ -79,7 +79,7 @@ impl RootList {
     pub fn check_reaches(&self, root: &str) -> Result<()> {
         let held = self
             .position(root)
-            .ok_or_else(|| invalid(format!("the root list does not hold the root that an installed app holds. It ends at root {}. Use the keys of this app and the newest roots.json", self.newest().1.version)))?;
+            .ok_or_else(|| invalid(format!("the root list does not hold the root that an installed app holds. It ends at root {}. Name the keys folder of this app, with the newest roots.json, in --keys", self.newest().1.version)))?;
         if held + 1 < self.start() {
             return Err(invalid(format!("root {} is more than {MAX_ROOT_STEPS} renewals behind root {}, and an installed app follows no more. Ship a new binary with the newest delivery.json", self.0[held].1.version, self.newest().1.version)));
         }

@@ -160,7 +160,7 @@ fn check_source_root(file: &Path, keys: Option<&Path>) -> signer::Result<()> {
     if now < root.expires_at {
         return Ok(());
     }
-    let roots = signer::roots::Roots::of(keys, &source)?;
+    let roots = signer::roots::Roots::listed(keys, &source)?;
     let newest = roots.newest().version;
     if newest > root.version {
         let name = file.file_name().unwrap_or_default().to_string_lossy();

@@ -91,16 +91,22 @@ impl Roots {
         &self.0
     }
 
-    /// The record in `dir`, which must hold the root of `app`. Keys made before the record
-    /// existed have none, and then only a first root can be known to be the newest.
+    /// The record in `dir`, unless a key file there shows that it is out of date.
     pub(crate) fn of(dir: &Path, app: &DeliveryBootstrap) -> Result<Self> {
-        let roots = match Self::read(dir)? {
-            None if app.root_version == 1 => Self::first(app.root_text.clone())?,
-            None => return Err(format!("{RECORD} is missing from the keys folder, and delivery.json has root {}. Copy the file from the folder where the root was renewed", app.root_version).into()),
-            Some(roots) => roots.holding(app)?,
-        };
+        let roots = Self::listed(dir, app)?;
         roots.check_keys(dir)?;
         Ok(roots)
+    }
+
+    /// The record in `dir`, which must hold the root of `app`. Keys made before the record
+    /// existed have none, and then only a first root can be known to be the newest. Looks at no
+    /// other file in `dir`.
+    pub(crate) fn listed(dir: &Path, app: &DeliveryBootstrap) -> Result<Self> {
+        match Self::read(dir)? {
+            None if app.root_version == 1 => Self::first(app.root_text.clone()),
+            None => Err(format!("{RECORD} is missing from the keys folder, and delivery.json has root {}. Copy the file from the folder where the root was renewed", app.root_version).into()),
+            Some(roots) => roots.holding(app),
+        }
     }
 
     /// Refuses a key file of a later root than the newest one. It shows a renewal that the record
@@ -146,7 +152,7 @@ impl Roots {
         source: &DeliveryBootstrap,
     ) -> Result<Self> {
         if let Some(keys) = keys {
-            return Self::of(keys, source)?.holding(shipped);
+            return Self::listed(keys, source)?.holding(shipped);
         }
         let mut roots = Self::first(shipped.root_text.clone())?;
         if source.root_version > shipped.root_version {
@@ -218,10 +224,15 @@ fn key_version(name: &str, stem: &str) -> Option<u64> {
     (number == format!(".{version}")).then_some(version)
 }
 
-/// The keys of a role among `<stem>.pk8` and `<stem>.<root version>.pk8` in `dir`. The root
-/// names them, so a folder can hold the keys before and after a change.
-pub(super) fn role_keys(dir: &Path, stem: &str, role: &RoleKeys) -> Result<Vec<Ed25519KeyPair>> {
-    let mut found = BTreeMap::new();
+/// The key files of a role among `<stem>.pk8` and `<stem>.<root version>.pk8` in `dir`. The root
+/// names the keys, so a folder can hold those before and after a change. The text says which
+/// files cannot be used.
+fn named_keys(
+    dir: &Path,
+    stem: &str,
+    role: &RoleKeys,
+) -> Result<(Vec<(PathBuf, Ed25519KeyPair)>, String)> {
+    let mut found = Vec::new();
     let mut unread = String::new();
     for path in key_files(dir)? {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -235,13 +246,23 @@ pub(super) fn role_keys(dir: &Path, stem: &str, role: &RoleKeys) -> Result<Vec<E
             Ok(key) => {
                 let id = public(&key).key_id;
                 if role.keys.iter().any(|k| k.key_id == id) {
-                    found.insert(id, key);
+                    found.push((path, key));
                 }
             }
             // It can be a key that the newest root no longer names.
             Err(e) => unread.push_str(&format!(" {name} cannot be used: {e}.")),
         }
     }
+    Ok((found, unread))
+}
+
+/// The keys of a role in `dir`, each once.
+pub(super) fn role_keys(dir: &Path, stem: &str, role: &RoleKeys) -> Result<Vec<Ed25519KeyPair>> {
+    let (found, unread) = named_keys(dir, stem, role)?;
+    let found: BTreeMap<_, _> = found
+        .into_iter()
+        .map(|(_, key)| (public(&key).key_id, key))
+        .collect();
     if found.len() < usize::from(role.threshold) {
         return Err(format!("the keys folder lacks a {stem} key that the newest root names. Copy the {stem} key file made with that root there.{unread}").into());
     }
@@ -275,7 +296,8 @@ pub(crate) struct Change {
 #[allow(dead_code)] // The example signer reports nothing.
 pub(crate) struct Renewal {
     pub version: u64,
-    /// What the signing machine needs, without its sequence file. Relative to the keys folder.
+    /// What the signing machine needs, without its sequence file and the first release keys.
+    /// Relative to the keys folder.
     pub release_files: Vec<PathBuf>,
     /// The oldest root that a release can still lead to the newest one, when that is not the first.
     pub oldest: Option<u64>,
@@ -286,6 +308,17 @@ pub(crate) struct Renewal {
 /// Writes the next root of the stream that `bootstrap` belongs to. It needs files alone, so it
 /// runs on the machine that keeps the root key.
 pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> Result<Renewal> {
+    renew_with(dir, bootstrap, change, now, replace)
+}
+
+/// `hand_out` writes the delivery.json, which is the last file.
+fn renew_with(
+    dir: &Path,
+    bootstrap: &Path,
+    change: Change,
+    now: u64,
+    hand_out: impl FnOnce(&Path, &[u8]) -> Result<()>,
+) -> Result<Renewal> {
     let (mut app, _) = DeliveryBootstrap::parse_for_launch(&fs::read(bootstrap)?)?;
     as_source(&mut app)?;
     let release = dir.join("release");
@@ -388,17 +421,29 @@ pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> R
     if !release.is_dir() {
         private_dir(&release)?;
     }
-    let mut release_files = vec![Path::new("release").join(RECORD)];
+    let mut handed = vec![release.join(RECORD)];
+    // A renewal that stopped after the record was written never listed its new keys.
+    for (stem, role) in [("targets", &next.targets), ("timestamp", &next.timestamp)] {
+        let (keys, _) = named_keys(&release, stem, role)?;
+        handed.extend(keys.into_iter().map(|(path, _)| path).filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            key_version(&name, stem) > Some(1)
+        }));
+    }
     for (path, key) in &made {
         save(path, key.as_ref())?;
         if path.starts_with(&release) {
-            release_files.extend(path.strip_prefix(dir).map(Path::to_owned));
+            handed.push(path.clone());
         }
     }
+    let release_files = handed
+        .iter()
+        .filter_map(|path| path.strip_prefix(dir).ok().map(Path::to_owned))
+        .collect();
     // This write decides the renewal. The two after it are copies that the next one repeats.
     roots.write(dir)?;
     roots.write(&release)?;
-    replace(&output, &bytes)?;
+    hand_out(&output, &bytes)?;
     let first = roots.0.start() - 1;
     Ok(Renewal {
         version,
