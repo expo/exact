@@ -2047,8 +2047,8 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On iOS, Android, Linux and Windows, only text fields send these events. |
-| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+| `focus`, `blur` | The control itself | | `FocusEvent` | All five and Windows. On Android, Linux and Windows, only text fields send these events. |
+| `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On Android and Linux, listen for focus on text fields. |
 | `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
 On the web, iOS, macOS, Android and Linux, use `within` with `focusout` to close a popup only when focus leaves it. Moving from First to Last keeps this popup open. Moving to Outside closes it.
@@ -2080,7 +2080,9 @@ On Android, a press on a button leaves the focus in the field. [Tab also reaches
 
 In a native app other than on Windows, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
 
-On iOS, text fields send the focus events. The other element can also be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`. A press on a button leaves the focus in the field.
+On iOS, text fields report focus when editing starts and ends. Buttons, links, checkboxes, switches and pressable views report keyboard focus when UIKit moves it, for example with a hardware keyboard on iPad or with Full Keyboard Access. Listen on a pane to follow keyboard moves among its mounted buttons without adding the pane to the Tab order. If you remove the focused button, iOS can detach it before reporting the loss. Only macOS guarantees that the remaining ancestors hear that exit.
+
+On an iPhone without a keyboard, tapping a button sends no button focus event and leaves the focus in the field. Use `press` to select a pane by touch. On iOS, a `canvas` or `view` that takes keys with `tabindex` and `keydown` or `keyup` can be the other element for `relatedTarget` and `within`. Taking keys alone sends no focus event from that element.
 
 On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
 
@@ -3260,7 +3262,7 @@ On Android, only a file input opens while it has `display="none"`.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
-| `relaunch()` | Quits the app and opens it again. | None yet |
+| `relaunch()` | Asks to quit and reopen the app when an update is ready. Cancelling keeps the current release open. | Standalone macOS with [signed updates](../../@main/toolchain/guides/app.md#sign-a-mac-update) |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
 | `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
