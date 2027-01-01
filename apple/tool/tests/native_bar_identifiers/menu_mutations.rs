@@ -411,6 +411,18 @@ pub(super) const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         file: "MenuSymbol.swift",
+        anchor: "image.withRenderingMode(.alwaysOriginal)",
+        replacement: "image.withRenderingMode($active ? .alwaysTemplate : .alwaysOriginal)",
+        failure: "wrong menu picture size or rendering mode",
+    },
+    Mutation {
+        file: "MenuSymbol.swift",
+        anchor: "traits.userInterfaceStyle.rawValue",
+        replacement: "$active ? 0 : traits.userInterfaceStyle.rawValue",
+        failure: "a picture kept the old appearance",
+    },
+    Mutation {
+        file: "MenuSymbol.swift",
         anchor: "& SceneState.displayNone == 0",
         replacement: "& SceneState.displayNone == 0 || $active",
         failure: "an open palette kept a missing symbol",
@@ -581,7 +593,7 @@ pub(super) const MUTATIONS: &[Mutation] = &[
         file: "ButtonMenu.swift",
         anchor: "preferMenuImage(action)",
         replacement: "if !$active { preferMenuImage(action) }",
-        failure: "wrong request for the menu symbol",
+        failure: "wrong request for the menu image",
     },
     Mutation {
         file: "ButtonMenu.swift",

@@ -190,6 +190,51 @@ fn accessory_window(worker: bool, automatic: bool) {
 }
 
 #[test]
+#[ignore = "checks the same bundled picture in native AppKit menus offscreen"]
+fn pictures_in_native_menus() {
+    let app = tempfile::tempdir().unwrap();
+    let ws = workspace_root();
+    std::fs::create_dir(app.path().join("assets")).unwrap();
+    std::fs::copy(
+        ws.join("apps/apple-images/assets/sample.png"),
+        app.path().join("assets/mark.png"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state picture = true
+  action toggle:
+    picture = !picture
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      button "Choices" -exact-menu="status" popovertarget="marks" testId="choices"
+      button "Pick" -exact-menu="menu(Message)" popovertarget="marks" testId="pick"
+      button "Open" popovertarget="marks"
+      button "Hold" contextPopover="marks"
+      column id="marks" role="menu" popover="auto" testId="marks":
+        button press=toggle popovertarget="marks" popovertargetaction="hide":
+          image (picture ? "assets/mark.png" : "symbol:sf/star") alt="Mark"
+          text "Choose"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Marks","id":"org.example.marks"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-menu-pictures"),
+        "Marks",
+        include_str!("MenuPictures.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "loads a bundled image and a vector into native status items without a dialog"]
 fn status_icons_follow_the_source_image() {
     let app = tempfile::tempdir().unwrap();

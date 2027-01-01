@@ -536,6 +536,37 @@ pub(super) fn link_menu() -> Probe {
     scene.authored = nil
     UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
     check(host.presses.isEmpty, "a removed label dispatched its old choice")
+    (scene.symbol, scene.alternative) = ("assets/mark.png", "Mark")
+    host.overrideUserInterfaceStyle = .light
+    host.updateTraitsIfNeeded()
+    let openPictures = OpenMenu(host, button, button)
+    let light = UIMenu(children: openPictures.items)
+    for style in [UIUserInterfaceStyle.light, .dark] {
+      host.overrideUserInterfaceStyle = style
+      host.updateTraitsIfNeeded()
+      let group = barMenuElements(host, 7, host.item).first as! UIMenu
+      for row in [firstAction(), group.children.first as! UIAction] {
+        check(row.image?.size == CGSize(width: 20, height: 10)
+              && row.image?.renderingMode == .alwaysOriginal, "wrong menu picture size or rendering mode")
+        check(row.accessibilityLabel == "Mark Lake Day trip", "the picture lost its alternative")
+        check(requestsImage(row), "wrong request for the menu image")
+      }
+    }
+    let dark = openPictures.refresh(host, light)
+    check(dark !== light, "a picture kept the old appearance")
+    let marked = (dark.children.first as! UIMenu).children.first as! UIAction
+    scene.symbol = "assets/other.png"
+    let newPictures = openPictures.refresh(host, dark)
+    let changed = (newPictures.children.first as! UIMenu).children.first as! UIAction
+    check(changed.image != nil && changed.image?.pngData() != marked.image?.pngData(),
+          "an open menu kept its old picture")
+    UIButton(primaryAction: marked).sendActions(for: .primaryActionTriggered)
+    check(host.presses.isEmpty, "a changed picture dispatched its old choice")
+    host.overrideUserInterfaceStyle = .unspecified
+    host.updateTraitsIfNeeded()
+    scene.hidden = [14]
+    check(firstAction().image == nil, "a hidden picture reached the menu")
+    scene.hidden = []
     for (source, alt, title) in [
       ("folder", "Folder", "Archive"), ("folder.badge.gearshape", "Smart folder", "Archive"),
       ("pencil", "", "Rename"), ("trash", nil, "Delete")
@@ -547,7 +578,7 @@ pub(super) fn link_menu() -> Probe {
       let informative = !(alt ?? "").isEmpty
       check(row.accessibilityLabel == (informative ? "\(alt!) \(title) Day trip" : nil),
             "the image lost its alternative")
-      check(requestsImage(row) == informative, "wrong request for the menu symbol")
+      check(requestsImage(row) == informative, "wrong request for the menu image")
       #if compiler(>=6.4)
       if #available(iOS 27, *) {
         check(row.preferredImageVisibility == (informative ? .visible : .automatic),
@@ -1161,7 +1192,7 @@ pub(super) fn link_menu() -> Probe {
     )
     .unwrap();
     let swift = repo_root().join("apple/swift");
-    prepare(
+    let probe = prepare(
         "m-link-preview",
         &[
             &repo_root().join("apple/controls/PopoverAnchor.swift"),
@@ -1171,6 +1202,8 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("MenuSymbol.swift"),
             &repo_root().join("apple/scene/MenuLabels.swift"),
             &repo_root().join("apple/scene/MenuImage.swift"),
+            &repo_root().join("apple/scene/MenuPicture.swift"),
+            &repo_root().join("apple/image-pipeline/ImagePixels.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &swift.join("LinkContentPreview.swift"),
@@ -1183,5 +1216,18 @@ pub(super) fn link_menu() -> Probe {
         "Link menu passed",
         menu_mutations::MUTATIONS,
         &[],
+    );
+    let assets = probe.binaries.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    fs::copy(
+        repo_root().join("apps/apple-images/assets/sample.png"),
+        assets.join("mark.png"),
     )
+    .unwrap();
+    fs::copy(
+        repo_root().join("apple/tool/tests/list/row_recycle/assets/alternate.png"),
+        assets.join("other.png"),
+    )
+    .unwrap();
+    probe
 }
