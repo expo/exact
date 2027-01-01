@@ -83,7 +83,7 @@ pub fn lookup(name: &str) -> Option<AttrTarget> {
     Some(STYLE_NAMES[position(name)?].2.clone())
 }
 
-include!("style_names.in");
+include!("style_rows.rs");
 
 /// Why a literal `n` written as `name` is no value of the press family's
 /// numeric rows, if it is not.

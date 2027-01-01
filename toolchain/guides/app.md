@@ -823,9 +823,11 @@ matching export in `app.ts`. If the signed update still supplies only
 Publish the corrected pair at a higher sequence. It takes effect on the
 first launch after selection.
 
-The launch check also covers releases selected by older builds. On a
-refusal the host tries the last good release on the same launch, then
-the embedded build. An origin collection has its own plan loader.
+The launch check also covers releases selected by older builds. If the
+host reads the plan and script but refuses to load them, it tries the
+last good release on the same launch, then the embedded build. If the
+selected release lacks a required `app.ibc`, the host runs the embedded
+build on that launch. An origin collection has its own plan loader.
 A canvas or worker checks its plan without starting its renderer.
 
 On iOS and macOS, a Check Now button can call `deliveryCheck()` with the same

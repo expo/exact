@@ -1116,6 +1116,7 @@ fn archive_variant(
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
     let http = account.is_some_and(|a| a.app_code && a.app_http);
+    let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
         (development, "-development"),
         (kept, "-kept"),
@@ -1127,6 +1128,7 @@ fn archive_variant(
         (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
+        (update_http, "-update-http"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
@@ -1373,10 +1375,7 @@ fn archive_variant(
             (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
             (account.update_script, "exact_update_collection"),
-            (
-                account.update_script && !app.account_actor.is_empty(),
-                "exact_update_http",
-            ),
+            (update_http, "exact_update_http"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
@@ -1446,7 +1445,7 @@ fn archive_variant(
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../../../delivery/tests/common/mod.rs"]
-mod signed;
+pub(super) mod signed;
 
 #[cfg(test)]
 #[path = "any_expression_tests.rs"]

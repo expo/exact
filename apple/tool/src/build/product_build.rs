@@ -1289,8 +1289,7 @@ pub(super) fn link(
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
         sources.swift(
-            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
-                && super::app_http(app_bytecode.as_deref()),
+            origin.as_ref().is_some_and(|o| o.actor_http),
             "account-origin/swift/ActorHTTP",
         );
         sources.swift(account_live, "transport/ReplyProtocol");

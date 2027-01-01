@@ -1010,7 +1010,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
         .err()
         .unwrap()
         .contains("dataActor"));
-    build(Options::development(true)).unwrap();
+    let plain = build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),
         r#"export const grants = "net.websocket wss://chat.example.com"
@@ -1020,7 +1020,7 @@ export function welcome() {
 }"#,
     )
     .unwrap();
-    build(Options::development(true)).unwrap();
+    let sockets = build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),
         r#"import { fetch } from "exact:http"
@@ -1032,42 +1032,7 @@ export async function welcome() {
     )
     .unwrap();
     let admitted = build(Options::development(true)).unwrap();
-    let account = admitted.origin.as_ref().unwrap();
-    let hooks = swift_hooks::SwiftHooks {
-        delivery: delivery::hooks(&Some(Vec::new()), &admitted.origin, None),
-        app_code: true,
-        account_view: true,
-        ..Default::default()
-    };
-    let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
-    let (_, args) = delivery::archive_command(
-        catalogue::target(false),
-        "account-origin",
-        Some(archive),
-        true,
-    )
-    .unwrap();
-    assert!(args.iter().any(|arg| arg == "account-actor"));
-    assert!(args.iter().any(|arg| arg.contains("exact_update_script")));
-    let ((plan, _), ..) = admitted.compiled.unwrap();
-    let bytes = admitted.app_bytecode.unwrap();
-    assert!(app_http(Some(&bytes)));
-    use exact_js_ibex::IbexAppCarrier;
-    let mut swift = String::new();
-    hooks.emit(&mut swift);
-    assert!(!swift.contains("exact_account_origin_install_library_http("));
-    assert!(args.iter().any(|arg| arg.contains("exact_app_library")));
-    assert!(
-        !args.iter().any(|arg| arg.contains("exact_app_http")),
-        "{args:?}"
-    );
-    let loaded = if args.iter().any(|arg| arg.contains("exact_update_http")) {
-        IbexAppCarrier::verify_sending(&plan, &bytes, &[])
-    } else {
-        IbexAppCarrier::verify_partition(&plan, &bytes, &[])
-    };
-    loaded.unwrap();
-    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
+    check_account_update(&plain, &sockets, &admitted);
     let script = app.path().join("app.ts");
     let http = fs::read_to_string(&script).unwrap();
     let keeps = r#"import { read } from "exact:secrets"
@@ -1085,6 +1050,83 @@ export async function welcome() {
     build(Options::development(true)).unwrap();
     fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
+}
+
+#[path = "../../../src/update_pair.rs"]
+mod update_pair;
+
+// The compiler refuses delivery.json with dataActor. Exercise the archive
+// selection for all three actors against the same signed update.
+fn check_account_update(
+    plain: &admission::Admitted,
+    sockets: &admission::Admitted,
+    sending: &admission::Admitted,
+) {
+    use delivery::signed::{blob, Fixture, SCHEMA};
+
+    let fixture = Fixture::new();
+    let origin = sending.origin.as_ref().unwrap();
+    let bytes = sending.app_bytecode.as_deref().unwrap();
+    let assets = [
+        ("origin.plan", origin.envelope.as_slice()),
+        ("app.ibc", bytes),
+    ];
+    let signed = fixture.signed(2, &fixture.manifest(&assets));
+    let mut store = fixture.open();
+    let id = store.stage_update(signed.input(), SCHEMA).unwrap();
+    for (_, bytes) in assets {
+        store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+    }
+    let plan = store.staged_asset(id, "origin.plan").unwrap();
+    let code = store.staged_asset(id, "app.ibc").unwrap();
+    let check_exports = update_pair::check::<true, false, false, false>;
+    check_exports(plan.as_ref(), plain.app_bytecode.as_deref().unwrap(), &[]).unwrap();
+    let missing =
+        exact_js_ibex_compile::compile_module("app.ts", "export function title() {}").unwrap();
+    let why = check_exports(plan.as_ref(), &missing.bytes, &[]).unwrap_err();
+    assert!(why.contains("export `welcome` not found"), "{why}");
+    for (app, sends) in [(plain, false), (sockets, false), (sending, true)] {
+        let account = app.origin.as_ref().unwrap();
+        let hooks = swift_hooks::SwiftHooks {
+            delivery: delivery::hooks(&Some(Vec::new()), &app.origin, None),
+            app_socket: app_socket(app.app_bytecode.as_deref(), &account.account_actor),
+            app_code: true,
+            account_view: true,
+            ..Default::default()
+        };
+        let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+        let (_, args) = delivery::archive_command(
+            catalogue::target(false),
+            "account-origin",
+            Some(archive),
+            true,
+        )
+        .unwrap();
+        assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
+        assert!(args.iter().any(|arg| arg == "account-actor"));
+        let has = |flag: &str| args.iter().any(|arg| arg.contains(flag));
+        assert!(has("exact_update_script") && has("exact_update_collection"));
+        assert!(
+            has("exact_app_library") && !has("exact_app_http"),
+            "{args:?}"
+        );
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        assert!(!swift.contains("exact_account_origin_install_library_http("));
+        let check = if has("exact_update_http") {
+            update_pair::check::<true, true, false, false>
+        } else {
+            update_pair::check::<true, false, false, false>
+        };
+        let loaded = check(plan.as_ref(), code.as_ref(), &[]);
+        if sends {
+            loaded.unwrap();
+        } else {
+            let why = loaded.expect_err("an actor without net.fetch accepted the HTTP grant");
+            assert!(why.contains("exact:http"), "{why}");
+        }
+        assert_eq!(has("-update-http"), sends);
+    }
 }
 
 #[test]

@@ -293,6 +293,17 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
 #[test]
 fn delivery_links_only_the_lookups_the_app_uses() {
     for (script, vectors) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut swift = String::new();
+        swift_hooks::SwiftHooks {
+            delivery: swift_hooks::DeliveryHooks::Account { script },
+            vectors,
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        assert_eq!(
+            swift.contains("exact_delivery_check_stage("),
+            script || vectors
+        );
         let stage = Stage {
             script,
             vectors,

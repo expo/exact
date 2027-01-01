@@ -577,17 +577,35 @@ fn moving_display_to_text_needs_the_scope_reader() {
 #[test]
 #[ignore = "runs signed account updates on a Simulator"]
 fn an_account_update_checks_the_exports_of_its_collection() {
+    account_updates(true);
+}
+
+#[test]
+#[ignore = "runs signed account updates on a Simulator"]
+fn an_account_without_a_script_requires_its_drawings_before_selection() {
+    account_updates(false);
+}
+
+fn account_updates(script: bool) {
     let dir = tempfile::tempdir().unwrap();
     let fixture = exact_apple_tool::root().join("contract/tests/fixtures/account");
     fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
     let source = dir.path().join("app.contract");
-    let installed = fs::read_to_string(fixture.join("app.contract"))
-        .unwrap()
-        .replace(
+    let page = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let installed = if script {
+        page.replace(
             "  resource account =",
             "  resource title = label() as shape string else empty()\n  resource account =",
         )
-        .replace("    column:", "    column:\n      text title");
+        .replace("    column:", "    column:\n      text title")
+    } else {
+        page.replace(
+            "    column:",
+            r#"    column:
+      svg width=20 height=20 viewBox="0 0 10 10":
+        rect x=0 y=0 width=10 height=10 fill="red""#,
+        )
+    };
     fs::write(&source, installed.replace("label()", "heading()")).unwrap();
     let contract::PortCompiled::Collection(next) =
         contract::compile_path_ported_for_target(&source, "ios").unwrap()
@@ -602,17 +620,31 @@ fn an_account_update_checks_the_exports_of_its_collection() {
         - 120;
     let keys = Keys::new();
     let mut blobs = BTreeMap::new();
-    let [missing, matching] = [(2, "label"), (3, "heading")].map(|(seq, function)| {
-        let module = format!("export function {function}() {{return 'Updated'}}");
-        let bytes = exact_js_ibex_compile::compile_module("app.ts", &module)
-            .unwrap()
-            .bytes;
+    let [missing, matching] = [2, 3].map(|seq| {
+        let (file, bytes) = if script {
+            let function = if seq == 2 { "label" } else { "heading" };
+            let module = format!("export function {function}() {{return 'Updated'}}");
+            let bytes = exact_js_ibex_compile::compile_module("app.ts", &module)
+                .unwrap()
+                .bytes;
+            ("app.ibc", bytes)
+        } else {
+            (
+                "vectors.bin",
+                exact_apple_stamp::vectors::bake(next.plan.plan()).unwrap(),
+            )
+        };
+        let plan = if !script && seq == 2 {
+            "hello.plan"
+        } else {
+            "origin.plan"
+        };
         let release = keys.release_named(
             seq,
             base + 10 * seq,
-            ("origin.plan", &next.envelope),
+            (plan, &next.envelope),
             &[],
-            Some(("app.ibc", &bytes)),
+            Some((file, &bytes)),
         );
         blobs.insert(encode_hex(sha256(&bytes)), bytes);
         release
@@ -627,12 +659,18 @@ fn an_account_update_checks_the_exports_of_its_collection() {
         base,
     );
     fs::write(&source, installed).unwrap();
-    fs::write(
-        dir.path().join("app.ts"),
-        "export function label() { return 'Embedded' }",
-    )
-    .unwrap();
-    let name = "f3-update-check-behaviour-account";
+    if script {
+        fs::write(
+            dir.path().join("app.ts"),
+            "export function label() { return 'Embedded' }",
+        )
+        .unwrap();
+    }
+    let name = if script {
+        "f3-update-check-behaviour-account"
+    } else {
+        "f3-update-check-behaviour-drawings"
+    };
     let app = build::build_path(OPTIONS, name, &source, false).unwrap();
     let device = Simulator::fresh_for_automation(name).unwrap();
     device.install(&app).unwrap();
@@ -643,11 +681,24 @@ fn an_account_update_checks_the_exports_of_its_collection() {
         launches: 0,
     };
     // Account views publish their first pixel to the store without writing a tree.
+    if !script {
+        // The installed vector capability requires its file before a download.
+        // With the drawings present, only the stage check requires origin.plan.
+        let bare = keys.release_named(1, base + 10, ("origin.plan", &next.envelope), &[], None);
+        origin.serve(bare.json());
+        let pid = journey.start(&[], &[]);
+        let record = journey.until("vector manifest checked", 30, |r| r["tv"] == 1);
+        assert_eq!(sequence(&record["a"]), None, "{record}");
+        journey.stop_pid(pid);
+        assert_eq!(origin.requests(), ["/metadata.json"]);
+    }
     origin.serve(missing.json());
     let first = journey.start(&[], &[]);
     journey.refused(1, None);
-    let refusal = journey.logged_pid(first, "refused the update");
-    assert!(refusal.contains("export `heading` not found"), "{refusal}");
+    if script {
+        let refusal = journey.logged_pid(first, "refused the update");
+        assert!(refusal.contains("export `heading` not found"), "{refusal}");
+    }
     journey.stop_pid(first);
     origin.serve(matching.json());
     let second = journey.start(&[], &[]);

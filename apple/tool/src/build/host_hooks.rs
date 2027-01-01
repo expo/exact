@@ -603,7 +603,8 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         // Without delivery the session view's private generic fallbacks compile to nothing.
         let delivery_view = self.delivery == DeliveryHooks::View;
         let shared_delivery = self.window_host && self.in_app_abi && delivery_view;
-        if self.checks_plan() || self.checks_script() {
+        let delivery_vectors = self.delivery != DeliveryHooks::None && self.vectors;
+        if self.checks_plan() || self.checks_script() || delivery_vectors {
             let origin = !delivery_view;
             let script = self.checks_script();
             let vectors = self.vectors;
@@ -630,7 +631,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.delivery == DeliveryHooks::Origin && !self.account_windows => [ORIGIN_DELIVERY_HOOKS];
             self.delivery == DeliveryHooks::Origin && self.account_windows => [SCENE_DELIVERY_HOOKS];
             matches!(self.delivery, DeliveryHooks::Account { .. }) => [account_delivery_hooks()];
-            self.delivery != DeliveryHooks::None && self.vectors => [PLAN_FILE_HOOKS];
+            delivery_vectors => [PLAN_FILE_HOOKS];
         }
         if let Some(hooks) = &self.auth {
             out.push_str(hooks);

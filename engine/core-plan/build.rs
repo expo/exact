@@ -844,8 +844,8 @@ fn style_aliases(out: &mut String) {
             &[$(($name, $target),)*]
         };
     }
-    println!("cargo:rerun-if-changed=../../contract/lower/src/style_names.in");
-    const ROWS: &[(&str, AttrTarget)] = include!("../../contract/lower/src/style_names.in");
+    println!("cargo:rerun-if-changed=../../contract/lower/src/style_rows.rs");
+    const ROWS: &[(&str, AttrTarget)] = include!("../../contract/lower/src/style_rows.rs");
     let mut first = std::collections::BTreeMap::new();
     for (name, target) in ROWS {
         if let AttrTarget::Styles([id]) = target {
