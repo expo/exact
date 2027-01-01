@@ -39,6 +39,14 @@ const OUTSIDE: &str = r##"component App:
           text "Ghost"
           box position="absolute" left=120 top=0 width=100 height=60 background-color="#dddddd80" pointer-events="none"
           text "Hint" position="absolute" left=250 top=0 width=100 height=60 pointer-events="none"
+      box position="relative" width=400 height=60:
+        box position="absolute" left=120 top=0 width=100 height=60 pointerdown=hear("shaded"):
+          text "Shaded"
+        button press=hear("shell") position="relative" width=100 height=60:
+          text "Shell"
+          box position="absolute" left=120 top=0 width=200 height=60 background-color="#dddddd" visibility="hidden":
+            box position="absolute" left=130 top=0 width=60 height=60 visibility="visible":
+              text "Seen"
       text `Log ${log}.`
 "##;
 
@@ -59,6 +67,9 @@ async fn use_outside() {
         ("Ghost", "ghost; "),
         ("Veiled", "veiled; "),
         ("Hinted", "hinted; "),
+        // A hidden box takes no press, and what shows in it does.
+        ("Seen", "shell; "),
+        ("Shaded", "shaded; "),
     ] {
         hand.click("1", words).await;
         log += heard;
@@ -72,7 +83,10 @@ async fn use_outside() {
 fn seeded_a_button_leaves_the_way_to_its_child_free_in_a_real_window() {
     let name =
         "contacts::tests::rest::seeded_a_button_leaves_the_way_to_its_child_free_in_a_real_window";
-    in_window(name, contract::compile(OUTSIDE).unwrap(), use_outside());
+    let plan = contract::compile(OUTSIDE).unwrap();
+    in_app(name, plan, use_outside(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }
 
 const LOOKS: &str = r##"component App:
@@ -363,6 +377,11 @@ fn seeded_a_dialog_that_ignores_the_pointer_hears_nothing_of_its_empty_content_i
 
 const TEXTS: &str = r#"component App:
   state log = ""
+  state held = false
+  action grip:
+    held = true
+  action free:
+    held = false
   action act(what: string):
     log = `${log}${what}; `
   view:
@@ -372,6 +391,9 @@ const TEXTS: &str = r#"component App:
       scroll width=300 height=60:
         column width=300 height=600:
           text "Words in a scroller"
+      box width=300 height=(held ? 20 : 8)
+      column width=300 height=60 gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right") pointerdown=grip pointerup=free pointercancel=free:
+        text "Shifted words" font-size=32
       text `Log ${log}.`
 "#;
 
@@ -401,6 +423,26 @@ async fn use_texts() {
         .await;
     at(&hand, 0., [x + 60., y], &click).await;
     hand.eventually(|_| row.selection_bounds().is_none()).await;
+
+    // Words that the press itself moves are still under the pointer.
+    let shifted = labelled(hand.0.upcast_ref(), "Shifted words").unwrap();
+    let corner = native::aim::bounds(&shifted).unwrap();
+    let shifted = shifted.downcast::<Label>().unwrap();
+    let settings = gtk4::Settings::default().unwrap();
+    settings.set_gtk_double_click_time(5000);
+    // GTK counts from one again when the text moves further than this during a press.
+    settings.set_gtk_double_click_distance(20);
+    at(&hand, 0., [corner.x() + 5., corner.y() + 16.], &[]).await;
+    for _ in 0..2 {
+        for (edge, moved) in [("mousedown", true), ("mouseup", false)] {
+            hand.run(&[edge, "1"]).await;
+            let place = || native::aim::bounds(shifted.upcast_ref());
+            hand.eventually(|_| (place() != Some(corner)) == moved)
+                .await;
+        }
+    }
+    hand.eventually(|_| shifted.selection_bounds() == Some((0, 7)))
+        .await;
 
     let inner = labelled(hand.0.upcast_ref(), "Words in a scroller").unwrap();
     let scroller = inner.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();

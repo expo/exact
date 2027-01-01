@@ -167,7 +167,8 @@ fn sticks_out(button: &Widget, x: f64, y: f64) -> bool {
                 (0. ..wide as f32).contains(&at.x()) && (0. ..high as f32).contains(&at.y())
             };
             let group = child.downcast_ref::<Group>();
-            let ignored = !child.can_target() || group.is_some_and(|w| w.imp().ignored.get());
+            let ignored = !child.can_target()
+                || group.is_some_and(|w| w.imp().ignored.get() || w.imp().hollow.get());
             // A `Fixed` grows around a child that sticks out, and its box does not.
             let (wide, high) = child.size_request();
             let shown = within(child.width(), child.height());

@@ -35,7 +35,8 @@ pub(in crate::desktop) fn room(scroller: &ScrolledWindow) -> [bool; 2] {
 
 /// A label that does not act on its press yet.
 struct Quiet {
-    label: Label,
+    /// GTK's handlers point to the label, and a press can remove it.
+    _label: Label,
     /// The finger that presses it, or `None` for the mouse.
     finger: Option<gdk::EventSequence>,
     drag: GestureDrag,
@@ -45,10 +46,13 @@ struct Quiet {
     /// Reads the press for its end.
     reads: Option<SignalHandlerId>,
     press: Rc<Cell<Option<(i32, f64, f64)>>>,
+    /// Where it began on the surface. The press itself can move the label.
+    from: (f64, f64),
 }
 
 impl Quiet {
-    fn new(label: Label, finger: Option<gdk::EventSequence>) -> Option<Self> {
+    fn new(label: Label, finger: Option<gdk::EventSequence>, event: &gdk::Event) -> Option<Self> {
+        let from = event.position()?;
         let all = gestures(label.upcast_ref());
         let drag = all.iter().find_map(|g| g.downcast_ref::<GestureDrag>())?;
         let click = all.iter().find_map(|g| g.downcast_ref::<GestureClick>())?;
@@ -65,12 +69,13 @@ impl Quiet {
         let reads = click.connect_pressed(move |_, n, x, y| read.set(Some((n, x, y))));
         Some(Self {
             finger,
+            from,
             drag: drag.clone(),
             click: click.clone(),
             blocked,
             reads: Some(reads),
             press,
-            label,
+            _label: label,
         })
     }
 
@@ -80,11 +85,9 @@ impl Quiet {
         let Some((n, x, y)) = self.press.get().filter(|_| self.click.is_recognized()) else {
             return;
         };
-        let at = event
-            .position()
-            .and_then(|(x, y)| photo::widget_point(self.label.upcast_ref(), x, y));
-        let near = at.is_some_and(|[to_x, to_y]| (to_x - x).hypot(to_y - y) <= PAN);
-        if near {
+        let (from_x, from_y) = self.from;
+        let near = |(to_x, to_y): (f64, f64)| (to_x - from_x).hypot(to_y - from_y) <= PAN;
+        if event.position().is_some_and(near) {
             self.drag.emit_by_name::<()>("drag-begin", &[&x, &y]);
             self.click.emit_by_name::<()>("pressed", &[&n, &x, &y]);
         }
@@ -171,7 +174,7 @@ pub(in crate::desktop) fn watch(window: &Window) {
                         std::iter::successors(Some(label.clone().upcast()), Widget::parent);
                     around.any(|w| takes(&w, touch))
                 });
-                quiet.replace(label.and_then(|label| Quiet::new(label, finger)));
+                quiet.replace(label.and_then(|label| Quiet::new(label, finger, event)));
             }
             ButtonRelease | TouchEnd if held() => {
                 let quiet = quiet.take();
