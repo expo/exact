@@ -624,6 +624,12 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
       && owner.presentedViewController == nil";
     for (name, original, replacement, failure) in [
         (
+            "late_sheet_layout",
+            "if needsFirstLayout {",
+            "if false {",
+            "the first sheet layout left the window width for the next revision",
+        ),
+        (
             "disabled",
             " & ~SceneFlag.disabled",
             "",

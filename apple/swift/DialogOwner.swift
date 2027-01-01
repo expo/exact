@@ -14,6 +14,7 @@ import UIKit
       let node = host.snapshot?.node(id), node.generation == generation,
       let content = controller.viewIfLoaded
     else { return }
+    let opening = controller.needsFirstLayout
     let result: Int32?
     if content.window == nil {
       // A covered sheet retains its allocation until UIKit releases its presenter.
@@ -33,8 +34,9 @@ import UIKit
       if result != nil { controller.lastLayout = (content.bounds.size, safe) }
     }
     guard let result else { return }
-    if result < 0 { host.refuse(host.sessionError()) }
-    if result > 0 { host.take(resizingDialog: resizing) }
+    if result < 0 { return host.refuse(host.sessionError()) }
+    // Even an unchanged sample can release a reply that waited for the first layout.
+    if result > 0 || opening { host.take(resizingDialog: resizing) }
   }
 }
 

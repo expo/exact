@@ -508,6 +508,12 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "an applied frame must end the earlier refusal and keep its own",
         ),
         (
+            "take_before_sheet_layout",
+            "      if dialogues.awaitingSheetLayout { return drainImmediateCommands() }\n",
+            "",
+            "a reply took the revision before the sheet had a width",
+        ),
+        (
             "take_stale_refusal",
             "      publication.unapplied = !accepted\n",
             "",

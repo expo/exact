@@ -464,7 +464,13 @@ func runTestIdentifierCursorProbes() {
     s.session = UnsafeMutableRawPointer(bitPattern: 0x6014)
     s.onApplyRevision = { _ in throw NSError(domain: "blocked revision", code: 1) }
     nextTakeRevision = UnsafeMutableRawPointer(bitPattern: 0x7103)
+    s.dialogues.awaitingSheetLayout = true
     s.take()
+    check(nextTakeRevision != nil, "a reply took the revision before the sheet had a width")
+    check(s.hapticDrains == 1, "waiting for sheet layout deferred immediate feedback")
+    s.dialogues.awaitingSheetLayout = false
+    s.take()
+    check(nextTakeRevision == nil, "measuring the sheet left the reply pending")
     let drains = s.hapticDrains
     s.onCompleteCommands = { _ in check(false, "blocked take consumed the outer commands") }
     s.take()

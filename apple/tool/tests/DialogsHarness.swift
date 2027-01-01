@@ -240,6 +240,23 @@ struct DialogsMain {
     check(host.refusals.isEmpty, "sheet configuration refused")
   }
 
+  static func checkOpeningSheetLayout() {
+    final class OpeningSheet: DialogHost.ContentController {
+      override var isBeingPresented: Bool { true }
+    }
+    let sheet = OpeningSheet()
+    sheet.modalPresentationStyle = .pageSheet
+    sheet.view = UIView(frame: CGRect(x: 0, y: 0, width: 653, height: 284))
+    var width: CGFloat = 951
+    sheet.report = { panel, _ in
+      width = panel.view.bounds.width
+      panel.lastLayout = (panel.view.bounds.size, panel.view.safeAreaInsets)
+    }
+    sheet.viewSafeAreaInsetsDidChange()
+    sheet.viewDidLayoutSubviews()
+    check(width == 653, "the first sheet layout left the window width for the next revision")
+  }
+
   /// A sheet can be larger than its dialog. The dialog's surface continues through it.
   static func checkSheetGround() {
     let host = makeSheet()
@@ -513,6 +530,7 @@ struct DialogsMain {
 
   static func main() {
     checkSheet()
+    checkOpeningSheetLayout()
     checkSheetGround()
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)

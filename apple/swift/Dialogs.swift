@@ -304,6 +304,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   var waitingForRow: SheetOpener?
   var moving: Bool { controllers.values.contains { $0.isBeingPresented || $0.isBeingDismissed } }
+  var awaitingSheetLayout: Bool {
+    presented.keys.contains { (controllers[$0] as? ContentController)?.needsFirstLayout == true }
+  }
   /// No dialog is opening, closing or waiting to do so.
   var settled: Bool {
     !moving && pendingShowOrder.isEmpty && replacing.isEmpty
@@ -338,6 +341,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     var report: ((ContentController, Bool) -> Void)?
     private var pending = false
 
+    var needsFirstLayout: Bool {
+      lastLayout == nil && report != nil && isBeingPresented && modalPresentationStyle == .pageSheet
+    }
+
     // Coalesce callbacks from the same layout. A scene application may start the next one.
     func scheduleReport() {
       guard report != nil, !pending else { return }
@@ -353,6 +360,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       super.viewDidLayoutSubviews()
       if let content = viewIfLoaded as? SceneContent, let host = content.host {
         paintFitSheet(host, UInt32(content.tag))
+      }
+      if needsFirstLayout {
+        pending = false
+        report?(self, false)
+        if lastLayout == nil { scheduleReport() }
+        return
       }
       guard let lastLayout, !isBeingPresented, presentedViewController == nil,
         lastLayout != (view.bounds.size, view.safeAreaInsets)

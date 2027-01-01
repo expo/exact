@@ -112,6 +112,11 @@ extension SessionView {
       rearmWakeIfClock()
       return
     }
+    #if ALERTS
+      // A reply can arrive before UIKit lays out the sheet. Its revision would
+      // hold the window width until presentation ends and we can acknowledge it.
+      if dialogues.awaitingSheetLayout { return drainImmediateCommands() }
+    #endif
     beginHatchBorrow(self)
     defer { endHatchBorrow(self) }
     fieldCompletionDidRun(session)
