@@ -63,6 +63,8 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     private var places = 0
     /** Until when the canvas draws the page itself. */
     private var until = 0L
+    /** How often the renderer has refused a whole frame since the last one. */
+    private var refusals = 0
 
     private val clock = Choreographer.getInstance()
     // A message that waits for no layout, as the window can have asked for one.
@@ -185,6 +187,16 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** The window system has a whole frame, before the window's next one. */
     fun show() {
         shows = true
+        refusals = 0
+    }
+
+    /**
+     * The renderer found something that it cannot show in a whole frame. Mostly that stays for as long as the page does, so
+     * it is asked after twice as long each time.
+     */
+    fun refused() {
+        leave(CALM_MS shl refusals)
+        refusals = minOf(refusals + 1, 3)
     }
 
     /** Has the canvas draw the page from its next frame on, and for so long. */
@@ -237,11 +249,11 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     }
 
     /** Whether the renderer can draw all that the page shows. It cannot stretch or fade what the host does. */
-    private fun isPlain(): Boolean {
+    fun isPlain(): Boolean {
         val scene = host.scene
         return (!host.edges.active || host.edges.stretches(host.activeScrollId)) &&
             host.gestures.hiddenReorderRowId == 0 &&
-            !(ExactPredictiveBack.ENABLED && host.predictiveBack?.isActive == true) &&
+            !(ExactPredictiveBack.ENABLED && host.predictiveBack?.isActive == true && !scene.uniform.previews(host)) &&
             !(EXIT_MOTION && scene.exits.running) &&
             !(SHARED_ELEMENTS && scene.shared.flying) &&
             !(TEXT_SELECTION && scene.isSelecting) &&

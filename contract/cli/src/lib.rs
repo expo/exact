@@ -120,7 +120,7 @@ pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
 mod properties;
 mod publication;
-pub use publication::{publish_plan, publish_plan_output};
+pub use publication::{cost_path, costs_path, publish_plan, publish_plan_output, request_costs};
 mod reach;
 mod rust;
 mod shader;
@@ -263,8 +263,7 @@ impl From<BakeRunError> for BakeError {
         BakeError::Runner(e)
     }
 }
-/// The viewport the lint lays the first frame out at: a phone, in points.
-pub const LINT_VIEWPORT: (f32, f32) = (390.0, 844.0);
+pub use contract_lower::LINT_VIEWPORT;
 /// A related authored location, with its own independently resolved file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RelatedLocation {

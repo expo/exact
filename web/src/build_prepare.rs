@@ -96,25 +96,40 @@ pub(crate) fn prepare_for(
     census.development = options.development;
     let mut local = None;
     let mut local_map = None;
+    let mut original = None;
+    let mut kept = 0;
     let (source, installed, layout_warnings) = if let Some((source, installed)) = checked {
         (source, installed, Vec::new())
     } else {
         let entry = app.join("app.contract");
         let compiling = census.edit_only.then(edit_timing::start).flatten();
-        let (source, warnings) = compile_publication_warned(&entry, census, session.as_deref_mut())
-            .map_err(|errors| {
-                let session = session.as_deref().or(census.compile_session.as_ref());
-                errors
-                    .into_iter()
-                    .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
-                    .collect::<Vec<_>>()
-            })?;
+        let compiled = compile_publication_warned(&entry, census, session.as_deref_mut());
+        if let Some(session) = session.as_deref_mut().or(census.compile_session.as_mut()) {
+            kept = session.trim_for_web_publication();
+        }
+        let (mut source, warnings) = compiled.map_err(|errors| {
+            let session = session.as_deref().or(census.compile_session.as_ref());
+            errors
+                .into_iter()
+                .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
+                .collect::<Vec<_>>()
+        })?;
         finish_edit(
             compiling,
             "compile source",
             || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
         );
+        original = source.1.take_unpruned();
         (&*local.insert(source), &mut local_map, warnings)
+    };
+    let check_only = census.check_only;
+    let begin = || {
+        contract_syntax::progress::phase("web_prepare", || {
+            [
+                ("nodes", source.0.nodes.len()),
+                ("check_only", usize::from(check_only)),
+            ]
+        })
     };
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
@@ -131,7 +146,13 @@ pub(crate) fn prepare_for(
         known_values::decides(&plan).then_some(source)
     };
     let publishes = !options.development && !census.check_only;
-    if let Some(unpruned) = (source.1.unpruned()).or_else(|| publishes.then(settles)?) {
+    let full = original.as_deref().or_else(|| source.1.unpruned());
+    let large = !check_only && full.unwrap_or(source).0.nodes.len() > 16_384;
+    if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
+        // Checking the omitted arms can itself project the entire site.
+        if large {
+            exact_op::memory::release();
+        }
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
@@ -155,7 +176,7 @@ pub(crate) fn prepare_for(
             )
         };
         if let Err(errors) = check(unpruned) {
-            if source.1.unpruned().is_none() {
+            if full.is_none() {
                 return Err(errors);
             }
             // The page can depend on state that its emitted plan has outside the condition.
@@ -165,6 +186,14 @@ pub(crate) fn prepare_for(
         }
         *installed = None;
     }
+    drop(original);
+    if !check_only {
+        if large {
+            exact_op::memory::release();
+        }
+        publication_memory(source.0.nodes.len(), kept);
+    }
+    let preparing = begin();
     // Admission, emission and refusal ranges must use the same installed names.
     let (plan, map) = source;
     let reading = census.edit_only.then(edit_timing::start).flatten();
@@ -190,7 +219,7 @@ pub(crate) fn prepare_for(
         !(census.check_only || options.development),
         census.jobs.clone(),
     );
-    let mut prepare = |census: &mut census::Census, entries| {
+    let mut prepare = |census: &mut census::Census, entries, preparing| {
         prepare_inner(
             options,
             census,
@@ -205,9 +234,10 @@ pub(crate) fn prepare_for(
             manifest,
             &publication,
             &mut lookup,
+            preparing,
         )
     };
-    let mut result = prepare(census, cold_entries);
+    let mut result = prepare(census, cold_entries, preparing);
     // A shell with no large route views keeps the ordinary cached script, byte for byte.
     let unsplit_shell = result.is_ok() && census.shell_codec.is_some() && census.regions.is_none();
     if unsplit_shell
@@ -216,50 +246,16 @@ pub(crate) fn prepare_for(
     {
         // The deferred draft has no publication effects. Re-emit through the
         // full session with a fresh census so a refusal cannot change its bytes.
-        let previous = std::mem::take(census);
-        let reason = if let Some(((site, _, _), refusal)) = previous.refusals.first_key_value() {
+        let reason = if let Some(((site, _, _), refusal)) = census.refusals.first_key_value() {
             format!("{} ({site})", refusal.message)
         } else if let Err(refusal) = &result {
             refusal.message.clone()
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
-        census.title = previous.title;
-        census.lang = previous.lang;
-        census.edit_scheme = previous.edit_scheme;
-        census.check_only = previous.check_only;
-        census.dev_previews = previous.dev_previews;
-        census.jobs = previous.jobs;
-        census.offline = previous.offline;
-        census.surfaces = previous.surfaces;
-        census.outer_fit = previous.outer_fit;
-        census.prepare_requests = previous.prepare_requests;
-        census.asset_cache = previous.asset_cache;
-        census.app_bundle = previous.app_bundle;
-        census.app_code = previous.app_code;
-        census.dev_site = previous.dev_site;
-        census.agent_manifest = previous.agent_manifest;
-        census.test_hooks = previous.test_hooks;
-        census.session_selection = previous.session_selection;
-        census.compile_session = previous.compile_session;
-        #[cfg(test)]
-        {
-            census.omit = previous.omit;
-            census.first_expression_refusal = previous.first_expression_refusal;
-            census.seed_release_omissions = previous.seed_release_omissions;
-            census.publication_work = previous.publication_work;
-            census.scan_route_patterns = previous.scan_route_patterns;
-        }
-        let mut entries = ColdEntries::Full;
-        if unsplit_shell && previous.dev_split {
-            // The next builds of the session print the shell as `cold_entries` says and can take
-            // this site (LLP 1243.001 D5), but not the draft.
-            entries = cold_entries;
-            if let Some(site) = &mut census.dev_site {
-                site.forget();
-            }
-        }
-        result = prepare(census, entries);
+        let entries = reset_for_retry(census, unsplit_shell, cold_entries);
+        drop(result);
+        result = prepare(census, entries, begin());
         if let (Ok(prepared), false) = (&mut result, unsplit_shell) {
             prepared.warnings.push(Diagnostic::new(
                 diagnostic::REGION_FALLBACK,
@@ -308,6 +304,64 @@ pub(crate) fn prepare_for(
             Err(errors)
         }
     }
+}
+
+fn publication_memory(nodes: usize, kept: usize) {
+    use contract_syntax::progress;
+    if progress::asked() {
+        let mut fields = format!(r#""boundary":"web_publish","nodes":{nodes},"kept":{kept}"#);
+        if let Some((live, footprint)) = exact_op::memory::usage() {
+            fields.push_str(&format!(
+                r#","live_bytes":{live},"footprint_bytes":{footprint}"#
+            ));
+        }
+        progress::write(&fields);
+    }
+}
+
+// Drop the draft's projection and inspector before emitting the full session.
+fn reset_for_retry(
+    census: &mut census::Census,
+    unsplit_shell: bool,
+    cold_entries: ColdEntries,
+) -> ColdEntries {
+    let previous = std::mem::take(census);
+    census.title = previous.title;
+    census.lang = previous.lang;
+    census.edit_scheme = previous.edit_scheme;
+    census.check_only = previous.check_only;
+    census.dev_previews = previous.dev_previews;
+    census.jobs = previous.jobs;
+    census.offline = previous.offline;
+    census.surfaces = previous.surfaces;
+    census.outer_fit = previous.outer_fit;
+    census.prepare_requests = previous.prepare_requests;
+    census.asset_cache = previous.asset_cache;
+    census.app_bundle = previous.app_bundle;
+    census.app_code = previous.app_code;
+    census.dev_site = previous.dev_site;
+    census.agent_manifest = previous.agent_manifest;
+    census.test_hooks = previous.test_hooks;
+    census.session_selection = previous.session_selection;
+    census.compile_session = previous.compile_session;
+    #[cfg(test)]
+    {
+        census.omit = previous.omit;
+        census.first_expression_refusal = previous.first_expression_refusal;
+        census.seed_release_omissions = previous.seed_release_omissions;
+        census.publication_work = previous.publication_work;
+        census.scan_route_patterns = previous.scan_route_patterns;
+    }
+    let mut entries = ColdEntries::Full;
+    if unsplit_shell && previous.dev_split {
+        // The next builds of the session print the shell as `cold_entries` says and can take
+        // this site (LLP 1243.001 D5), but not the draft.
+        entries = cold_entries;
+        if let Some(site) = &mut census.dev_site {
+            site.forget();
+        }
+    }
+    entries
 }
 
 pub(crate) fn lower_plan(

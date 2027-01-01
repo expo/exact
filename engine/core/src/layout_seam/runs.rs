@@ -189,13 +189,13 @@ impl Runs {
             self.list[first].size = points(room_units(style.height));
         }
         if kind == LayoutKind::Image {
-            self.list[first].image =
-                Some([style.width, style.height].map(|v| points(room_units(v))));
+            let sides = [style.width, style.height].map(|v| points(room_units(v)));
+            self.list[first].image = Some((element, sides));
         }
         let [before, after] = run_room(kind, style).map(|[border, padding]| border + padding);
         // The first of several texts is at the start side of the element only if they read in its
         // direction. One text can have one direction for the rooms of all elements around it.
-        let own = style.direction == crate::style_ir::Direction::Rtl;
+        let (runs, own) = (own, style.direction == crate::style_ir::Direction::Rtl);
         let reads = |i: usize| reads_left(self.list[i].text.chars()) == Some(own);
         let turned = match first == last || (reads(first) && reads(last)) {
             true => own,
@@ -226,6 +226,19 @@ impl Runs {
             stays && space == own
         };
         let (start, lead) = if moves { (start, own) } else { (first, turned) };
+        if kind != LayoutKind::Image && before + after > 0 {
+            let room = if own {
+                [after, before]
+            } else {
+                [before, after]
+            };
+            self.list[runs.start].elements.push(RunElement {
+                runs,
+                room: room.map(points),
+                turned: own,
+                at: [start, last],
+            });
+        }
         let sides = [
             (first, start, 0, before, lead),
             (last, last, 1, after, turned),
