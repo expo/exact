@@ -8,6 +8,7 @@ use crate::{
 };
 use exact_trust::{
     sha256_bytes, verify_update, RingEd25519Verifier, RootMetadata, TrustError, TrustState,
+    VerifierPolicy,
 };
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -251,7 +252,11 @@ fn admit(
     at: u64,
 ) -> Result<exact_trust::VerifiedOutcome> {
     check_reach(state.root_version, &metadata.root_chain)?;
-    authenticate(state, metadata, at).map_err(|error| match error {
+    let policy = VerifierPolicy::app(state.targets_seq_floor);
+    authenticate(state, metadata, at, policy).map_err(|error| match error {
+        Error::Trust(TrustError::SequenceRange { seq, end }) => Error::Envelope(format!(
+            "the candidate has sequence {seq}, and an installed app takes none from {end} until the root is renewed. Sign it again with exact sign, which chooses the sequence"
+        )),
         Error::Trust(TrustError::ChainTooLong { steps, max }) => Error::Envelope(format!(
             "the candidate names {steps} roots, and an installed app accepts no more than {max}. Sign it again with exact sign"
         )),
@@ -263,6 +268,7 @@ fn authenticate(
     state: &TrustState,
     metadata: &SignedUpdateMetadata,
     at: u64,
+    policy: VerifierPolicy,
 ) -> Result<exact_trust::VerifiedOutcome> {
     let chain: Vec<_> = metadata.root_chain.iter().map(String::as_bytes).collect();
     verify_update(
@@ -272,7 +278,7 @@ fn authenticate(
         metadata.timestamp.as_deref().map(str::as_bytes),
         metadata.targets.as_bytes(),
         &RingEd25519Verifier,
-        Default::default(),
+        policy,
     )
     .map_err(|e| Error::Trust(e.error))
 }
@@ -297,7 +303,8 @@ fn historical(
     if issued > now {
         return Err(Error::Schema("recovery snapshot is dated in the future"));
     }
-    authenticate(state, meta, issued)
+    // It can be from before the root version limited the sequence. Its successor is checked.
+    authenticate(state, meta, issued, Default::default())
 }
 
 fn content(
@@ -334,7 +341,7 @@ fn check_advance(
         return Err(Error::Schema("candidate must follow the recovery sequence"));
     }
     check_history(&prior.root_chain, &metadata.root_chain)?;
-    authenticate(&verified.next_state, metadata, now)?;
+    authenticate(&verified.next_state, metadata, now, Default::default())?;
     Ok(())
 }
 
@@ -537,7 +544,7 @@ pub fn compare_with(
         files = content(&src, &new, Some(temp.path()))?;
         record::sync_dir(&temp.path().join("blobs"))?;
         record::write_bytes(&temp.path().join("candidate.json"), &bytes)?;
-        authenticate(&state, signed.as_ref().unwrap(), clock()?)?;
+        admit(&state, signed.as_ref().unwrap(), clock()?)?;
         // create_dir reserves this exact destination even against a second writer.
         fs::create_dir(&out)?;
         if let Err(e) = fs::rename(temp.path().join("blobs"), out.join("blobs")) {

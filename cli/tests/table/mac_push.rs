@@ -379,7 +379,7 @@ fn restart(cancel: bool) {
     run("check macos");
     run("build macos --release --out installed");
     fs::write(dir.join("app.contract"), source.replace("Before", "After")).unwrap();
-    run("push macos --against installed/Reader.app --keys private/release --commit second --sequence 2 --out origin");
+    run("push macos --against installed/Reader.app --keys private/release --commit second --out origin");
     let mut files = BTreeMap::from([(
         "/update.json".to_owned(),
         fs::read(dir.join("origin/update.json")).unwrap(),

@@ -67,6 +67,15 @@ pub fn renew(request: &Request) -> Outcome {
             "Root {version} is valid for 90 days. Copy the new delivery.json from the keys folder into the app. Copy these files from there to the release keys folder that signs updates, and leave its sequence file alone: {}. Then publish a release, which takes installed apps to this root. Back up roots.json.",
             files.join(", ")
         );
+        match done.above_old_keys {
+            Some((next, true)) => text.push_str(&format!(
+                " The next release takes sequence {next}. The old release keys sign nothing from there on for an app. They still sign for an app that has not taken a release under this root."
+            )),
+            Some((next, false)) => text.push_str(&format!(
+                " This stream has sequences above the range of root {version}, so new release keys open none that the old keys could not use. If the old keys were stolen, ship a new binary with \"targets_seq_floor\": {next} in delivery.json."
+            )),
+            None => {}
+        }
         if request.flag("new-root-key") {
             text.push_str(&format!(
                 " Keep root.{version}.pk8 offline. It signs the next renewal."
@@ -83,7 +92,10 @@ pub fn renew(request: &Request) -> Outcome {
             ));
         }
         Ok(Outcome {
-            result: json!({"bootstrap": "delivery.json", "root_version": version, "release_files": files}),
+            result: json!({
+                "bootstrap": "delivery.json", "root_version": version, "release_files": files,
+                "next_sequence": done.above_old_keys.filter(|next| next.1).map(|next| next.0)
+            }),
             text,
             ..Outcome::default()
         })
@@ -128,6 +140,15 @@ pub(super) fn root_warning(
     expiry_warning(newest.iter().min_by_key(|root| root.expires_at)?)
 }
 
+/// Warns that an app cannot fall back from this release to the one before.
+pub(super) fn range_warning(signed: &signer::Signed) -> Option<Diagnostic> {
+    signed.new_range.then(|| {
+        Diagnostic::new(ids::CHECK_WARNING, format!("Sequence {} starts a new range, so no app falls back from this release to an earlier update, which a stolen key can have signed. If it fails, an app starts the release in its binary. An app whose binary cannot read the saved data has nothing to fall back to. Test this release on such a binary before you publish it.", signed.sequence))
+            .actual("update.json")
+            .fix(super::help::step("sign", "Review the signing inputs"))
+    })
+}
+
 /// Warns of a root that has run out or has less than 30 days left.
 pub(super) fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -151,21 +172,23 @@ fn app_root(app: &Path) -> Option<(String, exact_trust::RootMetadata)> {
 
 pub fn sign(request: &Request) -> Outcome {
     offline(request, |manifest, now| {
-        let sequence = request.integer("sequence").unwrap() as u64;
-        let root = signer::sign(
+        let signed = signer::sign(
             &request.cwd.join(request.string("keys").unwrap()),
             &request.path("bootstrap").unwrap(),
             &request.cwd.join(manifest),
             request.string("sha256").unwrap(),
-            sequence,
+            request.integer("sequence").map(|sequence| sequence as u64),
             request.string("commit").unwrap(),
             now,
         )?;
+        let sequence = signed.sequence;
         let path = manifest.with_file_name("update.json");
+        let mut findings = Vec::from_iter(range_warning(&signed));
+        findings.extend(root_warning(request, &[signed.root], true));
         Ok(Outcome {
             result: json!({"update": path, "sequence": sequence}),
             text: format!("Signed sequence {sequence} in {}.", path.display()),
-            findings: root_warning(request, &[root], true).into_iter().collect(),
+            findings,
             ..Outcome::default()
         })
     })

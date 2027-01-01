@@ -1,0 +1,11 @@
+--- a/delivery/src/store.rs
++++ b/delivery/src/store.rs
+@@ -1198,7 +1198,7 @@
+         let mut held = boot.active.iter().chain(&boot.healthy);
+         if reads_both(self.embedded, current, candidate.writes)
+             || held.any(|release| {
+-                release.range() != range && reads_both(release.schema, current, candidate.writes)
++                false && release.range() != range && reads_both(release.schema, current, candidate.writes)
+             })
+         {
+             Ok(None)

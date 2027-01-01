@@ -111,7 +111,6 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
             &resources,
             &boot,
             b"shipped",
-            seq,
             &manifest,
             NEEDS,
             &only(&boot),
@@ -136,7 +135,6 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
         &resources,
         &boot,
         b"shipped",
-        5,
         &manifest,
         NEEDS,
         &only(&boot),
@@ -299,7 +297,6 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
             &resources,
             &installed,
             b"shipped",
-            sequence,
             &manifest,
             NEEDS,
             roots,
@@ -428,13 +425,12 @@ fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
             &resources,
             &boot,
             b"shipped",
-            2,
             &manifest,
             NEEDS,
             &roots,
             |held| {
                 // The signer checks its own list against the same root.
-                assert_eq!(held, prior.root_chain.last().map(String::as_str));
+                assert_eq!(held, Some((1, prior.root_chain[0].as_str())));
                 signatures.set(1);
                 Ok(signed(&f, 2, &manifest))
             },
@@ -487,7 +483,6 @@ fn a_release_that_several_roots_verify_counts_for_the_oldest() {
                 &resources,
                 &boot,
                 b"shipped",
-                2,
                 &manifest,
                 NEEDS,
                 roots,
@@ -559,7 +554,6 @@ fn a_check_refuses_a_chain_that_starts_too_late_as_the_publication_does() {
             &resources,
             &boot,
             b"shipped",
-            2,
             &manifest,
             NEEDS,
             &roots,

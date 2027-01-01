@@ -751,6 +751,56 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
         "fetches it from the origin again",
     ),
     (
+        "no cap under a root",
+        &[
+            ("  if (rangeOf(seq) > last) throw", "  if (false) throw"),
+        ],
+        "a renewal after a stolen key",
+    ),
+    (
+        "recovery of another range",
+        &[
+            ("    const sameRange = (rel) => rel && rangeOf(rel.sequence) === rangeOf(seq);\n", "    const sameRange = (rel) => rel;\n"),
+            ("    if (st.fallback && !(st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) {\n", "    if (false) {\n"),
+        ],
+        "a renewal after a stolen key",
+    ),
+    (
+        "stored fallback of another range kept",
+        &[
+            ("    if (st.fallback && !(st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) {\n", "    if (false) {\n"),
+        ],
+        "a fallback of another range",
+    ),
+    (
+        "range alone refuses the recovery release",
+        &[
+            ("      if (older && readsBoth(older, current, schema.writes)) return null;\n", ""),
+        ],
+        "a recovery release starts without a fallback",
+    ),
+    (
+        "launch refuses the recovery release without a fallback",
+        &[
+            ("return !st.fallback || (await", "return (await"),
+        ],
+        "a recovery release starts without a fallback",
+    ),
+    (
+        "stored floor opens its range",
+        &[
+            ("rangeOf(embedded));", "rangeOf(st.targetsSeqFloor));"),
+        ],
+        "an embedded floor above the range",
+    ),
+    (
+        "timestamp floor survives new keys",
+        &[
+            ("  const floor = disjoint ? 0 : st.timestampSeqFloor;", "  const floor = st.timestampSeqFloor;"),
+        ],
+        "a renewal after a stolen key",
+    ),
+    (
         "collection drops pins of open sessions",
         &[
             ("if (live && tab !== self && !live.has(tab)) {", "if (tab !== self) {"),

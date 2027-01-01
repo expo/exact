@@ -115,8 +115,8 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         out
     };
     let digest = format!("{:x}", Sha256::digest(&manifest));
-    let sign = |folder: &str, seq: u32| {
-        format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}")
+    let sign = |folder: &str| {
+        format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --commit r")
     };
     pass("keys config.json --out private");
     std::fs::copy(
@@ -124,8 +124,10 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         dir.0.join("shipped.json"),
     )
     .unwrap();
-    pass(&sign("prior", 1));
-    pass("keys renew shipped.json --keys private --new-root-key");
+    let first = pass(&sign("prior"));
+    assert_eq!(first.result["sequence"], 1);
+    let kept = pass("keys renew shipped.json --keys private --new-root-key");
+    assert!(kept.result["next_sequence"].is_null(), "{}", kept.result);
     let renewed =
         pass("keys renew private/delivery.json --keys private --new-release-keys --signed-head");
     assert_eq!(renewed.result["root_version"], 3);
@@ -133,7 +135,34 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         renewed.result["release_files"],
         serde_json::json!(["release/roots.json", "release/targets.3.pk8"])
     );
-    pass(&sign("next", 2));
+    // Root 3 has new release keys, so it starts its own range.
+    let next = 3u64 << 40;
+    assert_eq!(renewed.result["next_sequence"], next);
+    assert!(
+        renewed.text.contains(&format!("takes sequence {next}")),
+        "{}",
+        renewed.text
+    );
+    let low = run(&format!("{} --sequence 2", sign("next")));
+    assert!(
+        low.findings[0]
+            .message
+            .contains(&format!("Root 3 now opens {next} to")),
+        "{}",
+        low.findings[0].message
+    );
+    let signed = run(&sign("next"));
+    assert_eq!(signed.verdict, Verdict::Pass, "{:?}", signed.findings);
+    assert_eq!(signed.result["sequence"], next);
+    let [warning] = &signed.findings[..] else {
+        panic!("{:?}", signed.findings)
+    };
+    assert_eq!(warning.severity, exact_diag::Severity::Warning);
+    assert!(
+        warning.message.contains("no app falls back"),
+        "{}",
+        warning.message
+    );
     let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
     let check = pass(&format!("push --check {pair}/manifest.json"));
     let expect = check.result["comparison"].as_str().unwrap();
@@ -182,7 +211,7 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     let day = head.issued_at + 2 * 86_400;
     assert_eq!(
         host.stage_metadata_json(&update, day).unwrap().0.sequence,
-        2
+        next
     );
 
     // Without the renewal's record the release would strand this install.
@@ -192,7 +221,7 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     roots.remove(1);
     let record = dir.0.join("private/release/roots.json");
     std::fs::write(record, serde_json::to_vec(&roots).unwrap()).unwrap();
-    let refused = run(&sign("next", 3));
+    let refused = run(&sign("next"));
     assert_eq!(refused.findings[0].id, "sign.refused");
     assert!(refused.findings[0]
         .message

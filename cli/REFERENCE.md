@@ -6053,6 +6053,13 @@ Its result, when it passes:
     "bootstrap": {
       "type": "string"
     },
+    "next_sequence": {
+      "description": "The first sequence of a release under new release keys. Null if the keys stay or the root opens none above theirs.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "release_files": {
       "items": {
         "type": "string"
@@ -6066,7 +6073,8 @@ Its result, when it passes:
   "required": [
     "bootstrap",
     "root_version",
-    "release_files"
+    "release_files",
+    "next_sequence"
   ],
   "type": "object"
 }
@@ -6077,7 +6085,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6087,7 +6095,7 @@ Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Above the last signed value.
+  --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -6131,7 +6139,7 @@ Target: none.
 Arguments:
   --against <string>  optional. iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  optional. Release keys folder.
-  --sequence <integer>  optional. Next sequence.
+  --sequence <integer>  optional. Default: the next.
   --commit <string>  optional. Source revision.
   --set <path>  optional. Release set JSON.
   --ios-build <string>  optional. Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.

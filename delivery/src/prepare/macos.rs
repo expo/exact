@@ -235,27 +235,23 @@ fn saved_states(
 }
 
 /// Serialize writers across sequence reservation and replacement of the head. `sign` gets the
-/// newest root of the published release. It can read a later list than `roots`, and must refuse
-/// one whose chain does not reach that root.
+/// sequence and the newest root of the published release, and must sign above that sequence. It
+/// can read a later list than `roots`, and must refuse one whose chain does not reach that root.
 pub fn publish_mac(
     origin: &Path,
     resources: &Path,
     installed: &DeliveryBootstrap,
     shipped: &[u8],
-    sequence: u64,
     manifest: &BundleManifest,
     needs: PlanNeeds,
     roots: &RootList,
-    sign: impl FnOnce(Option<&str>) -> Result<Vec<u8>>,
+    sign: impl FnOnce(Option<(u64, &str)>) -> Result<Vec<u8>>,
 ) -> Result<String> {
     let _lock = record::transaction(origin)?;
     let candidate = fs::read(resources.join(FEATURE_HOSTS[0].asset))?;
     let candidate = (manifest, &candidate[..]);
     let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
-    if prior.as_ref().is_some_and(|(last, _)| *last >= sequence) {
-        return Err(invalid("choose a sequence above the published Mac release"));
-    }
-    let signed = sign(prior.as_ref().map(|(_, held)| held.as_str()))?;
+    let signed = sign(prior.as_ref().map(|(last, held)| (*last, held.as_str())))?;
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

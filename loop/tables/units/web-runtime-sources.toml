@@ -11,6 +11,7 @@ paths = [
     "web/src",
     "web/tests/control-input-caret.test.mjs",
     "web/tests/delivery.test.mjs",
+    "web/tests/delivery-harness.mjs",
     "web/tests/fetch-policy.test.mjs",
     "web/tests/route-loading/non-precommit-protocol.test.mjs",
     "web/tests/search-param-query.test.mjs",

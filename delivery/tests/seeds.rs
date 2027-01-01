@@ -537,6 +537,51 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "store::tests::one_published_root_chain_serves_every_install_that_holds_one_of_its_roots",
         "3 served [garbage 3 4]: expected Malformed",
     ),
+    (
+        "seeded_opens_every_sequence_to_a_root",
+        "stolen_key::a_recovery_release_replaces_the_thief_and_never_falls_back_to_it",
+        "root 1 must refuse",
+    ),
+    (
+        "seeded_opens_the_range_of_the_stored_floor",
+        "stolen_key::a_binary_that_names_higher_numbers_keeps_its_stream_open",
+        "the stored floor must open nothing",
+    ),
+    (
+        "seeded_falls_back_to_another_range",
+        "stolen_key::a_recovery_release_replaces_the_thief_and_never_falls_back_to_it",
+        "the thief's release must not come back",
+    ),
+    (
+        "seeded_keeps_a_stored_fallback_of_another_range",
+        "stolen_key::a_thief_kept_as_the_fallback_by_an_older_host_is_dropped",
+        "a stored fallback of another range must not come back",
+    ),
+    (
+        "seeded_refuses_a_recovery_for_its_range",
+        "stolen_key::a_recovery_release_is_not_refused_because_only_the_thief_reads_the_data",
+        "the range alone must not refuse the recovery release",
+    ),
+    (
+        "seeded_lowers_the_targets_floor_with_the_keys",
+        "stolen_key::a_release_key_that_returns_brings_none_of_its_old_releases_back",
+        "the release floor must outlive a change of keys",
+    ),
+    (
+        "seeded_joins_disjoint_timestamp_keys",
+        "stolen_key::new_timestamp_keys_start_again_below_the_highest_timestamp",
+        "new timestamp keys must restart, in a new binary: true",
+    ),
+    (
+        "seeded_keeps_the_timestamp_floor_of_old_keys",
+        "stolen_key::new_timestamp_keys_start_again_below_the_highest_timestamp",
+        "new timestamp keys must restart, in a new binary: false",
+    ),
+    (
+        "seeded_raises_the_boot_floor_before_trust",
+        "store::tests::a_recovery_after_a_stolen_key_survives_a_stop_after_each_write",
+        "writes must allow a second try",
+    ),
 ];
 
 fn apply(root: &Path, patch: &Path, flags: &[&str]) -> Result<(), String> {

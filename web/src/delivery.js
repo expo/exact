@@ -520,7 +520,17 @@ function timestampAdvance(st, root, tsSeq, tsSha) {
   return { seq: tsSeq, sha: tsSha, keys: legacy ? null : unionKeys(base, ids) };
 }
 
-function checkTargetsFloor(st, seq, targetsSha) {
+// The range of 2^40 sequences that holds `seq`. Root version v opens range v and those below it,
+// so whoever steals a release key cannot use up the sequences of the next root. Sequences stay
+// below 2^53 here, so 8,191 root versions open one (LLP 1193 D1).
+const RANGE = 2 ** 40;
+const rangeOf = (seq) => Math.floor(seq / RANGE);
+
+// `embedded` is the floor in the app's own delivery.json. A stream that had higher sequences
+// before this rule names one there. The stored floor does not count: a stolen key can raise it.
+function checkTargetsFloor(st, seq, targetsSha, embedded) {
+  const last = Math.max(st.rootVersion, rangeOf(embedded));
+  if (rangeOf(seq) > last) throw new Error(`targets: root ${st.rootVersion} does not open sequence ${seq}`);
   if (seq < st.targetsSeqFloor) throw new Error('targets: sequence rollback refused');
   const initialized = st.targetsSeqFloor > 0 || Boolean(st.targetsSha256);
   if (initialized && seq === st.targetsSeqFloor && st.targetsSha256 !== targetsSha) {
@@ -720,6 +730,10 @@ export function createDeliveryClient({
     st.releases ??= {};
     st.blobs ??= {};
     st.pins ??= {};
+    // A client without the rule for ranges can have kept a release of another one.
+    if (st.fallback && !(st.active && rangeOf(st.active.sequence) === rangeOf(st.fallback.sequence))) {
+      st.fallback = null;
+    }
     return st;
   }
 
@@ -790,19 +804,28 @@ export function createDeliveryClient({
   }
 
   // A candidate reads the state as last written and never regresses it; the recovery it falls
-  // back to must be intact and read both the current and the migrated state.
-  async function chooseRecovery(st, schema) {
+  // back to must be intact and read both the current and the migrated state. A stolen key can
+  // have signed a release of another range, also the running one. The candidate never falls back
+  // to it, and is not refused for the lack of it either.
+  async function chooseRecovery(st, schema, seq) {
     const current = st.persistedSchema;
     checkCandidateSchema(bootstrap, schema, current);
-    const found = await findRecovery(st, [st.stable ? st.active : null, st.fallback], current, schema.writes);
+    const sameRange = (rel) => rel && rangeOf(rel.sequence) === rangeOf(seq);
+    const held = [st.stable ? st.active : null, st.fallback].filter(sameRange);
+    const found = await findRecovery(st, held, current, schema.writes);
     if (found !== undefined) return found;
+    for (const rel of [st.active, st.fallback]) {
+      const older = rel && !sameRange(rel) && manifestOf(st, rel)?.schema;
+      if (older && readsBoth(older, current, schema.writes)) return null;
+    }
     throw new Error('install intact recovery that reads the current and migrated state');
   }
 
   // Whether the active release may migrate the state to `writes` now: its recovery is checked
-  // again, since a blob can change between staging and the launch that migrates.
+  // again, since a blob can change between staging and the launch that migrates. Without one,
+  // staging decided that the embedded release serves or that the range leaves none.
   async function migrationRecoverable(st, writes) {
-    return (await findRecovery(st, [st.fallback], st.persistedSchema, writes)) !== undefined;
+    return !st.fallback || (await findRecovery(st, [st.fallback], st.persistedSchema, writes)) !== undefined;
   }
 
   // Whether every blob of `rel` the state keeps in the cache is still there. A browser can drop
@@ -1174,7 +1197,7 @@ export function createDeliveryClient({
       st = await locked(async () => {
         const current = await loadState();
         checkTrustSnapshot(current, root, rootText);
-        checkTargetsFloor(current, seq, targetsSha);
+        checkTargetsFloor(current, seq, targetsSha, bootstrap.targets_seq_floor || 0);
         const tsNext = ts ? timestampAdvance(current, root, ts.timestampSeq, tsSha) : null;
         current.targetsSeqFloor = seq;
         current.targetsSha256 = targetsSha;
@@ -1247,7 +1270,7 @@ export function createDeliveryClient({
         }
         current.releases[manifestSha] = manifestText;
         if (current.active?.manifest_sha256 !== manifestSha) {
-          current.fallback = await chooseRecovery(current, manifest.schema);
+          current.fallback = await chooseRecovery(current, manifest.schema, seq);
           current.active = result;
           current.stable = false;
           nextActivation(current);
