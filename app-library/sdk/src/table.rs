@@ -131,7 +131,8 @@ pub(crate) fn into_raw_view(buf: Arc<SlabBuf>) -> abi::View {
     let slice = buf.bytes();
     let data = slice.as_ptr();
     let length = slice.len();
-    let handle = Arc::into_raw(buf) as usize as u64;
+    // Each export needs a distinct release handle even when two answers share the slab.
+    let handle = Box::into_raw(Box::new(buf)) as usize as u64;
     abi::View {
         handle,
         bytes: abi::Bytes { data, length },
@@ -144,9 +145,9 @@ pub(crate) fn into_raw_view(buf: Arc<SlabBuf>) -> abi::View {
 /// `handle` must be 0 or come from [`into_raw_view`] and be passed here at most once.
 pub(crate) unsafe extern "C" fn drop_view(handle: u64) {
     if handle != 0 {
-        let ptr = handle as usize as *const SlabBuf;
-        // SAFETY: `handle` came from `Arc::into_raw(buf)` in `into_raw_view`.
-        drop(unsafe { Arc::from_raw(ptr) });
+        let ptr = handle as usize as *mut Arc<SlabBuf>;
+        // SAFETY: the host returns each box allocated in into_raw_view once.
+        drop(unsafe { Box::from_raw(ptr) });
     }
 }
 
@@ -536,10 +537,9 @@ impl<T: Row> Table<T> {
         let header = Header::open(slice, T::SCHEMA_ID, T::ROW_STRIDE, T::HAS_NULL_MASK)
             .map_err(|_| ERR_TABLE)?;
         if view.handle != 0 {
-            let ptr = view.handle as usize as *const SlabBuf;
-            // SAFETY: caller guarantees `view.handle` is a live `Arc<SlabBuf>` from this library.
-            unsafe { Arc::increment_strong_count(ptr) };
-            let buf = unsafe { Arc::from_raw(ptr) };
+            let ptr = view.handle as usize as *const Arc<SlabBuf>;
+            // SAFETY: the caller holds the exported box alive during this call.
+            let buf = Arc::clone(unsafe { &*ptr });
             if buf.length != view.bytes.length || buf.bytes().as_ptr() != view.bytes.data {
                 return Err(ERR_TABLE);
             }
