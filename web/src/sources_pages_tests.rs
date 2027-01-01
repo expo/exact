@@ -82,16 +82,23 @@ fn seeded_page_hooks_need_one_live_transaction_site() {
         }
     }
     members(&mut keyed, false).unwrap();
-    let wired = wire(keyed.clone(), true, false, false).unwrap();
+    let wired = wire(keyed.clone(), true, false, false, false).unwrap();
     assert!(wired.contains("if(pageScalarGate(row,index,forced.has(family)"));
     let anchor = "if(!f.entries)return;";
     for replacement in [String::new(), anchor.repeat(2)] {
         assert!(
-            wire(keyed.replace(anchor, &replacement), true, false, false).is_err(),
+            wire(
+                keyed.replace(anchor, &replacement),
+                true,
+                false,
+                false,
+                false
+            )
+            .is_err(),
             "{anchor}"
         );
     }
-    let wired = wire(template.clone(), false, true, false).unwrap();
+    let wired = wire(template.clone(), false, true, false, false).unwrap();
     assert!(wired.contains("function releasePageApp("));
     for anchor in [
         "for(const r of resources){const enabled=r.gate();if(enabled!==r.enabled){",
@@ -103,7 +110,7 @@ fn seeded_page_hooks_need_one_live_transaction_site() {
     ] {
         for replacement in [String::new(), anchor.repeat(2)] {
             let seeded = template.replace(anchor, &replacement);
-            assert!(wire(seeded, false, true, false).is_err(), "{anchor}");
+            assert!(wire(seeded, false, true, false, false).is_err(), "{anchor}");
         }
     }
 }
@@ -493,7 +500,7 @@ if(row.count!==1||row.hasMore)throw Error('new head budget');
 #[test]
 fn seeded_page_snapshots_keep_the_committed_prefix_on_rollback() {
     let template = crate::mutation::full_transaction();
-    let runtime = wire(template, false, false, false).unwrap();
+    let runtime = wire(template, false, false, false, false).unwrap();
     let snapshot = &runtime
         [runtime.find("function snapshot(").unwrap()..runtime.find("function basis(").unwrap()];
     let check = r#"

@@ -42,6 +42,21 @@ fn single_result(is_async: bool, result: Option<&ast::TSTypeAnnotation<'_>>) -> 
         })
 }
 
+// A literal page with ordinary fields cannot forward a reader.
+fn returns_record(f: &ast::Function<'_>) -> bool {
+    let Some([ast::Statement::ReturnStatement(ret)]) =
+        f.body.as_ref().map(|b| b.statements.as_slice())
+    else {
+        return false;
+    };
+    let Some(ast::Expression::ObjectExpression(obj)) = &ret.argument else {
+        return false;
+    };
+    obj.properties.iter().all(|prop| matches!(prop,
+        ast::ObjectPropertyKind::ObjectProperty(p) if !p.computed &&
+        matches!(&p.key, ast::PropertyKey::StaticIdentifier(id) if !matches!(id.name.as_str(), "next" | "__proto__"))))
+}
+
 fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
     use oxc_ast::AstKind;
     let scopes = semantic.scoping();
@@ -52,14 +67,18 @@ fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
         return false;
     }
     match semantic.nodes().kind(scopes.symbol_declaration(symbol)) {
-        AstKind::Function(f) => !f.generator && single_result(f.r#async, f.return_type.as_deref()),
+        AstKind::Function(f) => {
+            !f.generator
+                && (single_result(f.r#async, f.return_type.as_deref()) || returns_record(f))
+        }
         AstKind::VariableDeclarator(var) => {
             match var.init.as_ref().map(ast::Expression::get_inner_expression) {
                 Some(ast::Expression::ArrowFunctionExpression(f)) => {
                     single_result(f.r#async, f.return_type.as_deref())
                 }
                 Some(ast::Expression::FunctionExpression(f)) => {
-                    !f.generator && single_result(f.r#async, f.return_type.as_deref())
+                    !f.generator
+                        && (single_result(f.r#async, f.return_type.as_deref()) || returns_record(f))
                 }
                 _ => false,
             }

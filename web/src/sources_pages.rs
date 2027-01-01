@@ -21,10 +21,16 @@ pub(super) fn any_number(runtime: &mut String) -> Checked<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn page_helpers(app: bool) -> String {
+    page_runtime(app, false)
+}
+
+fn page_runtime(app: bool, streams: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
-    let runtime =
-        crate::routes::select_template(RUNTIME, "page-app", app).replace("/*page.scalar*/", SCALAR);
+    let runtime = crate::routes::select_template(RUNTIME, "page-stream", streams);
+    let runtime = crate::routes::select_template(&runtime, "page-app", app)
+        .replace("/*page.scalar*/", SCALAR);
     let measure = crate::expr::Helper::measure_value();
     let equality = crate::bindings::EQUALITY;
     format!(
@@ -132,7 +138,13 @@ pub(super) fn members(gates: &mut String, app_families: bool) -> Checked<()> {
     }
 }
 
-pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -> Checked<String> {
+pub(super) fn wire(
+    mut runtime: String,
+    keyed: bool,
+    app: bool,
+    streams: bool,
+    account: bool,
+) -> Checked<String> {
     if keyed {
         runtime.patch("if(!f.entries)return;",
             concat!(
@@ -174,7 +186,7 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         scalar,
         &format!("if(row.pageLimit)pageAnswer(row,entry,answer);else{{{scalar}}}"),
     )?;
-    let mut helpers = page_helpers(app);
+    let mut helpers = page_runtime(app, streams);
     if app {
         let login = pick(account, "entry.request.gen===accountGen&&");
         helpers.patch("/*page.login*/", login)?;

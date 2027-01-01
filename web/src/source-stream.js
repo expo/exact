@@ -15,7 +15,7 @@ function $retireSources(all=false){/*script{*/
     $retireScopes();
   }/*}else{*//*}script*/
   for (const [i,{seq,reader}] of $readers) {
-    if (all||resources[i]?.seq!==seq) {
+    if (all||(/*paged{*/i.live?!i.live():/*}else{*//*}paged*/resources[i]?.seq!==seq)) {
       $readers.delete(i);
       reader.cancel().catch(()=>{});
     }
@@ -32,7 +32,7 @@ async function $sourceResult(i, seq, value, settle){
   /*}else{*//*client{*/const iterator=value instanceof $clientReader;
   if(!iterator&&!(value instanceof ReadableStream))return settle(true,value);
   /*}else{*/if (!(value instanceof ReadableStream)) return settle(true,value);/*}client*//*}script*/
-  if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
+  if (hidden || (/*paged{*/i.live?!i.live():/*}else{*//*}paged*/resources[i]?.seq!==seq)) return value.cancel().catch(()=>{});
   let reader;
   try {
     reader=/*script{*/value/*}else{*//*client{*/iterator?value.getReader(i):/*}else{*//*}client*/value.getReader()/*}script*/;
@@ -42,7 +42,7 @@ async function $sourceResult(i, seq, value, settle){
       const {done,value}=await reader.read();
       if ($readers.get(i)?.reader!==reader) break;
       if (done) {
-        if (resources[i]?.pending) settle(false,Error("Stream ended without a reply"));
+        if (/*paged{*/i.live?resources[i.resource].active===i:/*}else{*//*}paged*/resources[i]?.pending) settle(false,Error("Stream ended without a reply"));
         break;
       }
       settle(true,value);/*iterator{*/

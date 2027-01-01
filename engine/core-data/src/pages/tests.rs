@@ -183,6 +183,7 @@ fn an_oversized_page_is_rejected_before_its_continuation_runs() {
         generation: 0,
         index: 0,
         cursor: Value::NONE,
+        previous: None,
     });
     // The shared tree counts as 2^24 - 1 nodes. The page fits on its own,
     // but the enclosing chain costs one more node.
@@ -196,6 +197,8 @@ fn an_oversized_page_is_rejected_before_its_continuation_runs() {
         |_, _, _| panic!("ran the continuation on an oversized reply"),
         &mut Constant,
         Ok(page),
+        0,
+        false,
     );
     assert!(matches!(result, Err(Trap::ValueTooLarge { .. })));
 }
