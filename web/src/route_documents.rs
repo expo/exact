@@ -39,6 +39,36 @@ pub(crate) struct Shared<'a> {
     pub(crate) literal_regions: bool,
     pub(crate) baked_stack: bool,
     pub(crate) control_sides: projection::styles::Sides,
+    /// A check lets each document go once it knows what is wrong with it ([`drops_documents`]).
+    pub(crate) drops_documents: bool,
+}
+
+/// Whether a check can let each document go before it projects the next one. The steps after the
+/// projection read the documents only to publish them, except where a split or a page's policy
+/// can still refuse the app, and where equal scripts of a release decide which page logs input.
+pub(crate) fn drops_documents(
+    plan: &plan::Plan<'_>,
+    options: &Build,
+    census: &census::Census,
+    standalone: bool,
+    snapshot: bool,
+) -> bool {
+    census.check_only
+        && standalone
+        && !snapshot
+        && !census.edit_only
+        // The request renderer compares its first HTML with the published documents.
+        && census.prepare_requests.is_none()
+        && !plan.facts.route_options.client_shell
+        && !plan.facts.replies.enabled()
+        && !(census.sdui_document || census.split_regions || census.tx_split)
+        && if census.data_regions {
+            // Every failure of this split is one of the publisher, so only the published plan
+            // needs it.
+            census.unpublished
+        } else {
+            !crate::tx_lazy::eligible_plan(plan, options, census)
+        }
 }
 
 /// What projecting routes publishes, merged in route order.
@@ -46,6 +76,7 @@ pub(crate) struct Shared<'a> {
 pub(crate) struct Out {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
+    pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
     pub(crate) mask_retries: BTreeMap<String, projection::props::artwork::Retry>,
@@ -419,6 +450,10 @@ pub(crate) fn project(
                 };
                 let script = tabs.script.and(shared_script);
                 census.tab_keys = tabs.for_script(shared_script);
+                if census.prepare_requests.is_some() && all_tabs.script.is_some() {
+                    out.request_keys
+                        .insert(file.clone(), census.tab_keys.clone());
+                }
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -688,7 +723,9 @@ pub(crate) fn project(
             None => texts::document(plan, census.lang.as_deref().filter(|_| !picker)),
         };
         // Group the finished scripts. Control hooks and launch code can differ by route.
-        if !page.activation.is_empty() && census.defer_activation() {
+        // A page of a data split without a module of its own can still wait for input.
+        let drops = shared.drops_documents && (page.activation_module || !census.data_regions);
+        if !page.activation.is_empty() && census.defer_activation() && !drops {
             out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
                 .or_default()
@@ -715,7 +752,14 @@ pub(crate) fn project(
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
-        let html = if let Some(embed) = &census.embed {
+        let html = if drops {
+            // `project_again` still asks whether two documents have the same script.
+            let script = page.activation_module && !page.activation.is_empty();
+            let digest = script.then(|| chunk_api::digest(page.activation.as_bytes()));
+            page.activation = Arc::new(digest.unwrap_or_default());
+            page.elements.clear();
+            page.activation.to_string()
+        } else if let Some(embed) = &census.embed {
             embed_build::bundle_module(plan, &page, &root_css, embed, census.app_id.as_deref())
                 .map_err(projection::unsupported)?
         } else if options.fragment.is_some() {
@@ -834,6 +878,10 @@ pub(crate) fn project(
             out.document_files.insert(file.clone());
         }
         out.files.insert(file.clone(), html.into_bytes());
+        if drops && plan.nodes.len() > build_prepare::LARGE_PLAN {
+            // The allocator would keep the most that each worker ever used.
+            exact_op::memory::release();
+        }
     }
     Ok(())
 }
@@ -1012,13 +1060,9 @@ pub(crate) fn threads(
     if sequential {
         return 1;
     }
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    #[cfg(test)]
-    let available = census
-        .publication_work
-        .available_threads
-        .unwrap_or(available);
-    census.jobs.workers(available).min(shared.routes.len() / 4)
+    census
+        .projection_workers(plan.nodes.len())
+        .min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1146,6 +1190,7 @@ impl Out {
     fn merge(&mut self, part: Self) {
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
+        self.request_keys.extend(part.request_keys);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
         self.mask_retries.extend(part.mask_retries);

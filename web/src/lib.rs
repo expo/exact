@@ -44,11 +44,11 @@ pub use build_entry::{
 mod build_inputs;
 use build_inputs::OpenStage;
 mod build_prepare;
-pub use build_prepare::ColdEntries;
 use build_prepare::{
     finish_edit, lower_plan, prepare, prepare_checked, prepare_for, prepare_recorded, Compiled,
-    ResolveInput,
+    Prepared, ResolveInput,
 };
+pub use build_prepare::{Build, ColdEntries};
 pub mod build_record;
 pub(crate) mod census;
 pub mod chunk_api;
@@ -127,6 +127,7 @@ mod read_atoms;
 pub(crate) mod recorded;
 pub(crate) mod region_tx;
 pub(crate) mod regions;
+mod reports;
 pub mod request;
 mod request_answers;
 pub(crate) mod resource;
@@ -197,45 +198,6 @@ pub use diagnostic::{build_usage, usage};
 pub use provenance::why;
 pub use tokens::{Design, SourceEdit, TokenEdit};
 pub use web_persist::TestSettings;
-
-#[derive(Clone, Debug)]
-pub struct Build {
-    pub app: PathBuf,
-    pub out: PathBuf,
-    pub development: bool,
-    /// The id of an existing mount element. The fragment never emits that id.
-    pub fragment: Option<String>,
-}
-
-#[derive(Default)]
-pub(crate) struct Prepared {
-    server: Option<Box<request::Server>>,
-    regions: Option<serde_json::Value>,
-    head_policies: Option<serde_json::Value>,
-    previews: Option<Box<preview::Deployment>>,
-    permissions_policy: Option<String>,
-    local_workers: bool,
-    reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
-    /// Authored statuses of a publication without a route table, which would carry them.
-    statuses: BTreeMap<String, u16>,
-    files: BTreeMap<String, Vec<u8>>,
-    /// The encoded plan that `files` were emitted from.
-    plan: Vec<u8>,
-    assets: assets::Cache,
-    inputs_sha256: String,
-    app_data_wasm_sha256: Option<String>,
-    app_source_maps: Option<app_data::esm::PrivateMaps>,
-    closure: serde_json::Value,
-    control_needs: BTreeMap<String, control::Needs>,
-    static_route_reasons: BTreeMap<String, native_route::Reason>,
-    route_loading: Option<route_loading::Loading>,
-    long_list_hints: BTreeMap<String, list_hint::Hint>,
-    warnings: Vec<Diagnostic>,
-    layout_warnings: Vec<String>,
-    receipt: Option<build_record::Receipt>,
-    enumerated_urls: Vec<String>,
-    lowering_witness: Option<witness::LoweringWitness>,
-}
 
 fn prepare_inner(
     options: &Build,
@@ -620,7 +582,7 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
-    texts::assets(&plan, &mut assets);
+    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
@@ -1001,6 +963,12 @@ fn prepare_inner(
         census.edit_only,
         census.paint.is_some(),
     );
+    let drops_documents =
+        route_documents::drops_documents(&plan, options, census, standalone, snapshot.is_some());
+    if drops_documents {
+        census.inspector = options.development.then(mutation::Inspector::unread);
+        census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
+    }
     let shared = route_documents::Shared {
         options,
         map,
@@ -1030,6 +998,7 @@ fn prepare_inner(
         literal_regions,
         baked_stack,
         control_sides,
+        drops_documents,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();
@@ -1078,6 +1047,7 @@ fn prepare_inner(
     let route_documents::Out {
         mut files,
         statuses,
+        request_keys,
         mut tabs_by_document,
         mut document_files,
         mut mask_retries,
@@ -1143,22 +1113,26 @@ fn prepare_inner(
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
-    let split = region_tx::TxDoc::run_splits(
-        &plan,
-        literal_regions,
-        tx_split,
-        &routes,
-        &region_links,
-        &region_scripts,
-        &tx_docs,
-        &activations,
-        &plan.facts.tab_keys,
-        &mut tabs_by_document,
-        &mut document_files,
-        &mut files,
-        census,
-        &mut import_map,
-    )?;
+    let split = if drops_documents {
+        Default::default()
+    } else {
+        region_tx::TxDoc::run_splits(
+            &plan,
+            literal_regions,
+            tx_split,
+            &routes,
+            &region_links,
+            &region_scripts,
+            &tx_docs,
+            &activations,
+            &plan.facts.tab_keys,
+            &mut tabs_by_document,
+            &mut document_files,
+            &mut files,
+            census,
+            &mut import_map,
+        )?
+    };
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1187,6 +1161,11 @@ fn prepare_inner(
     let reloads = native_route::reloads(&plan, &route_records, &split, &openers);
     let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
+        let tabs = tabs_by_document.remove(file);
+        tab_scripted.extend(tabs.is_some().then(|| file.clone()));
+        if drops_documents {
+            continue;
+        }
         let bytes = files.get_mut(file).expect("a published document exists");
         if let Some(&retry) = mask_retries
             .get(file)
@@ -1194,8 +1173,7 @@ fn prepare_inner(
         {
             projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
         }
-        if let Some(script) = tabs_by_document.remove(file) {
-            tab_scripted.insert(file.clone());
+        if let Some(script) = tabs {
             let range = import_map.get_mut(file).map(|(range, _)| range);
             tab_keys::emit(bytes, options.fragment.as_deref(), script, range);
         }
@@ -1364,7 +1342,7 @@ fn prepare_inner(
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = (census.prepare_requests.is_some())
         .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &files, &openers)
+            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
                 .map(Box::new)
         })
         .transpose()?;
@@ -1384,18 +1362,23 @@ fn prepare_inner(
                     .then(|| "404.html".into()),
             )
             .collect::<Vec<_>>();
-        Some(
-            chunk_api::policies(
-                &docs,
-                &files,
-                &import_map,
-                false,
-                plan.facts.links_wasm(),
-                plan.facts.modules.workers,
-                &collected.head_sources,
+        // The host recognizes head directives by head_policies or web_previews.
+        if docs.is_empty() && deployment.is_some() {
+            None
+        } else {
+            Some(
+                chunk_api::policies(
+                    &docs,
+                    &files,
+                    &import_map,
+                    false,
+                    plan.facts.links_wasm(),
+                    plan.facts.modules.workers,
+                    &collected.head_sources,
+                )
+                .map_err(input_error("Check host.web.head in app.json"))?,
             )
-            .map_err(input_error("Check host.web.head in app.json"))?,
-        )
+        }
     } else {
         None
     };
