@@ -45,6 +45,7 @@ fn runners_that_lack_a_rule_have_a_different_protocol() {
         "toggle on a popover",
         "web pages that ask the app before each step",
         "web pages whose step waits for the app",
+        "the size of a hint",
         "toggle on a dialog with popover",
         "a rectangle in the source of a popover",
     ] {
