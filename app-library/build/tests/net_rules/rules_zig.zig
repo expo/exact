@@ -160,6 +160,13 @@ fn dispatch(
         _ = exact.transfers.list(call, null, onTransferReply, null);
         return true;
     }
+    if (std.mem.eql(u8, source, "rules transfer notice")) {
+        _ = exact.transfers.startUploadWith(call, "photos", "https://api.test/photos", "photos.zip", .{
+            .notice_title = "Sending photos",
+            .notice_body = "42 pictures",
+        }, null, onTransferReply, null);
+        return true;
+    }
     return false;
 }
 
@@ -170,6 +177,7 @@ const EXPORTED_SOURCES = [_][]const u8{
     "rules http error",
     "rules socket error",
     "rules transfer error",
+    "rules transfer notice",
 };
 
 fn rtOpen(host: ?*const exact.Host) callconv(.c) ?*anyopaque {

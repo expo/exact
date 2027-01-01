@@ -419,16 +419,30 @@ uint64_t exact_zig_transfer_start(
     exact_call *call, bool is_upload,
     const uint8_t *id, size_t id_len, const uint8_t *method, size_t method_len,
     const uint8_t *url, size_t url_len, const exact_header *hdrs, size_t hcount,
-    const uint8_t *path, size_t path_len,
+    const uint8_t *path, size_t path_len, const uint8_t *notice_title, size_t notice_title_len,
+    const uint8_t *notice_body, size_t notice_body_len,
     exact_transfer_cb on_reply, exact_drop_cb on_drop, void *ctx
 ) {
     char *tid = exact_zig_cstr_(id, id_len);
     char *m = exact_zig_cstr_(method, method_len);
     char *u = exact_zig_cstr_(url, url_len);
     char *p = exact_zig_cstr_(path, path_len);
-    uint64_t req_id = is_upload
-        ? exact_transfer_start_upload(call, tid, m, u, hdrs, hcount, p, on_reply, on_drop, ctx)
-        : exact_transfer_start_download(call, tid, m, u, hdrs, hcount, p, on_reply, on_drop, ctx);
+    char *title = notice_title ? exact_zig_cstr_(notice_title, notice_title_len) : NULL;
+    char *body = notice_body ? exact_zig_cstr_(notice_body, notice_body_len) : NULL;
+    exact_transfer_opts opts = {
+        .upload = is_upload,
+        .id = tid,
+        .method = m,
+        .url = u,
+        .headers = hdrs,
+        .header_count = hcount,
+        .file_path = p,
+        .notice_title = title,
+        .notice_body = body,
+    };
+    uint64_t req_id = exact_transfer_start(call, &opts, on_reply, on_drop, ctx);
+    free(title);
+    free(body);
     free(tid);
     free(m);
     free(u);

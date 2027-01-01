@@ -315,6 +315,7 @@ pub extern service Host {
     fn transfer_new(id: [u8], url: [u8], path: [u8]) -> u64 = "exact_bld_transfer_new"
     fn transfer_method(req: u64, method: [u8]) = "exact_bld_transfer_method"
     fn transfer_header(req: u64, name: [u8], val: [u8]) = "exact_bld_transfer_header"
+    fn transfer_user_initiated(req: u64, title: [u8], body: [u8]) = "exact_bld_transfer_user_initiated"
     fn transfer_start_req(call: u64, req: u64, is_upload: bool, tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_req"
     fn transfer_start_download(call: u64, id: [u8], url: [u8], path: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_download"
     fn transfer_start_upload(call: u64, id: [u8], url: [u8], path: [u8], tag: u64, ctx: u64) -> u64 = "exact_bld_transfer_start_upload"

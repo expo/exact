@@ -95,15 +95,21 @@ static void app_open(App *app, exact_runtime *rt) {
 static void transferOp(App *app, exact_call *call, exact_str op) {
     if (exact_str_eq_cstr(op, "start")) {
         app->wait_start_call = exact_call_id(call);
-        exact_transfer_start_download(
-            call, "bg-1", "GET", "https://api.example.test/archive.bin",
-            NULL, 0u, "archive.bin", on_start_reply, NULL, app);
+        const exact_transfer_opts opts = {
+            .id = "bg-1",
+            .url = "https://api.example.test/archive.bin",
+            .file_path = "archive.bin",
+        };
+        exact_transfer_start(call, &opts, on_start_reply, NULL, app);
     } else if (exact_str_eq_cstr(op, "find")) {
         exact_transfer_status(call, "bg-1", on_status_reply, NULL, app);
     } else {
-        exact_transfer_start_download(
-            call, "bg-2", "GET", "https://api.example.test/slow.bin",
-            NULL, 0u, "slow.bin", on_cancel_started, NULL, app);
+        const exact_transfer_opts opts = {
+            .id = "bg-2",
+            .url = "https://api.example.test/slow.bin",
+            .file_path = "slow.bin",
+        };
+        exact_transfer_start(call, &opts, on_cancel_started, NULL, app);
     }
 }
 

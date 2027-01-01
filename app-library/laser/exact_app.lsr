@@ -581,6 +581,7 @@ extern fn exact_lsr_http_cancel(rt: u64, req_id: u64)
 extern fn exact_lsr_transfer_new(id: u8[], url: u8[], path: u8[]) -> u64
 extern fn exact_lsr_transfer_method(req: u64, method: u8[])
 extern fn exact_lsr_transfer_header(req: u64, name: u8[], val: u8[])
+extern fn exact_lsr_transfer_user_initiated(req: u64, title: u8[], body: u8[])
 extern fn exact_lsr_transfer_start_req(call: u64, req: u64, is_upload: bool, tag: u64, ctx: u64) -> u64
 extern fn exact_lsr_transfer_start_download(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64
 extern fn exact_lsr_transfer_start_upload(call: u64, id: u8[], url: u8[], path: u8[], tag: u64, ctx: u64) -> u64
@@ -1058,6 +1059,11 @@ fn transfer_method(req: u64, method: u8[]):
 
 fn transfer_header(req: u64, name: u8[], val: u8[]):
 	exact_lsr_transfer_header(req, name, val)
+
+// Asks Android 14 and later for a user-initiated data transfer job with a progress notification.
+// An empty body shows the title alone. Other systems ignore it.
+fn transfer_user_initiated(req: u64, title: u8[], body: u8[]):
+	exact_lsr_transfer_user_initiated(req, title, body)
 
 fn transfer_start_download_req(call: u64, req: u64, tag: u64, ctx: u64) -> u64:
 	return exact_lsr_transfer_start_req(call, req, false, tag, ctx)

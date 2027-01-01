@@ -4,12 +4,17 @@
 
 use exact_library_abi as abi;
 use exact_library_build::{find_blood, find_laser, find_zig, Language};
-use exact_library_carrier::Library;
+use exact_library_carrier::{
+    Carrier, ClockSample, Failure, Library, Replies, Request, ServiceOp, Services, Token,
+    WsEventWire,
+};
+use exact_plan::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::OnceLock,
+    sync::{mpsc::channel, OnceLock},
+    time::Duration,
 };
 
 #[path = "../../../fixtures/net_rules.rs"]
@@ -710,28 +715,53 @@ mod blood_rules {
     );
 }
 
+struct Collect(std::sync::mpsc::Sender<ServiceOp>);
+
+impl Services for Collect {
+    fn send(&mut self, _: Token, _: Request) {}
+    fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+    fn clock(&mut self) -> Option<ClockSample> {
+        None
+    }
+    fn service(&mut self, op: ServiceOp) {
+        let _ = self.0.send(op);
+    }
+}
+
+#[test]
+fn notice_of_a_user_initiated_transfer_all_five_languages() {
+    for (name, lib) in [
+        ("C", build_c()),
+        ("C++", build_cpp()),
+        ("Zig", build_zig()),
+        ("Laser S", build_laser()),
+        ("Blood", build_blood()),
+    ] {
+        let (ops_tx, ops_rx) = channel();
+        let carrier = Carrier::start(lib, move |_| Collect(ops_tx));
+        let args = Value::list(vec![]).to_bytes();
+        carrier.ask("rules transfer notice", args, vec![], |_| {});
+        let ServiceOp::Transfer { req, .. } = ops_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("{name}: expected a transfer");
+        };
+        let text = |s: &str| Value::from(s);
+        let notice = vec![text("Sending photos"), Value::some(text("42 pictures"))];
+        let want = Value::list(vec![
+            text("PUT"),
+            text("https://api.test/photos"),
+            Value::list(vec![]),
+            text("photos.zip"),
+            Value::some(Value::list(notice)),
+        ]);
+        assert_eq!(req.transfer_id, "photos", "{name}");
+        assert_eq!(Value::from_bytes(&req.extra).unwrap(), want, "{name}");
+    }
+}
+
 #[test]
 fn refused_handshake_status_and_headers_all_five_languages() {
-    use exact_library_carrier::{
-        Carrier, ClockSample, Failure, Replies, Request, ServiceOp, Services, Token, WsEventWire,
-    };
-    use exact_plan::Value;
-    use std::sync::mpsc::channel;
-    use std::time::Duration;
-
-    struct Collect(std::sync::mpsc::Sender<ServiceOp>);
-    impl Services for Collect {
-        fn send(&mut self, _: Token, _: Request) {}
-        fn stop(&mut self, _: Token) {}
-        fn close_opening(&mut self, _: u64) {}
-        fn clock(&mut self) -> Option<ClockSample> {
-            None
-        }
-        fn service(&mut self, op: ServiceOp) {
-            let _ = self.0.send(op);
-        }
-    }
-
     for (name, lib) in [
         ("C", build_c()),
         ("C++", build_cpp()),

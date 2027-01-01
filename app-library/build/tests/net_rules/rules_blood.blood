@@ -71,6 +71,11 @@ pub fn exact_blood_entry_dispatch(
             } else if src == "rules transfer error" {
                 let _ = exact.transfer_list(call, 1, 0)
                 matched = true
+            } else if src == "rules transfer notice" {
+                let req = exact.transfer_new("photos", "https://api.test/photos", "photos.zip")
+                exact.transfer_user_initiated(req, "Sending photos", "42 pictures")
+                let _ = exact.transfer_start_upload_req(call, req, 1, 0)
+                matched = true
             }
         })
     }

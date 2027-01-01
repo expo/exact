@@ -218,6 +218,14 @@ struct RulesApp {
                 ? "refused by grant" : r.error().kind_name();
             co_return r.error().code_str() + " " + k;
         }
+        if (source == "rules transfer notice") {
+            auto r = co_await exact::try_(
+                exact::http::background_upload("https://api.test/photos", "photos.zip")
+                    .id("photos")
+                    .user_initiated("Sending photos", "42 pictures")
+                    .start());
+            co_return r.is_ok() ? std::string("ok") : r.error().code_str();
+        }
         co_return exact::Error::code("E_ARGUMENTS", source);
     }
 };
@@ -248,6 +256,7 @@ const char *const RULES_SRCS[] = {
     "rules http error",
     "rules socket error",
     "rules transfer error",
+    "rules transfer notice",
 };
 
 void *rules_open(const exact_host *host) {

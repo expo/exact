@@ -52,6 +52,11 @@ inline Error http_error_to_err(const exact_http_error *e) {
         exact::detail::from_exact_str(e->message));
 }
 
+struct Outgoing {
+    std::vector<uint8_t> bytes;
+    size_t sent = 0;
+};
+
 struct BodyChannelState {
     size_t refs = 1;
     exact_runtime *rt = nullptr;
@@ -60,7 +65,7 @@ struct BodyChannelState {
     bool sender_closed = false;
     bool eof_sent = false;
     bool closed = false;
-    bool want_credit = false;
+    size_t wanted = 0; /* bytes the host has asked for and not received */
     exact::detail::WaitList send_waiters;
 
     void retain() noexcept { refs++; }
@@ -77,28 +82,37 @@ struct BodyChannelState {
     }
 
     void flush_if_ready() {
-        if (!attached || closed || !want_credit) return;
-        if (exact::detail::WaitNode *n = send_waiters.pop_front()) {
-            auto *chunk = static_cast<std::vector<uint8_t> *>(n->payload);
-            want_credit = false;
-            exact_http_body_chunk(rt, req_id, chunk->data(), chunk->size(), true, false);
+        if (!attached || closed || wanted == 0u) return;
+        if (exact::detail::WaitNode *n = send_waiters.head) {
+            auto *out = static_cast<Outgoing *>(n->payload);
+            if (!send_part(out)) return;
+            n->unlink();
             retain();
             exact::detail::WaitList::resume_ok(n);
             release();
             return;
         }
         if (sender_closed && !eof_sent) {
-            want_credit = false;
+            wanted = 0u;
             eof_sent = true;
             exact_http_body_chunk(rt, req_id, nullptr, 0u, false, true);
         }
     }
 
-    void on_want(exact_runtime *r, uint64_t id) {
+    /* Sends as much as the host asked for, and tells whether these bytes are all gone. */
+    bool send_part(Outgoing *out) {
+        size_t n = std::min(wanted, out->bytes.size() - out->sent);
+        wanted = 0u;
+        exact_http_body_chunk(rt, req_id, out->bytes.data() + out->sent, n, true, false);
+        out->sent += n;
+        return out->sent == out->bytes.size();
+    }
+
+    void on_want(exact_runtime *r, uint64_t id, size_t max_bytes) {
         rt = r;
         req_id = id;
         attached = true;
-        want_credit = true;
+        wanted = max_bytes;
         flush_if_ready();
     }
 
@@ -218,9 +232,9 @@ struct StreamState {
         st->release();
         if (done) st->release();
     }
-    static void on_body_want(exact_call *, uint64_t req_id, size_t, void *ud) {
+    static void on_body_want(exact_call *, uint64_t req_id, size_t max_bytes, void *ud) {
         auto *st = static_cast<StreamState *>(ud);
-        if (st->body_chan) st->body_chan->on_want(st->rt, req_id);
+        if (st->body_chan) st->body_chan->on_want(st->rt, req_id, max_bytes);
     }
     static void on_progress(exact_call *, uint64_t, const exact_http_progress *p, void *ud) {
         auto *st = static_cast<StreamState *>(ud);
@@ -297,32 +311,25 @@ public:
 
     struct SendAwaitable {
         detail_net::BodyChannelState *st;
-        std::vector<uint8_t> chunk;
+        detail_net::Outgoing out;
         exact::detail::WaitNode wait;
-        bool sent_now = false;
 
         SendAwaitable(detail_net::BodyChannelState *s, std::vector<uint8_t> c)
-            : st(s), chunk(std::move(c)) {}
+            : st(s), out{ std::move(c) } {}
         bool await_ready() const noexcept {
-            return !st || st->closed || st->sender_closed;
+            return !st || st->closed || st->sender_closed || out.bytes.empty();
         }
         std::coroutine_handle<> await_suspend(
             std::coroutine_handle<> h, exact::detail::PromiseBase *p
         ) {
-            if (!st || st->closed || st->sender_closed) return h;
-            if (st->attached && st->want_credit && st->send_waiters.empty()) {
-                st->want_credit = false;
-                sent_now = true;
-                exact_http_body_chunk(
-                    st->rt, st->req_id, chunk.data(), chunk.size(), true, false);
-                return h;
-            }
-            st->send_waiters.push(&wait, h, p, 0u, false, &chunk);
+            bool next = st->attached && st->wanted > 0u && st->send_waiters.empty();
+            if (next && st->send_part(&out)) return h;
+            st->send_waiters.push(&wait, h, p, 0u, false, &out);
             return std::noop_coroutine();
         }
         Result<void> await_resume() {
-            if (sent_now) return Result<void>::ok();
             if (wait.error) return std::move(*wait.error);
+            if (out.sent > 0u && out.sent == out.bytes.size()) return Result<void>::ok();
             if (!st || st->closed) return Error::code("E_CLOSED", "upload stream closed");
             if (st->sender_closed) return Error::code("E_INVALID", "upload sender closed");
             return Result<void>::ok();
@@ -990,6 +997,8 @@ class TransferBuilder {
     std::string url_;
     std::string file_path_;
     std::vector<Header> headers_;
+    std::optional<std::string> notice_title_;
+    std::optional<std::string> notice_body_;
 public:
     TransferBuilder(bool upload, std::string url, std::string path)
         : is_upload_(upload), method_(upload ? "PUT" : "GET"),
@@ -999,6 +1008,16 @@ public:
     TransferBuilder &&method(std::string_view v) && { method_ = std::string(v); return std::move(*this); }
     TransferBuilder &&header(std::string_view k, std::string_view v) && {
         headers_.push_back(Header{ std::string(k), std::string(v) });
+        return std::move(*this);
+    }
+
+    /* Asks Android 14 and later for a user-initiated data transfer job with a progress
+     * notification. Other systems ignore it. */
+    TransferBuilder &&user_initiated(
+        std::string_view title, std::optional<std::string_view> body = std::nullopt
+    ) && {
+        notice_title_ = std::string(title);
+        notice_body_ = body ? std::optional<std::string>(std::string(*body)) : std::nullopt;
         return std::move(*this);
     }
 
@@ -1014,16 +1033,17 @@ public:
                         exact::detail::to_exact_str(h.value),
                     });
                 }
-                const exact_header *hp = ch.empty() ? nullptr : ch.data();
-                if (self.is_upload_) {
-                    exact_transfer_start_upload(
-                        c, self.id_.c_str(), self.method_.c_str(), self.url_.c_str(),
-                        hp, ch.size(), self.file_path_.c_str(), cb, dr, ud);
-                } else {
-                    exact_transfer_start_download(
-                        c, self.id_.c_str(), self.method_.c_str(), self.url_.c_str(),
-                        hp, ch.size(), self.file_path_.c_str(), cb, dr, ud);
-                }
+                exact_transfer_opts opts{};
+                opts.upload = self.is_upload_;
+                opts.id = self.id_.c_str();
+                opts.method = self.method_.c_str();
+                opts.url = self.url_.c_str();
+                opts.headers = ch.data();
+                opts.header_count = ch.size();
+                opts.file_path = self.file_path_.c_str();
+                opts.notice_title = self.notice_title_ ? self.notice_title_->c_str() : nullptr;
+                opts.notice_body = self.notice_body_ ? self.notice_body_->c_str() : nullptr;
+                exact_transfer_start(c, &opts, cb, dr, ud);
             });
         exact_val_r r{ raw.data(), raw.size(), 0u };
         exact_transfer_info cinfo{};

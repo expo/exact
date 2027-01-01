@@ -44,6 +44,11 @@ pub fn exact_laser_dispatch(
 	if src == "rules transfer error":
 		let _ = transfer_list(call, 1, 0)
 		return true
+	if src == "rules transfer notice":
+		let req = transfer_new("photos", "https://api.test/photos", "photos.zip")
+		transfer_user_initiated(req, "Sending photos", "42 pictures")
+		let _ = transfer_start_upload_req(call, req, 1, 0)
+		return true
 	return false
 
 pub fn exact_laser_http(edit box: ExactAppBox, call: u64, tag: u64, ctx: u64, rep_h: u64, status: u32, ok: bool):

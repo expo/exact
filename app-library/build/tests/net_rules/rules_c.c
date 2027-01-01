@@ -182,6 +182,18 @@ static bool dispatch(
         exact_transfer_list(call, on_transfer_reply, NULL, NULL);
         return true;
     }
+    if (exact_str_eq_cstr(source, "rules transfer notice")) {
+        const exact_transfer_opts opts = {
+            .upload = true,
+            .id = "photos",
+            .url = "https://api.test/photos",
+            .file_path = "photos.zip",
+            .notice_title = "Sending photos",
+            .notice_body = "42 pictures",
+        };
+        exact_transfer_start(call, &opts, on_transfer_reply, NULL, NULL);
+        return true;
+    }
     return false;
 }
 
@@ -192,6 +204,7 @@ static const char *const RULES_SRCS[] = {
     "rules http error",
     "rules socket error",
     "rules transfer error",
+    "rules transfer notice",
 };
 
 static void *rules_open(const exact_host *host) {

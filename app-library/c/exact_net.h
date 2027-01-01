@@ -103,6 +103,21 @@ typedef struct {
     exact_str message;
 } exact_transfer_reply;
 
+/* What `exact_transfer_start` moves. A `notice_title` asks Android 14 and later for a
+ * user-initiated data transfer job, which shows a progress notification with this text:
+ * https://developer.android.com/develop/background-work/background-tasks/uidt */
+typedef struct {
+    bool upload;
+    const char *id;
+    const char *method; /* NULL: PUT for an upload, GET for a download */
+    const char *url;
+    const exact_header *headers;
+    size_t header_count;
+    const char *file_path;
+    const char *notice_title;
+    const char *notice_body;
+} exact_transfer_opts;
+
 typedef void (*exact_transfer_cb)(
     exact_call *call, const exact_transfer_reply *reply, void *userdata);
 typedef void (*exact_transfer_event_cb)(
@@ -540,43 +555,34 @@ static inline uint64_t exact_transfer_op_(
     return req_id;
 }
 
-static inline uint64_t exact_transfer_start_(
-    exact_call *call, int action, const char *transfer_id,
-    const char *method, const char *url, const exact_header *headers, size_t header_count,
-    const char *file_path, exact_transfer_cb on_reply, exact_drop_cb on_drop, void *userdata
+static inline uint64_t exact_transfer_start(
+    exact_call *call, const exact_transfer_opts *opts,
+    exact_transfer_cb on_reply, exact_drop_cb on_drop, void *userdata
 ) {
+    int action = opts->upload ? EXACT_TRANSFER_START_UPLOAD : EXACT_TRANSFER_START_DOWNLOAD;
     exact_buf extra;
     exact_buf_init(&extra);
-    exact_val_w_list(&extra, 4u);
-    exact_val_w_cstr(&extra, method ? method : (action == EXACT_TRANSFER_START_UPLOAD ? "PUT" : "GET"));
-    exact_val_w_cstr(&extra, url ? url : "");
-    exact_net_write_headers_(&extra, headers, header_count);
-    exact_val_w_cstr(&extra, file_path ? file_path : "");
+    exact_val_w_list(&extra, opts->notice_title ? 5u : 4u);
+    exact_val_w_cstr(&extra, opts->method ? opts->method : (opts->upload ? "PUT" : "GET"));
+    exact_val_w_cstr(&extra, opts->url ? opts->url : "");
+    exact_net_write_headers_(&extra, opts->headers, opts->header_count);
+    exact_val_w_cstr(&extra, opts->file_path ? opts->file_path : "");
+    if (opts->notice_title) {
+        exact_val_w_some(&extra);
+        exact_val_w_list(&extra, 2u);
+        exact_val_w_cstr(&extra, opts->notice_title);
+        if (opts->notice_body) {
+            exact_val_w_some(&extra);
+            exact_val_w_cstr(&extra, opts->notice_body);
+        } else {
+            exact_val_w_none(&extra);
+        }
+    }
     uint64_t req_id = exact_transfer_op_(
-        call->rt, call->id, action, transfer_id, extra.data, extra.len,
+        call->rt, call->id, action, opts->id, extra.data, extra.len,
         on_reply, on_drop, userdata);
     exact_buf_free(&extra);
     return req_id;
-}
-
-static inline uint64_t exact_transfer_start_download(
-    exact_call *call, const char *transfer_id, const char *method, const char *url,
-    const exact_header *headers, size_t header_count, const char *file_path,
-    exact_transfer_cb on_reply, exact_drop_cb on_drop, void *userdata
-) {
-    return exact_transfer_start_(
-        call, EXACT_TRANSFER_START_DOWNLOAD, transfer_id, method, url,
-        headers, header_count, file_path, on_reply, on_drop, userdata);
-}
-
-static inline uint64_t exact_transfer_start_upload(
-    exact_call *call, const char *transfer_id, const char *method, const char *url,
-    const exact_header *headers, size_t header_count, const char *file_path,
-    exact_transfer_cb on_reply, exact_drop_cb on_drop, void *userdata
-) {
-    return exact_transfer_start_(
-        call, EXACT_TRANSFER_START_UPLOAD, transfer_id, method, url,
-        headers, header_count, file_path, on_reply, on_drop, userdata);
 }
 
 static inline uint64_t exact_transfer_list(

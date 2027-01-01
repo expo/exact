@@ -2279,7 +2279,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.zig]
@@ -2289,7 +2289,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.laser]
@@ -2299,7 +2299,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -2309,7 +2309,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.swift]
@@ -2390,7 +2390,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.zig]
@@ -2400,7 +2400,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.laser]
@@ -2410,7 +2410,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -2420,7 +2420,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.swift]
@@ -2509,7 +2509,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
 [capability.cells.zig]
@@ -2519,7 +2519,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
 [capability.cells.laser]
@@ -2529,7 +2529,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -2539,7 +2539,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
 
 [capability.cells.swift]
@@ -2628,7 +2628,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.zig]
@@ -2638,7 +2638,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.laser]
@@ -2648,7 +2648,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -2658,7 +2658,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
 
 [capability.cells.swift]
@@ -2743,7 +2743,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
 [capability.cells.zig]
@@ -2753,7 +2753,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
 [capability.cells.laser]
@@ -2763,7 +2763,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
@@ -2773,7 +2773,7 @@ ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_h
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_and_benchmarks"] }
 windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
 
 [capability.cells.swift]

@@ -282,6 +282,7 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
     let lsr_c_status = std::process::Command::new("clang")
         .args([
             "-std=c11",
+            "-D_GNU_SOURCE", // sigsetjmp, which strict C hides
             "-Wall",
             "-Wextra",
             "-Werror",

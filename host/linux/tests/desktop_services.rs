@@ -459,7 +459,8 @@ fn linux_five_services_and_benchmarks() {
             &secrets_c
         };
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
-            assert_eq!(dir_contains_bytes(xdg_root.path(), b"after-reload"), None);
+            // A compiler keeps the program's own text in the cache folder.
+            assert_eq!(dir_contains_bytes(&data_home, b"after-reload"), None);
         });
         verify_files_row(
             &build_suite_row("files", lang, BuildHost::Linux, "linux", release),

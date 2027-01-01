@@ -170,6 +170,8 @@ typedef struct exact_lsr_xfer_builder_ {
     char *method;
     char *url;
     char *path;
+    char *notice_title;
+    char *notice_body;
     exact_header *headers;
     char **hdr_names;
     char **hdr_vals;
@@ -183,6 +185,8 @@ static void exact_lsr_xfer_builder_free_(exact_lsr_xfer_builder_ *b) {
     free(b->method);
     free(b->url);
     free(b->path);
+    free(b->notice_title);
+    free(b->notice_body);
     for (size_t i = 0u; i < b->hdr_count; i++) {
         free(b->hdr_names[i]);
         free(b->hdr_vals[i]);
@@ -211,6 +215,17 @@ void exact_lsr_transfer_method(uint64_t h, const uint8_t *m, uint32_t n_m) {
     if (!b) return;
     free(b->method);
     b->method = n_m > 0u ? exact_lsr_dup_cstr_(m, n_m) : NULL;
+}
+
+void exact_lsr_transfer_user_initiated(
+    uint64_t h, const uint8_t *title, uint32_t n_title, const uint8_t *body, uint32_t n_body
+) {
+    exact_lsr_xfer_builder_ *b = (exact_lsr_xfer_builder_ *)(uintptr_t)h;
+    if (!b) return;
+    free(b->notice_title);
+    free(b->notice_body);
+    b->notice_title = exact_lsr_dup_cstr_(title, n_title);
+    b->notice_body = n_body > 0u ? exact_lsr_dup_cstr_(body, n_body) : NULL;
 }
 
 void exact_lsr_transfer_header(
@@ -271,14 +286,19 @@ uint64_t exact_lsr_transfer_start_req(
     cb->rt = exact_call_runtime(call);
     cb->tag = tag;
     cb->ctx = ctx;
-    const char *m = b->method ? b->method : (is_upload ? "PUT" : "GET");
-    uint64_t r = is_upload
-        ? exact_transfer_start_upload(
-            call, b->id, m, b->url, b->headers, b->hdr_count, b->path,
-            exact_lsr_on_transfer_reply_, exact_lsr_drop_cb_, cb)
-        : exact_transfer_start_download(
-            call, b->id, m, b->url, b->headers, b->hdr_count, b->path,
-            exact_lsr_on_transfer_reply_, exact_lsr_drop_cb_, cb);
+    const exact_transfer_opts opts = {
+        .upload = is_upload,
+        .id = b->id,
+        .method = b->method,
+        .url = b->url,
+        .headers = b->headers,
+        .header_count = b->hdr_count,
+        .file_path = b->path,
+        .notice_title = b->notice_title,
+        .notice_body = b->notice_body,
+    };
+    uint64_t r = exact_transfer_start(
+        call, &opts, exact_lsr_on_transfer_reply_, exact_lsr_drop_cb_, cb);
     exact_lsr_xfer_builder_free_(b);
     return r;
 }

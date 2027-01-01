@@ -221,8 +221,7 @@ fn all_four_languages_cover_every_c_service_and_network_function() {
         ("exact_http_read", Coverage::Wrapped("exact_http_read", "StreamReply")),
         ("exact_http_body_chunk", Coverage::Wrapped("exact_http_body_chunk", "BodySender")),
         ("exact_http_cancel", Coverage::Wrapped("exact_http_cancel", "StreamReply")),
-        ("exact_transfer_start_download", Coverage::Wrapped("exact_transfer_start_download", "background_download")),
-        ("exact_transfer_start_upload", Coverage::Wrapped("exact_transfer_start_upload", "background_upload")),
+        ("exact_transfer_start", Coverage::Wrapped("exact_transfer_start", "TransferBuilder")),
         ("exact_transfer_list", Coverage::Wrapped("exact_transfer_list", "background_transfers")),
         ("exact_transfer_status", Coverage::Wrapped("exact_transfer_status", "background_transfer")),
         ("exact_transfer_cancel", Coverage::Wrapped("exact_transfer_cancel", "cancel_background_transfer")),
@@ -328,8 +327,7 @@ fn all_four_languages_cover_every_c_service_and_network_function() {
         ("exact_http_read", Coverage::Wrapped("exact_http_read", "httpRead")),
         ("exact_http_body_chunk", Coverage::Wrapped("exact_http_body_chunk", "httpBodyChunk")),
         ("exact_http_cancel", Coverage::Wrapped("exact_http_cancel", "httpCancel")),
-        ("exact_transfer_start_download", Coverage::Wrapped("exact_transfer_start_download", "startDownload")),
-        ("exact_transfer_start_upload", Coverage::Wrapped("exact_transfer_start_upload", "startUpload")),
+        ("exact_transfer_start", Coverage::Wrapped("exact_transfer_start", "TransferStartOpts")),
         ("exact_transfer_list", Coverage::Wrapped("exact_transfer_list", "list")),
         ("exact_transfer_status", Coverage::Wrapped("exact_transfer_status", "status")),
         ("exact_transfer_cancel", Coverage::Wrapped("exact_transfer_cancel", "cancel")),
@@ -635,12 +633,8 @@ fn all_four_languages_cover_every_c_service_and_network_function() {
             Coverage::Wrapped("exact_http_cancel", "http_cancel"),
         ),
         (
-            "exact_transfer_start_download",
-            Coverage::Wrapped("exact_transfer_start_download", "transfer_start_download"),
-        ),
-        (
-            "exact_transfer_start_upload",
-            Coverage::Wrapped("exact_transfer_start_upload", "transfer_start_upload"),
+            "exact_transfer_start",
+            Coverage::Wrapped("exact_transfer_start", "transfer_user_initiated"),
         ),
         (
             "exact_transfer_list",
@@ -1011,12 +1005,8 @@ fn all_four_languages_cover_every_c_service_and_network_function() {
             Coverage::Wrapped("exact_http_cancel", "http_cancel"),
         ),
         (
-            "exact_transfer_start_download",
-            Coverage::Wrapped("exact_transfer_start_download", "transfer_start_download"),
-        ),
-        (
-            "exact_transfer_start_upload",
-            Coverage::Wrapped("exact_transfer_start_upload", "transfer_start_upload"),
+            "exact_transfer_start",
+            Coverage::Wrapped("exact_transfer_start", "transfer_user_initiated"),
         ),
         (
             "exact_transfer_list",

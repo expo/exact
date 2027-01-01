@@ -139,6 +139,10 @@ extern fn exact_zig_transfer_start(
     usize,
     ?[*]const u8,
     usize,
+    ?[*]const u8,
+    usize,
+    ?[*]const u8,
+    usize,
     CTransferCb,
     ?exact.CDropCb,
     ?*anyopaque,
@@ -392,6 +396,10 @@ pub fn httpCancel(rt: *exact.Runtime, req_id: u64) void {
 pub const TransferStartOpts = struct {
     method: ?[]const u8 = null,
     headers: []const exact.Header = &.{},
+    /// Asks Android 14 and later for a user-initiated data transfer job, whose progress
+    /// notification shows this title and body. Other systems ignore it.
+    notice_title: ?[]const u8 = null,
+    notice_body: ?[]const u8 = null,
 };
 
 pub const TransferInfo = struct {
@@ -562,6 +570,10 @@ pub const transfers = struct {
             ch.items.len,
             if (path.len > 0) path.ptr else null,
             path.len,
+            if (opts.notice_title) |v| v.ptr else null,
+            if (opts.notice_title) |v| v.len else 0,
+            if (opts.notice_body) |v| v.ptr else null,
+            if (opts.notice_body) |v| v.len else 0,
             TransferThunk.cReply,
             TransferThunk.cDrop,
             t,

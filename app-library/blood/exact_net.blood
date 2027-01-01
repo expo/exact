@@ -94,6 +94,14 @@ pub fn transfer_header(req: u64, name: str, val: str) needs { Host } {
     Host.transfer_header(req, nb.view_of(), vb.view_of())
 }
 
+/// Asks Android 14 and later for a user-initiated data transfer job with a progress notification.
+/// An empty body shows the title alone. Other systems ignore it.
+pub fn transfer_user_initiated(req: u64, title: str, body: str) needs { Host } {
+    let tb = net_bytes(title)
+    let bb = net_bytes(body)
+    Host.transfer_user_initiated(req, tb.view_of(), bb.view_of())
+}
+
 pub fn transfer_start_download_req(call: Call, req: u64, tag: u64, ctx: u64) -> u64 needs { Host } {
     Host.transfer_start_req(call.raw, req, false, tag, ctx)
 }
