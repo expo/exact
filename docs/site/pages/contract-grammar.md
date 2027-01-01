@@ -381,12 +381,12 @@ color-profile = "color-profile" "--" NAME row ;
 - `theme` names colours for the app. [Name colours, lengths and modes](forma.md) covers `app.forma`, which does more.
 - A `font` names a TTF or OTF file. A face starts with its whole-number weight (`1` to `1000`), or the lighter and heavier ends of a variable font's weight range (`syntax-font-weight`).
 - `sound` registers a WAV file under `assets/` (16-bit int or 32-bit float PCM, 1 or 2 channels, 8 to 96 kHz, up to 10 seconds).
-  On the web, iOS, macOS and Android, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
-  For a lesson chime in a music app, keep `"audio_session": "playback"` in `app.json` and call `playSound("assets/chime.wav", session="ambient")` after declaring the file. On iOS the chime follows the silent switch and mixes with other apps. iOS skips the chime if an instrument, audio or video holds playback when the chime is due. An instrument that starts at the same time wins. Starting one during a chime ends that chime and leaves later chimes scheduled. On Android, macOS and the web the option leaves playback unchanged. `playSounds(hits)` uses the app’s policy.
+  On the web, iOS, macOS, Android and Linux, declare `sound "assets/kick.wav"` and call `playSound("assets/kick.wav", group="drums")` on a press. A new hit in the group ends the previous one when it starts. Omit the group to let hits overlap.
+  For a lesson chime in a music app, keep `"audio_session": "playback"` in `app.json` and call `playSound("assets/chime.wav", session="ambient")` after declaring the file. On iOS the chime follows the silent switch and mixes with other apps. iOS skips the chime if an instrument, audio or video holds playback when the chime is due. An instrument that starts at the same time wins. Starting one during a chime ends that chime and leaves later chimes scheduled. On Android, macOS, Linux and the web the option leaves playback unchanged. `playSounds(hits)` uses the app’s policy.
   In a drag action, `setSounds(group="drums", playbackRate=x)` changes pitch without restarting the clip. Gain ranges from 0 to 1, rate from 0.25 to 4, and pan from −1 to 1. Waiting hits take changes immediately.
   `playSound("assets/rain.wav", group="rain", loop=true)` repeats the clip without a gap. It ends on `stopSounds(group="rain")`, on a new hit in its group, or when the person leaves the page that started it. A sheet that opens over the page does not end it.
-  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
-  Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`. On iOS, a `canvas` drawer also rules out sounds.
+  An app can have 32 sounds playing and 256 waiting. Further hits are dropped, as are hits that a browser blocks and hits that are ready more than 100 ms late (250 ms on Android and Linux). A loop counts until it ends. On iOS, `audio_session` in `app.json` decides whether sounds follow the silent switch and mix with other apps. On Android it decides whether other apps' audio stops for a sound, and leaving the app ends every sound. On iOS a loop goes on when the person returns.
+  Linux plays them in a [window whose presenter has the `sounds` feature](platforms/linux.md#play-short-sounds). Windows refuses `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`. On iOS, a `canvas` drawer also rules out sounds.
   The prebuilt hosts that `exact build ios` stamps lack a sound player. `exact dev ios` plays sounds. An app that also uses a Swift or Rust provider needs a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). On a Mac with Xcode, that CLI [links the whole app](platforms/ios.md#build-the-app) with its sounds. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`.
   Installed Android toolchains refuse sounds too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. Every host refuses that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`.
@@ -519,14 +519,34 @@ For a field in which only the tokens are special, such as a list of recipients, 
 atom mention prefix="@"
 
 component Recipients:
-  state to = "@ada and *you* "
+  state to = "Hi @ada"
   action edit(v: string):
     to = v
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
 
-Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` and a space after the token to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+A punctuation mark can close a token, bare or quoted as in `@"Kim Lee"`, and stays outside the pill:
+
+- After a mark such as `.`, `,`, `?`, `)` or `"` must come a space, the end of the line or another closing mark. `Hi @ada.` has a pill and `@ada.b` has none.
+- After a full-width mark such as `，`, `。` or `」` the text can go on at once. `请找 @ada，谢谢` has a pill.
+
+A face can end in a mark itself. With faces for `@ada` and `@ada!`, the text `Hi @ada!` shows the longer one.
+
+```contract
+atom mention prefix="@"
+
+component App:
+  state faces = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="@\"Kim Lee\"", label="Kim", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  view:
+    column:
+      text "请找 @ada，谢谢" markup="markdown" atoms="mention" atomFaces=faces
+      text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
+```
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
 Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
@@ -772,6 +792,39 @@ component Choice(label: string, chosen: action(string)):
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
 
+A web build can share a button body when its background reads the button’s state. Put the button’s `id` on the button and draw `children` beside the `svg`. Each call keeps its own corner radius. A string prop can supply the fill when the compiler can trace it through the calls to literal colors.
+
+```contract
+component App:
+  state count = 0
+  action inc:
+    count = count + 1
+  view:
+    column gap=8:
+      ActionButton(id="save", paint="#2563eb", press=inc):
+        text "Save"
+      ActionButton(id="send", paint="#475569", press=inc):
+        text "Send"
+      text `${count}`
+
+component ActionButton(id: string, paint: string, press: action()):
+  slot
+  state down = false
+  action onDown:
+    down = true
+  action onUp:
+    down = false
+  derive radius = down ? 8 : 20
+  view:
+    button id=id press=press pointerdown=onDown pointerup=onUp appearance="none" position="relative" min-height=40 color="white":
+      svg position="absolute" left=0 top=0 width="100%" height="100%" aria-hidden=true:
+        rect x=0 y=0 width="100%" height="100%" rx=radius ry=radius fill=paint transition="rx 200ms ease, ry 200ms ease"
+      row position="relative" pointer-events="none":
+        children
+```
+
+Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Look for `remaining_inline_uses` of zero on `ActionButton`. If you put `children` inside the drawing, each call needs a copy so the compiler can lower the supplied shapes inside their `svg`.
+
 ### State and derived values
 
 ```text
@@ -873,7 +926,7 @@ component App:
 | `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
-| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |
+| `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or [the answer of a second source](contract.md#show-another-source-until-the-first-answer). |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
@@ -1551,6 +1604,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web and Android draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`, and standalone iOS and macOS apps draw a still one. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
+
+On all six platforms, `-exact-video-cuts="1:5,7:10"` plays two parts of one local file. The times are seconds in the file. Each end is exclusive. See [Play video and audio](../../@main/modules/BUILTINS.md#play-video-and-audio) for the file requirements and how to change the list.
 
 On Android, Linux and Windows and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
@@ -2360,7 +2415,40 @@ Omit `-exact-navigation` to hear only about presses. The web host refuses the at
 
 #### Decide where a web page goes
 
-On Android, Windows and Linux, an app can decide which addresses an HTTPS page opens in its `iframe`. Put `preventDefault()` in the `navigate=` action before any branch. The frame then refuses each step to another page before it sends a request, and the action gets the address. To allow it, load it with `navigate`.
+An app can decide which addresses an HTTPS page opens in its `iframe`. The `navigate=` action gets the address of each step to another page before the page sends its request.
+
+On Windows, Linux, macOS and iOS, call `preventDefault()` only for the steps that you refuse. The page waits for the action. A step that you allow goes on with the page’s own request, so a form arrives at its server once, with its method and the fields that it posts. Here a checkout page can post to its own site and to nothing else:
+
+```contract
+component App
+  state refused = ""
+  action went(e: FrameNavigation)
+    if !e.destination.startsWith("https://shop.example.com/")
+      preventDefault()
+      refused = e.destination
+  view
+    column
+      iframe id="checkout" src="https://shop.example.com/cart" sandbox="allow-scripts" navigate=went height=400
+      if refused != ""
+        text `Stayed here instead of opening ${refused}`
+```
+
+On Linux, a page needs `sandbox="allow-scripts allow-forms"` to send forms.
+
+Some steps cannot wait. The frame refuses them first, and if the action allows one, the frame opens its address with a new GET request, without what a form posts:
+
+| Host | Steps that start again as a GET |
+| --- | --- |
+| Windows, Linux | A link or form that asks for a new window. |
+| Windows | A link or script on a page with [speculation rules](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API), since the browser may have loaded the next page already. Forms that post still wait. |
+| Linux | A step that a script or a refresh starts, unless `sandbox` has `allow-same-origin`. A link on a page without `allow-scripts`. A step that a frame in the page starts for the whole page. |
+| Android | Every step. `exact check android` refuses a `preventDefault()` in a branch, so use the form below. |
+
+On Windows, speculation rules can make the browser fetch a page before anyone presses its link. The action does not hear of that request and cannot stop it. The page still opens only if the action allows it.
+
+On Windows, a page that waits for the action also loads without its [service worker](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API), which could answer a step without a request.
+
+On Android, Windows and Linux, you can also refuse every step at once. Put `preventDefault()` before any branch, and load what you allow with `navigate`. This also lets the app answer later, for example after it has asked the person.
 
 ```contract
 component App
@@ -2385,7 +2473,8 @@ component App
 
 - The page that is there stays until the app loads another one. An answer does nothing once the `iframe` is gone.
 - The first `src` and the app’s own commands load without asking. On Windows and Linux, so do a place in the page, a reload and a step through the history.
-- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields.
+- `navigate` sends a new GET request. It leaves out what a form posts. The address of a GET form holds the values of its fields. To let a form post, call `preventDefault()` in a branch as above.
+- `reload`, `navigate`, `traverseHistory` or `stopLoading` on the frame, another `src` and removing the `iframe` each cancel a step that waits. On Windows and Linux, a later step of the page does too.
 - On Windows and Linux, `openURL` in the action opens a pressed link or form, and does nothing for an `"automatic"` step or a `"redirect"`.
 - A frame inside the page goes where it likes and asks for nothing.
 - A link that asks for a new window reports its address like any other, and no window opens. On Linux it needs `allow-popups` in `sandbox`, and a form needs `allow-forms`.
@@ -3159,8 +3248,8 @@ On Android, only a file input opens while it has `display="none"`.
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, Android and standalone iOS and macOS. Linux and Windows on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
 | `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
-| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
-| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS and Android, [with limits](#theme-font-sound-and-other-resources) |
+| `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=, session=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, iOS, macOS, Android and Linux, [with limits](#theme-font-sound-and-other-resources) |
+| `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, iOS, macOS, Android and Linux, [with limits](#theme-font-sound-and-other-resources) |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. For notes and control changes from a keyboard, [install the MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard). | None yet |
 
 ### The app and its updates

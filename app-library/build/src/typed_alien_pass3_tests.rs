@@ -106,7 +106,8 @@ fn item4_waiting_message_queue_scales_linearly_to_100k() {
     let lib_escaped = lib_path.to_string_lossy().replace('\\', "\\\\");
 
     let driver = format!(
-        r#"#include "exact_app.h"
+        r#"#define _GNU_SOURCE // clock_gettime, which strict C hides
+#include "exact_app.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>

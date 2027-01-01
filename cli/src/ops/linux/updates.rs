@@ -31,6 +31,9 @@ pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Set
             "To use @exact/notifications on Linux, omit host.linux.updates from app.json.".into(),
         );
     }
+    if setting.is_some() && api::sounds::used(plan) {
+        return Err(api::sounds::UPDATES.into());
+    }
     setting
         .map(|value| Setting::deserialize(value).map_err(|e| format!("host.linux.updates: {e}")))
         .transpose()
@@ -146,7 +149,8 @@ impl Setting {
                 );
             }
             let manifest = contract::Manifest::read(root)?;
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let app = if code.script_sources.is_empty() {
                 api::app_code::describe(root, plan, false, meta)?
             } else {
