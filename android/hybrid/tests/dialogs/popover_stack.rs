@@ -104,7 +104,12 @@ fn a_command_closes_only_what_it_can_have_opened() {
         ("popover", "toggle", false, "toggle;toggle;"),
         ("popover", "back", false, "toggle;toggle;"),
         ("modal", "close", false, "toggle;close;toggle;"),
-        ("modal", "request-close", false, "toggle;cancel;close;toggle;"),
+        (
+            "modal",
+            "request-close",
+            false,
+            "toggle;cancel;close;toggle;",
+        ),
         ("modal", "close()", false, "toggle;close;toggle;"),
         ("modal", "hide-popover", true, "toggle;"),
         ("modal", "hide", true, "toggle;"),
