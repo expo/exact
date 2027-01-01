@@ -542,7 +542,13 @@ pub(super) fn project<const MOTION: bool>(
             Inner::read(host, item.node, background)
         } else if kind == Kind::Field {
             companion.insets.get(&node).map(|&text| {
+                // The page paints the border below the widget, which has to keep a large hint off it.
+                let clip = text::hint_size(&meta).and_then(|_| {
+                    let (p, _) = scene.row::<exact_scene::Paint>(node)?;
+                    Some([p.top, p.right, p.bottom, p.left].map(|edge| edge.ceil() as i32))
+                });
                 Box::new(Inner {
+                    clip,
                     text,
                     ..Default::default()
                 })
@@ -754,10 +760,11 @@ pub(super) fn project<const MOTION: bool>(
                 // Only a sideways `scroll` opens at its end. The engine names no axis for one
                 // that nothing reads.
                 let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
+                let leftward = flags & flag::LAYOUTRTL != 0;
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
-                    leftward: flags & flag::LAYOUTRTL != 0,
+                    leftward,
                     quiet: if observed && host.engine.scroll_moves_observers(node) {
                         None
                     } else {
@@ -781,6 +788,7 @@ pub(super) fn project<const MOTION: bool>(
                                 &item.children,
                                 host.engine.port_rows(node),
                                 across,
+                                across && leftward,
                             )?,
                             shift: host.engine.display_list_shift(node)?,
                         }))

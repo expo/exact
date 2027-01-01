@@ -54,6 +54,7 @@ mod components_frames;
 mod components_frames_exprs;
 mod components_inputs;
 mod components_signatures;
+pub use components_signatures::action_annotations;
 mod components_slots;
 mod components_styles;
 mod components_svg_tint;
@@ -815,6 +816,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
+        l.visit_asks(&a.body, root, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);

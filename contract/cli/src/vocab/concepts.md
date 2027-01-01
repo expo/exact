@@ -1559,7 +1559,9 @@ children sends both events. In the window, declare one
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
 without row focus events, select the pane explicitly with `press`. On iOS,
-Android and Linux a listener on a group that contains both fields and
+the same pane listeners hear text fields and controls that take keyboard
+focus. Tapping a button sends no button focus event. On Android and Linux
+a listener on a group that contains both fields and
 buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
@@ -1859,7 +1861,8 @@ Without a colour, the platform chooses one.
 
 On the web, size the hint independently with `font-size=16`, a length token
 with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
-Omit the size on other hosts to use the field's font.
+On iOS, macOS, Linux and Android, write a whole number from 1 to 127.
+Omit the size to use the field's font. Windows and the terminal refuse it.
 
 ```contract
 style Field

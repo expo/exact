@@ -293,6 +293,7 @@ selection_flags! {
         mac_sidebar_content: true derived(base.tab_sidebar && exact_core_link::plan_uses_sidebar_content(plan)),
         mac_table: false,
         mac_save: false,
+        mac_presenter_title: true,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_combobox: false [hint] from mac_combobox(plan),
@@ -370,6 +371,7 @@ selection_flags! {
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
         mac_before_unload: false [input, standard_library] from handles(plan, &[EventKind::Beforeunload]),
+        mac_relaunch: false from exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_apple_tool::build::reader::document_commands(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -500,11 +502,12 @@ selection_flags! {
             || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
-        scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
+        document_head: true from selection::native(plan, "Head"),
+        scene_admission: true [hint] => "macosHasSceneAdmission" derived(base.document_head
             || selection::landmarks(plan)
             || selection::colour_scopes(plan)
             || has_style(plan, StyleId::FontSmoothing)
-            || exact_core_link::plan_uses_set_scheme(plan),
+            || exact_core_link::plan_uses_set_scheme(plan)),
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),
@@ -1266,6 +1269,12 @@ pub(crate) fn select_with_modules(
 
     s.captured =
         CapturedInputs::for_plan(plan, s.clock || s.dialog_commands, s.scroll, false, shown);
+    s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
+        && s.nav_chrome
+        && s.native_hints
+        && s.clear_bars
+        && s.document_head
+        && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {
         Some(c) if c.clock || s.scroll || needs.input || s.dialog_commands => "inputs",
         Some(_) => "shown",
