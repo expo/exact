@@ -266,7 +266,7 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5 background-color="red"
+  to scale=0.5 color="red"
 
 keyframes grow:
   from scale=0.5

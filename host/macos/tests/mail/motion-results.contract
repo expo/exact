@@ -1,3 +1,9 @@
+keyframes tint:
+  from background-color="red"
+  to background-color="blue"
+keyframes restore:
+  from background-color="green"
+  to background-color="red"
 keyframes stretch:
   from transform="skewX(2deg) scaleY(2)"
   to transform="skewX(2deg) scaleY(1)"
@@ -67,6 +73,7 @@ component App:
       button "Toggle" testId="toggle" press=toggle
       box testId="holder" width=100 height=60 overflow="hidden" border-radius=4:
         if shown:
+          box testId="tint" width=43 height=10 background-color="red" animation="restore 2s linear" -exact-exit-animation="tint 2s linear both"
           text "Tooltip" id="tip" testId="tip" width=(wide ? 90 : 70) -exact-exit-animation="leave 2s linear both"
           text "Slide" testId="slide" width=65 -exact-exit-animation="away 2s linear both"
           text "Enter" testId="enter" width=61 animation="appear 400ms linear 100ms, appear 100ms linear 500ms" -exact-exit-animation="leave 2s linear both"

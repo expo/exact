@@ -190,6 +190,71 @@ struct ResolvedTrack<T> {
 @MainActor protocol AppleKeyframeTracks {}
 
 extension AppleKeyframeTracks {
+  /// Premultiplied sRGB RGBA linear interpolation matching `motion/src/property.rs` (CSS Color 4).
+  static func lerpPackedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+    let aa = Double(a & 0xff) / 255.0
+    let ba = Double(b & 0xff) / 255.0
+    let pa = min(max(aa + (ba - aa) * t, 0.0), 1.0)
+    if pa <= 0.0 { return 0 }
+    func ch(_ shift: UInt32) -> UInt32 {
+      let av = Double((a >> shift) & 0xff) / 255.0 * aa
+      let bv = Double((b >> shift) & 0xff) / 255.0 * ba
+      return UInt32(min(max(round(((av + (bv - av) * t) / pa) * 255.0), 0.0), 255.0))
+    }
+    let qa = UInt32(min(max(round(pa * 255.0), 0.0), 255.0))
+    return (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | qa
+  }
+
+  // Core Animation interpolates straight components. CSS interpolates premultiplied
+  // colour. At a transparent stop take the hue of the visible end of each leg.
+  static func colorFrames(_ track: ResolvedTrack<UInt32>) -> ResolvedTrack<UInt32> {
+    guard !track.timings.isEmpty, track.values.contains(where: { $0 & 255 != 255 }) else {
+      return track
+    }
+    var times = [track.times[0]]
+    var values = [track.values[0]]
+    var timings = [CAMediaTimingFunction]()
+    for (i, curve) in track.timings.enumerated() {
+      let a = track.values[i]
+      let b = track.values[i + 1]
+      let start = track.times[i].doubleValue
+      let end = track.times[i + 1].doubleValue
+      func append(_ time: Double, _ value: UInt32, _ timing: CAMediaTimingFunction) {
+        times.append(keyTimeNumber(time))
+        values.append(value)
+        timings.append(timing)
+      }
+      if a & 255 == b & 255 || start == end {
+        append(end, b, curve)
+      } else if b & 255 == 0 {
+        append(end, a & 0xffff_ff00, curve)
+      } else if a & 255 == 0 {
+        if i == 0 {
+          values[0] = b & 0xffff_ff00
+        } else {
+          append(start, b & 0xffff_ff00, linearTiming)
+        }
+        append(end, b, curve)
+      } else {
+        // For two different nonzero alphas, sample the timing curve in parameter
+        // space to keep extra stops near steep ends.
+        var p = [Float](repeating: 0, count: 2)
+        var q = p
+        curve.getControlPoint(at: 1, values: &p)
+        curve.getControlPoint(at: 2, values: &q)
+        for step in 1...32 {
+          let t = Double(step) / 32
+          let u = 1 - t
+          func point(_ axis: Int) -> Double {
+            t * (3 * u * (u * Double(p[axis]) + t * Double(q[axis])) + t * t)
+          }
+          append(start + (end - start) * point(0), lerpPackedRGBA(a, b, point(1)), linearTiming)
+        }
+      }
+    }
+    return ResolvedTrack(times: times, values: values, timings: timings)
+  }
+
   static func sameSpecIgnoringPaused(_ a: MotionAnimSpec, _ b: MotionAnimSpec) -> Bool {
     a.name == b.name
       && a.durationMs == b.durationMs

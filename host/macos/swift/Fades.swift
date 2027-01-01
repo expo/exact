@@ -7,11 +7,11 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 @MainActor final class MacFades: AppleKeyframeTracks {
   /// Transform tracks add to the static transform the laid-out frame holds.
   typealias Channel = KeyPath<Channels, Int?>
-  typealias Track = (path: String, value: (MotionStopSpec) -> Double?)
+  typealias Track<T> = (path: String, value: (MotionStopSpec) -> T?)
 
   // Additive transforms would sum. Keep every clock but play only the last writer.
   struct Channels {
-    var opacity, rotate, scale, translate: Int?
+    var opacity, rotate, scale, translate, background: Int?
 
     init(_ specs: [MotionAnimSpec], atTurn: Bool = false) {
       // A filling entrance already shows. Among equal waits the last declaration wins.
@@ -22,6 +22,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           !atTurn || previous.map { wait(i) <= wait($0) } != false
         }
         for stop in spec.stops {
+          if macFillKeyframes && stop.background != nil, wins(background) { background = i }
           if stop.opacity != nil, wins(opacity) { opacity = i }
           if stop.rotate != nil, wins(rotate) { rotate = i }
           if macScaleKeyframes && stop.scale != nil, wins(scale) { scale = i }
@@ -37,6 +38,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     var list = MotionList()
     /// The height's factor where it differs from the width's.
     var scaleY: Float? = nil
+    var dark = false
+    var background: UInt32 = 0
 
     /// An exit starts at the scale on screen. A negative scale and a half
     /// turn share a matrix, so take the sign from the placement.
@@ -54,6 +57,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   private struct State {
     weak var layer: CALayer?
+    weak var fill: CALayer? = nil
     let generation: UInt32
     let start: MacAnimationStart
     let wire: String
@@ -71,11 +75,22 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     var moves: Int? = nil
 
     func clear(keepingReturn: Bool = false) {
-      for key in layer?.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
-        if keepingReturn && key.hasPrefix(MacFades.returnPrefix) { continue }
-        layer?.removeAnimation(forKey: key)
+      clear(layer)
+      if fill !== layer { clear(fill) }
+      func clear(_ layer: CALayer?) {
+        for key in layer?.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
+          if keepingReturn && key.hasPrefix(MacFades.returnPrefix) { continue }
+          layer?.removeAnimation(forKey: key)
+        }
       }
     }
+  }
+
+  private static func rgba(_ layer: CALayer) -> UInt32 {
+    let ink = (layer as? CAShapeLayer)?.fillColor ?? layer.backgroundColor
+    guard let ink, let color = NSColor(cgColor: ink)?.usingColorSpace(.sRGB) else { return 0 }
+    return [color.redComponent, color.greenComponent, color.blueComponent, color.alphaComponent]
+      .reduce(UInt32(0)) { ($0 << 8) | UInt32(min(255, max(0, ($1 * 255).rounded()))) }
   }
 
   fileprivate let timelines = MacTimelines()
@@ -246,7 +261,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         }
         if parent == nil {
           depart(
-            layer, old.exit, old.wire, old.basis, shown(old, layer), old.turn,
+            layer, old.fill ?? layer, old.exit, old.wire, old.basis, shown(old, layer), old.turn,
             scale: host.textScale,
             finish: macExitResult(host, id))
         }
@@ -271,12 +286,24 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let r = transform ?? .init()
       let factors = transform?.factors ?? CGPoint(x: 1, y: 1)
       let (w, h) = (Float(view.bounds.width) / 100, Float(view.bounds.height) / 100)
-      let basis = Basis(
+      var basis = Basis(
         reduced: reduced, opacity: layer.opacity, w: w, h: h,
         angle: r.axis_z < 0 ? -r.angle : r.angle, x: r.tx + r.tx_pct * w, y: r.ty + r.ty_pct * h,
         scale: Float(factors.x),
         list: MotionList(transform, centre: CGPoint(x: view.bounds.midX, y: view.bounds.midY)),
         scaleY: factors.y != factors.x ? Float(factors.y) : nil)
+      var fill: CALayer?
+      if macFillKeyframes, row != nil || states[id]?.turn != nil {
+        basis.dark = macViewIsDark(view)
+        // AppKit may defer painting until after the animation has started.
+        if let box = view as? SceneBoxView {
+          box.updateLayer()
+          fill = box.fillLayer ?? box.paintSurface.layer
+        } else {
+          view.displayIfNeeded()
+        }
+        basis.background = Self.rgba(fill ?? layer)
+      }
       var old = states[id]
       if old?.layer !== layer || old?.generation != node.generation {
         old?.clear()
@@ -288,7 +315,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         // Removing a future exit leaves the current return on its original clock.
         if !reduced, let turn = old?.turn {
           let now = layer.convertTime(CACurrentMediaTime(), from: nil)
-          play([], layer, basis, now, clocks: [], turn: turn)
+          play([], layer, basis, now, fill: fill, clocks: [], turn: turn)
         }
         continue
       }
@@ -303,7 +330,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       let start = MacAnimationStart(row)
       let startChanged = old?.start.ms != start.ms
-      let unchanged = !startChanged && old.map { $0.wire == wire && previous == basis } == true
+      let unchanged =
+        old?.fill === fill && !startChanged
+        && old.map { $0.wire == wire && previous == basis } == true
       if unchanged, start.ms == nil { continue }
       let newStart = startChanged && start.ms != nil
       // Newly mounted layers can still be waiting for AppKit to attach
@@ -364,6 +393,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       var channels = Channels(decoded.enter)
       #if MAC_EXITS
         if let turn {
+          if turn.exits.background != nil { channels.background = turn.entries.background }
           if turn.exits.opacity != nil { channels.opacity = turn.entries.opacity }
           if turn.exits.scale != nil { channels.scale = turn.entries.scale }
           if turn.exits.rotate != nil { channels.rotate = turn.entries.rotate }
@@ -373,13 +403,16 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let moves = driven ? channels.translate : nil
       if driven { channels.translate = nil }
       if newStart || drifted || driven || wasDriven || old?.enter != decoded.enter
-        || previous != basis
+        || previous != basis || old?.fill !== fill
       {
         old?.clear()
         if driven, let turn {
-          play([], layer, basis, now, clocks: [], turn: turn)
+          play([], layer, basis, now, fill: fill, clocks: [], turn: turn)
         } else if !driven {
-          play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels, turn: turn) {
+          play(
+            decoded.enter, layer, basis, now, fill: fill, clocks: clocks, channels: channels,
+            turn: turn
+          ) {
             animation, key, i in
             watchEntry(
               host, id, animation, key,
@@ -389,7 +422,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         }
       }
       var state = State(
-        layer: layer, generation: node.generation, start: start, wire: wire, enter: decoded.enter,
+        layer: layer, fill: fill, generation: node.generation, start: start, wire: wire,
+        enter: decoded.enter,
         exit: decoded.exit, channels: channels, clocks: clocks, basis: basis, moves: moves)
       #if MAC_EXITS
         state.turn = turn
@@ -400,15 +434,20 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   }
 
   func play(
-    _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, clocks: [Clock]? = nil,
+    _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, fill: CALayer? = nil,
+    clocks: [Clock]? = nil,
     channels: Channels? = nil, turn: Turn? = nil,
     observe: (CAAnimation, String, Int) -> Void = { _, _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
-    func install(_ channel: Channel, _ track: Track) {
+    func attach<T: Equatable>(
+      _ channel: Channel, _ track: Track<T>, to layer: CALayer,
+      resting: T, lerp: (T, T, Double) -> T, encode: (T) -> Any,
+      adapt: (ResolvedTrack<T>) -> ResolvedTrack<T> = { $0 }
+    ) {
       var index = writers[keyPath: channel]
-      var first: Double?
+      var first: T?
       #if MAC_EXITS
         if let turn, let exit = turn.exits[keyPath: channel], let shown = track.value(turn.shown) {
           if let i = turn.entries[keyPath: channel] {
@@ -423,7 +462,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
             guard turn.start + duration > now else { return }
             play(
               spec, layer, Self.returnPrefix + track.path, 0, false, false, false, turn.start,
-              track,
+              track, resting, lerp, encode, adapt,
               first: shown, returning: duration
             ) { _ in }
             return
@@ -436,7 +475,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let key = "\(prefix).\(i).\(track.path)"
       play(
         specs[i], layer, key, elapsed, paused != nil || specs[i].paused, b.reduced, clocks == nil,
-        now, track, first: first
+        now, track, resting, lerp, encode, adapt, first: first
       ) {
         if !specs[i].infinite { observe($0, key, i) }
       }
@@ -502,6 +541,19 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         layer.add(anim, forKey: key)
       }
     }
+    if macFillKeyframes {
+      let target = fill ?? layer
+      let path = target is CAShapeLayer ? "fillColor" : "backgroundColor"
+      attach(
+        \.background, (path, { $0.background.map { b.dark ? $0.1 : $0.0 } }),
+        to: target, resting: b.background, lerp: Self.lerpPackedRGBA, encode: packedCGColor,
+        adapt: Self.colorFrames)
+    }
+    func install(_ channel: Channel, _ track: Track<Double>) {
+      let rest = channel == \.opacity ? Double(layer.opacity) : (channel == \.scale ? 1 : 0)
+      attach(
+        channel, track, to: layer, resting: rest, lerp: { $0 + ($1 - $0) * $2 }, encode: { $0 })
+    }
     install(\.opacity, ("opacity", { $0.opacity.map(Double.init) }))
     let axes =
       macScalePairs
@@ -529,19 +581,20 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       ("transform.translation.y", { $0.translate.map { Double($0.1 + $0.3 * b.h - b.y) } }))
   }
 
-  private func play(
+  private func play<T: Equatable>(
     _ spec: MotionAnimSpec, _ layer: CALayer, _ key: String, _ elapsed: Double, _ paused: Bool,
-    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track,
-    first: Double? = nil, returning: Double? = nil, observe: (CAAnimation) -> Void
+    _ reduced: Bool, _ exit: Bool, _ now: Double, _ track: Track<T>, _ resting: T,
+    _ lerp: (T, T, Double) -> T, _ encode: (T) -> Any,
+    _ adapt: (ResolvedTrack<T>) -> ResolvedTrack<T>,
+    first: T? = nil, returning: Double? = nil, observe: (CAAnimation) -> Void
   ) {
     let scaling = track.path == "transform.scale"
     let axis = macScalePairs ? scaleAxes[track.path] : nil
     let path = scaling || axis != nil ? "transform" : track.path
-    let resting = path == "opacity" ? Double(layer.opacity) : (scaling || axis != nil ? 1 : 0)
     // AppKit anchors the layer at its origin. Measure the centre through the
     // transform it holds: its placement, and on exit the entry it interrupted.
     func add(_ anim: CAKeyframeAnimation, key: String) {
-      anim.isAdditive = path != "opacity"
+      anim.isAdditive = path.hasPrefix("transform")
       guard path == "transform" else { return layer.add(anim, forKey: key) }
       let c = CGPoint(x: layer.bounds.width / 2, y: layer.bounds.height / 2)
         .applying(layer.affineTransform())
@@ -595,15 +648,16 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           guard first != resting else { return }
           spec.stops = [start]
           guard
-            let frames = buildTrack(
+            let raw = buildTrack(
               spec: spec, reverse: false, delayed: false,
-              resting: resting, extract: extract)
+              resting: resting, extract: extract, lerp: lerp)
           else { return }
+          let frames = adapt(raw)
           let anim = CAKeyframeAnimation(keyPath: path)
           anim.beginTime = now
           anim.duration = returning
           anim.keyTimes = frames.times
-          anim.values = frames.values
+          anim.values = frames.values.map(encode)
           if spec.discrete {
             anim.calculationMode = .discrete
           } else {
@@ -615,10 +669,10 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     #endif
     let delay = Double(spec.delayMs) / 1000 - elapsed
     let active = spec.activeDuration
-    func sample(_ progress: Double, before: Bool) -> Double {
+    func sample(_ progress: Double, before: Bool) -> T {
       sampleTrack(
         spec: spec, progress: progress, before: before, resting: resting, extract: extract,
-        lerp: { $0 + ($1 - $0) * $2 }) ?? resting
+        lerp: lerp) ?? resting
     }
 
     if paused || reduced || active == 0 || delay + active <= 0 {
@@ -631,7 +685,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           return
         }
         held.values = Array(
-          repeating: sample(p, before: spec.beforeFlag(at: elapsed, earliest: -.infinity)), count: 2
+          repeating: encode(sample(p, before: spec.beforeFlag(at: elapsed, earliest: -.infinity))),
+          count: 2
         )
       } else if !reduced && active == 0 && delay > 0 {
         let before =
@@ -639,24 +694,27 @@ private let scaleAxes: [String: CAValueFunctionName] = [
             sample($0, before: spec.beforeFlag(at: elapsed, earliest: -.infinity))
           } ?? resting
         (held.calculationMode, held.keyTimes) = (.discrete, [0, 1])
-        held.values = [before, forward ? sample(final, before: spec.finalBefore) : resting]
+        held.values = [before, forward ? sample(final, before: spec.finalBefore) : resting].map(
+          encode)
         (held.duration, held.beginTime, held.isRemovedOnCompletion) = (delay, now, !forward)
         observe(held)
       } else {
         guard forward && active.isFinite else { return }
         let value = sample(final, before: spec.finalBefore)
         guard value != resting else { return }
-        held.values = [value, value]
+        held.values = [value, value].map(encode)
       }
       return add(held, key: key)
     }
     guard
-      let frames = buildTrack(
+      let raw = buildTrack(
         spec: spec, reverse: spec.direction == 1 || spec.direction == 3, delayed: delay > 0,
-        resting: resting, extract: extract)
+        resting: resting, extract: extract, lerp: lerp)
     else { return }
+    let frames = adapt(raw)
     let (anim, _) = makeAppleKeyframe(
-      spec, path, frames.times, frames.values, frames.timings, layer, delay, exit, now: now)
+      spec, path, frames.times, frames.values.map(encode), frames.timings, layer, delay, exit,
+      now: now)
     if delay == 0 { anim.beginTime = now }
     #if MAC_EXITS
       if let first, delay > 0, !spec.fillsBefore {
@@ -664,7 +722,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         let hold = CAKeyframeAnimation(keyPath: path)
         hold.beginTime = now
         hold.duration = delay
-        hold.values = [first, first]
+        hold.values = [first, first].map(encode)
         add(hold, key: key + ".hold")
       }
     #endif
@@ -685,7 +743,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let value = sample(Self.finalDirectedProgress(spec), before: spec.finalBefore)
       let fill = CAKeyframeAnimation(keyPath: path)
       fill.beginTime = end
-      fill.values = [value, value]
+      fill.values = [value, value].map(encode)
       fill.duration = 0.0001
       fill.fillMode = .forwards
       fill.isRemovedOnCompletion = false
@@ -716,8 +774,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       // A new writer supersedes only the property it takes over.
       func update(_ old: [MotionAnimSpec], _ enter: [MotionAnimSpec]) {
         let next = Channels(enter, atTurn: resume)
-        for channel: WritableKeyPath<Channels, Int?> in [\.opacity, \.translate, \.scale, \.rotate]
-        {
+        for channel: WritableKeyPath<Channels, Int?> in [
+          \.opacity, \.translate, \.scale, \.rotate, \.background,
+        ] {
           let before = entries[keyPath: channel]
           let after = next[keyPath: channel]
           if before != after || before.map({ old[$0] != enter[$0] }) == true {
@@ -760,13 +819,15 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         exits = writers
         let x = take(writers.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
         let y = take(writers.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
+        let live = departure.presentation() ?? departure
+        let color = writers.background.map { _ in MacFades.rgba(live) }
         shown = MotionStopSpec(
-          offset: 0, easing: nil, opacity: (departure.presentation() ?? departure).opacity,
+          offset: 0, easing: nil, opacity: live.opacity,
           translate: (x, y, 0, 0),
           scale: SIMD2(
             take(writers.scale, b.scale) { $0.scale?.x },
             take(writers.scale, b.scaleY ?? b.scale) { $0.scale?.y }),
-          rotate: take(writers.rotate, b.angle) { $0.rotate }, background: nil)
+          rotate: take(writers.rotate, b.angle) { $0.rotate }, background: color.map { ($0, $0) })
         entries = Channels(enter, atTurn: resume)
       }
 
@@ -775,7 +836,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           && !spec.infinite && !spec.paused && spec.transforms.isEmpty
       }
 
-      func duration(_ spec: MotionAnimSpec, _ channel: Channel, _ track: Track) -> Double {
+      func duration<T>(_ spec: MotionAnimSpec, _ channel: Channel, _ track: Track<T>) -> Double {
         if let clock = returns[channel] { return clock.duration }
         let delay = Double(spec.delayMs) / 1000
         let opening = spec.stops.last { $0.offset == 0 && track.value($0) != nil }
@@ -790,7 +851,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     // Only the image outlives the view. An exiting card neither receives
     // events nor remains in AppKit's accessibility tree.
     private func depart(
-      _ source: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
+      _ source: CALayer, _ fill: CALayer, _ specs: [MotionAnimSpec], _ wire: String, _ b: Basis,
       _ pose: Pose?, _ turn: Turn?, scale: CGFloat, finish: @autoclosure () -> (Bool) -> Void
     ) {
       let visible = specs.contains {
@@ -823,7 +884,21 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
       let alpha = source.opacity
       source.opacity = 1
-      source.render(in: context)
+      var basis = pose?.basis ?? b.shown(live.affineTransform())
+      if macFillKeyframes, Channels(specs).background != nil {
+        let shape = fill as? CAShapeLayer
+        let saved = shape?.fillColor ?? fill.backgroundColor
+        let displayed = fill.presentation() ?? fill
+        basis.background = Self.rgba(displayed)
+        ghost.backgroundColor = packedCGColor(basis.background)
+        ghost.cornerRadius = fill.cornerRadius
+        ghost.cornerCurve = fill.cornerCurve
+        if let shape { shape.fillColor = nil } else { fill.backgroundColor = nil }
+        source.render(in: context)
+        if let shape { shape.fillColor = saved } else { fill.backgroundColor = saved }
+      } else {
+        source.render(in: context)
+      }
       source.opacity = alpha
       guard let image = context.makeImage() else { return }
       ghost.contents = image
@@ -838,7 +913,6 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       ghost.start = now
       ghost.address = MotionWire.decode(wire)?.exitAddress
       ghost.specs = specs
-      let basis = pose?.basis ?? b.shown(live.affineTransform())
       ghost.basis = basis
       CATransaction.setCompletionBlock { [weak ghost] in
         ghost?.removeFromSuperlayer()

@@ -23,6 +23,7 @@ extension ExactMacAppDelegate {
         .filter { $0.hasPrefix("exact") && !$0.contains(".fill") }
     }
     // Core Animation discards the tracks of a window that is not on the screen.
+    window.alphaValue = 0
     window.orderFrontRegardless()
     spin(0.5)
     func until(_ message: String, _ ready: () -> Bool) {
@@ -35,6 +36,47 @@ extension ExactMacAppDelegate {
     func departing() -> CALayer? {
       layers("holder").first { $0.name == "exact.exit" && $0.bounds.width >= 70 }
     }
+    // The layer clock freezes each sample while Core Animation builds the presentation.
+    func sampleFill(dark: Bool, reduced: Bool) {
+      let layer = CALayer()
+      layer.bounds = CGRect(x: 0, y: 0, width: 10, height: 10)
+      layer.speed = 0
+      host.layer!.addSublayer(layer)
+      defer { layer.removeFromSuperlayer() }
+      func stop(_ offset: Float, _ pair: (UInt32, UInt32)) -> MotionStopSpec {
+        MotionStopSpec(
+          offset: offset, easing: nil, opacity: nil, translate: nil,
+          scale: nil, rotate: nil, background: pair)
+      }
+      let spec = MotionAnimSpec(
+        name: "paint", durationMs: 1000, delayMs: 0,
+        iterations: 1, infinite: false, paused: false, direction: 0, fillMode: 3, easing: .linear,
+        stops: [stop(0, (0, 0)), stop(1, (0xff00_00ff, 0x0000_ffff))])
+      var basis = MacFades.Basis(
+        reduced: reduced, opacity: 1, w: 0.1, h: 0.1,
+        angle: 0, x: 0, y: 0, scale: 1)
+      basis.dark = dark
+      host.fades.play([spec], layer, basis, 1, clocks: [(1, nil)])
+      for fraction in [0.25, 0.5, 0.75] {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.timeOffset = 1 + fraction
+        CATransaction.commit()
+        CATransaction.flush()
+        guard let fill = layer.presentation()?.backgroundColor,
+          let color = NSColor(cgColor: fill)?.usingColorSpace(.sRGB),
+          abs(color.alphaComponent - (reduced ? 1 : fraction)) < 0.01,
+          (dark ? color.blueComponent : color.redComponent) > 0.99
+        else {
+          fatalError(
+            "wrong fill at \(fraction), dark \(dark), reduced \(reduced): \(String(describing: layer.presentation()?.backgroundColor))"
+          )
+        }
+      }
+    }
+    sampleFill(dark: false, reduced: false)
+    sampleFill(dark: true, reduced: false)
+    sampleFill(dark: true, reduced: true)
     let original = find("tip")!
     press("toggle")
     until("Tooltip did not fade") {
@@ -51,6 +93,17 @@ extension ExactMacAppDelegate {
       layers("holder").first { $0.name == "exact.exit" && $0.bounds.width == width }!
         .presentation()!
     }
+    func blue(_ layer: CALayer) -> CGFloat {
+      guard let fill = layer.backgroundColor,
+        let color = NSColor(cgColor: fill)?.usingColorSpace(.sRGB)
+      else { fatalError("missing animated fill") }
+      return color.blueComponent
+    }
+    let tint = picture(43)
+    let level = blue(tint)
+    guard abs(level - CGFloat(1 - turn)) < 0.04, let contents = tint.contents,
+      NSBitmapImageRep(cgImage: contents as! CGImage).colorAt(x: 2, y: 2)?.alphaComponent == 0
+    else { fatalError("exit baked its fill or lost its clock") }
     let slide = picture(65).affineTransform()
     let fade = picture(61).opacity
     let pair = picture(62).affineTransform()
@@ -72,6 +125,8 @@ extension ExactMacAppDelegate {
     until("missing Tooltip layer") { tip.superlayer != nil && tip.presentation() != nil }
     let first = tip.presentation()!.opacity
     guard abs(first - turn) < 0.1 else { fatalError("Tooltip jumped from \(turn) to \(first)") }
+    let color = blue(presented("tint"))
+    check(abs(color - level) < 0.05, "fill jumped from \(level) to \(color)")
     let resumed = layers("slide")[0].presentation()!.affineTransform()
     let enter = layers("enter")[0]
     let alpha = enter.presentation()!.opacity
@@ -120,6 +175,9 @@ extension ExactMacAppDelegate {
     let half = CACurrentMediaTime() - returned
     check(abs(half - 0.3) < 0.12, "entrance halfway at \(half)")
     until("Tooltip stayed faded") { tip.presentation()?.opacity == 1 }
+    check(
+      abs(blue(presented("tint")) - level * (1 - CGFloat(CACurrentMediaTime() - returned) / 2))
+        < 0.05, "return fill lost its clock")
     let duration = CACurrentMediaTime() - returned
     guard abs(duration - 2 * Double(1 - turn)) < 0.25 else {
       fatalError("Tooltip took \(duration) seconds to return from \(turn)")
