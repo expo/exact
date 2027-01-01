@@ -558,6 +558,13 @@ fn free(c: &Component, alias: &str, span: Span) -> Result<(), SyntaxError> {
             span,
         );
     }
+    if alias.starts_with(GATE) {
+        return refuse(
+            "syntax-store-name",
+            format!("`{alias}` begins with `{GATE}`, which the compiler writes before the names of its own values. Give the store another name"),
+            span,
+        );
+    }
     if !c.stores.apis.iter().any(|api| api == alias) {
         return Ok(());
     }

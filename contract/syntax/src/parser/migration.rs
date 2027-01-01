@@ -55,6 +55,7 @@ impl<'src> Parser<'src> {
             stop_before_strict_eq: false,
             namespaces: BTreeMap::new(),
             declared_types: BTreeMap::new(),
+            used_names: Default::default(),
             store_aliases: BTreeMap::new(),
             other_stores: false,
             store_called: false,

@@ -241,10 +241,7 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         }
     }
 
-    let operation_declared = file.fns.iter().any(|f| f.name == "operation")
-        || file.components.iter().any(|c| c.name == "operation")
-        || file.shapes.iter().any(|s| s.name == "operation")
-        || file.modules.iter().any(|m| m.name == "operation");
+    let operations = outcome::Operations::of(file);
 
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
@@ -267,7 +264,7 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
             &styles_map,
             &pairs,
             route_comps.contains(&comp.name),
-            operation_declared,
+            &operations,
         )?;
     }
     fallback::copy_sources(&mut file.sources, &optional);
@@ -1010,7 +1007,7 @@ fn normalize_component(
     styles: &BTreeMap<String, StyleDecl>,
     pairs: &ComponentPairs,
     is_route: bool,
-    operation_declared: bool,
+    operations: &outcome::Operations,
 ) -> Result<(), SyntaxError> {
     infer_shapes(&mut c.resources, vnext)?;
     infer_shapes(&mut read, vnext)?;
@@ -1074,13 +1071,7 @@ fn normalize_component(
     let mut requests = fallback::requests(&c.resources, declared);
     let own = requests.clone();
     requests.extend(fallback::requests(&read, declared));
-    rewrite_component_outcomes(
-        c,
-        declared.shapes,
-        &requests,
-        operation_declared,
-        (&read, &sent),
-    );
+    rewrite_component_outcomes(c, declared.shapes, &requests, operations, (&read, &sent));
     fallback::split(c, &own, optional);
 
     Ok(())

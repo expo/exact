@@ -287,3 +287,46 @@ fn a_store_calls_the_standard_function_that_its_owner_hides() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `operation(saved)` in a store means what it does there, whatever its owner declares.
+#[test]
+fn a_store_reads_a_kept_request_beside_an_owner_with_that_name() {
+    const SOURCE: &str = "source save(x: string) -> string:\n  method \"POST\"\n  url \"https://a.example/{operation}/{x}\"\n\n";
+    let app = |owner: &str, store: &str| {
+        let source = format!("{SOURCE}component App:\n{owner}  store desk = Desk()\n  view:\n    text (desk.queued ? \"kept\" : \"not kept\")\n\nstore Desk():\n{store}  mutation saved as shape string keep 5m\n  derive queued = operation(saved).isSome()\n  action go:\n    send saved = save(\"a\")\n");
+        contract::compile(&source).map(|plan| format!("{plan:?}").replace("marked", "operation"))
+    };
+    let alone = app("  state marked = \"\"\n", "").unwrap();
+    assert_eq!(app("  state operation = \"\"\n", "").unwrap(), alone);
+    // The store's own declaration hides it there, as in a component.
+    let hidden = app("", "  state operation = \"\"\n").unwrap_err();
+    assert!(hidden.message.contains("operation"), "{hidden}");
+}
+
+/// A store can have any name that a component can, also in the files that import it.
+#[test]
+fn a_store_with_a_name_in_lower_case_is_called_by_its_readers() {
+    let store =
+        "store orderDesk():\n  state draft = \"\"\n  action save(to: string):\n    draft = to\n";
+    let app = "component App:\n  store desk = orderDesk()\n  provide:\n    desk\n  view:\n    Editor()\n\ncomponent Editor:\n  inject:\n    desk: orderDesk\n  action write:\n    desk.save(\"a\")\n  view:\n    button desk.draft press=write\n";
+    let plan = contract::compile(&format!("{app}\n{store}")).unwrap();
+    assert!(format!("{plan:?}").contains("desk.draft"));
+    let used = format!("use orderDesk from \"./desk.contract\"\n\n{app}");
+    contract::compile_path(&Folder::app(&[
+        ("app.contract", &used),
+        ("desk.contract", store),
+    ]))
+    .unwrap();
+}
+
+/// The compiler names the `when` of `desk.order` with a prefix, which no store takes for its own.
+#[test]
+fn a_store_does_not_take_the_prefix_of_the_compilers_names() {
+    let store = "store Desk():\n  state draft = \"\"\n";
+    let owner = "component App:\n  store __gate_desk = Desk()\n  view:\n    text \"x\"\n";
+    let reader = "component App:\n  store desk = Desk()\n  provide:\n    __gate_desk = desk\n  view:\n    Reader()\n\ncomponent Reader:\n  inject:\n    __gate_desk: Desk\n  view:\n    text __gate_desk.draft\n";
+    for app in [owner, reader] {
+        let refused = contract::compile(&format!("{app}\n{store}")).unwrap_err();
+        assert_eq!(refused.id, "syntax-store-name", "{refused}");
+    }
+}

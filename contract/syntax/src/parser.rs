@@ -9,7 +9,7 @@ use crate::lexer::{escape, template_expr_end, LexError, Lexer, SourceToken as To
 use crate::members::Deferred;
 use crate::Span;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod anatomy;
 mod attrs;
@@ -232,6 +232,8 @@ struct Parser<'src> {
     namespaces: BTreeMap<String, (Vec<UseName>, Vec<SyntaxError>)>,
     /// The types and the stores that this file declares, and whether each is a store.
     declared_types: BTreeMap<String, bool>,
+    /// The words of its `use` lines.
+    used_names: BTreeSet<String>,
     /// The names that can be a store in the component being read, and whether each is known to
     /// be one: an inject's type can be declared in another file.
     store_aliases: BTreeMap<String, bool>,

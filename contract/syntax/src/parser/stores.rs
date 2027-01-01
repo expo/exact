@@ -22,7 +22,8 @@ impl Parser<'_> {
         )
     }
 
-    /// Find the types and the stores of the file, which can stand below the components.
+    /// Find the types and the stores of the file, which can stand below the components, and the
+    /// names that it takes from other files.
     pub(super) fn scan_declared_types(&mut self) {
         let mut depth = 0usize;
         for at in 0..self.tokens.len() {
@@ -35,6 +36,14 @@ impl Parser<'_> {
                         if let Some(name) = self.word(at + 1).map(str::to_owned) {
                             self.declared_types.insert(name, store);
                         }
+                    }
+                    if w == "use" && self.begins_line(at) {
+                        let line = self.tokens[at + 1..].iter().map(|token| &token.kind);
+                        let line = line.take_while(|kind| **kind != TokenKind::Newline);
+                        self.used_names.extend(line.filter_map(|kind| match kind {
+                            TokenKind::Ident(name) => Some(name.clone().into_owned()),
+                            _ => None,
+                        }));
                     }
                 }
                 _ => {}
@@ -67,11 +76,15 @@ impl Parser<'_> {
                     }
                 }
                 TokenKind::Ident(name) if inject && punct(1, ":") => {
-                    let ty = (self.word(at + 2))
-                        .filter(|ty| ty.starts_with(|c: char| c.is_ascii_uppercase()));
-                    let Some(ty) = ty else { continue };
+                    let Some(ty) = self.word(at + 2) else {
+                        continue;
+                    };
                     let store = self.declared_types.get(ty).copied();
-                    if store != Some(false) {
+                    // A name in lower case that the file does not bring in is a type such as
+                    // `string`.
+                    let unknown = ty.starts_with(|c: char| c.is_ascii_uppercase())
+                        || self.used_names.contains(ty);
+                    if store.unwrap_or(unknown) {
                         let name = name.clone().into_owned();
                         self.store_aliases.insert(name, store.is_some());
                     }
