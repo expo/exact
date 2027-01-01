@@ -41,6 +41,15 @@ pub struct CheckJobs {
 }
 
 impl CheckJobs {
+    pub(crate) fn projection_workers(&self, available: usize, nodes: usize) -> usize {
+        let workers = self.workers(available);
+        if nodes > 16_384 {
+            workers.min(2)
+        } else {
+            workers
+        }
+    }
+
     pub(crate) fn workers(&self, available: usize) -> usize {
         #[cfg(feature = "worker-counts")]
         let available = if self.counts.is_some() { 8 } else { available };

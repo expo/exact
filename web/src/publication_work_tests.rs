@@ -495,3 +495,51 @@ component App:
     let input = crate::url_inputs::first_read(&Plan::new(&raw), false);
     assert_eq!(input.map(|(name, _)| name), Some("url"));
 }
+
+#[test]
+fn projection_workers_share_style_analysis() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 1
+  derive width = n * 2
+  action grow:
+    n = n + 1
+  view:
+    button "Grow" width=width press=grow
+"#,
+    )
+    .unwrap();
+    let page = Plan::new(&raw);
+    let worker = page.view_worker()();
+    let first = page.style_probe();
+    let second = worker.style_probe();
+    let body = |plan: &Plan| {
+        let mut ptr = None;
+        crate::active::visit(plan, vec![plan.derives[0].body], |ops, _| {
+            ptr = Some(ops.as_ptr());
+        });
+        ptr.unwrap()
+    };
+    assert_eq!(body(&page), body(&first));
+    assert_eq!(body(&first), body(&second));
+    let reach = crate::active::reached(&first);
+    assert!(std::ptr::eq(reach, crate::active::reached(&second)));
+    assert!(!std::ptr::eq(reach, crate::active::reached(&page)));
+    for probe in [&first, &second] {
+        crate::visit_writes::finite_writes::prepare(probe);
+        assert!(probe.facts.finite_writes.get().unwrap().is_some());
+    }
+    assert!(std::sync::Arc::ptr_eq(
+        &first.facts.finite_writes,
+        &second.facts.finite_writes
+    ));
+}
+
+#[test]
+fn large_plans_limit_projection_workers() {
+    let mut jobs = crate::CheckJobs::default();
+    assert_eq!(jobs.projection_workers(8, 16_384), 8);
+    assert_eq!(jobs.projection_workers(8, 16_385), 2);
+    jobs.limit = std::num::NonZeroUsize::new(1);
+    assert_eq!(jobs.projection_workers(8, 16_385), 1);
+}

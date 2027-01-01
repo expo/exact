@@ -1023,7 +1023,10 @@ pub(crate) fn threads(
         .publication_work
         .available_threads
         .unwrap_or(available);
-    census.jobs.workers(available).min(shared.routes.len() / 4)
+    census
+        .jobs
+        .projection_workers(available, plan.nodes.len())
+        .min(shared.routes.len() / 4)
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`

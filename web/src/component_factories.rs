@@ -155,7 +155,7 @@ pub(crate) fn parallel_preemit_defs(
         .publication_work
         .available_threads
         .unwrap_or(available);
-    let threads = census.jobs.workers(available);
+    let threads = census.jobs.projection_workers(available, plan.nodes.len());
     if threads <= 1 {
         return Ok(());
     }
