@@ -58,7 +58,7 @@ fn check_build(lang: Language) {
         .unwrap();
         let why = package.build_all(false).err().expect("embedded page");
         assert!(
-            why.contains("app.contract") && why.contains("code.inputs"),
+            why.contains(r#"{"code":{"inputs":["app.contract"]}}"#) && why.contains("app.json"),
             "{why}"
         );
         fs::write(&source, &text).unwrap();
