@@ -355,6 +355,10 @@ impl Site<'_> {
                                     crate::projection::styles::css_name(property)
                                 ));
                             }
+                            let none = |n: &f64| property == StyleId::Scale && *n <= 0.0;
+                            if matches!(value, exact_plan::Value::Number(n) if none(n)) {
+                                return Err("A scale under :active needs a number above 0".into());
+                            }
                             let (css, _) = mode::leaf(plan, &paint, value, tuples, census)?;
                             Ok(quote(&css.text))
                         };

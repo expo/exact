@@ -234,10 +234,15 @@ for (const dev of [false, true]) {
   state shown = false
   action next:
     n = n + 2
+  state size = 0.9
+  action shrink:
+    size = size - 0.9
   action show:
     shown = true
   view:
     column:
+      button "Shrink" press=shrink
+      ${key('Small', '(1 / n)', 'size')}
       ${key('View', '(1 / n)', '(1 + n / 10)')}
       button "Show" press=show
       if shown:
@@ -292,6 +297,12 @@ component Twice(name: string, fade: number, grow: number):
         await press('Choice', n, n > 2 ? [0.25, 1.5] : [0.5, 1.2]);
         await page.getByRole('button', { name: 'View', exact: true }).click();
       }
+      // A literal scale of 0 or less is refused, so such a number changes nothing.
+      for (let i = 0; i < 2; i++) {
+        await press('Small', `size ${i}`, [1 / 6, 0.9]);
+        await page.getByRole('button', { name: 'Shrink' }).click();
+      }
+      await press('Small', 'size below 0', [1 / 6, 0.9]);
     });
   });
 

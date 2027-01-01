@@ -525,8 +525,7 @@ impl Motion {
         motion.surface |= motion.photo_geometry || motion.photo_release;
         motion.retune = motion.surface && exact_core_plan::presentation::changes_swipes(plan);
         motion.percent_knee = motion.surface && percent_knees(plan);
-        motion.centered =
-            motion.surface && plan.strings.iter().any(|s| s.contains("photo-transform"));
+        motion.centered = motion.surface && exact_core_plan::presentation::scales_photos(plan);
         motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
         motion.swipe_haptic = motion.surface && plan.strings.iter().any(swipe_haptic);
         motion.wasm |= motion.reorder || motion.surface;

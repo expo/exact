@@ -7,7 +7,7 @@ const OUTSIDE: &str = r##"component App:
   action hear(id: string):
     log = `${log}${id}; `
   view:
-    column width=400 height=400:
+    column width=400 height=460:
       box position="relative" width=400 height=60:
         box position="absolute" left=120 top=0 width=100 height=60 pointerdown=hear("below"):
           text "Below"
@@ -52,6 +52,14 @@ const OUTSIDE: &str = r##"component App:
           box position="absolute" left=120 top=0 width=200 height=60 background-color="#dddddd" visibility="hidden":
             box position="absolute" left=130 top=0 width=60 height=60 visibility="visible":
               text "Seen"
+      box position="relative" width=400 height=60:
+        box position="absolute" left=120 top=0 width=100 height=60 pointerdown=hear("free"):
+          text "Free"
+        button press=hear("frame") position="relative" width=100 height=60:
+          text "Frame"
+          box position="absolute" left=120 top=0 width=200 height=60 visibility="hidden":
+            box position="absolute" left=130 top=0 width=60 height=60 visibility="visible":
+              text "Shown"
       text `Log ${log}.`
 "##;
 
@@ -75,6 +83,8 @@ async fn use_outside() {
         // A hidden box takes no press, and what shows in it does.
         ("Seen", "shell; "),
         ("Shaded", "shaded; "),
+        ("Shown", "frame; "),
+        ("Free", "free; "),
     ] {
         hand.click("1", words).await;
         log += heard;
@@ -641,9 +651,17 @@ const DRAGGED: &str = r##"component App:
   state log = ""
   action tap(e: MouseEvent):
     log = `${log}${e.detail}; `
+  action turn:
+    log = `${log}turn; `
+  action put(vx: number, vy: number):
+    log = `${log}put; `
   view:
     column width=400 height=400:
       text "Plain words" font-size=32
+      column width=300 height=50 gesture="swipe(both, knee=40, commit=110)" swipeleft=turn swiperight=turn:
+        text "Swiped words" font-size=32
+      column width=200 height=40 gesture="long-press(duration=0.35); pan; sequence(0, 1)" longpress=turn panrelease=put:
+        button "Hold" press=tap width=200 height=40
       button "Tap" press=tap width=200 height=60
       view role="option" aria-selected=false press=tap width=200 height=60:
         text "Box"
@@ -689,23 +707,45 @@ async fn use_dragged() {
             logs(&hand, &log).await;
         }
     }
-    let words = labelled(hand.0.upcast_ref(), "Plain words").unwrap();
+    for (name, out) in [("Plain words", 60.), ("Swiped words", 20.)] {
+        let words = labelled(hand.0.upcast_ref(), name).unwrap();
+        let corner = native::aim::bounds(&words).unwrap();
+        let label = words.downcast::<Label>().unwrap();
+        let place = [corner.x() + 5., corner.y() + 15.];
+        moves(place).await;
+        hand.run(&["mousedown", "1"]).await;
+        moves([place[0] + out, place[1]]).await;
+        if name == "Plain words" {
+            hand.eventually(|_| label.selection_bounds().is_some())
+                .await;
+        }
+        moves(place).await;
+        hand.run(&["mouseup", "1"]).await;
+        hand.run(&["click", "1"]).await;
+        glib::timeout_future(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            label.selection_bounds(),
+            None,
+            "{name}: a click after a drag"
+        );
+        hand.run(&["click", "1"]).await;
+        let word = name.find(' ').unwrap() as i32;
+        hand.eventually(|_| label.selection_bounds() == Some((0, word)))
+            .await;
+    }
+    // A hold that ends where it began is no click.
+    let words = labelled(hand.0.upcast_ref(), "Hold").unwrap();
     let corner = native::aim::bounds(&words).unwrap();
-    let label = words.downcast::<Label>().unwrap();
-    let place = [corner.x() + 5., corner.y() + 15.];
-    moves(place).await;
+    moves([corner.x() + 5., corner.y() + 5.]).await;
     hand.run(&["mousedown", "1"]).await;
-    moves([place[0] + 60., place[1]]).await;
-    hand.eventually(|_| label.selection_bounds().is_some())
-        .await;
-    moves(place).await;
+    log += "turn; ";
+    logs(&hand, &log).await;
     hand.run(&["mouseup", "1"]).await;
-    hand.run(&["click", "1"]).await;
-    glib::timeout_future(std::time::Duration::from_millis(200)).await;
-    assert_eq!(label.selection_bounds(), None, "a click after a drag");
-    hand.run(&["click", "1"]).await;
-    hand.eventually(|_| label.selection_bounds() == Some((0, 5)))
-        .await;
+    for count in ["1; ", "2; "] {
+        hand.run(&["click", "1"]).await;
+        log += count;
+        logs(&hand, &log).await;
+    }
     hand.0.close();
 }
 
@@ -713,7 +753,10 @@ async fn use_dragged() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_drag_out_and_back_starts_the_count_of_clicks_again_in_a_real_window() {
     let name = "contacts::tests::rest::seeded_a_drag_out_and_back_starts_the_count_of_clicks_again_in_a_real_window";
-    in_window(name, contract::compile(DRAGGED).unwrap(), use_dragged());
+    let plan = contract::compile(DRAGGED).unwrap();
+    in_app(name, plan, use_dragged(), |app, plan| {
+        start::show::<true, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
 }
 
 #[test]
