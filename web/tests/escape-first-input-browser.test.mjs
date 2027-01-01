@@ -134,10 +134,15 @@ const byName = `      column navigationKey=\`\${top(nav).id}\` navigationPresent
         if top(nav).name == "note":
           text "Note" testId="asked"
 `;
+const cycle = mixed.replace('  about "/about" render=build', '$&\n  guide "/guide" render=build')
+  .replace('link "Home" href="/"', `link "Guide" href="/guide"
+      if top(nav).name == "guide":
+        link "About" href="/about"`);
 const apps = {
   mixed,
+  cycle,
   'mixed-top': layout + byName,
-  'mixed-incoming': mixed.replace('          text "Note"', '          link "About" href="/about"'),
+  'mixed-incoming': cycle.replace('          text "Note"', '          link "About" href="/about"'),
   'mixed-unknown': layout.replace('  view:', '  state show = false\n  view:')
     + byName.replace('? "modal" : ""', '? "modal" : show ? "modal" : ""'),
   'mixed-stack': layout + '      for entry in stack(nav) key=entry.id:\n        if entry.id == top(nav).id:\n'
@@ -251,9 +256,15 @@ for (const name of ['mixed', 'mixed-top', 'mixed-stack', 'mixed-sheet']) {
   });
 }
 
-test('a possible modal or an incoming link from one keeps the required listener', () => {
+test('a presentation that can change keeps the route script', () => {
   expect(html('mixed-unknown', 'about')).toContain('<script');
-  expect(html('mixed-incoming', 'about')).toContain('popstate');
+});
+
+test('two pages that link to each other need Back only if a live page can reach them', () => {
+  for (const name of ['about', 'guide']) {
+    expect(html('cycle', name)).not.toContain('<script');
+    expect(html('mixed-incoming', name)).toContain('popstate');
+  }
 });
 
 test('only a page that shows a modal wakes for Escape', () => {

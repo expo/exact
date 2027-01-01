@@ -773,9 +773,10 @@ impl Openers {
     }
 }
 
-/// When only links move the router, a modal session cannot open a page in
-/// place if no link leads there. Keep the Back listener for unknown targets.
-fn link_targets(plan: &Plan) -> Option<BTreeSet<usize>> {
+/// Follow links from live pages and the pages that Back can reveal. A link
+/// outside a known route guard can occur on any page. An unknown address
+/// keeps the Back listener on every possible destination.
+fn link_targets(plan: &Plan, openers: &Openers) -> Option<BTreeSet<usize>> {
     if !crate::routes::split::modal_session(plan)
         || !plan.route_guards.is_empty()
         || !plan.redirects.is_empty()
@@ -784,7 +785,7 @@ fn link_targets(plan: &Plan) -> Option<BTreeSet<usize>> {
     {
         return None;
     }
-    let mut targets = BTreeSet::new();
+    let mut links = BTreeMap::<_, Vec<_>>::new();
     for (site, node) in plan.nodes.iter().enumerate() {
         if crate::markup::may_have_links(plan, site) {
             return None;
@@ -792,7 +793,24 @@ fn link_targets(plan: &Plan) -> Option<BTreeSet<usize>> {
         if crate::plan::first_prop(plan, &node, PropId::Href).is_some() {
             let href = crate::projection::props::constant(plan, site, PropId::Href, true)?;
             if let Some(url) = crate::routes::local_target(plan, Some(&href)) {
-                targets.insert(plan.route_pattern(url)?);
+                let from = crate::regions::one_page(plan, node.arm);
+                links
+                    .entry(from)
+                    .or_default()
+                    .push(plan.route_pattern(url)?);
+            }
+        }
+    }
+    let name = |id: usize| Some(plan.str(plan.routes[id].name));
+    let mut pending = vec![None];
+    for &(route, _) in &openers.0 {
+        pending.extend(crate::regions::opened_stack(plan, route?).map(name));
+    }
+    let mut targets = BTreeSet::new();
+    while let Some(from) = pending.pop() {
+        for route in links.remove(&from).unwrap_or_default() {
+            if targets.insert(route) {
+                pending.push(name(route));
             }
         }
     }
@@ -807,7 +825,7 @@ pub(crate) fn reloads(
     openers: &Openers,
 ) -> BTreeSet<String> {
     let bare = records.iter().filter(|page| !page.scripted(split));
-    let targets = std::cell::LazyCell::new(|| link_targets(plan));
+    let targets = std::cell::LazyCell::new(|| link_targets(plan, openers));
     bare.filter(|page| {
         let route = page.route(plan);
         openers.open(plan, route, &BTreeSet::new())
