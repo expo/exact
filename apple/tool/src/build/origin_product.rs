@@ -78,6 +78,9 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     let markdown = plan.appkit_host && flags.contains(&"exact_native");
     flags.extend(core_product::plan_cfgs(plan));
+    if plan.app_code {
+        flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+    }
     flags.extend(cfgs([
         (
             !(plan.system_spacing || plan.development),
@@ -100,24 +103,6 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
         (plan.app_code && plan.app_http, "exact_app_http"),
-        (
-            plan.app_code && plan.app_services.sockets,
-            "exact_app_sockets",
-        ),
-        (
-            plan.app_code && plan.app_services.timers,
-            "exact_app_timers",
-        ),
-        (plan.app_code && plan.app_services.life, "exact_app_life"),
-        (
-            plan.app_code && plan.app_services.secrets,
-            "exact_app_library_secrets",
-        ),
-        (plan.app_code && plan.app_services.files, "exact_app_files"),
-        (
-            plan.app_code && plan.app_services.background,
-            "exact_app_background",
-        ),
     ]));
     flags
 }
@@ -296,6 +281,7 @@ pub(super) fn account_archive<'a>(
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
         app_http: hooks.app_http,
+        app_services: hooks.app_services,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -539,36 +525,18 @@ pub(super) fn command(
             "-app-http",
             "exact_app_http",
         ),
-        (
-            hooks.app_code && hooks.app_services.timers,
-            "-app-timers",
-            "exact_app_timers",
-        ),
-        (
-            hooks.app_code && hooks.app_services.life,
-            "-app-life",
-            "exact_app_life",
-        ),
-        (
-            hooks.app_code && hooks.app_services.secrets,
-            "-app-secrets",
-            "exact_app_library_secrets",
-        ),
-        (
-            hooks.app_code && hooks.app_services.files,
-            "-app-files",
-            "exact_app_files",
-        ),
-        (
-            hooks.app_code && hooks.app_services.background,
-            "-app-bg",
-            "exact_app_background",
-        ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {
         if needed {
             directory.as_mut_os_string().push(suffix);
             flags.extend(["--cfg", flag]);
+        }
+    }
+    if hooks.app_code {
+        for name in hooks.app_services.cfgs() {
+            let suffix = name.trim_start_matches("exact_app");
+            directory.as_mut_os_string().push(suffix);
+            flags.extend(["--cfg", name]);
         }
     }
     if selected.system_spacing {

@@ -924,6 +924,7 @@ pub(super) struct AccountArchive<'a> {
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -1154,6 +1155,11 @@ fn archive_variant(
     if account.is_some_and(|a| a.app_socket) {
         name.push_str("-socket");
     }
+    if let Some(account) = account.filter(|a| a.app_code) {
+        for service in account.app_services.cfgs() {
+            name.push_str(service.trim_start_matches("exact_app"));
+        }
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1260,6 +1266,9 @@ fn archive_variant(
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
+        if account.app_code {
+            flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+        }
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),

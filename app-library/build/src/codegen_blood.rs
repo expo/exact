@@ -44,7 +44,7 @@ pub(crate) fn generate_blood_files(
     })
 }
 
-fn bld_ident(name: &str) -> String {
+pub(crate) fn bld_ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
         "as",
         "assert",
@@ -55,6 +55,7 @@ fn bld_ident(name: &str) -> String {
         "defer",
         "else",
         "enum",
+        "ensures",
         "errdefer",
         "extern",
         "fail",
@@ -79,7 +80,10 @@ fn bld_ident(name: &str) -> String {
         "provide",
         "pub",
         "requires",
+        "region",
         "return",
+        "self",
+        "Self",
         "service",
         "shareable",
         "struct",

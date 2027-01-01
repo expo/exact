@@ -5,39 +5,13 @@
 use super::langs::{enum_variant_ident, parse_used};
 use super::{c_snake, rust_mod_name, ParsedPackage, WireType};
 use crate::rust_naming::{field_name, type_name};
+use crate::{codegen_blood::bld_ident, codegen_laser::lsr_ident};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 // ============================================================================
 // Laser S: exact_packages.lsr
 // ============================================================================
-
-fn lsr_pkg_ident(name: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "and", "as", "assert", "break", "const", "continue", "each", "edit", "else", "extern",
-        "false", "fast", "fn", "for", "gives", "if", "in", "inline", "keep", "law", "let", "match",
-        "needs", "not", "note", "open", "or", "pass", "pub", "read", "record", "return", "shared",
-        "ships", "sum", "true", "try", "unset", "use", "var", "wait", "while", "with", "u8", "u16",
-        "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "bool", "str", "copy", "take",
-        "bits", "of_bits", "whole", "floor", "ceil", "trunc", "abs", "min", "max",
-    ];
-    let mut s = String::new();
-    for (i, ch) in name.chars().enumerate() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            if i == 0 && ch.is_ascii_digit() {
-                s.push('_');
-            }
-            s.push(ch);
-        } else {
-            s.push('_');
-        }
-    }
-    if s.is_empty() || KEYWORDS.contains(&s.as_str()) {
-        format!("f_{s}")
-    } else {
-        s
-    }
-}
 
 fn lsr_pkg_ty(
     ty: &WireType,
@@ -279,7 +253,7 @@ pub fn render_packages_laser(used: &BTreeSet<String>) -> Result<String, String> 
                 out.push_str("\t_: u8\n\n");
             } else {
                 for f in fields {
-                    let fid = lsr_pkg_ident(&field_name(&f.wire_name));
+                    let fid = lsr_ident(&field_name(&f.wire_name));
                     let fty = lsr_pkg_ty(&f.ty, &pfx, &dup_shapes, pkg);
                     let _ = writeln!(out, "\t{fid}: {fty}");
                 }
@@ -301,7 +275,7 @@ pub fn render_packages_laser(used: &BTreeSet<String>) -> Result<String, String> 
             );
             let mut field_inits = Vec::new();
             for (idx, f) in fields.iter().enumerate() {
-                let fid = lsr_pkg_ident(&field_name(&f.wire_name));
+                let fid = lsr_ident(&field_name(&f.wire_name));
                 let var = format!("f_{idx}");
                 emit_lsr_read(&mut out, &f.ty, &var, &pfx, &dup_shapes, pkg, "\t", idx * 4);
                 let val_expr = if lsr_is_copy(&f.ty, pkg) {
@@ -423,88 +397,6 @@ pub fn render_laser_packages_c(used: &BTreeSet<String>) -> Result<String, String
 // ============================================================================
 // Blood 0.0.28: exact_packages.blood
 // ============================================================================
-
-fn bld_pkg_ident(name: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "as",
-        "assert",
-        "break",
-        "catch",
-        "const",
-        "continue",
-        "defer",
-        "else",
-        "enum",
-        "errdefer",
-        "extern",
-        "fail",
-        "fails",
-        "false",
-        "fn",
-        "for",
-        "from",
-        "if",
-        "impl",
-        "in",
-        "is",
-        "let",
-        "linear",
-        "loop",
-        "match",
-        "move",
-        "mut",
-        "namespace",
-        "needs",
-        "priv",
-        "provide",
-        "pub",
-        "requires",
-        "return",
-        "service",
-        "shareable",
-        "struct",
-        "test",
-        "trait",
-        "true",
-        "try",
-        "type",
-        "use",
-        "view",
-        "where",
-        "while",
-        "bool",
-        "f32",
-        "f64",
-        "i8",
-        "i16",
-        "i32",
-        "i64",
-        "u8",
-        "u16",
-        "u32",
-        "u64",
-        "str",
-        "Vec",
-        "Option",
-        "Result",
-    ];
-    let mut s = String::new();
-    for (i, ch) in name.chars().enumerate() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            if i == 0 && ch.is_ascii_digit() {
-                s.push('_');
-            }
-            s.push(ch);
-        } else {
-            s.push('_');
-        }
-    }
-    if s.is_empty() || KEYWORDS.contains(&s.as_str()) {
-        format!("f_{s}")
-    } else {
-        s
-    }
-}
 
 fn bld_pkg_ty(
     ty: &WireType,
@@ -661,7 +553,7 @@ pub fn render_packages_blood(used: &BTreeSet<String>) -> Result<String, String> 
                 out.push_str("    pub _unit: u8\n");
             } else {
                 for f in fields {
-                    let fid = bld_pkg_ident(&field_name(&f.wire_name));
+                    let fid = bld_ident(&field_name(&f.wire_name));
                     let fty = bld_pkg_ty(&f.ty, &pfx, &dup_shapes, pkg);
                     let _ = writeln!(out, "    pub {fid}: {fty}");
                 }
@@ -684,7 +576,7 @@ pub fn render_packages_blood(used: &BTreeSet<String>) -> Result<String, String> 
             );
             let mut inits = Vec::new();
             for (idx, f) in fields.iter().enumerate() {
-                let fid = bld_pkg_ident(&field_name(&f.wire_name));
+                let fid = bld_ident(&field_name(&f.wire_name));
                 let var = format!("f_{idx}");
                 emit_bld_read(
                     &mut out,

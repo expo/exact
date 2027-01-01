@@ -13,14 +13,10 @@ pub use script::{
     render_packages_blood, render_packages_laser,
 };
 
+use crate::code_text::{compiled_code, CodeText};
 use crate::codegen::ContractPlans;
 use crate::rust_naming::{field_name, type_name, variant_name};
-use crate::services::{
-    collect_alien_sources, collect_c_sources, collect_lang_sources, collect_manifest_extra_sources,
-    collect_rust_sources, collect_sibling_sources, strip_alien_comments_and_strings,
-    strip_comments_and_strings_for,
-};
-use crate::{detect_all, Language};
+use crate::Language;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -39,6 +35,7 @@ macro_rules! package_declarations {
 
 /// Every shipped `@exact/*` package declaration (`(@exact/<slug>, <slug>, json)`).
 pub const PACKAGE_DECLARATIONS: &[(&str, &str, &str)] = package_declarations![
+    "age-range",
     "app-icon",
     "auth-session",
     "background",
@@ -171,130 +168,36 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
     used
 }
 
+/// Among the names found in a package: the code may use any of its operations.
+const WHOLE_PACKAGE: &str = "*";
+
 /// Scans compiled source files (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`
 /// and the files beside them) for references to generated package bindings, returning
 /// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
 /// was referenced.
 pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let Ok(entries) = detect_all(app) else {
-        return out;
-    };
-    let mut rust_code = String::new();
-    let mut c_code = String::new();
-    let mut zig_code = String::new();
-    let mut zig_pkg_aliases: Vec<String> = Vec::new();
-    let mut laser_code = String::new();
-    let mut blood_code = String::new();
-    let mut alien_code = String::new();
-    let mut swift_code = String::new();
-    let mut kotlin_code = String::new();
-    let mut has_rust = false;
-    let mut has_c = false;
-    let mut has_zig = false;
-    let mut has_laser = false;
-    let mut has_blood = false;
-    let mut has_alien = false;
-    let mut has_swift = false;
-    let mut has_kotlin = false;
-    for (lang, path) in entries {
-        if let Ok(raw) = fs::read_to_string(&path) {
-            match lang {
-                Language::Rust => {
-                    has_rust = true;
-                    rust_code.push('\n');
-                    rust_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::C | Language::Cpp => {
-                    has_c = true;
-                    c_code.push('\n');
-                    c_code.push_str(&strip_comments_and_strings_for(&raw, false));
-                }
-                Language::Alien => {
-                    has_alien = true;
-                    alien_code.push('\n');
-                    alien_code.push_str(&strip_alien_comments_and_strings(&raw));
-                }
-                Language::Zig => {
-                    has_zig = true;
-                    langs::collect_zig_pkg_aliases(&raw, &mut zig_pkg_aliases);
-                    zig_code.push('\n');
-                    zig_code.push_str(&strip_comments_and_strings_for(&raw, false));
-                }
-                Language::Laser => {
-                    has_laser = true;
-                    laser_code.push('\n');
-                    laser_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::Blood => {
-                    has_blood = true;
-                    blood_code.push('\n');
-                    blood_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::Swift => {
-                    has_swift = true;
-                    swift_code.push('\n');
-                    swift_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
-                Language::Kotlin => {
-                    has_kotlin = true;
-                    kotlin_code.push('\n');
-                    kotlin_code.push_str(&strip_comments_and_strings_for(&raw, true));
-                }
+    for CodeText { language, text } in compiled_code(app) {
+        match language {
+            Language::Rust => scan_rust_exact_packages(&text, &mut out),
+            Language::C | Language::Cpp => {
+                scan_c_exact_packages(&text, &mut out);
+                langs::scan_cpp_exact_packages(&text, &mut out);
             }
+            Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
+            Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
+            Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
+            Language::Alien => {
+                crate::codegen_alien_packages::scan_alien_exact_packages(&text, &mut out);
+            }
+            Language::Swift => scan_swift_exact_packages(&text, &mut out),
+            Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
         }
     }
-    if has_rust {
-        collect_rust_sources(app, app, &mut rust_code);
-    }
-    if has_c {
-        collect_c_sources(app, app, &mut c_code);
-    }
-    if has_zig {
-        collect_lang_sources(app, app, "zig", "app.zig", false, &mut zig_code);
-        langs::collect_zig_pkg_aliases_in_dir(app, app, &mut zig_pkg_aliases);
-    }
-    if has_laser {
-        collect_lang_sources(app, app, "lsr", "app.lsr", false, &mut laser_code);
-    }
-    if has_blood {
-        collect_lang_sources(app, app, "blood", "app.blood", true, &mut blood_code);
-    }
-    if has_alien {
-        collect_alien_sources(app, &mut alien_code);
-    }
-    if has_swift {
-        collect_sibling_sources(app, "swift", "app.swift", &mut swift_code);
-        collect_manifest_extra_sources(app, "swift", &mut swift_code);
-    }
-    if has_kotlin {
-        collect_sibling_sources(app, "kt", "app.kt", &mut kotlin_code);
-        collect_manifest_extra_sources(app, "kotlin", &mut kotlin_code);
-    }
-    if !rust_code.is_empty() {
-        scan_rust_exact_packages(&rust_code, &mut out);
-    }
-    if !c_code.is_empty() {
-        scan_c_exact_packages(&c_code, &mut out);
-        langs::scan_cpp_exact_packages(&c_code, &mut out);
-    }
-    if !zig_code.is_empty() {
-        langs::scan_zig_exact_packages(&zig_code, &zig_pkg_aliases, &mut out);
-    }
-    if !laser_code.is_empty() {
-        langs::scan_prefixed_packages(&laser_code, "pkg_", &mut out);
-    }
-    if !blood_code.is_empty() {
-        langs::scan_prefixed_packages(&blood_code, "exact_packages.", &mut out);
-    }
-    if !alien_code.is_empty() {
-        crate::codegen_alien_packages::scan_alien_exact_packages(&alien_code, &mut out);
-    }
-    if !swift_code.is_empty() {
-        scan_swift_exact_packages(&swift_code, &mut out);
-    }
-    if !kotlin_code.is_empty() {
-        scan_kotlin_exact_packages(&kotlin_code, &mut out);
+    for names in out.values_mut() {
+        if names.contains(WHOLE_PACKAGE) {
+            names.clear();
+        }
     }
     out
 }

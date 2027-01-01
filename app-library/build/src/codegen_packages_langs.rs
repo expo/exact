@@ -865,141 +865,49 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
 }
 
 pub(super) fn scan_cpp_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
-    let needle = "exact::packages::";
-    let mut pos = 0;
-    while let Some(rel) = code[pos..].find(needle) {
-        let hit = pos + rel;
-        if hit > 0 && super::is_ident_char(code.as_bytes()[hit - 1]) {
-            pos = hit + needle.len();
-            continue;
-        }
-        let after = hit + needle.len();
-        if let Some((mod_ident, next)) = super::read_ident(code, after) {
-            if let Some(pkg) = super::package_for_ident(mod_ident) {
-                let set = out.entry(pkg.to_owned()).or_default();
-                let tail = code[next..].trim_start();
-                if let Some(after_colons) = tail.strip_prefix("::") {
-                    if let Some((member, _)) = super::read_ident(after_colons, 0) {
-                        if let Some(decl) = super::map_snake_member_to_declared(pkg, member) {
-                            set.insert(decl);
-                        }
-                    }
-                }
-            }
-        }
-        pos = after;
+    scan_package_modules(code, "packages::", "::", out);
+    if code.contains("using namespace exact::packages;") {
+        scan_package_modules(code, "", "::", out);
     }
 }
 
-pub(super) fn collect_zig_pkg_aliases(raw: &str, aliases: &mut Vec<String>) {
-    for line in raw.lines() {
-        let code_part = line.split("//").next().unwrap_or("").trim();
-        let rest = code_part
-            .strip_prefix("pub ")
-            .unwrap_or(code_part)
-            .trim_start();
-        let Some(rest) = rest.strip_prefix("const ") else {
-            continue;
-        };
-        let Some((alias, rhs)) = rest.split_once('=') else {
-            continue;
-        };
-        let Some(after_imp) = rhs.trim_start().strip_prefix("@import") else {
-            continue;
-        };
-        let after_paren = after_imp.trim_start();
-        let Some(inner) = after_paren.strip_prefix('(') else {
-            continue;
-        };
-        let inner = inner.trim_start();
-        if let Some(after_lit) = inner.strip_prefix("\"exact_packages\"") {
-            if after_lit.trim_start().starts_with(')') {
-                let alias = alias.trim();
-                if !alias.is_empty() && alias.bytes().all(super::is_ident_char) {
-                    let prefix = format!("{alias}.");
-                    if !aliases.contains(&prefix) {
-                        aliases.push(prefix);
-                    }
-                }
-            }
-        }
-    }
+pub(super) fn scan_zig_exact_packages(code: &str, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    scan_package_modules(code, "exact_packages.", ".", out);
 }
 
-pub(super) fn collect_zig_pkg_aliases_in_dir(
-    dir: &std::path::Path,
-    root: &std::path::Path,
-    aliases: &mut Vec<String>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if path.is_dir() {
-            let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if dir != root || name == "src" {
-                if !matches!(name, "target" | ".exact" | "node_modules" | ".git") {
-                    collect_zig_pkg_aliases_in_dir(&path, root, aliases);
-                }
-            }
-            continue;
-        }
-        if path.extension().and_then(|s| s.to_str()) != Some("zig") {
-            continue;
-        }
-        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if dir == root
-            && (name == "app.zig"
-                || name.starts_with("exact_types.")
-                || name.starts_with("exact_entry.")
-                || name.starts_with("exact_packages."))
-        {
-            continue;
-        }
-        if let Ok(raw) = std::fs::read_to_string(&path) {
-            collect_zig_pkg_aliases(&raw, aliases);
-        }
-    }
-}
-
-pub(super) fn scan_zig_exact_packages(
+/// Finds `<root><package>` and the member after `separator`.
+fn scan_package_modules(
     code: &str,
-    aliases: &[String],
+    root: &str,
+    separator: &str,
     out: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
-    let mut prefixes: Vec<String> = vec!["exact_packages.".into()];
-    for p in aliases {
-        if !prefixes.contains(p) {
-            prefixes.push(p.clone());
+    for (at, _) in code.match_indices(root) {
+        if at > 0 && super::is_ident_char(code.as_bytes()[at - 1]) {
+            continue;
         }
-    }
-    for prefix in &prefixes {
-        let mut pos = 0;
-        while let Some(rel) = code[pos..].find(prefix.as_str()) {
-            let hit = pos + rel;
-            if hit > 0 && super::is_ident_char(code.as_bytes()[hit - 1]) {
-                pos = hit + prefix.len();
-                continue;
+        let Some((module, next)) = super::read_ident(code, at + root.len()) else {
+            continue;
+        };
+        let Some(package) = super::package_for_ident(module) else {
+            continue;
+        };
+        let member = code[next..].trim_start().strip_prefix(separator);
+        if root.is_empty() && member.is_none() {
+            continue;
+        }
+        let used = out.entry(package.to_owned()).or_default();
+        match member.and_then(|rest| super::read_ident(rest, 0)) {
+            Some((member, _)) => {
+                used.extend(super::map_snake_member_to_declared(
+                    package,
+                    &c_snake(member),
+                ));
             }
-            let after = hit + prefix.len();
-            if let Some((mod_ident, next)) = super::read_ident(code, after) {
-                if let Some(pkg) = super::package_for_ident(mod_ident) {
-                    let set = out.entry(pkg.to_owned()).or_default();
-                    let tail = code[next..].trim_start();
-                    if let Some(after_dot) = tail.strip_prefix('.') {
-                        if let Some((member, _)) = super::read_ident(after_dot, 0) {
-                            if let Some(decl) =
-                                super::map_snake_member_to_declared(pkg, &c_snake(member))
-                            {
-                                set.insert(decl);
-                            }
-                        }
-                    }
-                }
+            // The code gives the module a name of its own, so any member may follow.
+            None => {
+                used.insert(super::WHOLE_PACKAGE.to_owned());
             }
-            pos = after;
         }
     }
 }

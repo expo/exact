@@ -281,6 +281,12 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     lock.unlock()
   }
 
+  var hasListeners: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return !listeners.isEmpty
+  }
+
   /// Attaches an additional C listener (e.g. a windowless background task running alongside an
   /// open window) without disturbing existing listeners, returning the handle token to release.
   func addListener(
@@ -691,9 +697,8 @@ final class LibraryBackgroundTransferManager: NSObject, URLSessionDownloadDelega
     let hook = onFinishEventsHook
     onFinishEventsHook = nil
     lock.unlock()
-    if let hook {
-      hook()
-    } else if let handler {
+    hook?()
+    if let handler {
       DispatchQueue.main.async { handler() }
     }
   }
@@ -722,14 +727,11 @@ private let libraryTransfersHostKey = unsafeBitCast(
   ExactLibraryTransfersHost.self, to: UnsafeRawPointer.self)
 
 final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
-  private final class WeakBox {
-    weak var value: LibraryBackgroundTransferManager?
-    init(_ value: LibraryBackgroundTransferManager) { self.value = value }
-  }
-
   private let lock = NSLock()
-  private var active: [String: WeakBox] = [:]
-  private var wakeOwned: [String: LibraryBackgroundTransferManager] = [:]
+  /// One manager for each identifier, kept as long as the app runs. iOS allows one background
+  /// session for an identifier, and a closing one traps when a transfer is started on it, so a
+  /// window or background run that ends leaves the session open for the next.
+  private var managers: [String: LibraryBackgroundTransferManager] = [:]
 
   static func attached(to owner: AnyObject) -> ExactLibraryTransfersHost {
     if let existing = objc_getAssociatedObject(owner, libraryTransfersHostKey)
@@ -743,20 +745,26 @@ final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
     return created
   }
 
-  func register(_ manager: LibraryBackgroundTransferManager) {
+  /// The manager of `identifier`, and the listener's token in it.
+  func open(
+    identifier: String,
+    storeDir: String,
+    context: UnsafeMutableRawPointer? = nil,
+    onUpdate: LibraryBackgroundTransferManager.OnUpdate? = nil,
+    release: LibraryBackgroundTransferManager.Release? = nil
+  ) -> (LibraryBackgroundTransferManager, UInt64) {
     lock.lock()
-    active[manager.identifier] = WeakBox(manager)
-    lock.unlock()
-  }
-
-  func existing(for identifier: String) -> LibraryBackgroundTransferManager? {
-    lock.lock()
-    defer { lock.unlock() }
-    if let mgr = active[identifier]?.value {
-      return mgr
+    if let live = managers[identifier] {
+      lock.unlock()
+      return (live, live.addListener(context: context, onUpdate: onUpdate, release: release))
     }
-    active.removeValue(forKey: identifier)
-    return wakeOwned[identifier]
+    defer { lock.unlock() }
+    let created = LibraryBackgroundTransferManager(
+      identifier: identifier, storeDir: storeDir, context: context,
+      onUpdate: onUpdate, release: release)
+    _ = created.addListener(context: nil, onUpdate: nil, release: nil)
+    managers[identifier] = created
+    return (created, 1)
   }
 
   func handleBackgroundURLSession(
@@ -765,25 +773,16 @@ final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
     completionHandler: @escaping () -> Void,
     wakeLibrary: ((String, LibraryBackgroundTransferManager, @escaping () -> Void) -> Void)?
   ) {
-    if let live = existing(for: identifier) {
-      live.setBackgroundCompletionHandler(completionHandler)
+    // Opening recreates the background session before this returns, as iOS requires.
+    let (mgr, token) = open(identifier: identifier, storeDir: storeDir)
+    if mgr.hasListeners {
+      mgr.setBackgroundCompletionHandler(completionHandler)
+      mgr.releaseOwner(listenerId: token)
       return
     }
 
-    // Cold background launch: recreate the background URLSession synchronously before returning,
-    // collect all finished transfer events, wake compiled app code that listens, then invoke
-    // iOS's completionHandler on the main thread.
-    let mgr = LibraryBackgroundTransferManager(
-      identifier: identifier,
-      storeDir: storeDir,
-      context: nil,
-      onUpdate: nil,
-      release: nil)
-    lock.lock()
-    active[identifier] = WeakBox(mgr)
-    wakeOwned[identifier] = mgr
-    lock.unlock()
-
+    // No window or run listens: collect the finished transfers' events, wake compiled app code
+    // that listens, then call iOS's completionHandler on the main thread.
     let finishGroup = DispatchGroup()
     finishGroup.enter()
     mgr.setOnFinishEventsHook {
@@ -795,15 +794,10 @@ final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
         finishGroup.leave()
       }
     }
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    DispatchQueue.global(qos: .utility).async {
       // Guard against runaway turns exceeding iOS's ~30 s background execution budget.
       _ = finishGroup.wait(timeout: .now() + .seconds(25))
-      if let self {
-        self.lock.lock()
-        let owned = self.wakeOwned.removeValue(forKey: identifier)
-        self.lock.unlock()
-        owned?.releaseOwner()
-      }
+      mgr.releaseOwner(listenerId: token)
       DispatchQueue.main.async {
         completionHandler()
       }
@@ -904,16 +898,17 @@ func openLibraryTransfers(
     ? String(decoding: UnsafeBufferPointer(start: dirPtr, count: dirLen), as: UTF8.self)
     : defaultLibraryTransferStoreDir()
 
-  if let host = currentTransfersHost(), let existing = host.existing(for: identifier) {
-    let token = existing.addListener(context: context, onUpdate: onUpdate, release: release)
-    return Unmanaged.passRetained(LibraryTransferHandle(manager: existing, listenerId: token))
+  if let host = currentTransfersHost() {
+    let (manager, token) = host.open(
+      identifier: identifier, storeDir: storeDir, context: context,
+      onUpdate: onUpdate, release: release)
+    return Unmanaged.passRetained(LibraryTransferHandle(manager: manager, listenerId: token))
       .toOpaque()
   }
 
   let mgr = LibraryBackgroundTransferManager(
     identifier: identifier, storeDir: storeDir, context: context,
     onUpdate: onUpdate, release: release)
-  currentTransfersHost()?.register(mgr)
   return Unmanaged.passRetained(LibraryTransferHandle(manager: mgr, listenerId: 1)).toOpaque()
 }
 

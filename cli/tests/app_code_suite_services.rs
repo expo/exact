@@ -291,3 +291,45 @@ impl TokioApp {
     let env = exact(&["test"], dir.path());
     assert_all_tests_passed(&env, "tokio_tcp_udp_with_cargo_toml");
 }
+
+/// The C++ compiler reads a source's stream from the type of its method, so the method may be in a
+/// namespace or an included file, and may name the stream's type by another name.
+#[test]
+fn cpp_streams_are_found_however_the_method_is_written() {
+    let staged = || {
+        let dir = stage_cell("streams", "cpp");
+        let code = fs::read_to_string(dir.path().join("app.cpp")).unwrap();
+        let export = code.find("\nEXACT_EXPORT(").unwrap() + 1;
+        let (app, export) = (code[..export].to_owned(), code[export..].to_owned());
+        (dir, app, export)
+    };
+    let passes = |dir: &tempfile::TempDir, label: &str| {
+        assert_all_tests_passed(&run_cell(dir.path(), "hostless"), label);
+    };
+
+    let (dir, app, export) = staged();
+    let named = app.replacen(
+        "struct StreamsApp",
+        "namespace feed {\nstruct StreamsApp",
+        1,
+    );
+    let named = format!("{named}}}\nusing feed::StreamsApp;\n{export}");
+    fs::write(dir.path().join("app.cpp"), named).unwrap();
+    passes(&dir, "in a namespace");
+
+    let (dir, app, export) = staged();
+    fs::create_dir(dir.path().join("feed")).unwrap();
+    fs::write(dir.path().join("feed/streams_app.hpp"), app).unwrap();
+    let code = format!("#include \"feed/streams_app.hpp\"\n{export}");
+    fs::write(dir.path().join("app.cpp"), code).unwrap();
+    passes(&dir, "in an included file");
+
+    let (dir, app, export) = staged();
+    let alias = "template <class T> using Out = exact::EveryStream<T>;\n\nstruct StreamsApp";
+    let renamed = app
+        .replace("exact::EveryStream<double> out", "Out<double> out")
+        .replacen("struct StreamsApp", alias, 1);
+    assert_ne!(renamed, app);
+    fs::write(dir.path().join("app.cpp"), renamed + &export).unwrap();
+    passes(&dir, "under another name");
+}

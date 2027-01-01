@@ -1,4 +1,4 @@
-//! End-to-end tests for Alien Step 5c capabilities: typed device packages (all 31 shipped
+//! End-to-end tests for Alien Step 5c capabilities: typed device packages (all shipped
 //! declarations + P9 unused-package omission), platform main-thread handles (including cancel-
 //! before-run safety), latest & every streams (with backpressure, tables, bytes, keep-open),
 //! resource refresh, and service-grant checks (LLP 1279 step 6c).
@@ -109,12 +109,12 @@ fn step5c_packages_codegen_all_31_packages_compile_and_p9_emits_only_used() {
         .unwrap()
         .contains("canAuthenticate"));
 
-    // 4. All 31 shipped `@exact/*` packages render and compile cleanly with `alien`.
+    // 4. All shipped `@exact/*` packages render and compile cleanly with `alien`.
     let all_pkgs: BTreeSet<String> = PACKAGE_DECLARATIONS
         .iter()
         .map(|&(pkg, _, _)| pkg.to_owned())
         .collect();
-    assert_eq!(all_pkgs.len(), 31, "expected 31 shipped packages");
+    assert_eq!(all_pkgs.len(), 32, "expected 32 shipped packages");
     let all_src = render_packages_alien(&all_pkgs).unwrap();
     assert!(all_src.contains("(def pkg-location-current"));
 
@@ -162,7 +162,7 @@ fn step5c_packages_codegen_all_31_packages_compile_and_p9_emits_only_used() {
         plans: Some(&plans),
     }
     .build_lang(Language::Alien, false)
-    .expect("all 31 shipped @exact/* packages must compile cleanly in exact_packages.aln");
+    .expect("all shipped @exact/* packages must compile cleanly in exact_packages.aln");
     assert!(built.library.is_file());
 }
 

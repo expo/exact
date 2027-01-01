@@ -883,6 +883,59 @@ inline void run_stream_task(exact_call *call, Task<void> task, StreamState *st) 
 template <class T> using Stream = detail::StreamHandle<T, EXACT_STREAM_LATEST>;
 template <class T> using EveryStream = detail::StreamHandle<T, EXACT_STREAM_EVERY>;
 
+namespace detail {
+
+/* The stream that `Invoke`, a source's method with its Contract parameters filled in, takes as its
+ * last argument, or `void` when it takes none. `Ret` is the Contract's type; a source of strings
+ * may stream bytes. */
+template <class Ret, class Invoke> constexpr auto source_stream() {
+    using Alt = std::conditional_t<std::is_same_v<Ret, std::string>, Bytes, Ret>;
+    if constexpr (std::is_invocable_v<Invoke &, Stream<Ret>>) {
+        return std::type_identity<Stream<Ret>>{};
+    } else if constexpr (std::is_invocable_v<Invoke &, EveryStream<Ret>>) {
+        return std::type_identity<EveryStream<Ret>>{};
+    } else if constexpr (std::is_invocable_v<Invoke &, Stream<Alt>>) {
+        return std::type_identity<Stream<Alt>>{};
+    } else if constexpr (std::is_invocable_v<Invoke &, EveryStream<Alt>>) {
+        return std::type_identity<EveryStream<Alt>>{};
+    } else {
+        static_assert(
+            std::is_invocable_v<Invoke &>,
+            "a source takes the Contract's parameters, and after them it may take an "
+            "exact::Stream or exact::EveryStream of the Contract's type");
+        return std::type_identity<void>{};
+    }
+}
+
+template <class T, int Mode> constexpr int stream_mode(std::type_identity<StreamHandle<T, Mode>>) {
+    return Mode;
+}
+
+template <class Ret, class Invoke> void run_source(exact_call *call, Invoke invoke) {
+    constexpr auto stream = source_stream<Ret, Invoke>();
+    using Out = typename decltype(stream)::type;
+    if constexpr (std::is_void_v<Out>) {
+        Task<Ret> task = invoke();
+        run_call_task<Ret>(call, std::move(task));
+    } else {
+        auto *st = open_stream_state(call, stream_mode(stream));
+        Task<void> task = invoke(Out(st));
+        run_stream_task(call, std::move(task), st);
+    }
+}
+
+/* Checks a source that this system's screens do not use, without keeping code for it. */
+template <class Ret, class Invoke> void check_source(Invoke) {
+    using Out = typename decltype(source_stream<Ret, Invoke>())::type;
+    if constexpr (std::is_void_v<Out>) {
+        static_assert(std::is_same_v<std::invoke_result_t<Invoke &>, Task<Ret>>);
+    } else {
+        static_assert(std::is_same_v<std::invoke_result_t<Invoke &, Out>, Task<void>>);
+    }
+}
+
+} /* namespace detail */
+
 /* --- Resource waking / refresh (`exact::refresh*`) --- */
 inline void refresh(std::string_view source) noexcept {
     if (exact_runtime *rt = detail::active_rt_slot()) {

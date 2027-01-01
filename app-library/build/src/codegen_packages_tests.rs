@@ -36,7 +36,7 @@ fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
     assert!(all_c.contains("exact_pkg_location_get_current_position"));
     assert!(all_c.contains("exact_pkg_bluetooth_scan"));
 
-    // Verify the generated Rust crate for ALL 31 packages compiles cleanly with zero errors.
+    // Verify the generated Rust crate for ALL packages compiles cleanly with zero errors.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -66,10 +66,10 @@ fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
         .unwrap();
     assert!(
         status.success(),
-        "generated exact-packages for all 31 packages failed to compile"
+        "generated exact-packages for all packages failed to compile"
     );
 
-    // Verify the generated C header for ALL 31 packages passes clang -std=c11 -Werror.
+    // Verify the generated C header for ALL packages passes clang -std=c11 -Werror.
     let c_header = tmp.path().join("exact_packages.h");
     fs::write(&c_header, &all_c).unwrap();
     let c_probe = tmp.path().join("probe.c");
@@ -87,7 +87,7 @@ fn generates_every_shipped_package_in_rust_and_c_and_only_used_ones() {
         .unwrap();
     assert!(
         c_status.success(),
-        "generated exact_packages.h for all 31 packages failed clang"
+        "generated exact_packages.h for all packages failed clang"
     );
 }
 
@@ -209,7 +209,7 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
     assert!(all_bld.contains("pub struct BarcodeScanner_DetectedBarcode"));
     assert!(all_bld.contains("pub struct Vision_DetectedBarcode"));
 
-    // Verify the generated C++ header for ALL 31 packages passes clang++ -std=c++20 -Werror.
+    // Verify the generated C++ header for ALL packages passes clang++ -std=c++20 -Werror.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -236,10 +236,10 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
         .unwrap();
     assert!(
         cpp_status.success(),
-        "generated exact_packages.hpp for all 31 packages failed clang++ -std=c++20 -Werror"
+        "generated exact_packages.hpp for all packages failed clang++ -std=c++20 -Werror"
     );
 
-    // Verify the generated Zig C shim for ALL 31 packages passes clang -std=c11 -Werror,
+    // Verify the generated Zig C shim for ALL packages passes clang -std=c11 -Werror,
     // and the generated `exact_packages.zig` passes `zig ast-check` when zig is installed.
     let zig_pkgs_c = render_zig_packages_c(&all).unwrap();
     let zig_c_path = cpp_tmp.path().join("exact_zig_pkgs.c");
@@ -257,7 +257,7 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
         .unwrap();
     assert!(
         zig_c_status.success(),
-        "generated exact_zig_pkgs.c for all 31 packages failed clang -std=c11 -Werror"
+        "generated exact_zig_pkgs.c for all packages failed clang -std=c11 -Werror"
     );
     let zig_pkgs_path = cpp_tmp.path().join("exact_packages.zig");
     fs::write(&zig_pkgs_path, &all_zig).unwrap();
@@ -268,11 +268,11 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
     {
         assert!(
             zig_st.success(),
-            "generated exact_packages.zig for all 31 packages failed zig ast-check"
+            "generated exact_packages.zig for all packages failed zig ast-check"
         );
     }
 
-    // Verify the generated Laser S C shim for ALL 31 packages passes clang -std=c11 -Werror.
+    // Verify the generated Laser S C shim for ALL packages passes clang -std=c11 -Werror.
     let lsr_pkgs_c = format!(
         "#include \"exact_laser_bridge.h\"\n{}\n",
         render_laser_packages_c(&all).unwrap()
@@ -303,10 +303,10 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
         .unwrap();
     assert!(
         lsr_c_status.success(),
-        "generated Laser S packages C shim for all 31 packages failed clang -std=c11 -Werror"
+        "generated Laser S packages C shim for all packages failed clang -std=c11 -Werror"
     );
 
-    // Verify the generated Blood C shim for ALL 31 packages passes clang -std=c11 -Werror.
+    // Verify the generated Blood C shim for ALL packages passes clang -std=c11 -Werror.
     let bld_pkgs_c = format!(
         "#include \"exact_blood_bridge.h\"\n{}\n",
         render_blood_packages_c(&all).unwrap()
@@ -336,7 +336,7 @@ fn generates_and_scans_packages_for_cpp_zig_laser_and_blood() {
         .unwrap();
     assert!(
         bld_c_status.success(),
-        "generated Blood packages C shim for all 31 packages failed clang -std=c11 -Werror"
+        "generated Blood packages C shim for all packages failed clang -std=c11 -Werror"
     );
 
     // Verify scanner picks up C++, Zig (including import alias), Laser S, and Blood.
@@ -394,4 +394,50 @@ fn zig_exact_app_import_does_not_match_packages() {
         !refs.contains_key("@exact/background"),
         "exact.background from @import(\"exact_app\") must not trigger @exact/background: {refs:?}"
     );
+}
+
+/// The Blood and Laser S compilers read the generated file of all packages, whose parameters and
+/// fields must not be words of the language.
+#[test]
+fn every_package_compiles_in_blood_and_laser() {
+    let mut plan = exact_plan::builder::PlanBuilder::new(0, 0);
+    let text = plan.primitive(exact_plan::TypeKind::String);
+    plan.source("probe", &[], text);
+    let plans = crate::codegen::ContractPlans::from_plan(plan.finish().unwrap());
+    let packages: Vec<&str> = PACKAGE_DECLARATIONS.iter().map(|(id, _, _)| *id).collect();
+    let manifest = serde_json::json!({
+        "app": { "id": "dev.exact.packages", "name": "Packages" },
+        "packages": packages,
+    });
+    for (language, code) in [
+        (
+            Language::Blood,
+            "namespace app\n\npub const EXACT_SOURCES: str = \"probe\"\n\npub struct App { pub n: u32 }\n\npub fn app_init() -> App { App { n: 0 } }\n\npub fn probe(mut app: App, call: exact.Call) needs { exact.Host } {\n    exact_packages.device_get_info(call, 1, 0)\n    exact_types.answer_probe(call, \"x\")\n}\n\npub fn on_package(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.PkgReply) needs { exact.Host } {\n}\n",
+        ),
+        (
+            Language::Laser,
+            "use exact_app\nuse exact_types\nuse exact_packages\n\nconst EXACT_SOURCES = \"probe\"\n\nrecord App:\n\tn: u32\n\nfn probe(edit app: App, call: u64):\n\tpkg_device_get_info(call, 1, 0)\n\tanswer_probe(call, \"x\")\n\nfn on_package(edit app: App, call: u64, tag: u64, ctx: u64, reply: PkgReply):\n\tpass\n",
+        ),
+    ] {
+        if !crate::test_compiler(language) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(app.join(language.file_name()), code).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+        let built = crate::Package {
+            app: &app,
+            root,
+            work: &dir.path().join("work"),
+            target: &crate::host_target(),
+            crate_type: crate::CrateType::StaticLib,
+            env: &[],
+            plans: Some(&plans),
+        }
+        .build_lang(language, false);
+        assert!(built.is_ok(), "{language:?}: {:?}", built.err());
+    }
 }

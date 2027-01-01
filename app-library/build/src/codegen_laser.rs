@@ -44,7 +44,7 @@ pub(crate) fn generate_laser_files(
     })
 }
 
-fn lsr_ident(name: &str) -> String {
+pub(crate) fn lsr_ident(name: &str) -> String {
     const KEYWORDS: &[&str] = &[
         "and", "as", "assert", "break", "const", "continue", "each", "edit", "else", "extern",
         "false", "fast", "fn", "for", "gives", "if", "in", "inline", "keep", "law", "let", "match",
