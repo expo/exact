@@ -767,6 +767,12 @@ pub fn app_code_plans(
         host,
         string_enums,
         tagged_enums,
+        provider_sources: file
+            .modules
+            .iter()
+            .filter(|m| m.compiled_provider)
+            .map(|m| m.name.clone())
+            .collect(),
         call_records,
         contract_files,
     })

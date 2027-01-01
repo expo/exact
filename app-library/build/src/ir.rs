@@ -285,11 +285,18 @@ pub fn build(
     let whole = &plans.whole;
     let dispatch = plans.dispatch_plan();
 
-    // 1. Collect every record & tagged enum reachable from authored shapes and any source.
+    // An app can use all its own shapes. A reusable provider only sees the
+    // types of its operations, so an unrelated screen cannot shadow a row type.
+    let exported_set: BTreeSet<&str> = decl.sources.iter().map(String::as_str).collect();
+    let provider = !exported_set.is_empty()
+        && exported_set
+            .iter()
+            .all(|name| plans.provider_sources.contains(*name));
     let mut reachable: BTreeMap<String, TypesId> = BTreeMap::new();
     for (i, row) in whole.types.iter().enumerate() {
         let name = whole.str(row.name);
-        if row.kind == TypeKind::Record
+        if !provider
+            && row.kind == TypeKind::Record
             && is_binding_name(name)
             && !plans.call_records.contains(name)
         {
@@ -298,7 +305,7 @@ pub fn build(
     }
     for row in &whole.sources {
         let name = whole.str(row.name);
-        if !is_app_source(whole, name) {
+        if !is_app_source(whole, name) || provider && !exported_set.contains(name) {
             continue;
         }
         reach_contract(whole, row.ty, &mut reachable)?;
@@ -409,7 +416,6 @@ pub fn build(
     }
 
     // 4. Sources (active in dispatch plan, inactive in whole plan, and extra exported names).
-    let exported_set: BTreeSet<&str> = decl.sources.iter().map(String::as_str).collect();
     let active_map: BTreeMap<&str, &SourcesRow> = dispatch
         .sources
         .iter()
@@ -424,8 +430,10 @@ pub fn build(
         .collect();
 
     let mut source_names: BTreeSet<&str> = BTreeSet::new();
-    source_names.extend(active_map.keys().copied());
-    source_names.extend(whole_map.keys().copied());
+    if !provider {
+        source_names.extend(active_map.keys().copied());
+        source_names.extend(whole_map.keys().copied());
+    }
     source_names.extend(exported_set.iter().copied());
 
     let mut sources = Vec::with_capacity(source_names.len());

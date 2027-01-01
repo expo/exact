@@ -49,6 +49,8 @@ pub struct ContractPlans {
     pub string_enums: Vec<StringEnumDecl>,
     /// Declared tagged variant enums from the whole Contract.
     pub tagged_enums: Vec<TaggedEnumDecl>,
+    /// Operations whose signatures come from an installed module.
+    pub provider_sources: BTreeSet<String>,
     /// Native-module call record names excluded from authored shapes.
     pub call_records: BTreeSet<String>,
     /// Every `.contract` file loaded to produce `whole`.
@@ -63,6 +65,7 @@ impl ContractPlans {
             host: None,
             string_enums: Vec::new(),
             tagged_enums: Vec::new(),
+            provider_sources: BTreeSet::new(),
             call_records: BTreeSet::new(),
             contract_files: Vec::new(),
         }

@@ -258,6 +258,7 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
         host: Some(host.finish().unwrap()),
         string_enums: Vec::new(),
         tagged_enums: Vec::new(),
+        provider_sources: BTreeSet::new(),
         call_records: BTreeSet::new(),
         contract_files: Vec::new(),
     };

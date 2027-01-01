@@ -47,7 +47,7 @@ fn a_compiled_module_uses_the_library_source_and_keeps_its_declared_types() {
         "modules/cards/app.rs",
         "exact_app::export!(Cards: lookup);\n",
     );
-    let entry = app.write("app.contract", "use lookup, Card from \"local/cards\"\ncomponent App:\n  resource card = lookup(query=\"abc\") as shape Card\n  view:\n    text card.title\n");
+    let entry = app.write("app.contract", "use lookup, Card from \"local/cards\"\ntype CardRow = { id: number }\ncomponent App:\n  resource card = lookup(query=\"abc\") as shape Card\n  view:\n    text card.title\n");
     let plan = contract::compile_path(&entry).unwrap();
     assert!(
         plan.modules.is_empty(),
@@ -58,6 +58,7 @@ fn a_compiled_module_uses_the_library_source_and_keeps_its_declared_types() {
     }
     let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
     let generated = exact_library_build::codegen::types_source(&app.0, &plans).unwrap();
+    assert!(!generated.contains("pub id: f64"));
     assert!(generated.contains("struct LookupOptions"));
     assert!(generated.contains("struct Card"));
     assert_eq!(exact_library_build::sources(&app.0).unwrap(), ["lookup"]);
