@@ -220,6 +220,19 @@ fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
         assert_eq!(request.url, format!("{server}/items/a%20b"));
         let origin = server.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
         assert_eq!(request.grants, Some(format!("net.fetch {origin}")));
+        // The app's own line admits the request, and the request goes no further than its server.
+        let app = exact_data_seam::grants::with_declared("", &plan);
+        let admitted = |spec: &str, request: &_| {
+            exact_data_seam::grants::admitting_request(spec, request).map(str::to_owned)
+        };
+        assert_eq!(
+            admitted(&app, &request).as_deref(),
+            Some("net.fetch https:")
+        );
+        assert_eq!(admitted("net.fetch https://other.example", &request), None);
+        let mut elsewhere = request.clone();
+        elsewhere.url = "https://other.example/items".into();
+        assert_eq!(admitted(&app, &elsewhere), None);
     }
     for address in table["bad"].as_array().unwrap() {
         assert!(sent(address.as_str().unwrap()).is_err(), "{address}");

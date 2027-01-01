@@ -266,6 +266,10 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                                 "`{server}` is a `{}`. Declare it as a `string` that holds the address of a server",
                                 params[i]
                             )),
+                            // `template` names any other part that is no parameter.
+                            None if server == "operation" => {
+                                Err("`{operation}` names no parameter that holds the address of a server".into())
+                            }
                             _ if !path.starts_with('/') => Err(format!(
                                 "Write the path right after `{{{server}}}`, as in `{{{server}}}/items`"
                             )),

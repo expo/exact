@@ -128,11 +128,18 @@ pub fn parse_with(spec: &str, link: GrantsLink) -> Result<Grants<'_>, Vec<String
     }
 }
 
+/// Whether the I/O grant `line` allows all that the line `less` does.
+pub fn covers(line: &str, less: &str) -> bool {
+    let read = exact_grants::GrantSet::parse;
+    read(less).is_ok_and(|less| read(line).is_ok_and(|set| set.subsumes(&less)))
+}
+
 /// The line that admits a request to `url`, of the app's grants `spec`
 /// narrowed by a source's `scope` (which may only select lines the app
-/// has): the first `net.websocket` line for a `ws:` or `wss:` URL, as every
-/// executor opens one, else the first `net.fetch` line. `state.streams`
-/// names it (LLP 1016.000 D7).
+/// has, or name less than a `net.fetch` line, as a request to a server that
+/// an argument names does): the first `net.websocket` line for a `ws:` or
+/// `wss:` URL, as every executor opens one, else the first `net.fetch`
+/// line. `state.streams` names it (LLP 1016.000 D7).
 pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option<&'a str> {
     use exact_grants::{GrantSet, Operation};
     // Parse the whole grant set fail-closed, matching `Store::new`: any malformed line
@@ -142,12 +149,15 @@ pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option
         Some(scope) => Some(parse(scope).ok()?),
         None => None,
     };
+    // The app's own line for a line of the scope.
+    let own = |line: &str| {
+        let lines = || parsed_spec.lines().iter().copied();
+        let same = lines().find(|l| *l == line);
+        let fetch = line.starts_with("net.fetch ");
+        same.or_else(|| lines().find(|l| fetch && covers(l, line)))
+    };
     if let Some(ref narrowed) = parsed_scope {
-        if narrowed
-            .lines()
-            .iter()
-            .any(|l| !parsed_spec.lines().contains(l))
-        {
+        if narrowed.lines().iter().any(|l| own(l).is_none()) {
             return None;
         }
     }
@@ -165,12 +175,13 @@ pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option
         .as_ref()
         .map(Grants::lines)
         .unwrap_or_else(|| parsed_spec.lines());
-    candidates.iter().copied().find(|line| {
+    let admits = |line: &&str| {
         matches!(
             line.split_whitespace().next(),
             Some("net.fetch" | "net.websocket")
         ) && GrantSet::parse(line).is_ok_and(|set| set.permits(&operation))
-    })
+    };
+    own(candidates.iter().copied().find(admits)?)
 }
 
 /// `url` as a refusal may name it, and whether it has a user name or

@@ -54,11 +54,13 @@ fn command_capability(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The origin that a URL names, or `https:` for one whose server is an argument, which
-/// `http("https:")` permits.
-fn reached(url: &str) -> Result<String, String> {
-    if url == "https:" || url.starts_with('{') {
-        return Ok("https:".into());
+/// The entry that permits every `https` server. A source whose server is an argument needs it.
+const ANY_HTTPS: &str = "https:";
+
+/// The origin that `url` names, or [`ANY_HTTPS`] if `any` says that it names them all.
+fn reached(url: &str, any: bool) -> Result<String, String> {
+    if any {
+        return Ok(ANY_HTTPS.into());
     }
     contract_types::normalize_http_origin(url)
 }
@@ -87,7 +89,7 @@ pub(crate) fn check_capabilities(
     for cap in &app.capabilities {
         match cap {
             AppCapability::Http(origin, span) => {
-                match reached(origin) {
+                match reached(origin, origin == ANY_HTTPS) {
                     Ok(norm) => {
                         http_origins.insert(norm);
                     }
@@ -139,9 +141,9 @@ pub(crate) fn check_capabilities(
             let Some(SourceWord::Quoted(url) | SourceWord::Bare(url)) = line.words.first() else {
                 continue;
             };
-            match reached(url) {
+            match reached(url, url.starts_with('{')) {
                 Ok(norm) => {
-                    let any = norm.starts_with("https:") && http_origins.contains("https:");
+                    let any = norm.starts_with(ANY_HTTPS) && http_origins.contains(ANY_HTTPS);
                     if !any && !http_origins.contains(&norm) {
                         errors.push(AnalyzeError {
                             id: "analyze-undeclared-capability",

@@ -1468,7 +1468,9 @@ component App:
 - The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Exact removes one `/` from its end. A source given anything else, including a query or a user name, sends nothing and fails with the code `error`.
 - `body json` leaves the parameter out, as it does one that only a `header` names.
 - The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
-- On a page with `render=request`, the browser makes the request. A visitor could otherwise choose an address that only your server can reach.
+- On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
+- A picture or a video on Linux, or a video on Windows, whose address comes from data needs a source that writes its server in its URL. `exact check` names what is missing.
+- In a Linux app with an [account partition](sign-in.md), write the server in the URL of each source. `exact check linux` refuses any other.
 - Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
 
 #### Keep a list when one item is wrong

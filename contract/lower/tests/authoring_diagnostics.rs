@@ -407,6 +407,11 @@ fn a_server_that_an_argument_names_is_text_before_a_path() {
         ("string", "  url \"{host}/a\"\n", "names no parameter"),
         (
             "string",
+            "  method \"POST\"\n  url \"{operation}/a\"\n",
+            "`{operation}` names no parameter",
+        ),
+        (
+            "string",
             "  url \"https://{server}/a\"\n",
             "the URL's origin is written out",
         ),
