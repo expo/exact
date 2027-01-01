@@ -226,9 +226,9 @@ impl Server {
             deferred_route_hrefs,
             // Inactive for a standalone release or refused by admission.
             agent_manifest, test_hooks, development, session_selection, web_auth, embed,
-            fragment, uniform, drawings,
+            fragment, uniform,
             // Compiler state, per-view outputs and flags set by the request renderer.
-            compile_session, offline, test_plan, surfaces, press_rules,
+            compile_session, offline, test_plan, drawings, surfaces, press_rules,
             layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
             view_outlet, emitted_component_defs, preemitted_arms, member_tables,
             region_view_code, row_markup, row_tables, covered, events_multiple, list_windows,

@@ -218,7 +218,8 @@ pub(super) fn hero() -> String {
     replace(FIXTURE, &[("        SaveButton()\n", images)])
 }
 
-/// A bar as wide as the price, which a press makes wider.
+/// A bar as wide as the price, which a press makes wider. The build writes the static page for an
+/// unknown address last, and that page has no canvas.
 pub(super) fn drawing() -> String {
     let wider = "  state extra = 0\n  action widen:\n    extra = 60\n  action again";
     let bar = r#"        canvas surface=bar(item.price + extra) width=120 height=40 aria-label="Price"
@@ -227,7 +228,14 @@ pub(super) fn drawing() -> String {
 "#;
     replace(
         FIXTURE,
-        &[("  action again", wider), ("        SaveButton()\n", bar)],
+        &[
+            (
+                "render=request\n",
+                "render=request\n  notfound render=build\n",
+            ),
+            ("  action again", wider),
+            ("        SaveButton()\n", bar),
+        ],
     )
 }
 

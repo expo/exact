@@ -733,6 +733,10 @@ fn app_source_active_package_names_the_read_and_route() {
         refused(&server, url, route);
         if others {
             seven(&server);
+            // The other gate depends on the address, which only a request has.
+            let refusals: Vec<_> = server.refusals().map(|(path, _)| path).collect();
+            let expected = (route == "settings").then_some("/settings");
+            assert_eq!(refusals, Vec::from_iter(expected));
         }
     }
     let server = prepared_with(PACKAGES, PACKAGE, &[], &[]).unwrap();

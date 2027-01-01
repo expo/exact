@@ -93,6 +93,7 @@ impl Recipe {
     ) -> Result<Page, String> {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
+        census.drawings.clone_from(&source.facts.drawings);
         census.mode_css.clone_from(&self.mode_css);
         census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;

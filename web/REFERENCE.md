@@ -1013,9 +1013,10 @@ the request renderer can prepare the release page. You can run the check before 
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
 send the settled page with its scripts.
 
-Preparation can refuse one route and keep the others, such as a page that needs the signed-in
-account. Each request for that route then answers 500 with an empty body. Log these routes when the
-server starts, and serve their published pages instead:
+Preparation can refuse one route and keep the others, such as a page that needs a package operation
+that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
+request for a refused route answers 500 with an empty body. Log these routes when the server starts,
+and serve their published pages instead:
 
 ```rust
 for (route, why) in server.refusals() {
