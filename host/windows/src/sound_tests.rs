@@ -45,9 +45,10 @@ const BUTTONS: [&str; 5] = ["Both", "Hit", "Hum", "Half", "Hush"];
 /// The level of each file on each side, since the middle has the power of one side.
 const LOW: f32 = 0.25 * std::f32::consts::FRAC_1_SQRT_2;
 const HIGH: f32 = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
-/// The frames that an output asks for at once, and how long it takes to play one.
+/// The frames that an output asks for at once, and how many milliseconds later the first is heard.
+/// The hits fall inside a period, where a wrong report of the time moves them.
 const PERIOD: usize = 480;
-const LATENCY: f64 = 40.;
+const LATENCY: f64 = 45.;
 
 /// A file that holds one level for 200 ms.
 fn level(level: f64) -> Vec<u8> {
@@ -118,7 +119,8 @@ struct Plugged {
     wrote: Receiver<Vec<f32>>,
 }
 
-type Waiting = Arc<Mutex<VecDeque<Double>>>;
+/// What each look for an output finds.
+type Waiting = Arc<Mutex<VecDeque<Option<Double>>>>;
 
 /// A window on [`PADS`], and the outputs that its player finds.
 struct Desk {
@@ -145,7 +147,7 @@ impl Desk {
         let (waiting, opened) = (Waiting::default(), Arc::new(AtomicUsize::new(0)));
         let (found, count) = (waiting.clone(), opened.clone());
         let open = move || {
-            let next = found.lock().unwrap().pop_front();
+            let next = found.lock().unwrap().pop_front().flatten();
             count.fetch_add(1, Ordering::SeqCst);
             match next {
                 Some(output) => Ok(Box::new(output) as Box<dyn Output>),
@@ -166,7 +168,7 @@ impl Desk {
     fn plug(&self) -> Plugged {
         let ((rooms, asks), (wrote, heard)) = (channel(), channel());
         let double = Double { rooms: asks, wrote };
-        self.waiting.lock().unwrap().push_back(double);
+        self.waiting.lock().unwrap().push_back(Some(double));
         Plugged {
             rooms,
             wrote: heard,
@@ -202,7 +204,7 @@ impl Desk {
         let mut left = Vec::new();
         for period in 0..periods {
             let now = self.now.get();
-            let wrong = if period % 2 == 0 { waver } else { -waver };
+            let wrong = [waver, -waver, 0.][period % 3];
             let room = Room {
                 frames: PERIOD,
                 now,
@@ -297,7 +299,10 @@ fn seeded_hits_wait_for_an_output_that_has_yet_to_run() {
 #[test]
 fn seeded_a_sound_goes_on_at_the_output_that_replaces_a_lost_one() {
     let mut desk = Desk::new();
-    let (first, second) = (desk.plug(), desk.plug());
+    let first = desk.plug();
+    // Windows names the next default a moment later.
+    desk.waiting.lock().unwrap().push_back(None);
+    let second = desk.plug();
     desk.press("Hit");
     assert_levels(&steps(&desk.play(&first, 5, 0.)), &[LOW]);
     drop(first);
