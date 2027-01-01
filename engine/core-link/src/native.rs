@@ -406,6 +406,7 @@ pub fn enable_plan_updates(links: &mut String) {
         LEAF_REFRESH,
         NATIVE_SLOTS,
         TEXT_FIT,
+        TEXT_TRANSFORM,
         HYPHENS,
         NUMERALS,
         VIEW_TIMELINES,

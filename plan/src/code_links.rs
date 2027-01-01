@@ -273,7 +273,10 @@ pub const NO_DIGEST: &str = "\n// Ibex prelude without digest\n";
 /// An ordinary fixed module uses only the raw IBC reader.
 pub const NO_STATELESS_PROFILE: &str = "\n// Ibex raw IBC only\n";
 
-/// A fixed program without Intl.Locale omits the system language binding.
+/// A fixed program without Intl.DisplayNames omits localized name lookup.
+pub const NO_DISPLAY_NAMES: &str = "\n// Ibex prelude without Intl.DisplayNames\n";
+
+/// A fixed program without Intl.Locale omits likely subtag lookup.
 pub const NO_LOCALE: &str = "\n// Ibex prelude without Intl.Locale\n";
 
 /// A fixed program can omit `String.prototype.normalize` and its Unicode tables.
@@ -350,6 +353,8 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+/// Unicode case conversion for a declared `text-transform`.
+pub const TEXT_TRANSFORM: &str = "// text transform\n";
 
 /// Fixed products only divide words when a text has `hyphens="auto"`.
 pub const HYPHENS: &str = "// divided words\n";
