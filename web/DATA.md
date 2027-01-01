@@ -78,6 +78,54 @@ If a source needs browser APIs, opt in with `"modules": ["app-sources"]` in `app
 
 Without a `modules/web` directory, export a function for each source from `app.ts`. The publisher checks the signatures with the TypeScript tools and bundles the selected exports with esbuild, or [with Bun](../docs/site/pages/typescript.md#check-your-code) if you set `EXACT_TS_BUNDLER=bun`. Functions can share module state and call a helper with `await import('./helper')`. Declare public settings in `app.json` with `"env": ["API_BASE_URL"]` and read them directly as `import.meta.env.API_BASE_URL`. The build takes the first value from the environment, `.env.local` or `.env` beside `app.json`. A missing value is `undefined`.
 
+**Open hosted checkout in this tab.** Use a trusted browser source when the destination arrives after a press. Keep the HTTP request in Contract. Its success action sends the URL to a synchronous function in `app.ts`. The browser can navigate the current tab with `location.assign` after transient activation expires. The second argument of `openURL` names a result receiver on hosts that support one.
+
+```contract
+type Checkout = { url: string }
+api store:
+  url "https://api.example.com"
+  source checkout() -> Checkout:
+    post "/checkout"
+
+component App:
+  mutation order as shape Checkout then follow
+  mutation leaving as shape bool
+  action cancel:
+    order = none
+    leaving = none
+  action start:
+    leaving = none
+    send order = store.checkout()
+  action follow:
+    send leaving = visitCheckout(match order { case some(v) => v.url, case none => "" })
+  view:
+    column:
+      button "Continue" press=start
+      button "Cancel" press=cancel
+      if pending(order) || pending(leaving):
+        text "Preparing checkout"
+      if failed(order) || failed(leaving):
+        text "Could not open checkout"
+```
+
+Set the origin to your checkout provider's exact HTTPS origin. Check the parsed URL before navigating. A refusal or a synchronous browser error sets `failed(leaving)` without displaying the URL. A successful call means the browser received the request. It cannot tell you whether the payment succeeded.
+
+```ts
+export function visitCheckout(raw: string): boolean {
+  try {
+    if (!/^https:\/\/[^/]/i.test(raw) || /[\\\u0000-\u0020\u007f]/.test(raw)) throw Error()
+    const url = new URL(raw)
+    if (url.origin !== "https://pay.example.com" || url.username || url.password) throw Error()
+    location.assign(url.href)
+    return true
+  } catch {
+    throw Error("Could not open checkout")
+  }
+}
+```
+
+In a routed app, declare both mutations on the [checkout screen](#reads-and-saves-in-a-routed-form). Call `cancel()` before leaving for another screen. A new Continue press clears the pending handoff and replaces the current order. Clearing both mutations also covers the interval while the browser loads `app.ts`. Keep the function synchronous because cancellation cannot stop code that has already started. Cancelling in the page cannot undo a payment session created on the server.
+
 In this mode, named TypeScript sources can read `import.meta.storage.fs` in the entry or an imported helper. The publisher includes this adapter only when selected. The browser stores bytes in IndexedDB under the site's origin and `app.id`. On an account page the database also depends on the configured issuer and the signed-in subject. File calls fail while signed out. Returning to an account reopens its files.
 
 Trusted code runs in the page’s realm. A login change retires Exact’s requests, streams and file handles. It cannot clear browser globals or direct browser storage, stop your timers and workers, remove your event listeners or cancel your own network calls. These can retain the previous login’s data. Use declared HTTP sources for account requests. Only they get the host’s `Exact-Login` check on the account origin.
