@@ -126,12 +126,27 @@ fn told() -> String {
 }
 
 /// The stock is asked with a number that is not finite.
-fn numbered() -> String {
+fn numbered(source: &str) -> String {
     replace(
-        FIXTURE,
+        source,
         &[
             ("source stock(id: string)", "source stock(id: number)"),
             ("stock(route.params.id)", "stock(0 / 0)"),
+        ],
+    )
+}
+
+/// The list is asked with a number that is not finite.
+fn numbered_pages() -> String {
+    replace(
+        &paged(),
+        &[
+            ("reviews(id: string,", "reviews(id: number,"),
+            ("reviews(route.params.id,", "reviews(0 / 0,"),
+            (
+                "text `${shown.length} reviews`",
+                "text failed(feed) ? \"No reviews\" : `${shown.length} reviews`",
+            ),
         ],
     )
 }
@@ -329,7 +344,19 @@ fn publish_request_adoption() {
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
-        ("numbered", numbered()),
+        ("numbered", numbered(FIXTURE)),
+        (
+            "numbered-with",
+            replace(
+                &numbered(FIXTURE),
+                &[
+                    ("stock(id: number)", "stock(id: number, view: string)"),
+                    ("stock(0 / 0)", "stock(0 / 0) with route.name"),
+                ],
+            ),
+        ),
+        ("numbered-paged", numbered(&paged())),
+        ("numbered-pages", numbered_pages()),
         ("kept", kept()),
         ("paged", paged()),
         ("live", live()),
@@ -466,6 +493,23 @@ fn publish_public_sources() {
             ),
         ],
     );
+    let numbered = |source: &str| {
+        let cost = "  resource cost = price([0 / 0]) when open as shape number\n  action again";
+        let shown = "        text failed(cost) ? \"No price\" : `${cost}` testId=\"cost\"\n        SaveButton()";
+        replace(
+            source,
+            &[("  action again", cost), ("        SaveButton()", shown)],
+        )
+    };
+    let (number, number_paged) = (numbered(source), numbered(&paged));
+    let number_pages = replace(
+        &number_paged,
+        &[(
+            "price([0 / 0]) when open as shape number",
+            "costs(cursor ?? 0 / 0)\n    pages cursor: number\n    next page => page.next\n    limit 3\n    when open\n    as shape Cost",
+        ), ("component App:", "type Cost = {\n  next: number?,\n}\ncomponent App:"),
+        ("`${cost}`", "`${cost.length}`")],
+    );
     let guarded = replace(
         source,
         &[
@@ -484,6 +528,8 @@ fn publish_public_sources() {
     let pages = "export async function lookup(id: string) { return {title: `Browser ${id}`, next: null}; }\n";
     let access =
         format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
+    let price = "export async function price(of: number[]) { return of.length; }\nexport async function costs(from: number) { return {next: null}; }\n";
+    let (priced, priced_pages) = (format!("export async function lookup(id: string) {{ return {{title: `Browser ${{id}}`}}; }}\n{price}"), format!("{pages}{price}"));
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
@@ -504,6 +550,27 @@ fn publish_public_sources() {
             &access,
             manifest,
             &["lookup", "access"],
+        ),
+        (
+            "public-numbered",
+            &number,
+            &priced,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-paged",
+            &number_paged,
+            &priced_pages,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-pages",
+            &number_pages,
+            &priced_pages,
+            manifest,
+            &["lookup", "costs"],
         ),
         ("public-stream", &live, stream, &linked, &[]),
         ("public-shared", &live, app, &shared, &[]),

@@ -314,13 +314,24 @@ test('a guard has the answer of its host, and app.ts is not called', () => visit
   assert.ok(await kept(page), 'the page keeps its nodes');
 }, {...details, session: 'public-guarded'}), 30000);
 
-test('the browser does not ask for a read that failed for its argument', () => visit(async (page, reads) => {
-  await reads('left', 'Ask in the shop');
-  await page.locator('[data-testid="save"]').click();
-  await reads('save', 'Saved');
-  await reads('left', 'Ask in the shop');
+for (const [session, id, text, options = {}] of [
+  ['numbered', 'left', 'Ask in the shop'],
+  ['numbered-with', 'left', 'Ask in the shop'],
+  ['numbered-paged', 'left', 'Ask in the shop'],
+  ['numbered-pages', 'count', 'No reviews'],
+  ['public-numbered', 'cost', 'No price', details],
+  ['public-numbered-paged', 'cost', 'No price', details],
+  ['public-numbered-pages', 'cost', 'No price', details],
+]) test('the browser does not ask for a read that failed for its argument: ' + session, () => visit(async (page, reads) => {
+  await reads(id, text);
+  for (const saved of ['Saved', 'Save']) {
+    await page.locator('[data-testid="save"]').click();
+    await reads('save', saved);
+  }
+  await reads(id, text);
+  assert.ok(await kept(page), 'the page keeps its nodes');
   assert.deepEqual(asked, []);
-}, {session: 'numbered'}), 30000);
+}, {...options, session}), 30000);
 
 test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
 

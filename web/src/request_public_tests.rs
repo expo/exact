@@ -218,6 +218,7 @@ fn a_late_answer_fails_the_read_and_a_late_page_is_not_sent() {
         assert_eq!(page.html.contains(">timeout:<"), status == 200);
         if status == 200 {
             assert_eq!(data(&page.html)["0"]["[\"7\"]"]["code"], "timeout");
+            assert_eq!(page.failures, ["item: timed out"]);
         }
     }
 }
@@ -515,14 +516,18 @@ fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
     text
 }
 
-/// The reader finds the answers of a host, and lets the first turn ask again for the reads of a queue.
+/// The reader finds the answers of a host, lets the first turn ask again for the reads of a queue,
+/// and finds the first page of a list of `app.ts`.
 #[test]
 fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
     let reader = [
         "row.signature??row.lastKey",
         "row.lastKey=row.signature=row.previousArgs=null",
+        "JSON.stringify(entry.request.pageArgs)",
     ];
     let (paged, pages) = paged();
+    let source = "source lookup(id: string) -> Detail:\n  url \"https://shop.example/api/{id}\"\ncomponent App:";
+    let http = paged.replacen("component App:", source, 1);
     let live = live();
     let mut wrong = Vec::new();
     for (what, manifest, source, files, parts) in [
@@ -531,31 +536,32 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
             MANIFEST,
             FIXTURE,
             &[("app.ts", APP)][..],
-            [true; 2],
+            [true, true, false],
         ),
         (
             "dataActor",
             SHARED,
             &live,
             &[("app.ts", APP)],
-            [false, true],
+            [false, true, false],
         ),
         (
             "pages",
             MANIFEST,
             &paged,
             &[("app.ts", &*pages)],
-            [false; 2],
+            [false, false, true],
         ),
-        ("app.rs", MANIFEST, FIXTURE, &[("app.rs", RUST)], [false; 2]),
+        ("pages of a GET", MANIFEST, &http, &[], [false; 3]),
+        ("app.rs", MANIFEST, FIXTURE, &[("app.rs", RUST)], [false; 3]),
         (
             "modules/web",
             OWNED,
             &live,
             &[("modules/web/index.mjs", MODULE)],
-            [false; 2],
+            [false; 3],
         ),
-        ("package", PACKAGES, PACKAGE, &[], [false; 2]),
+        ("package", PACKAGES, PACKAGE, &[], [false; 3]),
     ] {
         let text = published(manifest, source, files);
         let found = reader.map(|part| text.contains(part));

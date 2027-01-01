@@ -118,6 +118,25 @@ fn a_page_shows_the_message_of_an_http_status() {
     assert_eq!(page.failures, [format!("shelf: {message}")]);
 }
 
+/// This message names only what the source declares, and no reply exists that could tell more.
+#[test]
+fn a_page_shows_why_a_request_cannot_be_made() {
+    let source = told(&[
+        (
+            "api/stock/{id}\"",
+            "api/stock\"\n  header \"X-Tag\" \"{id}\"",
+        ),
+        (SHELF, &SHELF.replace("route.params.id", r#""a\nb""#)),
+    ]);
+    let page = render(&prepared(&source, None, &[]), |url| panic!("{url}"));
+    let message = "stock: the header `X-Tag` would have a line break";
+    assert!(
+        page.html.contains(&format!(">error:{message}<")),
+        "{page:?}"
+    );
+    assert!(page.failures.is_empty());
+}
+
 #[test]
 fn a_page_that_handles_no_failure_leaves_its_reason_in_the_log() {
     let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);

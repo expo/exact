@@ -156,9 +156,10 @@ impl<'a> Budget<'a> {
 
     fn expired(&self, request: &Request) -> Result<Reply, Answer> {
         self.check()?;
+        let error = io::Error::from(io::ErrorKind::TimedOut);
         Ok(match request {
-            Request::Get(_) => failure(io::ErrorKind::TimedOut.into()),
-            Request::Ask(_) => Reply::Called(Err(public::failure("timeout", String::new()))),
+            Request::Get(_) => failure(error),
+            Request::Ask(_) => Reply::Called(Err(public::failure("timeout", error.to_string()))),
         })
     }
 

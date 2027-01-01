@@ -6,6 +6,21 @@ use crate::events::Template;
 const RUNTIME: &str = include_str!("sources-pages.js");
 pub(super) const SCALAR: &str = include_str!("sources-scalar.js");
 
+/// Lets the gates of an app with a document take an argument that is not finite. The document holds
+/// the failure of that read, and refusing the turn would stop the page that takes it over
+/// (LLP 1153.004 §5). NaN is not equal to itself, so `equal` would ask in every turn.
+pub(super) fn any_number(runtime: &mut String) -> Checked<()> {
+    runtime.patch_all(&[
+        (
+            "if(!pageFinite(value))throw Error('source argument is not finite');",
+            "",
+        ),
+        ("equal(args,row.identity)", "pageSame(args,row.identity)"),
+    ])?;
+    runtime.push_str("function pageSame(a,b){return a===b||Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>pageSame(v,b[i]));}");
+    Ok(())
+}
+
 pub(crate) fn page_helpers(app: bool) -> String {
     use exact_plan::bytecode::{MAX_LIST_STEPS, MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES};
     let runtime =

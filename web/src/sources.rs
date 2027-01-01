@@ -854,6 +854,9 @@ pub(crate) fn wire(
     if inputs {
         crate::expr::Helper::Equal.require(plan);
         runtime = select_template(&runtime, "reread", context);
+        if crate::request_answers::has_document(plan) {
+            pages::any_number(&mut runtime)?;
+        }
     }
     if context {
         runtime.after(
