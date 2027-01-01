@@ -561,7 +561,14 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         let encode_expr = kt_stream_encode_expr(s, stream.is_bytes);
         let open_fn = match stream.mode {
             StreamMode::Latest => format!("Stream.openForCurrentCall<{elem_ty}>"),
-            StreamMode::Every => format!("EveryStream.openForCurrentCall<{elem_ty}>"),
+            StreamMode::Every => {
+                let capacity = s
+                    .provider
+                    .and_then(|p| p.capacity())
+                    .map(|n| format!("(capacity = {n})"))
+                    .unwrap_or_default();
+                format!("EveryStream.openForCurrentCall<{elem_ty}>{capacity}")
+            }
         };
         call_args.push("_out".into());
         let _ = writeln!(

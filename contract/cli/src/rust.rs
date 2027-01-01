@@ -771,8 +771,29 @@ pub fn app_code_plans(
             .modules
             .iter()
             .filter(|m| m.compiled_provider)
-            .map(|m| m.name.clone())
-            .collect(),
+            .map(|m| {
+                use exact_library_build::codegen::ProviderSource;
+                use exact_module_schema::StreamContract;
+                let descriptor: serde_json::Value =
+                    serde_json::from_str(&m.substitute).map_err(|e| format!("{}: {e}", m.name))?;
+                let source = match descriptor.get("stream") {
+                    None => ProviderSource::Operation,
+                    Some(stream) => match serde_json::from_value(stream.clone())
+                        .map_err(|e| format!("{}: {e}", m.name))?
+                    {
+                        StreamContract::Lossless { capacity } => ProviderSource::Lossless(capacity),
+                        StreamContract::LossTolerant { capacity } => {
+                            ProviderSource::Recent(capacity)
+                        }
+                        StreamContract::LatestValue { .. } => ProviderSource::Latest,
+                        StreamContract::Event { .. } => {
+                            return Err(format!("{} requires a host event handler", m.name))
+                        }
+                    },
+                };
+                Ok((m.name.clone(), source))
+            })
+            .collect::<Result<_, String>>()?,
         call_records,
         contract_files,
     })

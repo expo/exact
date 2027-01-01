@@ -1185,9 +1185,14 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         param_tys.push(stream_ty.clone());
         call_args.push("out".into());
         let sig_params = param_tys.join(", ");
+        let capacity = s
+            .provider
+            .and_then(|p| p.capacity())
+            .map(|n| format!("capacity: {n}"))
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "      let out = try {stream_ty}._openForCurrentCall()\n\
+            "      let out = try {stream_ty}._openForCurrentCall({capacity})\n\
              \x20     let exactFn: ({sig_params}) async throws -> Void = inner.{method}\n\
              \x20     try await exactFn({})\n\
              \x20     return .streamDone",

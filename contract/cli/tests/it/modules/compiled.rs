@@ -87,3 +87,29 @@ fn two_rust_providers_link_beside_the_apps_own_library() {
         ["player", "deal", "points"]
     );
 }
+
+#[test]
+fn a_provider_keeps_the_declared_stream_capacity() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.counter","name":"Counter"},"packages":["local/counter"]}"#,
+    );
+    app.write(
+        "modules/counter/module.contract",
+        "module:\n  stream ticks: number lossless(3)\n",
+    );
+    app.write("modules/counter/app.rs", "exact_app::export!(Counter: ticks);\nimpl Counter { async fn ticks(&self, out: EveryStream<f64>) {} }");
+    let entry = app.write("app.contract", "use ticks from \"local/counter\"\ncomponent App:\n  resource tick = ticks() as shape number\n  view:\n    text `${tick}`\n");
+    let plan = contract::compile_path(&entry).unwrap();
+    let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
+    let generated = exact_library_build::codegen::types_source(&app.0, &plans).unwrap();
+    assert!(generated.contains("open_with_capacity(3)"));
+
+    app.write("modules/counter/app.rs", "exact_app::export!(Counter: ticks);\nimpl Counter { async fn ticks(&self, out: Stream<f64>) {} }");
+    let why = exact_library_build::codegen::types_source(&app.0, &plans).unwrap_err();
+    assert!(
+        why.contains("ticks") && why.contains("EveryStream"),
+        "{why}"
+    );
+}

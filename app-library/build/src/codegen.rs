@@ -37,6 +37,24 @@ pub struct TaggedEnumDecl {
     pub variants: Vec<TaggedVariantDecl>,
 }
 
+/// Delivery promised by the installed module's declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderSource {
+    Operation,
+    Latest,
+    Lossless(u32),
+    Recent(u32),
+}
+
+impl ProviderSource {
+    pub fn capacity(self) -> Option<u32> {
+        match self {
+            Self::Lossless(n) | Self::Recent(n) => Some(n),
+            Self::Operation | Self::Latest => None,
+        }
+    }
+}
+
 /// Whole-Contract and per-host plans passed to `Package` so generated types hold every type
 /// reachable on any host while dispatching only this host's active sources.
 #[derive(Clone, Debug)]
@@ -50,7 +68,7 @@ pub struct ContractPlans {
     /// Declared tagged variant enums from the whole Contract.
     pub tagged_enums: Vec<TaggedEnumDecl>,
     /// Operations whose signatures come from an installed module.
-    pub provider_sources: BTreeSet<String>,
+    pub provider_sources: BTreeMap<String, ProviderSource>,
     /// Native-module call record names excluded from authored shapes.
     pub call_records: BTreeSet<String>,
     /// Every `.contract` file loaded to produce `whole`.
@@ -65,7 +83,7 @@ impl ContractPlans {
             host: None,
             string_enums: Vec::new(),
             tagged_enums: Vec::new(),
-            provider_sources: BTreeSet::new(),
+            provider_sources: Default::default(),
             call_records: BTreeSet::new(),
             contract_files: Vec::new(),
         }

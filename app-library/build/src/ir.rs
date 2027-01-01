@@ -198,6 +198,7 @@ pub struct SourceIr {
     pub ret_table: Option<TableIr>,
     /// Present when the Rust handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
     pub stream: Option<StreamSourceIr>,
+    pub provider: Option<crate::codegen::ProviderSource>,
     pub scalar_count: usize,
     pub table_count: usize,
 }
@@ -291,7 +292,7 @@ pub fn build(
     let provider = !exported_set.is_empty()
         && exported_set
             .iter()
-            .all(|name| plans.provider_sources.contains(*name));
+            .all(|name| plans.provider_sources.contains_key(*name));
     let mut reachable: BTreeMap<String, TypesId> = BTreeMap::new();
     for (i, row) in whole.types.iter().enumerate() {
         let name = whole.str(row.name);
@@ -471,10 +472,15 @@ pub fn build(
                 ret: None,
                 ret_table: None,
                 stream: decl.stream_sources.get(name).copied(),
+                provider: None,
                 scalar_count: 0,
                 table_count: 0,
             });
         }
+    }
+
+    for source in &mut sources {
+        source.provider = plans.provider_sources.get(&source.name).copied();
     }
 
     // 5. Direct functions.
@@ -916,6 +922,7 @@ fn build_source(
         ret,
         ret_table,
         stream,
+        provider: None,
         scalar_count,
         table_count,
     })

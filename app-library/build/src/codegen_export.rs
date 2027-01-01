@@ -1,7 +1,7 @@
 //! Rust dispatch and export macro template (`__exact_try_source!`, `__exact_direct_fns!`,
 //! and `__exact_export!`) over [`crate::ir::AppIr`].
 
-use super::{inline_enum_values, rust_type_expr};
+use super::{inline_enum_values, rust_type_expr, ProviderSource};
 use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind, StreamMode};
 use crate::rust_naming::{field_name, type_name};
 use std::fmt::Write as _;
@@ -9,6 +9,27 @@ use std::fmt::Write as _;
 pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> Result<(), String> {
     out.push_str("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_try_source {\n");
     for src in &ir.sources {
+        if src.exported {
+            if let Some(provider) = src.provider {
+                let mode = src.stream.map(|stream| stream.mode);
+                let expected = match provider {
+                    ProviderSource::Operation if mode.is_some() => Some("no stream argument"),
+                    ProviderSource::Latest if mode != Some(StreamMode::Latest) => Some("Stream<T>"),
+                    ProviderSource::Lossless(_) | ProviderSource::Recent(_)
+                        if mode != Some(StreamMode::Every) =>
+                    {
+                        Some("EveryStream<T>")
+                    }
+                    _ => None,
+                };
+                if let Some(arg) = expected {
+                    return Err(format!(
+                        "The declaration of `{}` in module.contract requires {arg}",
+                        src.name
+                    ));
+                }
+            }
+        }
         if src.active {
             emit_active_source_arm(out, src);
         } else {
@@ -250,6 +271,11 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
             StreamMode::Every => "::exact_app::Every",
         };
         let stream_ty = format!("::exact_app::Stream<{elem_ty}, {mode_ty}>");
+        let open = match src.provider {
+            Some(ProviderSource::Lossless(n)) => format!("open_with_capacity({n})"),
+            Some(ProviderSource::Recent(n)) => format!("open_recent({n})"),
+            _ => "open_for_current_call()".to_owned(),
+        };
         let stream_call_args = format!("{call_args}, __out");
         let stream_method_call = if method == source_name {
             let n = src.params.len();
@@ -279,7 +305,7 @@ fn emit_active_source_arm(out: &mut String, src: &SourceIr) {
                      {stream_method_call}\n                \
                  }}\n                \
                  let __app = ::std::rc::Rc::clone($this);\n                \
-                 let __out = <{stream_ty}>::open_for_current_call();\n                \
+                 let __out = <{stream_ty}>::{open};\n                \
                  ::core::option::Option::Some(::std::boxed::Box::pin(async move {{\n                    \
                      let __res = __call(&__app.0{stream_call_args}).await;\n                    \
                      ::exact_app::__private::IntoStreamOutcome::into_stream_outcome(__res)?;\n                    \

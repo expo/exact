@@ -1,2 +1,2 @@
 module:
-  read points(n: number) -> number
+  stream points(n: number): number loss-tolerant(2)
