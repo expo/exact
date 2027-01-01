@@ -1501,7 +1501,7 @@ component App:
 
 component Home:
   view:
-    a "Read the guide" href=path("article", slug="guide")
+    a "Read the guide" href=path("article", "guide")
 
 component ArticlePage:
   props:
@@ -1517,7 +1517,7 @@ component ArticlePage:
       else:
         text article.title
         text (pending(author) ? "Loading the author" : author)
-      a "Read the next article" href=path("article", slug="next")
+      a "Read the next article" href=path("article", "next")
 ```
 
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:

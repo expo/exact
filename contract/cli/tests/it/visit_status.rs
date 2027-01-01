@@ -142,5 +142,5 @@ component App:
     button hits press=again
 "#;
     let refused = contract::compile(root).unwrap_err().to_string();
-    assert!(refused.contains("write `refresh hits`"), "{refused}");
+    assert!(refused.contains("Write `refresh hits`"), "{refused}");
 }

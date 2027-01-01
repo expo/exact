@@ -484,6 +484,43 @@ fn a_request_waits_for_an_earlier_one_of_its_own_visit() {
     assert!(asked[0].ends_with("q=first") && asked[1].ends_with("q=second"));
 }
 
+/// A write can change what the other pages show, so they all ask again.
+#[test]
+fn a_write_of_a_screen_refreshes_every_visit() {
+    let source = CHAIN
+        .replace(
+            "component App:",
+            "source save() -> string:\n  method POST\n  url \"https://notes.example/save\"\n\ncomponent App:",
+        )
+        .replace(
+            "  action again:\n    refresh found",
+            "  mutation saved as shape string refreshes found\n  action again:\n    send saved = save()",
+        );
+    let mut engine = visit_engine(&source);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    post(&mut engine, "push-0", None);
+    for work in engine.take_work() {
+        let refused = Reply::Failed {
+            kind: FailureKind::Network,
+            message: "offline".into(),
+        };
+        assert_eq!(engine.deliver(&work.capability, refused), Verdict::Accepted);
+        present(&mut engine);
+    }
+    engine.take_work();
+    post(&mut engine, "again-1", None);
+    let [save] = <[_; 1]>::try_from(engine.take_work()).unwrap();
+    let saved = reply("Saved");
+    assert_eq!(engine.deliver(&save.capability, saved), Verdict::Accepted);
+    present(&mut engine);
+    let asked = engine.take_work();
+    let mut asked: Vec<_> = asked.iter().map(|work| work.url.as_str()).collect();
+    asked.sort_unstable();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].ends_with("q=first") && asked[1].ends_with("q=second"));
+}
+
 /// A `with` value repeats a request, and another request of the screen can hold its answer. The
 /// answer is current in both cases while the request is out.
 #[test]
