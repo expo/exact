@@ -61,14 +61,17 @@ The APK links actor module tickets, cancellations and ownership checks only
 when Kotlin providers are staged and the actor can call one. The TypeScript build
 bundles the exports of `dataActor.sources` alone and records in `actor_modules`
 whether a module binding is left. That bundle keeps module initialization, which the
-actor runs too. Calls from Contract and from other sources need only the providers.
+actor runs too. A build with a source map records nothing, and the actor then links this
+part if any source can call a module. Calls from Contract and from other sources need
+only the providers.
 
 Ibex marks the requests that a source makes from its invocation until it first
 waits or returns (`LocalRequest::before_wait`). On Android, Linux and Windows only
 these carry the press that started the mutation, in the actor and in every other
-source. Module initialization runs before that interval. Time spent in a blocking
-request of `exact:http` comes after it. iOS and macOS give no press to a request of
-TypeScript. The build refuses module streams in the actor’s TypeScript bundle.
+source. Module initialization runs before that interval. Outside the actor, `fetch` of
+`exact:http` blocks and returns its reply, which ends the interval only if the source
+awaits it. iOS and macOS give no press to a request of TypeScript. The build refuses
+module streams in the actor’s TypeScript bundle.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

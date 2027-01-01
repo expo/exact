@@ -971,6 +971,45 @@ export async function ask(): Promise<string> {{ return (await first) + await sha
 }
 
 #[test]
+fn seeded_naming_the_actor_sources_adds_no_refusal() {
+    if resolve_tools_or_skip("missing_actor_source").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  async read(label: string) -> string\n",
+    );
+    write(
+        "app.ts",
+        r#"import { read } from "local/probe";
+export async function ask(): Promise<string> { return read({ label: "ask" }) }"#,
+    );
+    let build = |types: &str, sources: &[&str], actor: &[&str]| {
+        driver_output(serde_json::json!({
+            "app_dir": app.path(),
+            "contract_dts": format!("export interface TypeScriptSources {{ {types} }}"),
+            "sources": sources, "dev": false, "skip_typecheck": false,
+            "actor": true, "actor_native": true, "actor_sources": actor
+        }))
+    };
+    let ask = "ask(): Promise<string>";
+    build(ask, &["ask"], &["notes"]).unwrap();
+    let both = format!("{ask}; notes(): Promise<string>");
+    let refusal = |actor: &[&str]| build(&both, &["ask", "notes"], actor).unwrap_err();
+    assert_eq!(refusal(&["notes"]), refusal(&[]));
+}
+
+#[test]
 fn a_reserved_secret_name_is_refused_at_its_source_line() {
     let Some(tools) = resolve_tools_or_skip("secret_location") else {
         return;

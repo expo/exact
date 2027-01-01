@@ -1165,18 +1165,6 @@ fn bundle(
     let limit = exact_js_ibex_compile::max_bundle_source_bytes();
     let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
-    // An actor evaluates the whole module, so its own exports also keep what initialization calls.
-    let actor_modules = match publication {
-        native::Publication::Actor(sources) if !sources.is_empty() => Some(
-            local
-                && (req.expected_sources.iter().all(|s| sources.contains(s)) || {
-                    reexport(sources)?;
-                    let (_, own) = run(NATIVE_ENTRY)?;
-                    own.inputs.keys().any(|p| local::binding(p))
-                }),
-        ),
-        _ => None,
-    };
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
     let admitted = admit::admit_and_format(
         &raw,
@@ -1221,6 +1209,20 @@ fn bundle(
             bytes_in_output: contribution.bytes_in_output,
         })
         .collect();
+    // An actor evaluates the whole module, so its own exports also keep what initialization calls.
+    let actor_modules = match publication {
+        native::Publication::Actor(sources) if !sources.is_empty() => Some(
+            local
+                && (req.expected_sources.iter().all(|s| sources.contains(s)) || {
+                    let mut own = sources.to_vec();
+                    own.retain(|name| actual.contains(name));
+                    reexport(&own)?;
+                    let (_, own) = run(NATIVE_ENTRY)?;
+                    own.inputs.keys().any(|p| local::binding(p))
+                }),
+        ),
+        _ => None,
+    };
     let manifest = BundleManifest {
         format_version: 1,
         // Bun targets an environment and preserves modern syntax for Ibex admission.

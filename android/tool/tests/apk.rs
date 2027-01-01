@@ -1262,11 +1262,20 @@ stage=. drawn= installed=0 rustflags=
 echo "$rustflags"
 "#
     );
-    // The bundle exports the reply pump in both apps. In the first only another source calls.
-    for calls in [false, true] {
-        let bundle = serde_json::json!({
-            "exports": ["notes", "ask", "__exactLocalPump"], "actor_modules": calls
-        });
+    // The bundle exports the reply pump if any source calls. A build with a source map does not
+    // say whether the actor does.
+    for (actor_modules, pump, calls) in [
+        (Some(false), true, false),
+        (Some(true), true, true),
+        (None, true, true),
+        (None, false, false),
+    ] {
+        let mut exports = vec!["notes", "ask"];
+        exports.extend(pump.then_some("__exactLocalPump"));
+        let mut bundle = serde_json::json!({ "exports": exports });
+        if let Some(calls) = actor_modules {
+            bundle["actor_modules"] = calls.into();
+        }
         fs::write(app.join("app.bundle.json"), bundle.to_string()).unwrap();
         let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
             .current_dir(app)
