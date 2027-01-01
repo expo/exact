@@ -3719,6 +3719,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-build",
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",
