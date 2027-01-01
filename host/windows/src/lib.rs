@@ -841,7 +841,7 @@ pub enum Input {
 }
 
 impl Targets {
-    pub(super) fn for_program<C: Sources>(_program: &Program) -> Self {
+    fn for_program<C: Sources>(_program: &Program) -> Self {
         let targets = Self::default();
         #[cfg(feature = "drops")]
         if C::DROPS && drops::takes_drops(_program.app.plan()) {
