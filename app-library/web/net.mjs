@@ -234,6 +234,7 @@ export function decodeNetWork(kind, fields, reader, views, expectWhole, expectTe
       };
     }
     case WORK_WS_READ:
+      if (fields === 2) return { kind, socket: expectWhole(), credits: 1 };
       if (fields !== 3) throw new Error('wrong ws_read record');
       return { kind, socket: expectWhole(), credits: expectWhole() };
     case WORK_WS_CLOSE:

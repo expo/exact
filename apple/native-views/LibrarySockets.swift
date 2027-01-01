@@ -26,6 +26,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
 
   private static let evOpened: UInt8 = 1
   private static let evMessage: UInt8 = 2
+  private static let evMessages: UInt8 = 6
   private static let evSent: UInt8 = 3
   private static let evClosed: UInt8 = 4
   private static let evFailed: UInt8 = 5
@@ -79,6 +80,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
     var pendingMessages: [(UInt8, Data)] = []
     var pendingHead = 0
     var credits: UInt32 = 0
+    var readPending = false
 
     // Queued outgoing frames flushed in FIFO order (coalesced when pipelined).
     var writeQueue: [OutItem] = []
@@ -313,10 +315,13 @@ final class LibrarySocketsPool: @unchecked Sendable {
   }
 
   func read(id: UInt64, credits: UInt32) {
-    guard credits > 0 else { return }
     queue.async { [weak self] in
       guard let self, let entry = self.entries[id], !entry.terminated, !self.closed else { return }
-      entry.credits = entry.credits &+ credits
+      if credits == 0 {
+        entry.readPending = true
+      } else {
+        entry.credits = UInt32(clamping: UInt64(entry.credits) + UInt64(credits))
+      }
       self.deliverMessages(entry)
       self.maybeReceive(entry)
     }
@@ -458,12 +463,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
 
   private func maybeReceive(_ entry: Entry) {
     guard !entry.terminated, !closed, !entry.receiving, entry.pendingClose == nil else { return }
-    // Backpressure: once opened, if reader has 0 credits AND we already have at least one decoded
-    // message queued (and are not waiting for a peer Close frame), stop reading from NWConnection
-    // so TCP flow control holds back the peer.
-    if entry.opened && !entry.closeInitiatedByClient && entry.credits == 0
-      && entry.unreadPendingCount > 0
-    {
+    if entry.opened && !entry.closeInitiatedByClient && entry.credits == 0 && !entry.readPending {
       return
     }
     entry.receiving = true
@@ -503,16 +503,15 @@ final class LibrarySocketsPool: @unchecked Sendable {
   }
 
   private func parseHandshake(_ entry: Entry) {
-    let available = entry.rxBuf.count - entry.rxOffset
-    if available > Self.maxHandshakeBytes {
+    let slice = entry.rxBuf[entry.rxOffset...]
+    let end = slice.range(of: Data([0x0D, 0x0A, 0x0D, 0x0A]))
+    if (end?.upperBound ?? slice.endIndex) - slice.startIndex > Self.maxHandshakeBytes {
       failEntry(
         entry, kind: Self.errProtocol, status: 0, message: "WebSocket handshake header too large",
         headers: [])
       return
     }
-    let slice = entry.rxBuf[entry.rxOffset..<entry.rxBuf.count]
-    let delim = Data([0x0D, 0x0A, 0x0D, 0x0A])
-    guard let range = slice.range(of: delim) else { return }
+    guard let range = end else { return }
     let headData = entry.rxBuf[entry.rxOffset..<range.lowerBound]
     entry.rxOffset = range.upperBound
     compactRx(entry)
@@ -723,6 +722,26 @@ final class LibrarySocketsPool: @unchecked Sendable {
   }
 
   private func deliverMessages(_ entry: Entry) {
+    if !entry.terminated && entry.readPending && entry.unreadPendingCount > 0 {
+      entry.readPending = false
+      let pending = entry.pendingMessages[entry.pendingHead...]
+      let (kind, first) = pending[pending.startIndex]
+      // Only the first message can span earlier reads and exceed a packed length.
+      if pending.count == 1 || first.count > UInt32.max {
+        entry.pendingHead += 1
+        emitMessage(id: entry.id, kind: kind, data: first)
+      } else {
+        var bytes = Data()
+        for (kind, data) in pending {
+          bytes.append(kind)
+          var length = UInt32(data.count).littleEndian
+          withUnsafeBytes(of: &length) { bytes.append(contentsOf: $0) }
+          bytes.append(data)
+        }
+        entry.pendingHead = entry.pendingMessages.count
+        emitMessage(id: entry.id, kind: 0, data: bytes, event: Self.evMessages)
+      }
+    }
     while !entry.terminated && entry.credits > 0 && entry.pendingHead < entry.pendingMessages.count
     {
       let (kind, data) = entry.pendingMessages[entry.pendingHead]
@@ -746,6 +765,7 @@ final class LibrarySocketsPool: @unchecked Sendable {
   }
 
   private func protocolClose(_ entry: Entry, code: UInt16, reason: String) {
+    deliverMessages(entry)
     if !entry.closeQueued {
       entry.closeQueued = true
       let frame = encodeClientFrame(
@@ -840,10 +860,10 @@ final class LibrarySocketsPool: @unchecked Sendable {
     }
   }
 
-  private func emitMessage(id: UInt64, kind: UInt8, data: Data) {
+  private func emitMessage(id: UInt64, kind: UInt8, data: Data, event: UInt8 = evMessage) {
     data.withUnsafeBytes { raw in
       onEvent(
-        context, id, Self.evMessage, UInt64(kind), 0,
+        context, id, event, UInt64(kind), 0,
         raw.bindMemory(to: UInt8.self).baseAddress, raw.count, nil, 0)
     }
   }

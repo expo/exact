@@ -3,7 +3,6 @@
 package exact.app
 
 private const val HTTP_UPLOAD_CHUNK_BYTES = 256 * 1024
-private const val WS_MAX_READ_CREDITS = 32
 private const val WS_MAX_IN_FLIGHT_FRAMES = 64
 private const val WS_MAX_IN_FLIGHT_BYTES = 256 * 1024
 
@@ -77,9 +76,7 @@ internal class WsSocketState(val callId: Long) {
     val openWaiters = WaiterQueue<WsOpenedInfo>()
     val messages = ArrayDeque<Socket.Message>()
     val recvWaiters = WaiterQueue<Socket.Message?>()
-    var readCreditsOut: Int = 0
-    var readWindow: Int = 1
-    var receivedSinceGrant: Int = 0
+    var readPending = false
     var nextSeq: Long = 0L
     val pendingSends = LinkedHashMap<Long, Int>()
     var pendingSendBytes: Int = 0
@@ -484,33 +481,14 @@ internal class NetRuntime(private val rt: Runtime) {
 
     suspend fun wsRecv(callId: Long, sid: Long, st: WsSocketState): Socket.Message? {
         rt.ensureTurnThread()
-        if (st.messages.isNotEmpty()) {
-            val msg = st.messages.removeFirst()
-            maybeGrantWsCredits(sid, st)
-            return msg
-        }
+        if (st.messages.isNotEmpty()) return st.messages.removeFirst()
         st.failed?.let { throw it }
         if (st.closed != null) return null
         rt.checkNotCancelled(callId)
         askWsRead(sid, st)
-        return rt.awaitIn(st.recvWaiters, callId)
-    }
-
-    private fun maybeGrantWsCredits(sid: Long, st: WsSocketState) {
-        if (st.closed != null || st.failed != null || st.messages.isNotEmpty()) return
-        if (st.readCreditsOut > 0) return
-        if (st.receivedSinceGrant >= st.readWindow && st.readWindow < WS_MAX_READ_CREDITS) {
-            st.readWindow = (st.readWindow * 2).coerceAtMost(WS_MAX_READ_CREDITS)
-        }
-        askWsRead(sid, st)
-    }
-
-    private fun askWsRead(sid: Long, st: WsSocketState) {
-        if (st.readCreditsOut > 0) return
-        val grant = st.readWindow.coerceIn(1, WS_MAX_READ_CREDITS)
-        st.readCreditsOut = grant
-        st.receivedSinceGrant = 0
-        emitWsRead(sid, grant)
+        val message = rt.awaitIn(st.recvWaiters, callId)
+        if (!st.recvWaiters.isEmpty()) askWsRead(sid, st)
+        return message
     }
 
     suspend fun wsClose(
@@ -540,7 +518,9 @@ internal class NetRuntime(private val rt: Runtime) {
         emitWsClose(sid, st, 1000, "")
     }
 
-    private fun emitWsRead(sid: Long, credits: Int) {
+    private fun askWsRead(sid: Long, st: WsSocketState) {
+        if (st.readPending || st.failed != null || st.closed != null || st.messages.isNotEmpty()) return
+        st.readPending = true
         rt.enqueueWork(
             WorkItem(
                 call = Abi.SESSION,
@@ -548,7 +528,6 @@ internal class NetRuntime(private val rt: Runtime) {
                 fields = mutableListOf(
                     Value.Number(Abi.WORK_WS_READ.toDouble()),
                     Value.Number(sid.toDouble()),
-                    Value.Number(credits.toDouble()),
                 ),
             )
         )
@@ -801,33 +780,36 @@ internal class NetRuntime(private val rt: Runtime) {
             }
             val st = sockets[sid]
             if (st != null) {
-                if (st.readCreditsOut > 0) st.readCreditsOut--
-                st.receivedSinceGrant++
-                val parsed: Result<Socket.Message> = when (msgKind) {
-                    Abi.WS_TEXT -> try {
-                        Result.success(Socket.Message.Text(payload.decodeToString(throwOnInvalidSequence = true)))
-                    } catch (_: Exception) {
-                        Result.failure(Socket.Error(Http.ErrorKind.PROTOCOL, "WebSocket text frame is not valid UTF-8"))
-                    }
-                    Abi.WS_BINARY -> Result.success(Socket.Message.Binary(payload))
-                    Abi.WS_PING -> Result.success(Socket.Message.Ping(payload))
-                    Abi.WS_PONG -> Result.success(Socket.Message.Pong(payload))
-                    else -> return false
-                }
-                parsed.fold(
-                    onSuccess = { msg ->
-                        if (!st.recvWaiters.give(msg)) {
-                            st.messages.addLast(msg)
-                        } else if (!st.recvWaiters.isEmpty()) {
-                            askWsRead(sid, st)
+                st.readPending = false
+                fun deliver(kind: Int, bytes: ByteArray): Boolean {
+                    val msg = when (kind) {
+                        Abi.WS_TEXT -> try {
+                            Socket.Message.Text(bytes.decodeToString(throwOnInvalidSequence = true))
+                        } catch (_: Exception) {
+                            sockets.remove(sid)
+                            emitWsClose(sid, st, 1007, "invalid UTF-8")
+                            st.fail(Socket.Error(Http.ErrorKind.PROTOCOL, "WebSocket text frame is not valid UTF-8"))
+                            return true
                         }
-                    },
-                    onFailure = { err ->
-                        sockets.remove(sid)
-                        emitWsClose(sid, st, 1007, "invalid UTF-8")
-                        st.fail(err as Socket.Error)
-                    },
-                )
+                        Abi.WS_BINARY -> Socket.Message.Binary(bytes)
+                        Abi.WS_PING -> Socket.Message.Ping(bytes)
+                        Abi.WS_PONG -> Socket.Message.Pong(bytes)
+                        else -> return false
+                    }
+                    if (!st.recvWaiters.give(msg)) st.messages.addLast(msg)
+                    return true
+                }
+                if (msgKind != 0) return deliver(msgKind, payload)
+                var at = 0
+                do {
+                    if (payload.size - at < 5) return false
+                    val kind = payload[at++].toInt()
+                    var size = 0
+                    for (i in 0..3) size = size or ((payload[at++].toInt() and 255) shl (8 * i))
+                    if (size !in 0..(payload.size - at)) return false
+                    if (!deliver(kind, payload.copyOfRange(at, at + size))) return false
+                    at += size
+                } while (at < payload.size && st.failed == null)
             }
             true
         }
