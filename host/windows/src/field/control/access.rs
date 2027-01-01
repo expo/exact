@@ -15,7 +15,7 @@ use windows_core::{implement, IUnknown, IUnknownImpl, Interface, BOOL, BSTR, HRE
 struct Provider {
     hwnd: HWND,
     label: String,
-    help: Option<String>,
+    help: RefCell<Option<String>>,
     node: u32,
     store: RefCell<Option<ComObject<Store>>>,
     writing: Cell<bool>,
@@ -73,7 +73,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                 exact_windows_editor::tsf::field_offscreen(self.hwnd)?.into()
             }
             UIA_NamePropertyId => self.label.as_str().into(),
-            UIA_HelpTextPropertyId => self.help.as_deref().unwrap_or_default().into(),
+            UIA_HelpTextPropertyId => self.help.borrow().as_deref().unwrap_or_default().into(),
             UIA_AutomationIdPropertyId => self.node.to_string().as_str().into(),
             UIA_ValueValuePropertyId if !self.multiline => self.Value()?.into(),
             _ => VARIANT::default(),
@@ -140,7 +140,7 @@ impl Access {
             provider: ComObject::new(Provider {
                 hwnd,
                 label: face.label.clone(),
-                help: face.placeholder.as_ref().map(|hint| hint.text.clone()),
+                help: RefCell::new(face.placeholder.as_ref().map(|hint| hint.text.clone())),
                 node: face.field.node,
                 store: RefCell::new(Some(store)),
                 writing: Cell::default(),
@@ -150,6 +150,10 @@ impl Access {
             selection: Cell::default(),
             target: RefCell::default(),
         }
+    }
+
+    pub fn set_help(&self, help: &str) {
+        self.provider.help.replace(Some(help.into()));
     }
 
     pub fn message(&self, w: WPARAM, l: LPARAM) -> Option<LRESULT> {

@@ -503,6 +503,7 @@ impl Control {
         if clipped || recolor {
             self.invalidate(WM_SIZE)?;
         }
+        self.set_hint(face.placeholder.as_ref())?;
         Ok(())
     }
 }

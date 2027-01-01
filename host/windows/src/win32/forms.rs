@@ -139,9 +139,11 @@ fn alike(a: &Face, b: &Face) -> bool {
     shape(a) == shape(b)
 }
 
-/// Whether the control also says the same about them. It is made with these.
+/// Whether the control also says the same about them. It is made with these. An open one can
+/// change the words of its hint.
 fn worded(a: &Face, b: &Face) -> bool {
-    let words = |f: &Face| (f.keyboard, f.spellcheck, f.placeholder.clone());
+    let hint = |f: &Face| f.placeholder.as_ref().map(|hint| (hint.colour, hint.size));
+    let words = |f: &Face| (f.keyboard, f.spellcheck, hint(f));
     words(a) == words(b) && a.label == b.label
 }
 
@@ -1022,7 +1024,7 @@ impl Open {
         if recolor {
             control.invalidate(WM_SIZE)?;
         }
-        Ok(())
+        control.set_hint(next.face.placeholder.as_ref())
     }
 }
 

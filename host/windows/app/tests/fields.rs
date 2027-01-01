@@ -190,19 +190,84 @@ fn seeded_each_field_keeps_its_own_text_while_the_focus_moves() {
     assert_eq!(window.display.host.text("left").unwrap(), "1");
 }
 
+/// The editor shows the same hint as the painter, and its help text is that hint.
+#[test]
+fn the_editor_gets_the_first_hint_that_fits() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("strings")).unwrap();
+    for (language, words) in [
+        ("en", r#"{"long":"Find books","short":"Find"}"#),
+        (
+            "de",
+            r#"{"long":"Nach Titel oder Autor in allen Regalen suchen","short":"Suchen"}"#,
+        ),
+    ] {
+        let path = folder.path().join(format!("strings/{language}.json"));
+        std::fs::write(path, words).unwrap();
+    }
+    let path = folder.path().join("app.contract");
+    let source = r#"component App:
+  state query = ""
+  action type(value: string):
+    query = value
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column align-items="stretch":
+      input type="search" value=query input=type aria-label="Catalog" placeholder=[t("long"), t("short")] testId="query"
+      button "Deutsch" press=german testId="de"
+      button "English" press=english testId="en"
+"#;
+    std::fs::write(&path, source).unwrap();
+    let compiled = contract::compile_path_ported_for_target(&path, "windows");
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+        panic!("{:?}", compiled.err());
+    };
+    exact_windows_api::admit(&plan, &Default::default()).unwrap();
+    let display = Display::with_calls(plan, Page, (240, 200), 96, || {}).unwrap();
+    let mut window = Window::of(display);
+    window.click("query");
+    let field = window.active().face.field;
+    let shows = |window: &mut Window, expected: &str| {
+        let face = window.active().face;
+        assert_eq!(face.placeholder.unwrap().text, expected);
+        assert_eq!(face.field, field);
+    };
+    shows(&mut window, "Find books");
+    for (language, expected) in [("de", "Suchen"), ("en", "Find books")] {
+        let button = window.node(language);
+        window.display.host.press(button).unwrap();
+        window.send(Input::Expose);
+        shows(&mut window, expected);
+    }
+    for (width, expected) in [(70, "Find"), (240, "Find books")] {
+        window.send(Input::Resize((width, 200), 96));
+        window.send(Input::Expose);
+        shows(&mut window, expected);
+    }
+}
+
 #[test]
 fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("app.contract");
-    for (tag, several, height) in [
-        ("input", false, None),
-        ("textarea", true, None),
+    for (tag, hint, several, height) in [
+        ("input", r#""Hint""#, false, None),
+        ("input", r#"["Hint", "H"]"#, false, None),
+        ("textarea", r#""Hint""#, true, None),
         // The hint keeps the line height of a Markdown field.
-        ("textarea markup=\"markdown\"", true, Some(2.1 * 22.)),
+        (
+            "textarea markup=\"markdown\"",
+            r#""Hint""#,
+            true,
+            Some(2.1 * 22.),
+        ),
     ] {
         let source = THREE.replace(
             r#"input testId="c" aria-label="C" placeholder="Hint" width=200 height=32"#,
-            &format!("{tag} testId=\"c\" aria-label=\"C\" placeholder=\"Hint\" font-size=22 width=200 height=32:\n        ::placeholder:\n          font-size=16"),
+            &format!("{tag} testId=\"c\" aria-label=\"C\" placeholder={hint} font-size=22 width=200 height=32:\n        ::placeholder:\n          font-size=16"),
         );
         std::fs::write(&path, source).unwrap();
         let compiled = contract::compile_path_ported_for_target(&path, "windows");
@@ -214,7 +279,8 @@ fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
         let mut window = Window::of(display);
         window.click("c");
         let active = window.active();
-        assert_eq!(active.face.placeholder.unwrap().size, Some(16));
+        let shown = active.face.placeholder.unwrap();
+        assert_eq!((&*shown.text, shown.size), ("Hint", Some(16)));
         assert_eq!((active.style.size, active.face.multiline), (22., several));
         assert_eq!(active.style.line_height, height, "{tag}");
         window.click("a");

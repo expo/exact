@@ -161,6 +161,26 @@ fn seeded_field_colours_follow_the_local_scheme_without_remounting() {
 }
 
 #[test]
+fn a_resize_gives_an_open_editor_the_hint_that_fits() {
+    let source = SOURCE.replace("\"Filter\" aria", "[\"Filter by name\", \"Filter\"] aria");
+    let plan = contract::compile(&source).unwrap();
+    let mut display = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let field = display.input_face().unwrap().0.field;
+    for (width, expected) in [
+        (360, "Filter by name"),
+        (80, "Filter"),
+        (360, "Filter by name"),
+    ] {
+        let resize = Resize((width, 200), 96);
+        display.dispatch(resize, |f, _| Ok(f)).unwrap();
+        let face = display.input_face().unwrap().0;
+        assert_eq!(face.placeholder.unwrap().text, expected, "{width}");
+        assert_eq!(face.field, field);
+    }
+}
+
+#[test]
 fn seeded_textarea_preserves_rows_and_rejects_invalid_replacements() {
     let source = SOURCE.replace("input value", "textarea value");
     let plan = contract::compile(&source).unwrap();
