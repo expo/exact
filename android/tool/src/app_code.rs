@@ -167,10 +167,10 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
 }
 
 /// Build-time summary of compiled app code for `android/hybrid/build.sh`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
     pub has_app_code: bool,
-    pub is_kotlin: bool,
+    pub kotlin: Option<PathBuf>,
     pub needs_ts: bool,
     pub sends_http: bool,
     pub plain_http: bool,
@@ -182,7 +182,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     if langs.is_empty() {
         return Ok(Info {
             has_app_code: false,
-            is_kotlin: false,
+            kotlin: None,
             needs_ts: exact_core_plan::has_app_sources(plan),
             sends_http: false,
             plain_http: false,
@@ -206,7 +206,10 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     };
     Ok(Info {
         has_app_code,
-        is_kotlin: has_app_code && langs.iter().any(|(l, _)| *l == Language::Kotlin),
+        kotlin: langs
+            .iter()
+            .find(|(l, _)| has_app_code && *l == Language::Kotlin)
+            .map(|(_, source)| exact_library_build::library_work(app, source).join("kotlin")),
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
@@ -584,6 +587,37 @@ mod tests {
 
     fn plan(contract: &str) -> Plan {
         contract::compile(contract).expect("contract compiles")
+    }
+
+    #[test]
+    fn a_module_supplies_the_apk_kotlin_jars() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let hand = root.join("modules/hand");
+        fs::create_dir_all(&hand).unwrap();
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"name":"Hand","id":"dev.exact.hand"},"packages":["local/hand"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            hand.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        fs::write(
+            hand.join("app.kt"),
+            "val exactApp = exactExport(::Hand, \"deal\")\n",
+        )
+        .unwrap();
+        let file = root.join("app.contract");
+        fs::write(&file, "use deal from \"local/hand\"\ncomponent App:\n  resource card = deal() as shape string\n  view:\n    text card\n").unwrap();
+        let plan = contract::compile_path(&file).unwrap();
+        let selected = info(root, &plan, false, false).unwrap();
+        assert_eq!(
+            selected.kotlin.as_deref(),
+            Some(Path::new("modules/hand/kotlin"))
+        );
     }
 
     #[test]

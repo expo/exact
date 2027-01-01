@@ -1021,17 +1021,24 @@ struct PreparedRust {
     extra_files: Vec<PathBuf>,
 }
 
+/// Relative build directory for a selected library, also used when the
+/// Android packager takes the Kotlin jars and their native dependencies.
+pub fn library_work(root: &Path, source: &Path) -> PathBuf {
+    let folder = source.parent().unwrap_or(root);
+    if folder == root {
+        return PathBuf::new();
+    }
+    let module = providers::module_folder(folder).unwrap_or(folder);
+    Path::new("modules").join(module.file_name().unwrap())
+}
+
 impl Package<'_> {
     fn for_source<T>(&self, source: &Path, f: impl FnOnce(&Package<'_>) -> T) -> T {
         let app = source.parent().unwrap_or(self.app);
         if app == self.app {
             return f(self);
         }
-        let name = providers::module_folder(app)
-            .unwrap_or(app)
-            .file_name()
-            .unwrap();
-        let work = self.work.join("modules").join(name);
+        let work = self.work.join(library_work(self.app, source));
         f(&Package {
             app,
             work: &work,
