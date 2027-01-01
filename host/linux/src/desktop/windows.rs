@@ -415,6 +415,7 @@ where
     let owns = |url: &str, target: &str| {
         (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
     };
+    let theme = Rc::<appearance::Theme>::default();
     let (updates, mut events) = unbounded();
     if dev {
         let tx = updates.clone();
@@ -462,6 +463,7 @@ where
                     commands: Some(commands::Policy::read(&plan)),
                     slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
+                    theme: theme.clone(),
                     before_unload: entry.asks.clone(),
                     hint_delays: app.hint_delays,
                     ..Options::of(&plan)

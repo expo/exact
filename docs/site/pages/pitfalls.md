@@ -524,7 +524,36 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
-On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. If the calls pass `children`, these must come from the same lines of the source and read equal values. To get that for a control that you repeat, write its `children` in a component:
+
+```contract
+component App
+  state saved = false
+  action save
+    saved = true
+  view
+    column
+      SaveButton(name="photo", save=save)
+      SaveButton(name="photo", save=save)
+      text (saved ? "Saved" : "Not saved")
+
+component SaveButton(name: string, save: action)
+  view
+    Tap(label=`Save ${name}`, go=save)
+      row gap=8
+        text "Save"
+        text name
+
+component Tap(label: string, go: action)
+  slot
+  view
+    button appearance="none" press=go aria-label=label
+      children
+```
+
+On a large page, both calls of `SaveButton` are read once. If you write `Tap` and the row under it at two places in `App`, each is read on its own.
+
+The type check still copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance`, an `aria-level` without a `role` or a status read of a prop such as `pending(data)`, directly, in its `children` or in a component that it calls. A `resource` that only reads `exactPage()`, `exactViewport()` or `exactTime()`, without a `when`, does not count. If a small component that you repeat loads data, load it once in the screen and pass the value.
 
 To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
 
@@ -535,12 +564,12 @@ exact build web --max-memory 8GiB
 exact dev web --max-sites 400000 --max-memory 8GiB
 ```
 
-Both limits are off by default. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
+Both limits are off by default. A third always applies: a value that a component receives can hold at most 4,194,304 expressions. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
 
 - `--max-sites` limits one expansion at a time. Use the `sites` count from `--progress`. A shared component can serve many calls with one body. A repeated `children` fill counts at each placement. The count starts over for the next expansion.
 - `--max-memory` takes a positive whole number of bytes, optionally followed by `B`, `KiB`, `MiB` or `GiB`. It measures the compiler process on the machine running the build. On macOS it reads physical footprint, which can differ from the RSS in `--progress`. On Linux it reads resident memory and on Windows private bytes. Exact samples during expansion, on each selection pass and during lowering. Memory can cross the limit between samples. A reading can be unavailable, and other processes have their own memory use. Keep the external guard.
 
-A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far.
+A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far. If a large value caused it, `related` lists the values it was built from in order, each with its place and the number of expressions it holds. A value that grows by a fixed amount is fine. Where each holds at least twice the one before, [put the condition around the whole record](contract.md#provide-and-inject).
 
 Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
 
@@ -579,7 +608,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
 - `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once in `nodes`, and so does what equal calls share. After `lower`, every copy in the plan counts.
 
-The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
+The phases come in this order. `inputs` and `select` run inside `admit`, and `apart` runs inside `warnings`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
@@ -593,6 +622,7 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
+| `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
 | `finish` | Checks the plan against `app.json` and the host. |
 | `typescript` | Checks and bundles `app.ts`. |

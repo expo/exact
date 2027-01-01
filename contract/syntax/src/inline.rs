@@ -39,6 +39,8 @@ mod counts;
 mod derives;
 pub mod forget;
 mod owned;
+#[cfg(test)]
+mod random_tests;
 mod rename;
 mod repeats;
 #[cfg(test)]
@@ -69,7 +71,7 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-pub use shared_calls::Shared;
+pub use shared_calls::{keep_calls_apart, Shared};
 pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -755,6 +757,7 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         progress_at: usize::MAX,
+        sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -982,6 +985,8 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     progress_at: usize,
+    /// The sizes of the values that components received.
+    sizes: counts::Sizes,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
@@ -1026,8 +1031,8 @@ struct Fill {
     local_ids: bool,
     /// What each slot drew first, when its component can draw it again.
     draws: Option<repeats::Draws>,
-    nodes: Vec<Node>,
-    named: BTreeMap<String, Vec<Node>>,
+    nodes: Nodes,
+    named: BTreeMap<String, Nodes>,
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
     value_only: BTreeSet<String>,
