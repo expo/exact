@@ -126,6 +126,7 @@ extension ExactMacAppDelegate {
         fatalError("missing clamped text")
       }
       precondition(blocked.hitTest(NSPoint(x: blocked.frame.midX, y: blocked.frame.midY)) == nil)
+      precondition(MacParagraph.reader(blocked) == nil, "clamped text mounted a native reader")
       precondition(blocked.joinsSelection)
       let lines = blocked.paintedLines
       precondition(lines.count == 1)
