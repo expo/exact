@@ -65,7 +65,7 @@ fn refused(
                 return None;
             }
             let answers = match target {
-                "android" => true,
+                "android" | "linux" => true,
                 "ios" | "macos" => !lists_clips(plan, op.args[0]),
                 _ => false,
             };
@@ -88,13 +88,13 @@ fn refused(
     }
     if matches!(target, "ios" | "macos") {
         let message = format!(
-            r#"`{target}` answers `{}` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`."#,
+            r#"`{target}` answers `{}` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`, `"android"` or `"linux"`."#,
             &send[1..]
         );
         return refused_at(sites, "model-target", &message);
     }
     let message = format!(
-        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`."#,
+        r#"`{target}` does not answer `{}` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"`, `"macos"` or `"linux"`."#,
         &send[1..]
     );
     refused_at(sites, "model-target", &message)

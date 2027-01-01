@@ -214,3 +214,29 @@ fn a_game_cannot_be_sent_the_answer_about_the_sensor() {
         assert_eq!(told.is_ok(), admitted, "{payload}: {:?}", told.err());
     }
 }
+
+#[test]
+fn only_a_game_with_places_takes_a_model() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = root.join("../../game/trials/linux/preview");
+    let page = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let plan = contract::compile(&page).unwrap();
+    let game = describe(&root, &plan, false).unwrap();
+    assert_eq!(
+        game.provider(&plan).runner(),
+        "exact-linux-animated-preview"
+    );
+    assert!(game.world.unwrap().descriptor().models);
+    decode(&encode(&game, &plan).unwrap()).unwrap();
+
+    // The preview publishes nothing to read.
+    let reads = "component App:\n  resource hud = exactSurface(\"world\") as shape string\n";
+    let reads = contract::compile(&page.replacen("component App:\n", reads, 1)).unwrap();
+    let why = describe(&root, &reads, false).unwrap_err();
+    assert!(why.contains("publishes no record"), "{why}");
+
+    let (other, _) = app("chronobounce");
+    assert!(describe(&other, &plan, false).is_err());
+    let (_, asks) = asking(r#"send answer = requestPermission("accelerometer", "world")"#);
+    assert!(describe(&root, &asks, false).is_err());
+}

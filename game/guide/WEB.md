@@ -375,9 +375,11 @@ page made. A file on another origin needs that server's
 
 An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
-literal first argument. Other hosts do not load models into a running world yet,
-and `exact check` refuses the call there. In an app for those hosts as well, put
-the `send` under `if page.platform == "web":`, where `page` is `exactPage()`.
+literal first argument. iOS, macOS, Android and Linux [take a converted
+file](SPATIAL.md#load-an-upload-into-a-running-renderer) at a direct HTTPS URL.
+`exact check` refuses the call on a host that shows no games, such as Windows. In
+an app for such a host as well, put the `send` under
+`if page.platform != "windows":`, where `page` is `exactPage()`.
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the

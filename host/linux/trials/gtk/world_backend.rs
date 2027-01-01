@@ -1,5 +1,6 @@
 //! One full-window game surface (LLP 1231.000 D11). Only the trial uses this backend.
 use super::*;
+use crate::world_models::{ModelRequests, Places};
 use crate::Host;
 use backend::{Backend, Surface};
 use exact_engine_api::Verdict;
@@ -390,7 +391,7 @@ pub fn directory(app: &str, world: &str) -> Result<std::path::PathBuf, String> {
     Ok(super::data_root()?.join("trials").join(app).join(world))
 }
 
-pub trait Canvas {
+pub trait Canvas: Places {
     fn save(&mut self, closing: bool) -> Result<(), String>;
     fn event(&mut self, at: u64, code: u8, point: Point) -> Result<(), String>;
     fn key(&mut self, at: u64, code: &str, down: bool) -> Result<(), String>;
@@ -405,6 +406,7 @@ pub trait Canvas {
 
 struct Mounted<C> {
     host: Host,
+    models: ModelRequests,
     world: C,
     origin: Instant,
     held: Option<Point>,
@@ -464,6 +466,7 @@ pub fn show<C: Canvas>(
                 held: None,
                 held_keys: Default::default(),
                 hidden: false,
+                models: ModelRequests::default(),
                 host,
                 world,
                 keep,
@@ -636,8 +639,12 @@ impl<C: Canvas> Backend for Mounted<C> {
         const PERIOD: u64 = 16_666_667;
         let at = (now * 1e6) as u64;
         self.messages(at)?;
+        let engine = &mut self.host.engine;
+        self.models.before_frame(engine, &mut self.world)?;
         let size = self.host.view().size;
         let (frame, json) = self.world.draw(size, at, PERIOD)?;
+        let engine = &mut self.host.engine;
+        self.models.after_frame(engine, &mut self.world)?;
         if (frame.width, frame.height) != size
             || frame.pixels.len() != size.0 as usize * size.1 as usize
         {

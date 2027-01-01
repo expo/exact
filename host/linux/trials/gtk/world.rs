@@ -10,6 +10,7 @@ fn main() -> Result<(), String> {
 mod linux {
     use exact_linux::{
         desktop::world::{self, Canvas},
+        world_models::{Places, Shown},
         Frame,
     };
     use exact_linux_api::{self as api, World};
@@ -23,7 +24,11 @@ mod linux {
         source: &'static str,
     }
 
-    #[cfg(not(any(feature = "swarm-trial", feature = "plant-trial")))]
+    #[cfg(not(any(
+        feature = "swarm-trial",
+        feature = "plant-trial",
+        feature = "preview-trial"
+    )))]
     const APP: Sample = Sample {
         kind: World::ChronoBounce,
         symbol: b"exact_linux_chronobounce_v1",
@@ -37,6 +42,14 @@ mod linux {
         symbol: b"exact_linux_vector_swarm_v1",
         manifest: include_str!("../../../../apps/vector-swarm/app.json"),
         source: include_str!("../../../../apps/vector-swarm/app.contract"),
+    };
+
+    #[cfg(feature = "preview-trial")]
+    const APP: Sample = Sample {
+        kind: World::AnimatedPreview,
+        symbol: b"exact_linux_animated_preview_v1",
+        manifest: include_str!("../../../../game/trials/linux/preview/app.json"),
+        source: include_str!("../../../../game/trials/linux/preview/app.contract"),
     };
 
     #[cfg(feature = "plant-trial")]
@@ -67,6 +80,8 @@ mod linux {
         *mut *const u8,
         *mut usize,
     ) -> bool;
+    type Model = unsafe extern "C" fn(Handle, u64, *const u8, usize, *const u8, usize) -> bool;
+    type Answer = unsafe extern "C" fn(Handle, *mut u64, *mut *const u8, *mut usize) -> u8;
     type Close = unsafe extern "C" fn(Handle);
 
     type Tap = unsafe extern "C" fn(Handle) -> bool;
@@ -136,6 +151,8 @@ mod linux {
         post: Post,
         draw: Draw,
         close: Close,
+        /// Of a game that reserves places.
+        models: Option<(Model, Answer)>,
         save: Save,
         prompt: world::Prompt,
         skipped: Option<std::time::Instant>,
@@ -164,6 +181,14 @@ mod linux {
                 let close = *lib.get::<Close>(b"exact_linux_close_v1").map_err(reason)?;
                 let keep = *lib.get::<Keep>(b"exact_linux_keep_v1").map_err(reason)?;
                 let save = *lib.get::<Save>(b"exact_linux_save_v1").map_err(reason)?;
+                let descriptor = APP.kind.descriptor();
+                let models = if descriptor.models {
+                    let model = *lib.get::<Model>(b"exact_linux_model_v1").map_err(reason)?;
+                    let answer = b"exact_linux_model_answer_v1";
+                    Some((model, *lib.get::<Answer>(answer).map_err(reason)?))
+                } else {
+                    None
+                };
                 #[cfg(feature = "plant-trial")]
                 let art = std::fs::read(dir.join("world.assets")).map_err(|e| e.to_string())?;
                 let start = || {
@@ -183,7 +208,8 @@ mod linux {
                     }
                 });
                 let mut game = Self {
-                    descriptor: APP.kind.descriptor(),
+                    descriptor,
+                    models,
                     feedback,
                     handle: start()?,
                     save,
@@ -229,6 +255,49 @@ mod linux {
         fn drop(&mut self) {
             // SAFETY: The sole owner retires its session before unloading the artifact.
             unsafe { (self.close)(self.handle.as_ptr()) }
+        }
+    }
+
+    impl Places for Game {
+        fn change(&mut self, id: u64, place: &str, bundle: Option<&[u8]>) -> Result<(), String> {
+            let (send, _) = self.models.ok_or("the game has no places for models")?;
+            let (bytes, len) = bundle.map_or((std::ptr::null(), 0), |b| (b.as_ptr(), b.len()));
+            // SAFETY: The worker owns the session, and both inputs live until return.
+            unsafe {
+                send(
+                    self.handle.as_ptr(),
+                    id,
+                    place.as_ptr(),
+                    place.len(),
+                    bytes,
+                    len,
+                )
+            }
+            .then_some(())
+            .ok_or("world refused a model request".into())
+        }
+
+        fn answer(&mut self) -> Result<Option<(u64, Result<Shown, String>)>, String> {
+            let Some((_, answer)) = self.models else {
+                return Ok(None);
+            };
+            let (mut id, mut text, mut len) = (0, std::ptr::null(), 0);
+            // SAFETY: The worker owns the session and the three slots.
+            let code = unsafe { answer(self.handle.as_ptr(), &mut id, &mut text, &mut len) };
+            let text = match code {
+                0 => return Ok(None),
+                // SAFETY: An answer lends its text until the next call on this session.
+                1..=3 => unsafe { std::slice::from_raw_parts(text, len) },
+                _ => return Err("world failed to answer a model request".into()),
+            };
+            let shown = match code {
+                1 => Ok(Some(
+                    serde_json::from_slice(text).map_err(|e| e.to_string())?,
+                )),
+                2 => Ok(None),
+                _ => Err(String::from_utf8_lossy(text).into_owned()),
+            };
+            Ok(Some((id, shown)))
         }
     }
 
