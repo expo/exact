@@ -462,7 +462,7 @@ struct Item {
 fn mutant(source: &str, seed: u64, name: &str) -> Option<(String, Result<(), String>, String)> {
     let file = contract_syntax::parse(source).ok()?;
     let style = contract_lower::tags::style;
-    let original = contract_types::check_all_expanded(&file, false, style, None).ok()?;
+    let original = contract_types::check_all(&file, false, style, None).ok()?;
     let unchanged = contract::lean::emit_checked(&original, name).ok()?;
     let mut rng = Rng::new(seed);
     let mut kinds = KINDS.to_vec();
@@ -472,7 +472,7 @@ fn mutant(source: &str, seed: u64, name: &str) -> Option<(String, Result<(), Str
         let Some(what) = mutate(&mut m, kind, &mut rng) else {
             continue;
         };
-        let (rust, program) = match contract_types::check_all_expanded(&m, false, style, None) {
+        let (rust, program) = match contract_types::check_all(&m, false, style, None) {
             Ok(checked) => (Ok(()), contract::lean::emit_checked(&checked, name)),
             Err(errors) => {
                 let (expanded, _) = contract_syntax::expand_all(&m, false);

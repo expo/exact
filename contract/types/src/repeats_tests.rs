@@ -60,7 +60,9 @@ component Card(variant: string)
 fn the_checks_hold_a_repeated_fill_once() {
     let nodes = |depth| {
         let file = contract_syntax::parse(&form(depth)).unwrap();
-        let checked = super::check(&file, |_| false).unwrap();
+        let checked = super::check_all_with_holes(&file, false, |_| false, None)
+            .0
+            .unwrap();
         let [(name, nodes), ..] = checked.expanded.counts();
         assert_eq!(name, "nodes");
         nodes
