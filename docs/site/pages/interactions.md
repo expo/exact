@@ -1193,7 +1193,7 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
-On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+On the web, macOS, Windows and Linux, a button that names a panel in `popovertarget` toggles it by default. Set `popovertargetaction="show"` to leave an open panel open. With the default action, **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
 
 ```contract
 component App:
@@ -1873,6 +1873,16 @@ A person with only a mouse cannot pull, so also offer a button such as `button "
 ## Long and grouped lists
 
 A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
+
+For a long feed, start with `virtualized=true`. For a day’s schedule where you want to keep every row mounted, use a plain list. On iOS, you can limit the rows Core Animation draws during a fling. Add this setting to `app.json` and rebuild the app.
+
+```json
+{
+  "apple": { "cullRows": true }
+}
+```
+
+This setting applies to the app’s vertical scroll views. iOS counts the adjusted content insets on both axes. Vertical travel must exceed 1 pt and be greater than horizontal travel, so a small width overrun is fine. A development build explains once per scroll view why it skipped one. Rows more than 200 pt above or below the visible area stop drawing. Keep decorations within 200 pt of their row or they can disappear with it. The switch leaves memory use for mounted rows in place. To keep just a few rows of a virtualized list alive, use `keep-mounted`.
 
 Use a stable key for an ordinary list beside a virtualized one. Here, adding day 1 leaves days 2 through 4 with the same keys and labels. The engine can reuse their rows when the app does not read the loop index. Selecting a different day also changes the hour labels, so the list updates the visible hours.
 

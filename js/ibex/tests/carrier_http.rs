@@ -1058,7 +1058,7 @@ export { get };"#;
         actor.take_replies(),
         [(
             local,
-            answer("Run exact:fetch in a Linux app or a standalone Apple development app")
+            answer("Run exact:fetch in a Linux app, a standalone Android app or a standalone Apple development app")
         )]
     );
 
