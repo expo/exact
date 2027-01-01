@@ -440,8 +440,18 @@ func checkSearchTokens() {
   let field = bar.searchTextField
   func values() -> [String] { field.tokens.compactMap { $0.representedObject as? String } }
   precondition(bar.scopeButtonTitles == nil && values() == ["current", "all", "tag"], "tokens")
-  field.text = "海辺"
   precondition(field.becomeFirstResponder())
+  let filters = field.tokens
+  let query = "بَّْٰٓ"
+  let selected = NSRange(location: 0, length: query.utf16.count)
+  field.text = query
+  field.selectedTextRange = field.textInputRange(selected)
+  fitSearchLine(field)
+  precondition(field.tokens == filters && field.text == query, "line change lost a search token")
+  precondition(field.textInputSelection == selected, "line change moved the query selection")
+  field.text = "海辺"
+  fitSearchLine(field)
+  precondition(field.tokens == filters && host.choices.isEmpty, "line reset changed the filters")
   scene.scope = 2048 | 1024
   sync()
   precondition(
@@ -562,6 +572,92 @@ func checkSearchTokens() {
   }
   host.retireEditor(inline)
   precondition(inline.tokens.isEmpty, "recycled search retained tokens")
+}
+
+@MainActor
+func checkSearchInk() {
+  let host = SessionView()
+  let scene = Snapshot()
+  host.snapshot = scene
+  let source = UIViewController()
+  host.controllers[1] = source
+  var touched = Set<UInt32>()
+  var gates = Set<UInt32>()
+  var geometry = [UInt32]()
+  prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  let bar = source.navigationItem.searchController!.searchBar
+  let window = UIWindow(frame: UIScreen.main.bounds)
+  window.rootViewController = UIViewController()
+  window.makeKeyAndVisible()
+  defer { window.isHidden = true }
+  bar.frame = CGRect(x: 0, y: 100, width: 350, height: 56)
+  window.rootViewController!.view.addSubview(bar)
+  bar.layoutIfNeeded()
+  let field = bar.searchTextField
+  field.tintColor = .clear
+  field.textColor = .red
+  let stack = "بَّْٰٓ"
+  let label = UILabel(frame: bar.bounds)
+  label.textColor = .red
+  label.font = field.font
+  label.text = stack
+
+  // Count only the red ink, excluding the magnifier, clear button and background.
+  func ink(_ view: UIView) -> (count: Int, bottom: Int) {
+    view.layoutIfNeeded()
+    let format = UIGraphicsImageRendererFormat()
+    format.preferredRange = .standard
+    let image = UIGraphicsImageRenderer(
+      bounds: view.bounds.insetBy(dx: 0, dy: -20), format: format
+    ).image { view.layer.render(in: $0.cgContext) }.cgImage!
+    let data = image.dataProvider!.data!
+    let bytes = CFDataGetBytePtr(data)!
+    var count = 0
+    var bottom = 0
+    for y in 0..<image.height {
+      let row = bytes + y * image.bytesPerRow
+      for x in 0..<image.width where abs(Int(row[x * 4]) - Int(row[x * 4 + 2])) >= 128 {
+        count += 1
+        bottom = y
+      }
+    }
+    return (count, bottom)
+  }
+  let full = ink(label).count
+  func enter(_ text: String) {
+    field.text = text
+    bar.delegate!.searchBar!(bar, textDidChange: text)
+    bar.layoutIfNeeded()
+  }
+  // The dot below the unaccented letter marks the original baseline.
+  enter("ب")
+  let plain = ink(field)
+  let frame = field.frame
+  let icon = field.leftView?.frame
+  func verify(_ state: String) {
+    let actual = ink(field)
+    precondition(
+      full > plain.count && actual.count == full, "\(state) shows \(actual.count) of \(full)")
+    precondition(abs(actual.bottom - plain.bottom) <= 1, "\(state) moved the baseline")
+    precondition(field.frame == frame && field.leftView?.frame == icon, "\(state) moved search")
+  }
+  enter(stack)
+  verify("query")
+  precondition(field.becomeFirstResponder())
+  verify("focused query")
+  enter("")
+  let caret = field.caretRect(for: field.endOfDocument)
+  field.attributedPlaceholder = NSAttributedString(
+    string: stack, attributes: [.foregroundColor: UIColor.red])
+  fitSearchLine(field)
+  verify("assigned hint")
+  precondition(field.caretRect(for: field.endOfDocument) == caret, "hint moved the empty caret")
+  enter(stack)
+  enter("")
+  verify("hint after clearing")
+  enter("ب")
+  precondition(ink(field) == plain, "cleared query kept the raised line")
+  field.resignFirstResponder()
 }
 
 @MainActor
@@ -1193,6 +1289,7 @@ enum Probe {
   @MainActor static func main() {
     checkDefaultDetailSearch()
     checkSidebarPublication()
+    checkSearchInk()
     checkSearchClear()
     checkSearchTokens()
     if #available(iOS 26.0, *) { checkSearchPlacement() }
