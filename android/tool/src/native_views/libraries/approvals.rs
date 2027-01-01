@@ -1,10 +1,12 @@
 use super::{Requests, ANDROID};
 use crate::native_views::{car, catalog, wear};
-use exact_module_schema::android::{Component, Metadata, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE};
+use exact_module_schema::android::{
+    Component, Metadata, QueryIntent, BLUETOOTH_SCAN, READ_EXTERNAL_STORAGE,
+};
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
-    AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
-    AndroidQueryProvider, AndroidReadExternalStorageThrough32,
+    AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryIntent,
+    AndroidQueryPackage, AndroidQueryProvider, AndroidReadExternalStorageThrough32,
 };
 use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -294,28 +296,35 @@ impl Approvals {
         if archive.is_some() && !package.is_empty() {
             self.packages.insert(package.into());
         }
+        let mut intent = None;
         if parent == "queries/" && !matches!(node.tag_name().name(), "package" | "provider") {
             if node.tag_name() != "intent".into() {
                 return Err(
                     "Use an intent with one action, a package or a provider in queries.".into(),
                 );
             }
-            let action = node
+            let first = node
                 .first_element_child()
                 .ok_or("Expected a query action.")?;
-            if action.tag_name() != "action".into()
-                || attributes(node) != 0
-                || action.next_sibling_element().is_some()
+            if first.tag_name() == "action".into()
+                && first.next_sibling_element().is_none()
+                && attributes(node) == 0
             {
-                return Err("Use one literal action per library query intent.".into());
+                // A bare action can also carry the app's removal marker.
+                node = first;
+            } else {
+                intent = Some(query_intent(node).ok_or(
+                    "Use one literal action per library query intent, with at most one category and one data element.",
+                )?);
             }
-            node = action;
         }
         let tag = node.tag_name();
         let name = node.attribute((ANDROID, "name")).unwrap_or("");
         let own = parent.is_empty().then(|| own_permission(node)).flatten();
         let key = if own.is_some() {
             format!("permission {name}")
+        } else if let Some(intent) = &intent {
+            format!("queries/{}", intent.xml())
         } else {
             format!("{parent}{tag:?} {name}").trim_end().to_owned()
         };
@@ -378,7 +387,7 @@ impl Approvals {
         } else if parent == "application/" {
             class_name(name)
         } else {
-            own.is_some() || identifier(name)
+            own.is_some() || intent.is_some() || identifier(name)
         };
         if tag.namespace().is_some() || !named {
             return Err(unsupported());
@@ -421,7 +430,9 @@ impl Approvals {
             }
             Ok(())
         };
-        let contribution = own.or_else(|| parse(node, kind));
+        let contribution = own
+            .or_else(|| intent.map(AndroidQueryIntent))
+            .or_else(|| parse(node, kind));
         if app {
             check_service()?;
             let contribution = contribution.ok_or_else(unsupported)?;
@@ -686,12 +697,12 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
     }
     let mut attrs = BTreeMap::new();
     for attr in node.attributes().filter(|a| !idle(a)) {
+        let metadata_value = kind == ("application/", "meta-data") && attr.name() == "value";
         if attr.namespace() != Some(ANDROID)
             || matches!(attr.value(), "EXACT_PACKAGE" | "EXACT_APP_NAME")
-            || !attr
-                .value()
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._@:/-|$".contains(&c))
+            || !attr.value().bytes().all(|c| {
+                c.is_ascii_alphanumeric() || b"._@:/-|$".contains(&c) || metadata_value && c == b'~'
+            })
         {
             return None;
         }
@@ -821,7 +832,11 @@ fn attribute(node: Node, a: &Attribute) -> Option<bool> {
         }
         (
             ANDROID,
-            "clearTaskOnLaunch" | "excludeFromRecents" | "showWhenLocked" | "stateNotNeeded"
+            "clearTaskOnLaunch"
+            | "enableOnBackInvokedCallback"
+            | "excludeFromRecents"
+            | "showWhenLocked"
+            | "stateNotNeeded"
             | "turnScreenOn",
         ) if tag == "activity" => boolean,
         // `check` compares it with the final name of the package.
@@ -977,6 +992,39 @@ fn literal(value: &str) -> bool {
         && !["${", "EXACT_PACKAGE", "EXACT_APP_NAME"]
             .iter()
             .any(|placeholder| value.contains(placeholder))
+}
+
+fn query_intent(node: Node) -> Option<QueryIntent> {
+    let mut intent = QueryIntent {
+        action: String::new(),
+        category: None,
+        data: BTreeMap::new(),
+    };
+    for child in node.children().filter(Node::is_element) {
+        if child.first_element_child().is_some() || child.tag_name().namespace().is_some() {
+            return None;
+        }
+        let name = child.attribute((ANDROID, "name")).filter(|n| identifier(n));
+        match child.tag_name().name() {
+            "action" if attributes(child) == 1 && intent.action.is_empty() => {
+                intent.action = name?.into();
+            }
+            "category" if attributes(child) == 1 && intent.category.is_none() => {
+                intent.category = Some(name?.into());
+            }
+            "data" if attributes(child) > 0 && intent.data.is_empty() => {
+                for a in child.attributes().filter(|a| !idle(a)) {
+                    let known = matches!(a.name(), "scheme" | "host" | "path" | "mimeType");
+                    if a.namespace() != Some(ANDROID) || !known || !literal(a.value()) {
+                        return None;
+                    }
+                    intent.data.insert(a.name().into(), a.value().into());
+                }
+            }
+            _ => return None,
+        }
+    }
+    (attributes(node) == 0 && !intent.action.is_empty()).then_some(intent)
 }
 
 fn filter(node: Node) -> Option<String> {

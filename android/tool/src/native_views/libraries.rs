@@ -556,6 +556,27 @@ impl Libraries {
         Ok(libs)
     }
 
+    /// An SDK's app-specific identifier is supplied by the app, never by its published archive.
+    pub(super) fn metadata(&mut self, config: &serde_json::Value) -> Result<()> {
+        let Some(entries) = config["host"]["android"]["metadata"].as_object() else {
+            return Ok(());
+        };
+        for (name, entry) in entries {
+            let value = entry
+                .as_str()
+                .ok_or_else(|| format!("Set host.android.metadata.{name} to a string."))?;
+            let item = BundleContribution::AndroidMetadata {
+                name: name.clone(),
+                value: Metadata::Value(value.into()),
+            };
+            if self.names(name) && !self.approvals.selected.contains(&item) {
+                bail!("Remove host.android.metadata.{name} or match the value approved in android/AndroidManifest.xml.");
+            }
+            self.approvals.selected.insert(item);
+        }
+        Ok(())
+    }
+
     /// Whether a selected library declares metadata of the application with this name.
     pub(super) fn names(&self, wanted: &str) -> bool {
         self.approvals.selected.iter().any(
@@ -884,6 +905,12 @@ fn speech_query(intent: roxmltree::Node) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|allowed| *allowed == name)
+}
+
+pub(super) fn has_metadata(config: &serde_json::Value) -> bool {
+    config["host"]["android"]["metadata"]
+        .as_object()
+        .is_some_and(|m| !m.is_empty())
 }
 
 mod manifest;
@@ -1285,8 +1312,8 @@ def extract(z, source, data, jars, digest, product, member):
         # The JSON file only tells where each license starts in the text.
         if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
             continue
-        # Hints for the compiler at installation, and code for the layout inspector.
-        if n in ('baseline-prof.txt', 'inspector.jar'):
+        # Installation profiles, layout inspection and configuration for a shrinker other than R8.
+        if n in ('baseline-prof.txt', 'inspector.jar', 'dexguard.txt'):
             continue
         member = source + '!/' + n
         if n == 'proguard.txt':

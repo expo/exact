@@ -1316,3 +1316,81 @@ fn right_to_left_support_has_one_owner() {
         );
     }
 }
+
+#[test]
+fn seeded_invalid_backup_exclusions_are_refused_before_staging() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let mut config = crate::hybrid_verify::app_config(&root).unwrap();
+    for (domain, path) in [
+        ("cache", "id"),
+        ("file", "../id"),
+        ("file", "/id"),
+        ("file", "dir//id"),
+        ("file", "id*"),
+        ("file", "dir/a..b"),
+        ("file", "id\""),
+        ("file", ""),
+    ] {
+        config["host"]["android"]["backupExcludes"] =
+            serde_json::json!([{"domain":domain,"path":path}]);
+        fs::write(root.join("app.json"), config.to_string()).unwrap();
+        let why = crate::check_manifests(&plan, &root, 29).unwrap_err();
+        assert!(why.contains("backupExcludes"), "{why}");
+    }
+}
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn seeded_only_the_app_sets_android_backup_exclusions() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_only_the_app_sets_android_backup_exclusions",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    fs::create_dir(&root).unwrap();
+    let config = serde_json::json!({
+        "app":{"id":"dev.exact.sdk","name":"SDK"},
+        "host":{"android":{"backupExcludes":[
+            {"domain":"file","path":"sdk/device-id"},
+            {"domain":"sharedpref","path":"device.xml"}
+        ]}}
+    });
+    fs::write(root.join("app.json"), config.to_string()).unwrap();
+    let source = root.join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"SDK\"\n").unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let manifest = linked_manifest(&out, "dev.exact.sdk");
+    for (name, file, sections) in [
+        (
+            "fullBackupContent",
+            "res/xml/exact_backup.xml",
+            &["full-backup-content"][..],
+        ),
+        (
+            "dataExtractionRules",
+            "res/xml/exact_extraction.xml",
+            &["cloud-backup", "device-transfer"][..],
+        ),
+    ] {
+        assert!(manifest.contains(name), "{manifest}");
+        let aapt = std::env::var("EXACT_AAPT2").unwrap();
+        let dump = run(&out, &aapt, &["dump", "xmltree", "app.apk", "--file", file]);
+        let tree = String::from_utf8(dump).unwrap();
+        let mut blocks = tree.split("E: exclude ").skip(1);
+        for section in sections {
+            assert!(tree.contains(section), "{tree}");
+            for (domain, path) in [("file", "sdk/device-id"), ("sharedpref", "device.xml")] {
+                let block = blocks.next().unwrap();
+                assert!(block.contains(domain) && block.contains(path), "{tree}");
+            }
+        }
+        assert!(blocks.next().is_none(), "{tree}");
+    }
+}

@@ -183,6 +183,11 @@ pub(super) fn merge_application_attrs(
     for p in peers {
         peer_removes.extend(p.app_tools.remove_attrs.iter().cloned());
         for (k, v) in &p.app_attrs {
+            if k.strip_prefix("android:")
+                .is_some_and(crate::native_views::backup::attribute)
+            {
+                continue;
+            }
             if p.app_tools.replace_all_attrs || p.app_tools.replace_attrs.contains(k) {
                 peer_replaces.entry(k.clone()).or_default().push(v.clone());
             } else {

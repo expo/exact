@@ -389,7 +389,9 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
     fs::write(
         &m1,
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.a">
-  <application android:largeHeap="true" android:allowBackup="false" android:networkSecurityConfig="@xml/net" android:usesCleartextTraffic="false" />
+  <application android:largeHeap="true" android:allowBackup="false"
+      android:dataExtractionRules="@xml/sdk_rules" android:fullBackupContent="@xml/sdk_backup"
+      android:networkSecurityConfig="@xml/net" android:usesCleartextTraffic="false" />
 </manifest>"#,
     )
     .unwrap();
@@ -402,7 +404,6 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
     .unwrap();
     for expected in [
         r#"android:largeHeap="true""#,
-        r#"android:allowBackup="false""#,
         r#"android:networkSecurityConfig="@xml/net""#,
         r#"android:usesCleartextTraffic="false""#,
     ] {
@@ -413,12 +414,18 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
         );
     }
 
+    assert!(
+        !merged.xml.contains("Backup") && !merged.xml.contains("dataExtractionRules"),
+        "{}",
+        merged.xml
+    );
+
     // Conflicting application attributes between two AARs must refuse naming both packages.
     let m2 = dir.path().join("m2.xml");
     fs::write(
         &m2,
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.b">
-  <application android:allowBackup="true" />
+  <application android:largeHeap="false" />
 </manifest>"#,
     )
     .unwrap();
@@ -429,7 +436,7 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
         29,
     )
     .err()
-    .expect("conflicting allowBackup must fail");
+    .expect("conflicting largeHeap must fail");
     assert!(
         err.contains("com.a:lib:1.0") && err.contains("com.b:lib:1.0"),
         "{err}"

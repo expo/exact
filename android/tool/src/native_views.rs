@@ -8,6 +8,7 @@ use providers::{
     clipboard_sources, google_client, granted, passkey_sources, permitted, retain_reached,
 };
 pub(crate) mod activities;
+pub(crate) mod backup;
 pub(crate) mod car;
 mod catalog;
 pub(crate) mod wear;
@@ -358,6 +359,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     contract::native::android_share_target(plan, &config)?;
+    backup::exclusions(app, &config)?;
     let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
@@ -414,6 +416,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
+    libraries.metadata(&config)?;
     if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
@@ -534,6 +537,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let share_target = contract::native::android_share_target(plan, &config)?;
+    let excludes = backup::exclusions(app, &config)?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
         || !icons.is_empty()
@@ -550,6 +554,8 @@ pub(crate) fn stage_or_check_with_cleartext(
         || messaging
         || catalog.is_some()
         || wear.is_some()
+        || !excludes.is_empty()
+        || libraries::has_metadata(&config)
         || !app_code_manifest.is_empty()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
@@ -1126,6 +1132,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
+    libraries.metadata(&config)?;
     if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
@@ -1231,6 +1238,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     };
     contributions.extend(bluetooth_manifest);
     contributions.extend(app_code_manifest);
+    backup::stage(dir, &excludes, &mut contributions)?;
     let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
         &base,
         &contributions,
