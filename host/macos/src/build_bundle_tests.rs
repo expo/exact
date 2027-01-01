@@ -1419,11 +1419,14 @@ component App:
 
 #[test]
 fn a_page_for_one_unshared_window_waits_for_the_engine() {
+    use exact_module_schema::local::NOTIFICATIONS;
+
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(
         root.join("app.contract"),
-        r#"use scheduleLocal from "@exact/notifications"
+        format!(
+            r#"use scheduleLocal from "{NOTIFICATIONS}"
 routes nav:
   home "/"
   room "/rooms/:id"
@@ -1433,6 +1436,7 @@ component App:
   view:
     button "Remind" press=remind
 "#,
+        ),
     )
     .unwrap();
     fs::write(
