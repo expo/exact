@@ -1036,7 +1036,9 @@ impl Package<'_> {
         }
         self.for_source(&source, |pkg| {
             let built = pkg.build_entry(lang, &source, release, lang.entry_symbol())?;
-            delivery::check(pkg, &source, lang, &built.files)?;
+            if release && self.signed_updates() {
+                delivery::check(pkg, &source, lang, &built.files)?;
+            }
             Ok(built)
         })
     }
@@ -1077,6 +1079,19 @@ impl Package<'_> {
         &self,
         release: bool,
         _lock: &WorkLock,
+        compiler: Option<&mut KotlinNativeDevCompiler>,
+    ) -> Result<Vec<(Language, Built)>, String> {
+        self.compile_all(release, release && self.signed_updates(), compiler)
+    }
+
+    fn signed_updates(&self) -> bool {
+        self.plans.is_some_and(|plans| plans.signed_updates)
+    }
+
+    fn compile_all(
+        &self,
+        release: bool,
+        verify: bool,
         mut compiler: Option<&mut KotlinNativeDevCompiler>,
     ) -> Result<Vec<(Language, Built)>, String> {
         let langs = detect_for_target(self.app, self.target)?;
@@ -1100,7 +1115,9 @@ impl Package<'_> {
                 }
                 _ => pkg.build_entry(lang, &source, release, entry),
             })?;
-            delivery::check(self, &source, lang, &built.files)?;
+            if verify {
+                delivery::check(self, &source, lang, &built.files)?;
+            }
             out.push((lang, built));
         }
         Ok(out)
@@ -1125,6 +1142,10 @@ impl Package<'_> {
     }
 
     pub fn check_all_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<(), String> {
+        // A type check alone cannot tell us which files the compiler read.
+        if self.signed_updates() {
+            return self.compile_all(release, true, None).map(drop);
+        }
         for (lang, source) in detect_for_target(self.app, self.target)? {
             self.for_source(&source, |pkg| {
                 match lang {

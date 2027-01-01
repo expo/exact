@@ -1,6 +1,88 @@
 use super::*;
 use code_config::LibraryDep;
 
+fn packages(
+    mut pending: Vec<PathBuf>,
+    lang: Language,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    while let Some(dir) = pending.pop() {
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        if dir.ancestors().any(|p| p.join(".git").exists()) {
+            // Include tracked files even when a later ignore rule matches them.
+            let out = std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(["ls-files", "-coz", "--exclude-standard", "--", "."])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+            }
+            for name in std::str::from_utf8(&out.stdout)
+                .map_err(|e| e.to_string())?
+                .split_terminator('\0')
+            {
+                if name
+                    .split('/')
+                    .any(|part| matches!(part, "target" | ".build" | ".git"))
+                {
+                    continue;
+                }
+                let file = dir.join(name);
+                if file.is_file() {
+                    files.insert(file.canonicalize().map_err(|e| e.to_string())?);
+                }
+            }
+        } else {
+            collect(&dir, lang, true, true, files)?;
+        }
+        if lang == Language::Swift {
+            // Only path dependencies can add another local package.
+            let manifest =
+                fs::read_to_string(dir.join("Package.swift")).map_err(|e| e.to_string())?;
+            if !manifest.contains("path") {
+                continue;
+            }
+            for dep in swift_pkg::parse_sibling_package_swift(&dir)? {
+                if let swift_pkg::SwiftPackageDep::Local { path, .. } = dep {
+                    pending.push(path);
+                }
+            }
+        } else {
+            let text = fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
+            let table = text.parse::<toml::Table>().map_err(|e| e.to_string())?;
+            crate_paths(&dir, &table, &mut pending);
+        }
+    }
+    Ok(())
+}
+
+fn crate_paths(dir: &Path, table: &toml::Table, pending: &mut Vec<PathBuf>) {
+    for (key, value) in table {
+        let Some(child) = value.as_table() else {
+            continue;
+        };
+        if matches!(
+            key.as_str(),
+            "dependencies" | "build-dependencies" | "dev-dependencies"
+        ) {
+            for dep in child.values() {
+                if let Some(path) = dep.get("path").and_then(|v| v.as_str()) {
+                    pending.push(dir.join(path));
+                }
+            }
+        } else {
+            crate_paths(dir, child, pending);
+        }
+    }
+}
+
 pub(super) fn manifest(folder: &Path) -> Result<serde_json::Value, String> {
     let path = code_config::manifest_path(folder);
     match fs::read(&path) {
@@ -36,13 +118,20 @@ pub(super) fn validate(folder: &Path) -> Result<(), String> {
     explicit(folder, &manifest(folder)?).map(drop)
 }
 
-fn declared(folder: &Path, lang: Language, target: &str) -> Result<BTreeSet<PathBuf>, String> {
+fn declared(
+    folder: &Path,
+    lang: Language,
+    target: &str,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
     let mut inputs = BTreeSet::new();
+    let mut local = Vec::new();
     match lang {
         Language::Rust => {
+            source::rust(folder, files);
             for path in cargo_toml::load(folder)?.files {
                 if path.ends_with("Cargo.toml") && path.parent() != Some(folder) {
-                    inputs.insert(path.parent().unwrap().to_owned());
+                    local.push(path.parent().unwrap().to_owned());
                 }
             }
         }
@@ -53,7 +142,7 @@ fn declared(folder: &Path, lang: Language, target: &str) -> Result<BTreeSet<Path
             inputs.extend(cfg.watch);
             for dep in cfg.packages {
                 if let swift_pkg::SwiftPackageDep::Local { path, .. } = dep {
-                    inputs.insert(path);
+                    local.push(path);
                 }
             }
         }
@@ -69,8 +158,12 @@ fn declared(folder: &Path, lang: Language, target: &str) -> Result<BTreeSet<Path
         }
         _ => {
             let cfg = code_config::load(folder, lang.id(), target)?;
+            if matches!(lang, Language::C | Language::Cpp | Language::Zig) {
+                source::native(folder, lang, &cfg, files);
+            }
             inputs.extend(cfg.sources);
-            inputs.extend(cfg.includes);
+            let repo = source::repository(folder);
+            inputs.extend(cfg.includes.into_iter().filter(|dir| dir.starts_with(repo)));
             for dep in cfg.libraries {
                 if let LibraryDep::Archive(path) | LibraryDep::Named { path, .. } = dep {
                     inputs.insert(path);
@@ -78,6 +171,7 @@ fn declared(folder: &Path, lang: Language, target: &str) -> Result<BTreeSet<Path
             }
         }
     }
+    packages(local, lang, files)?;
     inputs.remove(&code_config::manifest_path(folder));
     Ok(inputs)
 }
@@ -106,9 +200,7 @@ fn source(path: &Path, lang: Language) -> bool {
         }
 }
 
-// Search the entry's immediate siblings. Only a declared folder can add a subtree.
-// For a package or include directory take code and headers. An explicit input
-// directory opts in to data files too.
+// Search only for code beside the entry. A declared directory can include data.
 fn collect(
     path: &Path,
     lang: Language,
@@ -124,7 +216,7 @@ fn collect(
             if recursive
                 && !matches!(
                     entry.file_name().to_str(),
-                    Some("target" | ".git" | ".exact" | ".build" | ".zig-cache" | "node_modules")
+                    Some("target" | ".git" | ".build")
                 )
             {
                 collect(&file, lang, true, data, files)?;
@@ -153,7 +245,7 @@ fn selected(
     let mut files = BTreeSet::new();
     collect(&folder, lang, false, false, &mut files)?;
     for (paths, data) in [
-        (declared(&folder, lang, target)?, false),
+        (declared(&folder, lang, target, &mut files)?, false),
         (explicit(&folder, manifest)?, true),
     ] {
         for path in paths {
@@ -244,12 +336,14 @@ pub(crate) fn check(
             );
         }
     }
+    let repo = source::repository(&root);
     for file in files {
         let Ok(path) = file.canonicalize() else {
             continue;
         };
         if selected.contains(&path)
             || watched.contains(&path)
+            || (matches!(lang, Language::C | Language::Cpp) && !path.starts_with(repo))
             || crate::is_system_path(&path)
             || supplied.iter().any(|p| path.starts_with(p))
         {

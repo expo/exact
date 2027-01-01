@@ -188,15 +188,19 @@ a module with a root `app.rs` cannot also have a `web/index.ts` provider.
 A module with separate `linux/app.rs` and `windows/app.rs` can implement
 the same operation on both.
 
-A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`,
-`Cargo.lock`, and local crates. When you use a crate, the first build
-writes `Cargo.lock`. Commit the lock file. Releases require it.
+A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`
+and `Cargo.lock`. Exact follows `mod`, `#[path]` and literal paths in
+`include!`, `include_str!` and `include_bytes!`. Local crates and their
+local dependencies count in full except for `target`, `.build`, `.git`
+and files Git ignores. Commit the lock file written by the first
+development build. Releases with a Cargo manifest require it.
 
-For other inputs, add a list such as
-`{"code":{"inputs":["words.txt","../../shared/data"]}}` to `module.json`.
-Each path names a file or folder relative to that manifest. Use `app.json`
-for the app's own code. Include files read by build scripts even when
-Cargo cannot report them.
+If code computes a path or a build script reads an extra file outside
+its crate, list it in `module.json`. For example,
+`{"code":{"inputs":["words.txt","../../shared/data"]}}` names a file
+and a folder relative to that manifest. Use `app.json` for the app's
+own code. With signed updates enabled, `exact check` and release builds
+report missing declarations for files Cargo identifies.
 
 Import direct functions from the module's own specifier in `app.ts`.
 

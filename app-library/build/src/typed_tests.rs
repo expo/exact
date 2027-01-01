@@ -265,6 +265,7 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
         provider_sources: Default::default(),
         call_records: BTreeSet::new(),
         contract_files: Vec::new(),
+        signed_updates: false,
     };
 
     let app = tempfile::tempdir().unwrap();

@@ -302,7 +302,9 @@ pub fn build_shared(
                 library.build_entry(*lang, source, release, symbol)
             }
         })?;
-        crate::delivery::check(&provider, source, *lang, &built.files)?;
+        if release && pkg.signed_updates() {
+            crate::delivery::check(&provider, source, *lang, &built.files)?;
+        }
         files.extend(built.files);
         link_flags.extend(built.link_flags);
         if grouped && windows {
@@ -339,7 +341,9 @@ pub fn build_shared(
         files.extend(pkg.for_source(source, |library| {
             let files =
                 library.build_blood_windows_dll(release, &entry, &others, &link_flags, out_lib)?;
-            crate::delivery::check(library, source, Language::Blood, &files)?;
+            if release && pkg.signed_updates() {
+                crate::delivery::check(library, source, Language::Blood, &files)?;
+            }
             Ok::<_, String>(files)
         })?);
         return Ok(files);

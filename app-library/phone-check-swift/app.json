@@ -21,7 +21,6 @@
     { "id": "process", "kind": "processing", "handler": "bgProcess" }
   ],
   "code": {
-    "inputs": ["Packages/PhoneKit/Sources/PhoneKit/Assets/tag.txt"],
     "swift": {
       "packages": ["Packages/PhoneKit"],
       "frameworks": ["Accelerate", "CryptoKit", "UIKit"],

@@ -51,27 +51,27 @@ fn check_build(lang: Language) {
         plans: Some(&plans),
     };
     if lang == Language::Rust {
-        fs::write(
-            &source,
-            format!(r#"{text}const _: &str = include_str!("app.contract");"#),
-        )
-        .unwrap();
-        let why = package.build_all(false).err().expect("embedded page");
-        assert!(
-            why.contains(r#"{"code":{"inputs":["app.contract"]}}"#) && why.contains("app.json"),
-            "{why}"
-        );
-        fs::write(&source, &text).unwrap();
         fs::write(app.join("app.json"), "{}").unwrap();
-        let why = package
-            .build_all(false)
-            .err()
-            .expect("unlisted include_str!");
-        assert!(
-            why.contains("label.txt") && why.contains("app.json"),
-            "{why}"
-        );
+        package.build_all(true).unwrap();
+        package.check_all(false).unwrap();
+        let mut signed = plans.clone();
+        signed.signed_updates = true;
+        let package = Package {
+            plans: Some(&signed),
+            ..package
+        };
+        package.build_all(false).unwrap();
+        for why in [
+            package.build_all(true).err().expect("signed release"),
+            package.check_all(false).unwrap_err(),
+        ] {
+            assert!(
+                why.contains(r#"{"code":{"inputs":["label.txt"]}}"#) && why.contains("app.json"),
+                "{why}"
+            );
+        }
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        package.build_all(true).unwrap();
     }
     package.build_all(false).unwrap();
     let built = digest();
@@ -109,16 +109,20 @@ delivery_test!(swift, Swift);
 delivery_test!(kotlin, Kotlin);
 
 #[test]
-fn an_outside_header_needs_a_declaration() {
+fn a_computed_system_include_in_the_repository_needs_a_declaration() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     fs::create_dir_all(&app).unwrap();
     let header = dir.path().join("number.h");
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    let mut declaration = serde_json::json!({"code":{"c":{"flags":["-isystem",dir.path()]}}});
+    fs::write(app.join("app.json"), declaration.to_string()).unwrap();
     fs::write(&header, "#define N 31\n").unwrap();
     fs::write(
         app.join("app.c"),
         r#"#include "exact_types.h"
-#include "../number.h"
+#define HEADER <number.h>
+#include HEADER
 typedef struct { int unused; } App;
 static void number(App *app, exact_call *call) {
     exact_answer_number(call, N);
@@ -130,7 +134,8 @@ EXACT_EXPORT(App, number);
     let mut b = PlanBuilder::new(0, 0);
     let number = b.primitive(TypeKind::Number);
     b.source("number", &[], number);
-    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let mut plans = ContractPlans::from_plan(b.finish().unwrap());
+    plans.signed_updates = true;
     let target = host_target();
     let package = Package {
         app: &app,
@@ -144,14 +149,15 @@ EXACT_EXPORT(App, number);
         env: &[],
         plans: Some(&plans),
     };
-    let err = package.build(false).err().expect("undeclared header");
-    let declaration = serde_json::json!({"code":{"inputs":["../number.h"]}});
+    let err = package.build(true).err().expect("undeclared header");
+    let line = serde_json::json!({"code":{"inputs":["../number.h"]}});
+    declaration["code"]["inputs"] = line["code"]["inputs"].clone();
     assert!(
-        err.contains(&declaration.to_string()) && err.contains("app.json"),
+        err.contains(&line.to_string()) && err.contains("app.json"),
         "{err}"
     );
     fs::write(app.join("app.json"), declaration.to_string()).unwrap();
-    package.build(false).unwrap();
+    package.build(true).unwrap();
     let digest = || {
         delivery_digest(&app, Host::from_triple(&target), &plans.whole, &declaration)
             .unwrap()
@@ -220,4 +226,162 @@ fn only_listed_inputs_can_extend_the_source_set() {
     assert!(crate::is_system_path(Path::new(
         "/opt/homebrew/Cellar/ada/include/ada.h"
     )));
+}
+
+// Compile once per language. Change one input at a time so that a missed edge
+// cannot hide behind an edit to another file in the same build.
+#[test]
+fn source_and_package_inputs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let target = host_target();
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    b.source("greet", &[string], string);
+    let mut plans = ContractPlans::from_plan(b.finish().unwrap());
+    plans.signed_updates = true;
+    let mut missed = Vec::new();
+    for lang in [Language::Rust, Language::C, Language::Cpp, Language::Zig] {
+        if !crate::test_compiler(lang) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let write = |name: &str, data: &str| {
+            let path = app.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        };
+        let mut manifest = serde_json::json!({});
+        let mut code = fs::read_to_string(
+            root.join("app-library/suite/resource")
+                .join(lang.file_name()),
+        )
+        .unwrap();
+        let inputs: &[(&str, &str)] = match lang {
+            Language::Rust => {
+                code.push_str(
+                    r#"
+mod views;
+mod screens;
+#[path = "sub/x.rs"] mod x;
+include!("gen/item.rs");
+const _: &str = include_str!("words.txt");
+const _: &[u8] = include_bytes!("d.bin");
+const _: &str = deck::CARD;
+"#,
+                );
+                write("Cargo.toml", "[dependencies]\ndeck = {path='deck'}\n");
+                write("deck/Cargo.toml", "[workspace]\n[package]\nname='deck'\nversion='1.0.0'\nedition='2021'\n[dependencies]\ninner={path='../inner'}\n");
+                write(
+                    "inner/Cargo.toml",
+                    "[workspace]\n[package]\nname='inner'\nversion='1.0.0'\n",
+                );
+                write(
+                    "deck/src/lib.rs",
+                    "#![doc = include_str!(\"../README.md\")]\npub use inner::CARD;",
+                );
+                write(
+                    "deck/build.rs",
+                    r#"fn main() {
+    println!("cargo:rerun-if-changed=watched.txt");
+}"#,
+                );
+                write(
+                    "inner/build.rs",
+                    r#"fn main() {
+    std::fs::read("data.txt").unwrap();
+    assert!(std::process::Command::new("cc").args(["-c", "src/v.c", "-o"])
+        .arg(std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("v.o"))
+        .status().unwrap().success());
+}"#,
+                );
+                &[
+                    ("views/mod.rs", "mod detail;"),
+                    ("views/detail.rs", ""),
+                    ("screens.rs", "mod home;"),
+                    ("screens/home.rs", ""),
+                    ("sub/x.rs", ""),
+                    ("gen/item.rs", ""),
+                    ("words.txt", "one"),
+                    ("d.bin", "xyz"),
+                    ("deck/README.md", "crate"),
+                    ("deck/watched.txt", "1"),
+                    ("inner/src/lib.rs", "pub const CARD: &str = \"card\";"),
+                    ("inner/src/v.c", "int v;"),
+                    ("inner/data.txt", "2"),
+                ]
+            }
+            Language::C => {
+                manifest = serde_json::json!({"code":{"c":{"sources":["src/two.c"],
+                    "flags":["-isystem",app.join("sdk")]}}});
+                code.push_str("\n#include \"lib/x.h\"\n#include <vend.h>\nstatic unsigned char data[] = {\n#embed \"d.bin\"\n};\n");
+                &[
+                    ("lib/x.h", ""),
+                    ("src/two.c", "#include \"two.h\"\n"),
+                    ("src/two.h", ""),
+                    ("d.bin", "1"),
+                    ("sdk/vend.h", "#define V 42\n"),
+                ]
+            }
+            Language::Cpp => {
+                code.push_str("\n#include \"lib/x.hpp\"\n#include \"h.tpp\"\n");
+                &[("lib/x.hpp", ""), ("h.tpp", "")]
+            }
+            Language::Zig => {
+                code = code.replace("if (std.mem.eql", "if (@import(\"sub/helper.zig\").n == @embedFile(\"d.txt\").len) unreachable;\n        if (std.mem.eql");
+                &[("sub/helper.zig", "pub const n = 0;"), ("d.txt", "1")]
+            }
+            _ => unreachable!(),
+        };
+        for (name, data) in inputs {
+            write(name, data);
+        }
+        write(lang.file_name(), &code);
+        write("app.json", &manifest.to_string());
+        let pkg = Package {
+            app,
+            root,
+            work: &app.join(".exact/work"),
+            target: &target,
+            crate_type: CrateType::Cdylib,
+            env: &[],
+            plans: Some(&plans),
+        };
+        if lang == Language::Rust {
+            if let Err(e) = pkg.build(false) {
+                missed.push(e);
+            }
+        }
+        let digest = || {
+            delivery_digest(app, Host::from_triple(&target), &plans.whole, &manifest)
+                .unwrap()
+                .unwrap()
+        };
+        let before = digest();
+        if let Err(e) = pkg.build(true) {
+            missed.push(format!("{lang:?}: {e}"));
+        }
+        assert_eq!(before, digest(), "{lang:?} build");
+        for (name, data) in inputs {
+            write(name, &format!("{data}\n"));
+            if before == digest() {
+                missed.push(format!("{lang:?}: {name}"));
+            }
+            write(name, data);
+        }
+        for name in [
+            "README.md",
+            ".env",
+            "dist/index.js",
+            "picture.png",
+            "app.ts",
+        ] {
+            write(name, "// edit");
+            assert_eq!(before, digest(), "{lang:?}: {name}");
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
 }

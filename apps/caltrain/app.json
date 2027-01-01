@@ -1,5 +1,4 @@
 {
-  "code": { "inputs": ["schedule/src/lib.rs"] },
   "name": "Caltrain",
   "short_name": "Caltrain",
   "id": "com.exact.caltrain",

@@ -871,6 +871,7 @@ pub fn app_code_plans(
             .collect::<Result<_, String>>()?,
         call_records,
         contract_files,
+        signed_updates: crate::delivery_file(app).is_file(),
     })
 }
 

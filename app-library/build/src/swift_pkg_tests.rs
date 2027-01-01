@@ -481,13 +481,7 @@ public func customTag() -> String {
     .unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{
-          "app": {"id": "dev.exact.custom", "name": "Custom"},
-          "code": {
-            "swift": {"packages": ["Packages/CustomKit"]},
-            "inputs": ["Packages/CustomKit/CustomSrc/Assets/tag.txt"]
-          }
-        }"#,
+        r#"{"app":{"id":"dev.exact.custom","name":"Custom"},"code":{"swift":{"packages":["Packages/CustomKit"]}}}"#,
     )
     .unwrap();
     fs::write(

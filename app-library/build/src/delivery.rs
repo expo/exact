@@ -22,6 +22,7 @@ use crate::Host;
 #[cfg(test)]
 mod build_tests;
 mod inputs;
+mod source;
 pub(super) use inputs::check;
 
 /// Check declarations even on hosts whose compiler runs on another machine.

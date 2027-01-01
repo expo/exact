@@ -158,11 +158,7 @@ pub fn build_host_libraries(
             env: &[],
             plans,
         }
-        .for_source(&source, |pkg| {
-            let built = pkg.build_entry(lang, &source, false, entry)?;
-            crate::delivery::check(pkg, &source, lang, &built.files)?;
-            Ok::<_, String>(built)
-        })?;
+        .for_source(&source, |pkg| pkg.build_entry(lang, &source, false, entry))?;
 
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
         let mut deps: Vec<PathBuf> = built

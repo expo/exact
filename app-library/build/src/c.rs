@@ -453,7 +453,7 @@ impl Package<'_> {
                     &["-O0", "-g1"][..]
                 });
             }
-            cc.args(["-MMD", "-MF"])
+            cc.args(["-MD", "-MF"])
                 .arg(&dep)
                 .arg("-c")
                 .arg(msvc_path(unit))

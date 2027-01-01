@@ -454,7 +454,7 @@ fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
 
 /// Parses `<app>/Package.swift` via `swift package dump-package` so authors can declare Swift
 /// dependencies in a standard `Package.swift` beside `app.swift`.
-fn parse_sibling_package_swift(app: &Path) -> Result<Vec<SwiftPackageDep>, String> {
+pub(crate) fn parse_sibling_package_swift(app: &Path) -> Result<Vec<SwiftPackageDep>, String> {
     let dump = dump_package_json(app)?;
     let mut products_by_pkg: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if let Some(targets) = dump.get("targets").and_then(Value::as_array) {

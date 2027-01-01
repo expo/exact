@@ -79,6 +79,8 @@ pub struct ContractPlans {
     pub call_records: BTreeSet<String>,
     /// Every `.contract` file loaded to produce `whole`.
     pub contract_files: Vec<PathBuf>,
+    /// Delivery is selected by the app, including for providers in other folders.
+    pub signed_updates: bool,
 }
 
 impl ContractPlans {
@@ -96,6 +98,7 @@ impl ContractPlans {
             provider_sources: Default::default(),
             call_records: BTreeSet::new(),
             contract_files: Vec::new(),
+            signed_updates: false,
         }
     }
 

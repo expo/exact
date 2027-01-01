@@ -322,11 +322,6 @@ fn cpp_streams_are_found_however_the_method_is_written() {
     fs::write(dir.path().join("feed/streams_app.hpp"), app).unwrap();
     let code = format!("#include \"feed/streams_app.hpp\"\n{export}");
     fs::write(dir.path().join("app.cpp"), code).unwrap();
-    let file = dir.path().join("app.json");
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    manifest["code"] = serde_json::json!({"inputs": ["feed/streams_app.hpp"]});
-    fs::write(file, manifest.to_string()).unwrap();
     passes(&dir, "in an included file");
 
     let (dir, app, export) = staged();

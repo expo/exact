@@ -342,7 +342,7 @@ pub(crate) fn kotlin_mask(source: &str) -> String {
     strip(source, Language::Kotlin, true)
 }
 
-fn strip(source: &str, language: Language, preserve_offsets: bool) -> String {
+pub(crate) fn strip(source: &str, language: Language, preserve_offsets: bool) -> String {
     let nested = !matches!(language, Language::C | Language::Cpp | Language::Zig);
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());

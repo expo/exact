@@ -473,7 +473,7 @@ impl Package<'_> {
             for flag in &cfg.flags {
                 cxx.arg(flag);
             }
-            cxx.args(["-MMD", "-MF"])
+            cxx.args(["-MD", "-MF"])
                 .arg(&dep)
                 .arg("-c")
                 .arg(unit)

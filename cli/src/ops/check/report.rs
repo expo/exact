@@ -97,6 +97,17 @@ pub(super) fn check_report(
                 return None;
             }
             target_findings = check_web(request, &path, session, Default::default());
+            let app = path.parent().unwrap_or(&request.cwd);
+            if request.verb == "check"
+                && contract::delivery_file(app).is_file()
+                && !target_findings.iter().any(is_error)
+            {
+                if let Err(message) =
+                    check_rust_app_code(app, None, Some("web"), request.flag("release"))
+                {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
+            }
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
@@ -1184,7 +1195,7 @@ fn check_rust_app_code(
         .iter()
         .any(|(l, _)| *l == exact_library_build::Language::Rust);
     let target = check_rust_target(host, has_rust);
-    let crate_type = if host.is_none() && !has_rust {
+    let crate_type = if host == Some("web") || (host.is_none() && !has_rust) {
         exact_library_build::CrateType::Cdylib
     } else {
         exact_library_build::CrateType::StaticLib
