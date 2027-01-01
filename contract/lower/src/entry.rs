@@ -646,6 +646,9 @@ fn lower_expanded<'a>(
         }
         None
     };
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
+    }
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
@@ -681,6 +684,9 @@ fn lower_expanded<'a>(
     // This page has every component expanded, so its admission is that of any other page.
     if expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty() {
         selective = admit(checked, full_ex, census.as_mut(), &mut expands);
+    }
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
     }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
@@ -760,6 +766,16 @@ fn lower_expanded<'a>(
             selective.as_ref().map_or(0, |p| p.defs.len()),
         )]
     });
+    let over = || {
+        checked
+            .file
+            .budget()
+            .is_some_and(|b| b.sample("lower", full_ex.root.span))
+    };
+    crate::components_costs::budget_counts(checked.file, full_ex, selective.as_ref());
+    if over() {
+        return Err(Vec::new());
+    }
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked.file,
@@ -788,6 +804,9 @@ fn lower_expanded<'a>(
             ]
         }),
         Err(_) => drop(phase),
+    }
+    if over() {
+        return Err(Vec::new());
     }
     let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_box.len() > o.in_box.len();
     if let Some(mut options) = again.filter(expand) {

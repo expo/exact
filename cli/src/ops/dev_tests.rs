@@ -1222,3 +1222,40 @@ fn dev_watch_pauses_rebuilds_then_stops_the_server() {
     assert_eq!(outcome.result["rebuilds"], 2, "{:?}", outcome.findings);
     assert!(!app.exists());
 }
+
+#[test]
+fn a_compile_budget_refusal_keeps_the_page_until_a_smaller_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.limit","name":"Limit"},"compiler":{"maxSites":1}}"#,
+    )
+    .unwrap();
+    let entry = dir.path().join("app.contract");
+    let edit =
+        |view: &str| fs::write(&entry, format!("component App:\n  view:\n    {view}\n")).unwrap();
+    edit("text \"First\"");
+    let mut server = DevServer::bind(dir.path().into(), Some(0), false, false).unwrap();
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    let page = http_get(server.port(), "/");
+    assert_eq!(page.0, 200);
+    assert!(page.2.contains("First"));
+
+    edit("column:\n      text \"Too big\"");
+    let refused = server.refresh();
+    assert!(
+        !refused.passed && refused.summary.contains("--max-sites"),
+        "{}",
+        refused.summary
+    );
+    assert_eq!(refused.revision, first.revision);
+    assert_eq!(http_get(server.port(), "/").2, page.2);
+
+    edit("text \"Recovered\"");
+    let recovered = server.refresh();
+    assert!(recovered.passed, "{}", recovered.summary);
+    assert_ne!(recovered.revision, first.revision);
+    assert!(http_get(server.port(), "/").2.contains("Recovered"));
+    server.shutdown();
+}

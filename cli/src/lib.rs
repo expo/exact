@@ -134,10 +134,17 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
     let started = Instant::now();
     match parse::parse(&grammar(), args, cwd) {
         Ok((op, request)) => {
-            let outcome = match undeclared_variant(op, &request) {
+            let mut outcome = match undeclared_variant(op, &request) {
                 Some(refusal) => Outcome::refused(vec![refusal]),
                 None => (op.handler)(&request),
             };
+            if matches!(op.verb, "build" | "dev") && request.host != Some("web") {
+                for d in outcome.findings.iter_mut().filter(|d| d.budget.is_none()) {
+                    if let Some(refusal) = contract::budget::from_host(&d.message) {
+                        *d = refusal;
+                    }
+                }
+            }
             let strict = request.flag("strict");
             let host = request.host;
             let input = op.receipt_input(&request);

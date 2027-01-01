@@ -344,6 +344,8 @@ pub struct VNextSyntax {
     /// Keep the frame of a component that a call gives a key, also where its body loses a style
     /// of the caller. Set for a page that is refused otherwise.
     pub keep_keyed_calls: bool,
+    /// Limits shared only by copies of this loaded program.
+    pub budget: Option<crate::budget::Budget>,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).

@@ -182,6 +182,9 @@ impl Ctx<'_> {
                 *draw.older.entry(at).or_default() += more;
             }
         }
+        if self.sites >= self.count_at && self.count(self.instances[self.instance as usize].call) {
+            return true;
+        }
         self.use_parents.extend_from_slice(&drawn.use_parents);
         out.extend_from_slice(&drawn.nodes);
         true

@@ -140,8 +140,8 @@ pub struct DevServer {
     force_ios: bool,
     state: Arc<Publication>,
     warnings: Vec<String>,
-    /// The last `app.rs` compile error kept off screen while a working build stayed up.
-    last_app_code_error: Option<String>,
+    /// The last failure reported in the terminal while the working page stayed up.
+    last_unpublished_error: Option<String>,
     /// The last build that passed, if it was not published.
     unshown: Option<PathBuf>,
     workers: Vec<(Wake, JoinHandle<()>)>,
@@ -232,7 +232,7 @@ impl DevServer {
             force_ios: false,
             state,
             warnings: Vec::new(),
-            last_app_code_error: None,
+            last_unpublished_error: None,
             unshown: None,
             workers: vec![worker],
             preview_port: None,
@@ -350,14 +350,14 @@ impl DevServer {
             .filter(|_| {
                 !self.release
                     && active.error_html.is_none()
-                    && self.last_app_code_error.is_none()
+                    && self.last_unpublished_error.is_none()
                     && self.warnings.is_empty()
             })
             .and_then(|path| {
                 self.session
                     .publish_translation(active.retained.last()?, &out, path)
             });
-        let (translation, source_paths, passed, app_code_error, mut warnings, mut summary) =
+        let (translation, source_paths, passed, keep_page, mut warnings, mut summary) =
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
                 // A page that has shown the new words can still take a view that is saved later.
@@ -384,9 +384,10 @@ impl DevServer {
                     let _ = fs::remove_file(out.join("exact-offline.js"));
                 }
                 let passed = envelope.verdict == Verdict::Pass;
-                let app_code_error = !passed
-                    && !envelope.findings.is_empty()
-                    && envelope.findings.iter().all(|f| f.id == "web.app-code");
+                let keep_page = !passed
+                    && (envelope.findings.iter().any(|f| f.budget.is_some())
+                        || !envelope.findings.is_empty()
+                            && envelope.findings.iter().all(|f| f.id == "web.app-code"));
                 if !passed {
                     super::explain_shapes(&self.app, "web", &mut envelope.findings);
                 }
@@ -403,7 +404,7 @@ impl DevServer {
                     None,
                     source_paths,
                     passed,
-                    app_code_error,
+                    keep_page,
                     warnings,
                     envelope.text,
                 )
@@ -427,15 +428,16 @@ impl DevServer {
                 superseded: true,
             };
         }
-        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
-        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+        // Keep the working page and its revision on a budget or app code refusal (LLP 1199 D4).
+        if keep_page && !active.retained.is_empty() && active.error_html.is_none() {
             let _ = fs::remove_dir_all(&out);
             if !warnings.is_empty() {
                 summary = warnings.join("\n\n");
                 warnings.clear();
             }
-            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
-            self.last_app_code_error = Some(summary.clone());
+            let repeated =
+                !force && self.last_unpublished_error.as_deref() == Some(summary.as_str());
+            self.last_unpublished_error = Some(summary.clone());
             return BuildOutcome {
                 source_paths,
                 passed: false,
@@ -446,7 +448,7 @@ impl DevServer {
                 superseded: false,
             };
         }
-        self.last_app_code_error = None;
+        self.last_unpublished_error = None;
         let mut next = ActiveState {
             policies: policies.clone(),
             translation,

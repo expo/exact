@@ -566,6 +566,9 @@ fn compile_file_lowered_with_holes<'a>(
             declared_views.clone(),
             costs.as_deref_mut(),
         );
+        if let Some(excess) = shared.excess() {
+            return Err(vec![crate::budget::refusal(excess)]);
+        }
         // No errors means that the build stopped where the design server asked.
         match result {
             Err(all) if !all.is_empty() => Err(all),
@@ -645,6 +648,7 @@ fn compile_file_as_shared<'a>(
     // or finalize an account while lowering the collection port.
     let cache_key = (cx.cache.is_some()
         && costs.is_none()
+        && file.budget().is_none()
         && !verification
         && holes_out.is_none()
         && !port
@@ -711,6 +715,9 @@ fn compile_file_as_shared<'a>(
                 }
                 res
             };
+            if file.excess().is_some() {
+                return Err(Vec::new());
+            }
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
                 if reused.is_some() {
