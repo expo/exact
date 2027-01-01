@@ -355,15 +355,11 @@ fn bounds(file: &mut File, index: usize, store: &Component, alias: &str, instanc
     for bound in &vnext.refinements {
         let (component, target) = match &bound.target {
             State { component, state } => {
-                let state = format!("{alias}.{state}");
-                let component_of = owner.clone();
-                (
-                    component,
-                    State {
-                        component: component_of,
-                        state,
-                    },
-                )
+                let target = State {
+                    component: owner.clone(),
+                    state: format!("{alias}.{state}"),
+                };
+                (component, target)
             }
             ActionParam {
                 component,
