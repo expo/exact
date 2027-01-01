@@ -473,11 +473,11 @@ impl Server {
         } else {
             (self.policies.get(&route)?, None)
         };
-        let (guards, atom_css) = match policy {
+        let (opening, atom_css) = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => return Some(Answer::refused(why)),
-            Policy::Render(guards, _) if guards.ask_host && resolve.is_none() => return None,
-            Policy::Render(guards, css) => (guards, css),
+            Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
+            Policy::Render(opening, css) => (opening, css),
         };
         let mut failures = Vec::new();
         let result = (|| {
@@ -491,7 +491,7 @@ impl Server {
             settle(
                 &mut engine,
                 &canonical,
-                &guards.inputs,
+                &opening.inputs,
                 &mut budget,
                 &fetch,
                 &mut answers,
@@ -640,13 +640,19 @@ fn needs_browser(
 enum Policy {
     Shell,
     Refuse(String),
-    Render(Guards, Box<str>),
+    Render(Opening, Box<str>),
 }
 
-/// What the guards of a route wait for.
 #[derive(Default)]
-struct Guards {
-    inputs: BTreeSet<String>,
+struct ReadBy {
+    guard: bool,
+    offset: bool,
+}
+
+/// What must settle before the browser adopts the page.
+#[derive(Default)]
+struct Opening {
+    inputs: BTreeMap<String, ReadBy>,
     /// Whether one of them is a source of `app.ts` that only the host can answer here.
     ask_host: bool,
 }
@@ -657,10 +663,12 @@ fn server_inputs(
     plan: &Plan,
     mut pending: Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>,
     public: Option<&BTreeSet<String>>,
-) -> Option<Guards> {
+    opening: &mut Opening,
+    mark: fn(&mut ReadBy),
+) -> Option<()> {
     use exact_plan::{bytecode::instructions, ArgsId, Opcode, Stdlib};
     let mut seen = std::collections::HashSet::new();
-    let mut guards = Guards::default();
+    let mut fields = Vec::new();
     while let Some((code, arm)) = pending.pop() {
         if !seen.insert((code, arm)) {
             continue;
@@ -669,6 +677,7 @@ fn server_inputs(
             let read = read.ok()?;
             let id = read.args[0] as usize;
             match read.op {
+                Opcode::Field => fields.push(code),
                 Opcode::LoadSlot => {
                     let slot = &plan.slots[id];
                     if slot.persist {
@@ -711,11 +720,15 @@ fn server_inputs(
                         if !public.is_some_and(|names| names.contains(plan.str(resource.source))) {
                             return None;
                         }
-                        guards.ask_host = true;
+                        opening.ask_host = true;
                     }
-                    guards.inputs.insert(plan.str(resource.name).to_owned());
+                    let read = opening
+                        .inputs
+                        .entry(plan.str(resource.name).to_owned())
+                        .or_default();
+                    mark(read);
                     pending.extend(
-                        crate::active::resource_inputs(plan, resource).map(|expr| (expr, arm)),
+                        crate::active::resource_inputs(plan, resource).map(|expr| (expr, None)),
                     );
                 }
                 _ => {
@@ -726,7 +739,10 @@ fn server_inputs(
             }
         }
     }
-    Some(guards)
+    if !fields.is_empty() && crate::regions::reads_entry_fragment(plan, fields) {
+        return None;
+    }
+    Some(())
 }
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
@@ -770,7 +786,12 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
             }
         }
     }
-    let Some(mut guards) = server_inputs(plan, predicates, public) else {
+    let mut opening = Opening::default();
+    if server_inputs(plan, predicates, public, &mut opening, |read| {
+        read.guard = true
+    })
+    .is_none()
+    {
         return Policy::Shell;
     };
     for resource in &plan.resources {
@@ -799,7 +820,16 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
         Err(d) => return Policy::Refuse(d.message),
     };
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner)).into();
+    let mut arms = crate::regions::selection(plan, &runner);
+    // A retained stack also mounts the pages under the active visit.
+    if interactive && crate::page_scroll::offset(plan) {
+        if let Ok(name) = crate::regions::route_name(&runner) {
+            let mut targets = crate::regions::RouteTargets::default();
+            targets.observe(plan, &runner);
+            arms.extend(targets.excluded(&name));
+        }
+    }
+    selected.facts.route_arms = Some(arms).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
@@ -809,7 +839,15 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
             return Policy::Shell;
         };
         let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
-        let Some(offset) = server_inputs(&selected, vec![(binding.expr, arm)], public) else {
+        if server_inputs(
+            &selected,
+            vec![(binding.expr, arm)],
+            public,
+            &mut opening,
+            |read| read.offset = true,
+        )
+        .is_none()
+        {
             // The serving host may name fewer sources than the build allowed.
             if !config.export {
                 return Policy::Shell;
@@ -821,7 +859,6 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
                 .unwrap_or_else(|| format!("node {site}"));
             return Policy::Refuse(format!("{place} `scroll document` needs a browser value for `{}`. Use a number, initial state or a public answer for the opening offset.", axis.name()));
         };
-        guards.ask_host |= offset.ask_host;
     }
     let mut css = String::new();
     let replies = &plan.facts.replies;
@@ -831,7 +868,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
             replies.atom_style(plan, &icons, &mut css);
         }
     }
-    Policy::Render(guards, css.into_boxed_str())
+    Policy::Render(opening, css.into_boxed_str())
 }
 
 /// Work that the engine has released: a GET, or a read of a public source.
@@ -867,7 +904,7 @@ impl Request {
 fn settle<R: Read>(
     engine: &mut CoreEngine,
     canonical: &str,
-    inputs: &BTreeSet<String>,
+    inputs: &BTreeMap<String, ReadBy>,
     budget: &mut Budget<'_>,
     fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     answers: &mut Option<Answers>,
@@ -896,7 +933,9 @@ fn settle<R: Read>(
         work.append(&mut deferred);
         let held = engine.slot_by_name("@route_hold") == Some(&Value::Bool(true));
         if held {
-            (work, deferred) = work.into_iter().partition(|w| inputs.contains(w.target()));
+            (work, deferred) = work
+                .into_iter()
+                .partition(|w| inputs.get(w.target()).is_some_and(|read| read.guard));
             if work.is_empty() {
                 return Err(Answer::refused("The route guard has no remaining input"));
             }
@@ -924,8 +963,9 @@ fn settle<R: Read>(
             if !engine.accepts_reply(request.capability()) {
                 continue;
             }
-            // The page shows the value that the browser starts with. A guard cannot wait for it.
-            if let Some(answers) = answers.as_mut().filter(|_| !held) {
+            // A late offset would scroll the page after history restored it.
+            let opening = inputs.get(request.target()).is_some_and(|read| read.offset);
+            if let Some(answers) = answers.as_mut().filter(|_| !held && !opening) {
                 if answers.leaves_out(engine, request, &reply) {
                     continue;
                 }

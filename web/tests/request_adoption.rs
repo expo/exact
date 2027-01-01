@@ -821,8 +821,43 @@ component App:
 
 #[test]
 fn document_offset_from_fragment() {
-    let offset = r#"scrollTop=(fragment(route) == "top" ? 0 : 15)"#;
-    check_offset(&scrolling_details(offset), offset, &["lookup"], false);
+    for field in ["top(nav).fragment", "route.fragment", "fragment(route)"] {
+        let offset = format!(r#"scrollTop=({field} == "top" ? 0 : 15)"#);
+        check_offset(&scrolling_details(&offset), &offset, &["lookup"], false);
+    }
+}
+
+#[test]
+fn document_offset_in_stack() {
+    let app = include_str!("request-public/app.contract");
+    let (head, _) = app.split_once("    main navigationKey").unwrap();
+    let source = format!(
+        r#"{head}    column height="100%" navigationKey=`${{top(nav).id}}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=position:
+              link "Detail" href="/details/7"
+        if e.name == "detail":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=(item.title == "Seven" ? 80 : 0):
+              text item.title
+"#
+    )
+    .replace(
+        "component App:",
+        "component App:\n  state position = 0 persist",
+    );
+    check_offset(
+        &source.replace(
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "scrollLeft=position",
+        ),
+        "scrollLeft=position",
+        &["lookup"],
+        false,
+    );
+    check_offset(&source, "scrollTop=position", &["lookup"], true);
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
@@ -1059,6 +1094,17 @@ fn publish_public_sources() {
         let pin = archive["sha256"].as_str().unwrap();
         let file = archive["path"].as_str().unwrap();
         if name == "public" {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            let answer = request::render_public::<std::io::Empty>(
+                &server,
+                "/details/7",
+                LIMITS,
+                |_| panic!(),
+                |_| Ok(json!({"title": format!("Host 7{}", "x".repeat(524288))})),
+            )
+            .unwrap();
+            assert!(answer.left_out.is_empty(), "{:?}", answer.left_out);
+            assert!(answer.html.contains("Host 7"));
             let narrowed = request::load_public(&options.out, file.as_ref(), pin, &[]).unwrap();
             let page = request::render_interactive::<std::io::Empty>(
                 &narrowed,
