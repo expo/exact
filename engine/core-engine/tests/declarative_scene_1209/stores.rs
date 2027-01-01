@@ -304,3 +304,80 @@ component Editor:
     present(&mut engine);
     assert_text(&mut engine, "saved", "old left|new");
 }
+
+/// The app that `web/tests/visit-inputs-browser.test.mjs` runs in a browser. Each timer beats
+/// every 50 ms and counts in its own store and in the store of the root.
+const TIMERS: &str =
+    include_str!("../../../../web/tests/fixtures/visit-inputs/timers/app.contract");
+
+fn timers() -> CoreEngine {
+    let mut engine = visit_engine(TIMERS);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    engine
+}
+
+/// Lets each timer beat twice.
+fn two_beats(engine: &mut CoreEngine) {
+    assert_eq!(
+        engine.post(Event::Clock { by_ms: Some(100.) }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine);
+}
+
+#[test]
+fn a_timer_of_a_store_ends_with_its_visit() {
+    let mut engine = timers();
+    post(&mut engine, "clear", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "beats", "0");
+    post(&mut engine, "watch", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "seen", "2");
+    assert_text(&mut engine, "beats", "2");
+    back(&mut engine);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "beats", "2");
+    post(&mut engine, "watch", None);
+    assert_text(&mut engine, "seen", "0");
+}
+
+#[test]
+fn a_store_of_a_row_follows_its_key_and_ends_with_the_row() {
+    let mut engine = timers();
+    post(&mut engine, "note-soup", Some("no salt"));
+    two_beats(&mut engine);
+    post(&mut engine, "swap", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "ticks-soup", "4");
+    assert_text(&mut engine, "ticks-rice", "4");
+    assert_text(&mut engine, "beats", "8");
+    assert_text(&mut engine, "kept-soup", "no salt");
+    assert_text(&mut engine, "kept-rice", "new rice");
+    post(&mut engine, "serve", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "ticks-rice", "6");
+    assert_text(&mut engine, "beats", "10");
+}
+
+#[test]
+fn a_store_keeps_its_state_when_a_parameter_changes_and_a_key_starts_it_anew() {
+    let mut engine = timers();
+    post(&mut engine, "choose", None);
+    assert_text(&mut engine, "cup-kept", "juice: new tea");
+    assert_text(&mut engine, "cup-fresh", "juice: new juice");
+}
+
+#[test]
+fn a_store_gets_its_restored_state_back() {
+    let mut engine = timers();
+    post(&mut engine, "place", Some("window"));
+    let saved = engine.export_nav_snapshot().unwrap();
+    let mut engine = timers();
+    assert_text(&mut engine, "kept-place", "");
+    engine.restore_nav_snapshot(&saved).unwrap();
+    present(&mut engine);
+    assert_text(&mut engine, "kept-place", "window");
+}

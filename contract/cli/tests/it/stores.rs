@@ -322,9 +322,9 @@ fn only_a_stores_actions_change_it() {
         ),
         (
             OWN,
-            "  store desk = Desk(\"7\")\n  mutation sent as shape string refreshes desk.order\n",
-            id,
-            "`refreshes desk.order` changes",
+            "  store desk = Desk(\"7\")\n  mutation sent as shape string refreshes desk.draft\n",
+            "type-refreshes-not-resource",
+            "`desk.draft` is not a resource of the store",
         ),
         (
             "text desk.draft",
@@ -353,25 +353,77 @@ fn a_store_refuses_by_name_what_it_cannot_hold() {
     refused(&[
         (
             DERIVE,
-            "  task tick when long:\n    after(1s, go)\n  action go:\n    draft = \"\"\n  derive long",
+            "  inject:\n    a: string\n  derive long",
             id,
-            "a store cannot have a `task`. Write `task tick` in the component that owns `Desk`",
+            "`a` is a value, and a store injects only stores",
         ),
-        ("= id\n", "= id persist\n", id, "a store's state cannot say `persist`"),
-        ("= id\n", "= id restore\n", id, "a store's state cannot say `restore`"),
-        (DERIVE, "  store b = Desk(\"1\")\n  derive long", id, "Write both `store` lines"),
-        (DERIVE, "  inject:\n    a: string\n  derive long", id, "Pass the value as an argument"),
-        (DERIVE, "  provide:\n    draft\n  derive long", id, "a store cannot have `provide`"),
-        (DERIVE, "  view:\n    text \"x\"\n  derive long", id, "a store cannot have `view`"),
-        (DERIVE, "  props:\n    a: string\n  derive long", id, "parentheses after its name"),
-        ("id: string", "id: string, done: action", id, "a store takes values"),
-        ("id: string", "id: string, @content: view", id, "a store cannot have `slot`"),
+        (
+            DERIVE,
+            "  sequence s mount:\n    play([])\n  derive long",
+            id,
+            "a store cannot have a `sequence`",
+        ),
+        (
+            DERIVE,
+            "  provide:\n    draft\n  derive long",
+            id,
+            "a store cannot have `provide`",
+        ),
+        (
+            DERIVE,
+            "  view:\n    text \"x\"\n  derive long",
+            id,
+            "a store cannot have `view`",
+        ),
+        (
+            DERIVE,
+            "  props:\n    a: string\n  derive long",
+            id,
+            "parentheses after its name",
+        ),
+        (
+            "id: string",
+            "id: string, done: action",
+            id,
+            "a store takes values",
+        ),
+        (
+            "id: string",
+            "id: string, @content: view",
+            id,
+            "a store cannot have `slot`",
+        ),
         ("edit(value", "toggle(value", id, "rename `toggle`"),
-        (DERIVE, "  collect:\n    dirty: bool = any\n  derive long", id, "a store cannot have `collect`"),
-        (DERIVE, "  report:\n    dirty = true\n  derive long", id, "a store cannot have `report`"),
-        (DERIVE, "  in-out note: string\n  derive long", id, "a store cannot have `in-out`"),
-        (DERIVE, "  out done: action\n  derive long", id, "a store cannot have `out`"),
-        (DERIVE, "  tool look reads \"Look\" = go\n  derive long", id, "a store cannot have `tool`"),
+        (
+            DERIVE,
+            "  collect:\n    dirty: bool = any\n  derive long",
+            id,
+            "a store cannot have `collect`",
+        ),
+        (
+            DERIVE,
+            "  report:\n    dirty = true\n  derive long",
+            id,
+            "a store cannot have `report`",
+        ),
+        (
+            DERIVE,
+            "  in-out note: string\n  derive long",
+            id,
+            "a store cannot have `in-out`",
+        ),
+        (
+            DERIVE,
+            "  out done: action\n  derive long",
+            id,
+            "a store cannot have `out`",
+        ),
+        (
+            DERIVE,
+            "  tool look reads \"Look\" = go\n  derive long",
+            id,
+            "a store cannot have `tool`",
+        ),
     ]);
 }
 
@@ -389,15 +441,9 @@ fn a_task_and_a_tool_of_the_owner_start_its_action_that_calls_the_stores() {
 }
 
 #[test]
-fn a_store_is_owned_by_the_root_or_a_screen_and_read_from_the_nearest() {
+fn a_store_is_read_from_the_nearest_owner() {
     let provide = "  provide:\n    desk\n";
     refused(&[
-        (
-            "  inject:\n    desk: Desk\n",
-            OWN,
-            "syntax-store-place",
-            "add `provide: desk` there, and take it here with `inject:`",
-        ),
         (provide, "", "syntax-store-inject", "no component above this use provides one"),
         (
             provide,
@@ -642,11 +688,6 @@ component App:
       outlet
 "#;
     contract::compile(source).unwrap();
-    let first = "component First:\n  store desk = Desk(\"7\")\n  view:\n    text \"x\"\n\n";
-    let first = source.replace("component Home:", &format!("{first}component Home:"));
-    let refused = contract::compile(&first).unwrap_err();
-    assert_eq!(refused.id, "syntax-store-place", "{refused}");
-    assert!(refused.message.contains("`First`"), "{refused}");
 }
 
 /// A record that a component takes with `inject:` is not called a store.
@@ -798,32 +839,22 @@ fn an_injected_store_shares_the_names_of_its_component() {
     ]);
 }
 
-/// A screen that owns a store is shown by its route, and by a preview, and by nothing else.
+/// A screen that owns a store is a component like any other, which has one wherever it is shown.
 #[test]
-fn a_screen_with_a_store_is_not_shown_by_another_component() {
+fn a_screen_with_a_store_can_be_shown_by_another_component() {
     let app = |home: &str, more: &str| {
-        format!("store Desk():\n  state draft = \"\"\n\nroutes nav:\n  home \"/\" Home\n  order \"/order\" Order\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  view:\n    column:\n{home}\ncomponent Order:\n  store desk = Desk()\n  view:\n    text desk.draft\n\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n{more}")
+        let forms = ["  store desk = Desk()\n", "  state draft = \"\"\n"].map(|member| {
+            format!("store Desk():\n  state draft = \"\"\n\nroutes nav:\n  home \"/\" Home\n  order \"/order\" Order\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  view:\n    column:\n{home}\ncomponent Order:\n{member}  view:\n    text {}draft\n\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n{more}", if member.contains("store") { "desk." } else { "" })
+        });
+        same(&plan(&forms[0]), &plan(&forms[1]));
     };
-    let empty = "      text \"Home\"\n";
-    contract::compile(&app(empty, "")).unwrap();
-    let row = "      for n in [1, 2] key=n:\n        Order()\n";
-    for source in [
-        app(row, ""),
-        app("      Order()\n", ""),
-        app("      Frame():\n        Order()\n", ""),
-        app("      part()\n\n  fragment part:\n    Order()\n", ""),
-        app(
-            empty,
-            "\npreview \"Rows\":\n  for n in [1, 2] key=n:\n    Order()\n",
-        ),
-    ] {
-        let refused = contract::compile(&source).unwrap_err();
-        assert_eq!(refused.id, "syntax-store-place", "{refused}\n{source}");
-        assert!(
-            refused.message.contains("`Order` owns the store `desk`"),
-            "{refused}"
-        );
-    }
+    app("      for n in [1, 2] key=n:\n        Order()\n", "");
+    app("      Order()\n", "");
+    app("      Frame():\n        Order()\n", "");
+    app(
+        "      part()\n\n  fragment part:\n    Order()\n",
+        "\npreview \"Rows\":\n  for n in [1, 2] key=n:\n    Order()\n",
+    );
 }
 
 /// Another file's function of the name of a built-in call does not take the call in an argument.

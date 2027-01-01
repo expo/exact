@@ -27,10 +27,10 @@ pub(crate) fn host_rows_by_placement(
         }
         let (root, name) = (&file.components[0].name, &row.component);
         let resource = r.name.split('#').next().unwrap_or_default();
-        sink.push(TypeError::new("type-child-resource", format!(
+        sink.push(TypeError::new("type-child-resource", file.placed(format!(
                 "`{}` is the host's, one answer for the app, and `{name}` is used here outside a route's `outlet`, where each use would own a row of it: render `{name}` only through `routes`, or declare `resource {resource} = {}(…)` in `{root}` and pass `{name}` its value as a prop",
                 r.source, r.source
-            ), row.span));
+            )), row.span));
     }
 }
 

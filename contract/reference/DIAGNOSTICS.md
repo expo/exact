@@ -1832,6 +1832,27 @@ component App:
 5:3 [syntax-store-arguments] `Desk` needs a value for `id`
 ```
 
+### `syntax-store-cycle`
+
+```contract
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
+
+component App:
+  store cart = Cart()
+  view:
+    text `${cart.dishes}`
+```
+
+```text
+6:3 [syntax-store-cycle] `Cart` owns `Prices` and `Prices` owns `Cart`, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments
+```
+
 ### `syntax-store-inject`
 
 ```contract
@@ -1853,7 +1874,7 @@ component Editor:
 ```
 
 ```text
-9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the component above it that should own it
 ```
 
 ### `syntax-store-member`
@@ -1861,10 +1882,8 @@ component Editor:
 ```contract
 store Counter():
   state count = 0
-  action tick:
-    count = count + 1
-  task clock when count < 10:
-    every(1s, tick)
+  provide:
+    count
 
 component App:
   store counter = Counter()
@@ -1873,7 +1892,7 @@ component App:
 ```
 
 ```text
-5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+3:3 [syntax-store-member] a store cannot have `provide`. Provide the store from the component that owns it
 ```
 
 ### `syntax-store-name`
@@ -1891,26 +1910,6 @@ component App:
 
 ```text
 6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
-```
-
-### `syntax-store-place`
-
-```contract
-store Desk(id: string):
-  state draft = id
-
-component App:
-  view:
-    Editor()
-
-component Editor:
-  store desk = Desk("7")
-  view:
-    text desk.draft
-```
-
-```text
-9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
 ```
 
 ### `syntax-store-unknown`

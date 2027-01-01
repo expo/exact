@@ -64,6 +64,38 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
                 ..subst::subst_action(a, &mut subst(), &names)
             })
             .collect(),
+        persist: (store.persist.iter())
+            .map(|p| crate::ast::Persist {
+                name: names[&p.name].clone(),
+                ..p.clone()
+            })
+            .collect(),
+        tasks: (store.tasks.iter())
+            .map(|t| {
+                let (delay, action, span) = &t.timer;
+                let mut value = |e: &Expr| subst_expr(e, &mut subst());
+                crate::ast::Task {
+                    name: named(&t.name),
+                    gate: t.gate.as_ref().map(&mut value),
+                    key: t.key.as_ref().map(&mut value),
+                    timer: (value(delay), member(&(action.clone(), *span)).0, *span),
+                    ..t.clone()
+                }
+            })
+            .collect(),
+        // The lines of the stores that this one owns, whose members it has by now.
+        stores: crate::stores::Stores {
+            lifted: (store.stores.lifted.iter())
+                .map(|used| crate::stores::StoreUse {
+                    alias: named(&used.alias),
+                    args: (used.args.iter())
+                        .map(|arg| subst_expr(arg, &mut subst()))
+                        .collect(),
+                    ..used.clone()
+                })
+                .collect(),
+            ..Default::default()
+        },
         ..Component::default()
     }
 }
@@ -85,6 +117,10 @@ pub(crate) fn exprs(store: &Component) -> Vec<&Expr> {
     let kept = store.mutations.iter().filter_map(|m| m.keep.as_ref());
     exprs.extend(kept.filter_map(|k| k.owner.as_ref()));
     exprs.extend(store.actions.iter().flat_map(Action::exprs));
+    for t in &store.tasks {
+        exprs.extend(t.gate.iter().chain(&t.key).chain([&t.timer.0]));
+    }
+    exprs.extend(store.stores.lifted.iter().flat_map(|used| &used.args));
     exprs
 }
 

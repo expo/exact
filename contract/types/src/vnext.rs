@@ -45,10 +45,10 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
         if let Some(r) = host.filter(|_| !is_route_comp) {
             let root = file.components[0].declared_name();
             let child = c.declared_name();
-            sink.push(TypeError::new("type-child-resource", format!(
+            sink.push(TypeError::new("type-child-resource", file.placed(format!(
                     "`{}` is the host's, one answer for the app, so only the root (`{root}`) may declare a resource of it; `{}` is a child. Declare `resource {} = {}(…)` in `{root}` and pass `{}` its value as a prop",
                     r.source, child, r.name, r.source, child
-                ), r.span));
+                )), r.span));
         }
         if is_route_comp {
             for r in c

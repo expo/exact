@@ -16,11 +16,11 @@ pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerEr
         };
         Some(LowerError {
             id: "syntax-child-request-place",
-            message: format!(
+            message: file.placed(format!(
                 "`{}` owns task `{}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.",
                 c.declared_name(),
                 c.tasks[0].name
-            ),
+            )),
             span,
         })
     };

@@ -388,6 +388,56 @@ fn a_store_keeps_apart_its_parameter_and_the_argument_of_its_owner() {
     editor.quit();
 }
 
+#[test]
+fn a_store_inside_another_store_is_renamed_with_its_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let source = r#"store Session:
+  state beats = 0
+  action beat(by: number):
+    beats = beats + by
+store Clock(step: number):
+  inject:
+    session: Session
+  action tick:
+    session.beat(step)
+  task run mount:
+    every(1000, tick)
+
+store Desk:
+  store clock = Clock(2)
+
+component App:
+  store session = Session()
+  provide:
+    session
+  view:
+    Board()
+
+component Board:
+  store desk = Desk()
+  view:
+    text "Board"
+"#;
+    let mut editor = Editor::start(json!({}), json!([]));
+    std::fs::write(&app, source).unwrap();
+    editor.edit(&uri(&app), 1, source);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    for (line, character, old, new) in [
+        (6, 13, "Session", "Account"),
+        (13, 17, "Clock", "Timer"),
+        (8, 18, "step", "pace"),
+    ] {
+        let edits = editor.request(
+            "textDocument/rename",
+            json!({"textDocument":{"uri":uri(&app)},"position":{"line":line,"character":character},"newName":new}),
+        );
+        apply_rename(&edits, &app, source, old, new);
+        contract::compile_path(&app).unwrap();
+    }
+    editor.quit();
+}
+
 fn apply_rename(edits: &Value, file: &Path, src: &str, old: &str, new: &str) {
     let changes = edits["changes"][uri(file)]
         .as_array()

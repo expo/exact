@@ -1272,7 +1272,13 @@ fn check_with_sites(
                         .any(|arg| arg.span() == error.span)
             });
         }
-        sink.push(TypeError::new(e.id, e.message, e.span));
+        let message = match e.id {
+            "syntax-child-request-place"
+            | "syntax-child-request-state"
+            | "syntax-resource-pages-for" => file.placed(e.message),
+            _ => e.message,
+        };
+        sink.push(TypeError::new(e.id, message, e.span));
     }
     // The checks would visit every copy.
     if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
@@ -1331,7 +1337,7 @@ fn check_with_sites(
         )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
-        stores::caused_by_arguments(file, &mut errors);
+        stores::caused_by_arguments(file, file.components.iter(), &mut errors);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }

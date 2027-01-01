@@ -778,7 +778,7 @@ pub(super) fn lift(
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        let message = if keyed_mount(ctx) {
+        let mut message = if keyed_mount(ctx) {
             format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
         } else if let Some(row) = ctx
             .row
@@ -790,6 +790,11 @@ pub(super) fn lift(
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
+        // The `store` line has to be named too, and the call does not show it.
+        let read = c.resources.iter().find(|r| owned.contains_key(&r.name));
+        if let Some(r) = read.filter(|r| r.name.contains('.')) {
+            message += &format!(" The read is `{}`.", r.name);
+        }
         ctx.refuse("syntax-child-request-place", message, span);
         return None;
     };
@@ -937,16 +942,7 @@ pub(super) fn lift(
                         ), *at);
                         continue;
                     }
-                    Some(status::Request::Read(target, _)) => {
-                        // Only a store's member has a dot in its name.
-                        if let Some((alias, _)) = target.split_once('.') {
-                            let written = format!("refreshes {r}");
-                            let e = crate::stores::outside(&written, alias, true, *at);
-                            ctx.refuse(e.id, e.message, e.span);
-                            continue;
-                        }
-                        target.clone()
-                    }
+                    Some(status::Request::Read(target, _)) => target.clone(),
                     value => {
                         let at = match value {
                             Some(status::Request::Value(_, at)) => *at,

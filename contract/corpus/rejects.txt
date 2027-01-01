@@ -5465,28 +5465,27 @@ component Editor:
 == syntax-store-member
 store Counter():
   state count = 0
-  action tick:
-    count = count + 1
-  task clock when count < 10:
-    every(1s, tick)
+  provide:
+    count
 
 component App:
   store counter = Counter()
   view:
     text `${counter.count}`
 ---
-== syntax-store-place
-store Desk(id: string):
-  state draft = id
+== syntax-store-cycle
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
 
 component App:
+  store cart = Cart()
   view:
-    Editor()
-
-component Editor:
-  store desk = Desk("7")
-  view:
-    text desk.draft
+    text `${cart.dishes}`
 ---
 == syntax-store-unknown
 component App:

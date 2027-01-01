@@ -8,7 +8,7 @@
 //! `.` cannot appear in an authored name, so no name can collide with these.
 
 use crate::ast::{
-    Action, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, TypeExpr,
+    Action, Binding, Component, Expr, File, MutationDecl, Param, ResourceDecl, TypeExpr,
 };
 use crate::members::Splice;
 use crate::parser::SyntaxError;
@@ -22,7 +22,8 @@ pub struct Stores {
     pub declared: bool,
     /// Its `store alias = Name(args)` lines, until their members are lifted.
     pub owned: Vec<StoreUse>,
-    /// The same lines afterwards, whose arguments are still to be checked.
+    /// The same lines afterwards, whose arguments are still to be checked, and the lines of each
+    /// of those stores, as `desk.inner`.
     pub lifted: Vec<StoreUse>,
     /// The stores that it takes with `inject:`.
     pub injected: Vec<Injected>,
@@ -38,6 +39,17 @@ impl Stores {
 
     pub(crate) fn lines_mut(&mut self) -> impl Iterator<Item = &mut StoreUse> {
         self.owned.iter_mut().chain(&mut self.lifted)
+    }
+
+    /// The component's own lines once their members are lifted, without those of its stores.
+    pub fn written(&self) -> impl Iterator<Item = &StoreUse> {
+        self.lifted.iter().filter(|used| !used.alias.contains('.'))
+    }
+
+    /// The name of each store that it owns or injects.
+    pub fn uses(&self) -> impl Iterator<Item = &str> + Clone {
+        (self.lifted.iter().map(|used| used.store.as_str()))
+            .chain(self.injected.iter().map(|i| i.store.as_str()))
     }
 
     /// The name of each store that the component reads through.
@@ -76,6 +88,8 @@ pub struct Injected {
     pub store: String,
     /// What this component reads of it. Each has an inject named [`Read::name`].
     pub reads: BTreeSet<Read>,
+    /// The alias of the store that wrote the `inject:`, if the component owns one that did.
+    pub via: Option<String>,
     /// Where the store is named.
     pub named: Span,
     /// Where.
@@ -192,10 +206,11 @@ impl File {
         self.names.vnext().map_or(&[], |v| &v.stores)
     }
 
-    /// The stores that no component owns, with their places in [`File::stores`]. No owner has a
-    /// copy of their members, so what checks the members of the components checks these too.
+    /// The stores that no component or store owns, with their places in [`File::stores`]. No owner
+    /// has a copy of their members, so what checks the members of the components checks these too.
     pub fn unowned_stores(&self) -> impl Iterator<Item = (usize, &Component)> {
-        let lines = self.components.iter().flat_map(|c| &c.stores.lifted);
+        let owners = self.components.iter().chain(self.stores());
+        let lines = owners.flat_map(|c| &c.stores.lifted);
         let owned: BTreeSet<&str> = lines.map(|used| used.store.as_str()).collect();
         let stores = self.stores().iter().enumerate();
         stores.filter(move |(_, store)| !owned.contains(store.name.as_str()))
@@ -217,6 +232,34 @@ impl File {
                 _ => None,
             })
         })
+    }
+
+    /// `message`, which refuses a member where it stands, with the `store` line that put it there
+    /// if it is a store's.
+    pub fn placed(&self, mut message: String) -> String {
+        let owners: Vec<_> = (self.components.iter())
+            .flat_map(|c| c.stores.written().map(move |used| (c, used)))
+            .filter(|(_, used)| message.contains(&format!("`{}.", used.alias)))
+            .collect();
+        let named = |c: &Component| message.contains(&format!("`{}`", c.declared_name()));
+        let found = (owners.iter().find(|(c, _)| named(c))).or(owners.first());
+        let Some((c, used)) = found.filter(|(c, _)| named(c) || owners.len() == 1) else {
+            return message;
+        };
+        let (alias, store) = (&used.alias, self.store_name(&used.store));
+        let at = message
+            .find(&format!("`{alias}."))
+            .expect("the filter found it")
+            + 1;
+        let member = message[at..].split('`').next().unwrap_or_default();
+        let added = format!(
+            " `{member}` comes from the line `store {alias} = {store}(…)` in `{}`. Move that line to the component that can own it, `provide` the store there and take it here with `inject`.",
+            c.declared_name()
+        );
+        if !message.ends_with('.') {
+            message.push('.');
+        }
+        message + &added
     }
 
     /// Run `pass`, which rewrites the members of components, with the stores as the last of them.
@@ -243,6 +286,7 @@ impl File {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     State,
+    Resource,
     Value,
     Action,
 }
@@ -252,9 +296,9 @@ pub(crate) type Members = BTreeMap<String, Kind>;
 
 fn members(c: &Component) -> Members {
     let values = (c.derives.iter().map(|d| &d.name))
-        .chain(c.resources.iter().map(|r| &r.name))
         .chain(c.mutations.iter().map(|m| &m.name))
-        .map(|name| (name.clone(), Kind::Value));
+        .map(|name| (name.clone(), Kind::Value))
+        .chain((c.resources.iter()).map(|r| (r.name.clone(), Kind::Resource)));
     (c.states.iter().map(|s| (s.name.clone(), Kind::State)))
         .chain(values)
         .chain(c.actions.iter().map(|a| (a.name.clone(), Kind::Action)))
@@ -307,7 +351,6 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
     if !unlifted(file) {
         return Ok(());
     }
-    // Only the root and the screens of routes can own a store.
     crate::normalize_vnext::root_first(file)?;
     check_type_names(&[&*file])?;
     let mut stores = BTreeMap::new();
@@ -320,19 +363,16 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
             let what = format!("a store cannot have a `write`. Write `{}` in an action of the component that owns `{}`", write.target, c.declared_name());
             return refuse("syntax-store-member", what, *at);
         }
-        stores.insert(c.name.clone(), c.clone());
+        stores.insert(c.name.clone(), members(c));
     }
+    check_owners(file, &stores)?;
     let mut reads = Reads {
-        stores: (stores.iter())
-            .map(|(name, c)| (name.clone(), members(c)))
-            .collect(),
         imported: (file.uses.iter())
             .filter_map(|u| u.namespace.clone())
             .chain(file.collections().iter().map(|c| c.name.clone()))
             .collect(),
         ..Reads::default()
     };
-    check_owners(file, &stores)?;
     for c in &mut file.components {
         let injects = std::mem::take(&mut c.injects);
         for p in injects {
@@ -350,6 +390,7 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
                 alias: p.name,
                 store: store.clone(),
                 reads: BTreeSet::new(),
+                via: None,
                 named,
                 span: p.span,
             });
@@ -373,24 +414,141 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
         }
         reads.aliases.insert(c.name.clone(), aliases);
     }
+    let order = owned_first(&file.components)?;
     file.names.vnext_mut().stores_lifted = true;
+    reads.stores = stores;
     // Before the members are spliced in, while every name in a component is its author's.
     crate::scope::read_stores(file, &mut reads)?;
-    for index in 0..file.components.len() {
-        let owned = std::mem::take(&mut file.components[index].stores.owned);
-        // Later lines first, so that the place of each still counts the component's own members.
-        for used in owned.iter().rev() {
-            let store = &stores[&used.store];
-            let mut args = arguments(used, store, file)?;
-            let owner = &file.components[index];
-            args.extend(file.hidden_data(owner, store, used.span));
-            let instance = crate::inline::store::instance(store, &used.alias, &args);
-            bounds(file, index, store, &used.alias, &instance);
-            crate::members::splice(&mut file.components[index], used.at, instance);
-        }
-        file.components[index].stores.lifted.extend(owned);
+    for index in order {
+        lift_into(file, index)?;
     }
     Ok(())
+}
+
+/// Lift the members of each store that the component at `index` owns into it. Each of those
+/// stores has those of its own by now.
+fn lift_into(file: &mut File, index: usize) -> Result<(), SyntaxError> {
+    let owned = std::mem::take(&mut file.components[index].stores.owned);
+    let mut inner = Vec::new();
+    // Later lines first, so that the place of each still counts the component's own members.
+    for used in owned.iter().rev() {
+        let store = (file.components.iter()).find(|c| c.stores.declared && c.name == used.store);
+        let store = store.expect("the owner is checked").clone();
+        let mut args = arguments(used, &store, file)?;
+        let owner = &file.components[index];
+        args.extend(file.hidden_data(owner, &store, used.span));
+        let instance = crate::inline::store::instance(&store, &used.alias, &args);
+        bounds(file, index, &store, &used.alias, &instance);
+        inner.extend(instance.stores.lifted.iter().cloned());
+        let owner = &mut file.components[index];
+        inject_above(owner, &owned, used, &store)?;
+        crate::members::splice(owner, used.at, instance);
+    }
+    let lifted = &mut file.components[index].stores.lifted;
+    lifted.extend(owned);
+    lifted.extend(inner);
+    Ok(())
+}
+
+/// Give `owner` the stores that `store`, which it owns at `used`, takes with `inject:`. They are
+/// those above `owner`, as the injects of its members written by hand are.
+fn inject_above(
+    owner: &mut Component,
+    owned: &[StoreUse],
+    used: &StoreUse,
+    store: &Component,
+) -> Result<(), SyntaxError> {
+    for injected in &store.stores.injected {
+        let alias = &injected.alias;
+        let clash = |has: &str| {
+            let (name, of) = (owner.declared_name(), store.declared_name());
+            refuse(
+                "syntax-store-inject",
+                format!("`{of}` injects `{alias}`, which it takes from above `{name}`, and `{name}` has {has} of that name. Rename one of the two, pass the values that `{of}` needs as arguments, or write `store {} = {of}(…)` in a component below `{name}`", used.alias),
+                used.span,
+            )
+        };
+        if owned.iter().any(|own| own.alias == *alias) {
+            return clash("a store");
+        }
+        match owner.stores.injected.iter().find(|i| i.alias == *alias) {
+            Some(own) if own.store == injected.store => continue,
+            Some(_) => return clash("an inject of another store"),
+            None => {}
+        }
+        owner.stores.injected.push(Injected {
+            via: Some(used.alias.clone()),
+            ..injected.clone()
+        });
+    }
+    Ok(())
+}
+
+/// The places of `components`, each after the stores that it owns. A store that needs itself,
+/// inside it or above it, could never be made.
+fn owned_first(components: &[Component]) -> Result<Vec<usize>, SyntaxError> {
+    struct Walk<'a> {
+        components: &'a [Component],
+        order: Vec<usize>,
+        path: Vec<usize>,
+    }
+    impl Walk<'_> {
+        fn visit(&mut self, index: usize) -> Result<(), SyntaxError> {
+            let components = self.components;
+            self.path.push(index);
+            let c = &components[index];
+            let owned = (c.stores.owned.iter()).map(|used| (&used.store, used.span, "owns"));
+            let injected = c.stores.injected.iter();
+            let injected = injected.map(|i| (&i.store, i.span, "injects"));
+            for (store, span, needs) in owned.chain(injected) {
+                let store = components.iter().position(|c| c.name == *store);
+                let store = store.expect("the owners are checked");
+                if let Some(at) = self.path.iter().position(|on| *on == store) {
+                    return refuse(
+                        "syntax-store-cycle",
+                        cycle(components, &self.path[at..], needs),
+                        span,
+                    );
+                }
+                if !self.order.contains(&store) {
+                    self.visit(store)?;
+                }
+            }
+            self.path.pop();
+            self.order.push(index);
+            Ok(())
+        }
+    }
+    let mut walk = Walk {
+        components,
+        order: Vec::new(),
+        path: Vec::new(),
+    };
+    for index in 0..components.len() {
+        if !walk.order.contains(&index) {
+            walk.visit(index)?;
+        }
+    }
+    Ok(walk.order)
+}
+
+/// Names each store of a cycle, whose last one `needs` the first.
+fn cycle(components: &[Component], path: &[usize], needs: &str) -> String {
+    let name = |index: usize| components[index].declared_name();
+    let links: Vec<_> = (path.windows(2))
+        .map(|pair| {
+            let owns = (components[pair[0]].stores.owned.iter())
+                .any(|used| used.store == components[pair[1]].name);
+            let needs = if owns { "owns" } else { "injects" };
+            format!("`{}` {needs} `{}`", name(pair[0]), name(pair[1]))
+        })
+        .chain([format!(
+            "`{}` {needs} `{}`",
+            name(*path.last().expect("a cycle has a store")),
+            name(path[0])
+        )])
+        .collect();
+    format!("{}, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments", links.join(" and "))
 }
 
 /// Give the members of `store` in the component at `index` the `where` of the declaration.
@@ -462,13 +620,9 @@ pub fn check_type_names(files: &[&File]) -> Result<(), SyntaxError> {
     )
 }
 
-/// Check where each `store` line stands, what it names and that its alias is free (D1).
-fn check_owners(file: &File, stores: &BTreeMap<String, Component>) -> Result<(), SyntaxError> {
-    let screens: BTreeSet<&str> = (file.routes.iter())
-        .flat_map(|routes| &routes.rows)
-        .filter_map(|row| row.component.as_deref())
-        .collect();
-    for (index, c) in file.components.iter().enumerate() {
+/// Check what each `store` line and each inject of a store names, and that its alias is free (D1).
+fn check_owners(file: &File, stores: &BTreeMap<String, Members>) -> Result<(), SyntaxError> {
+    for c in &file.components {
         for p in &c.injects {
             if matches!(&p.ty, Some(TypeExpr::Named(ty, _)) if stores.contains_key(ty)) {
                 free(c, &p.name, p.span)?;
@@ -479,17 +633,16 @@ fn check_owners(file: &File, stores: &BTreeMap<String, Component>) -> Result<(),
                         default.span(),
                     );
                 }
+            } else if c.stores.declared {
+                return refuse(
+                    "syntax-store-member",
+                    format!("`{0}` is a value, and a store injects only stores. Write it as a parameter, as in `store {1}({0}: …):`, and pass the value where the store is made", p.name, c.declared_name()),
+                    p.span,
+                );
             }
         }
         for used in &c.stores.owned {
-            let (alias, store, name) = (&used.alias, &used.store, c.declared_name());
-            if index != 0 && !screens.contains(c.name.as_str()) {
-                return refuse(
-                    "syntax-store-place",
-                    format!("`{name}` is neither the root component nor the screen of a route, so it cannot own a store. Write `store {alias} = {store}(…)` in the one that should keep it, add `provide: {alias}` there, and take it here with `inject:`"),
-                    used.span,
-                );
-            }
+            let store = &used.store;
             if !stores.contains_key(store) {
                 let is = match file.components.iter().any(|c| c.name == *store) {
                     true => "is a component, not a store",
@@ -501,43 +654,7 @@ fn check_owners(file: &File, stores: &BTreeMap<String, Component>) -> Result<(),
                     used.span,
                 );
             }
-            free(c, alias, used.span)?;
-        }
-    }
-    check_uses(file)
-}
-
-/// Refuse an owner that another component shows: there it is no screen, and a row would own a
-/// store for each of its items.
-fn check_uses(file: &File) -> Result<(), SyntaxError> {
-    let owners: BTreeMap<&str, (&Component, &StoreUse)> = (file.components.iter())
-        .filter_map(|c| Some((c.name.as_str(), (c, c.stores.owned.first()?))))
-        .collect();
-    let refused = |nodes: &[Node]| {
-        Node::walk(nodes).find_map(|node| match node {
-            Node::Use { name, span, .. } => owners.get(name.as_str()).map(|owner| (*owner, *span)),
-            _ => None,
-        })
-    };
-    let vnext = file.names.vnext();
-    let fragments = vnext.iter().flat_map(|v| v.fragments.values());
-    // A preview shows an owner alone, as a route does, but not in a row.
-    let rows = file.previews().iter().flat_map(|p| Node::walk(&p.body));
-    let rows = rows.filter_map(|node| match node {
-        Node::Each { body, .. } => Some(body.as_slice()),
-        _ => None,
-    });
-    let shown = (file.components.iter().map(|c| &c.view[..]))
-        .chain(fragments.map(|f| &f.body[..]))
-        .chain(rows);
-    for nodes in shown {
-        if let Some(((c, used), span)) = refused(nodes) {
-            let (name, alias, store) = (c.declared_name(), &used.alias, &used.store);
-            return refuse(
-                "syntax-store-place",
-                format!("`{name}` owns the store `{alias}`, so only a route can show it. Move the content that both need into a component with `inject: {alias}: {store}`, and show that here"),
-                span,
-            );
+            free(c, &used.alias, used.span)?;
         }
     }
     Ok(())
@@ -577,11 +694,7 @@ fn free(c: &Component, alias: &str, span: Span) -> Result<(), SyntaxError> {
 
 /// What the members of a store may be (D1).
 fn check(c: &Component) -> Result<(), SyntaxError> {
-    let name = c.declared_name();
     let member = |what: String, span| refuse("syntax-store-member", what, span);
-    if let Some(t) = c.tasks.first() {
-        return member(format!("a store cannot have a `task`. Write `task {}` in the component that owns `{name}`, and let it start an action of that component that calls the store's", t.name), t.span);
-    }
     if let Some(q) = c.sequences.first() {
         return member(
             format!(
@@ -591,18 +704,16 @@ fn check(c: &Component) -> Result<(), SyntaxError> {
             q.span,
         );
     }
-    if let Some(p) = c.persist.first() {
-        let word = if p.restore { "restore" } else { "persist" };
-        return member(format!("a store's state cannot say `{word}`. Declare `state {}` with it in the component that owns `{name}` and pass the value as an argument", p.name), p.span);
-    }
     if let Some(p) = c.props.iter().find(|p| {
         matches!(&p.ty, Some(TypeExpr::Action(..)))
             || matches!(&p.ty, Some(TypeExpr::Named(ty, _)) if ty == "action")
     }) {
         return member(format!("`{}` is an action, and a store takes values. Call it in the component, after the store's action", p.name), p.span);
     }
-    // The parameters come first. They are private, so nobody writes `desk.` before one.
-    for (member_name, _, span) in crate::members::declared(c).skip(c.props.len()) {
+    // The parameters and the injects come first. They are private, so nobody writes `desk.`
+    // before one.
+    for (member_name, _, span) in crate::members::declared(c).skip(c.props.len() + c.injects.len())
+    {
         let called = crate::idioms::is_method(member_name)
             || matches!(
                 member_name,
@@ -721,6 +832,17 @@ impl Reads {
                 )
             }
             Some(_) => {}
+            None if self
+                .aliases
+                .get(store)
+                .is_some_and(|a| a.contains_key(member)) =>
+            {
+                return refuse(
+                    ACCESS,
+                    format!("`{alias}.{member}` is a store that only `{alias}` uses. Give `{alias}` a derive for the value or an action for the change, and use that here"),
+                    span,
+                );
+            }
             None => {
                 let near = crate::suggestion(member, members.keys().map(String::as_str));
                 let hint = match near {
@@ -739,6 +861,26 @@ impl Reads {
             }
         }
         Ok(format!("{alias}.{member}"))
+    }
+
+    /// Check the resource that a mutation refreshes as `alias.member`.
+    pub(crate) fn refreshed(
+        &self,
+        alias: &str,
+        member: &str,
+        span: Span,
+    ) -> Result<(), SyntaxError> {
+        let name = self.member(alias, member, false, span)?;
+        if self.stores[&self.here[alias]][member] == Kind::Resource {
+            return Ok(());
+        }
+        refuse(
+            "type-refreshes-not-resource",
+            format!(
+                "`{name}` is not a resource of the store, and only a resource can be refreshed"
+            ),
+            span,
+        )
     }
 
     /// Refuse a store where a value is expected.
@@ -869,7 +1011,7 @@ pub(crate) fn settle(file: &mut File) -> Result<(), SyntaxError> {
                 crate::normalize_vnext::hoist_gate(c, member);
             }
         }
-        for used in c.stores.lifted.clone() {
+        for used in c.stores.written().cloned().collect::<Vec<_>>() {
             for member in gated.get(used.store.as_str()).into_iter().flatten() {
                 crate::normalize_vnext::hoist_gate(c, &format!("{}.{member}", used.alias));
             }
