@@ -109,6 +109,9 @@ pub(super) trait Backend {
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         Vec::new()
     }
+    /// What the app's turns asked of its player.
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds;
     /// The texts of `postMessage`, oldest first.
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
@@ -297,6 +300,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         self.take_seeks()
     }
+    #[cfg(feature = "sounds")]
+    fn sounds(&mut self) -> &mut crate::sounds::Sounds {
+        &mut self.sounds
+    }
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
@@ -440,12 +447,20 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 event.apply(&mut self.engine)?;
                 self.settle()
             }
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "app-code-life"))]
             Action::Active(focused) => {
-                if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
-                    return Err("Unable to update the window focus".into());
+                #[cfg(feature = "app-code-life")]
+                self.calls.window_active(focused);
+                #[cfg(feature = "commands")]
+                {
+                    if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted
+                    {
+                        return Err("Unable to update the window focus".into());
+                    }
+                    self.settle()
                 }
-                self.settle()
+                #[cfg(not(feature = "commands"))]
+                Ok(())
             }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => self.press_placed(node, generation),

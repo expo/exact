@@ -508,6 +508,7 @@ pub(super) struct SwiftHooks {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub combobox: bool,
     pub glass_unions: bool,
     pub window_rotors: bool,
     pub accessibility_actions: bool,
