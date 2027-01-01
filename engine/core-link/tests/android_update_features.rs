@@ -246,5 +246,11 @@ fn a_popover_action_links_the_anchor_presenter() {
     for name in ["showPopover", "togglePopover"] {
         let linked = features_of(&source.replace("showPopover", name));
         assert!(linked.iter().any(|key| key == "--has-popover-anchor"));
+        let plain = source
+            .replace("showPopover", name)
+            .replace(", source=\"source\"", "");
+        assert!(!features_of(&plain)
+            .iter()
+            .any(|key| key == "--has-popover-anchor"));
     }
 }

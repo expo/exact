@@ -396,8 +396,10 @@ impl DialogHostState {
 
     #[cfg(exact_popover_anchor)]
     fn area(&self, engine: &crate::core_engine::CoreEngine, popover: u32) -> Option<u32> {
-        let named = self.openers.get(&popover).is_some_and(|&(_, named)| named);
-        engine.popover_area(popover, named)
+        // An action without a source sends an empty placement so the window
+        // moves back to the center even if it was previously anchored.
+        let action = self.openers.get(&popover).is_none_or(|&(_, named)| named);
+        engine.popover_area(popover, action)
     }
 
     #[cfg(exact_popover_anchor)]
@@ -413,7 +415,8 @@ impl DialogHostState {
         }
         let area = self.area(engine, popover)?;
         let anchor = snapshot.row::<DialogPart>(popover);
-        let anchor = anchor.filter(|(part, _)| part.part == 5);
+        let named = self.openers.get(&popover).is_some_and(|&(_, named)| named);
+        let anchor = anchor.filter(|(part, _)| part.part == 5 && !named);
         let opener =
             self.openers
                 .get(&popover)
@@ -1046,7 +1049,15 @@ impl crate::Session {
                 crate::core_engine::core(&mut self.engine),
                 &ids,
             );
+            #[cfg(exact_popover_anchor)]
+            self.report_popover_openers();
         }
+    }
+
+    #[cfg(exact_popover_anchor)]
+    fn report_popover_openers(&mut self) {
+        self.engine
+            .report_popover_openers(|id| self.dialogs.openers.get(&id).copied());
     }
 
     pub(crate) fn apply_dialog_commands(&mut self, commands: &[DialogCommand]) -> bool {
@@ -1078,24 +1089,27 @@ impl crate::Session {
                 }
                 continue;
             }
-            self.dialogs.closed_in_pending_turn.remove(&cmd.target);
             let popover = cmd.action != DialogAction::ShowModal;
             let opened = self
                 .dialogs
                 .open_dialog(&self.snapshot, cmd.target, popover);
             #[cfg(exact_popover_anchor)]
-            if let Some(source) =
-                source.filter(|_| self.dialogs.is_popover(cmd.target) && (opened || open))
-            {
-                let previous = self.dialogs.openers.insert(cmd.target, (source, true));
-                #[cfg(exact_context_events)]
-                if self.dialogs.points.remove(&cmd.target).is_some() {
-                    self.dialogs.projection_dirty = true;
+            if popover && self.dialogs.is_popover(cmd.target) && (opened || open) {
+                if let Some(source) = source {
+                    self.dialogs.openers.insert(cmd.target, (source, true));
+                } else {
+                    self.dialogs.openers.remove(&cmd.target);
                 }
-                self.dialogs.projection_dirty |= previous != Some((source, true));
-                self.dialogs.pending_tail_sync |= self.dialogs.projection_dirty;
+                #[cfg(exact_context_events)]
+                self.dialogs.points.remove(&cmd.target);
+                self.dialogs.projection_dirty = true;
+                self.dialogs.pending_tail_sync = true;
+                if !opened {
+                    self.report_popover_openers();
+                }
             }
             if opened {
+                self.dialogs.closed_in_pending_turn.remove(&cmd.target);
                 changed = true;
                 let hidden = self.hide_popovers_for(cmd.target, opener);
                 heard.extend(self.transitions(&hidden, Some(cmd.target)));
@@ -1132,6 +1146,12 @@ impl crate::Session {
                 #[cfg(all(exact_context_events, exact_popover_anchor))]
                 if let Some(point) = item.point.filter(|_| self.dialogs.is_open(item.target)) {
                     self.dialogs.points.insert(item.target, point);
+                    self.dialogs
+                        .openers
+                        .insert(item.target, (item.opener, false));
+                    if !opened {
+                        self.report_popover_openers();
+                    }
                     self.dialogs.projection_dirty = true;
                     self.dialogs.pending_tail_sync = true;
                 }

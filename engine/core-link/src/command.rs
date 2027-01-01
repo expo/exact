@@ -159,9 +159,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
-            || features::any_command(plan, |name, _| {
-                matches!(name, "showPopover" | "togglePopover")
-            })
+            || native_tables::panel_commands(
+                plan,
+                #[cfg(not(exact_core_product))]
+                false,
+            )
+            .is_none_or(|calls| calls.iter().any(|call| call.source.is_some()))
             || plan
                 .bindings
                 .iter()

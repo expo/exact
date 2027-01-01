@@ -113,7 +113,7 @@ fn a_caret_side_requires_an_apple_editor() {
 fn android_popover_actions_take_an_element_but_no_rectangle_or_text_range() {
     let source = r#"component App:
   action open:
-    showPopover("panel", source="source"EXTRA)
+    CALL
   view:
     column:
       input id="source" aria-label="Draft"
@@ -121,18 +121,25 @@ fn android_popover_actions_take_an_element_but_no_rectangle_or_text_range() {
       column id="panel" popover="manual":
         text "Note"
 "#;
-    for (extra, refusal) in [
-        ("", None),
+    for (call, refusal) in [
+        (r#"showPopover("panel", source="source")"#, None),
+        (r#"togglePopover("panel", source="source")"#, None),
+        (r#"togglePopover("panel")"#, None),
+        (r#"hidePopover("panel")"#, None),
         (
-            ", sourceRect=DOMRect(x=0, y=0, width=8, height=8)",
+            r#"showPopover("panel", source="source", sourceRect=DOMRect(x=0, y=0, width=8, height=8))"#,
             Some("command.showPopover.sourceRect"),
         ),
         (
-            ", selectionStart=0, selectionEnd=1",
+            r#"togglePopover("panel", source="source", sourceRect=DOMRect(x=0, y=0, width=8, height=8))"#,
+            Some("command.togglePopover.sourceRect"),
+        ),
+        (
+            r#"showPopover("panel", source="source", selectionStart=0, selectionEnd=1)"#,
             Some("command.showPopover.selectionStart"),
         ),
     ] {
-        let plan = contract::compile(&source.replace("EXTRA", extra)).unwrap();
+        let plan = contract::compile(&source.replace("CALL", call)).unwrap();
         let missing = DYNAMIC
             .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
             .unwrap()

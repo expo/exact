@@ -95,3 +95,51 @@ component App:
         );
     }
 }
+
+#[test]
+fn showing_again_only_publishes_a_change_of_source() {
+    let src = r#"component App:
+  action show:
+    showPopover("p", source="a")
+  action reset:
+    showPopover("p")
+  view:
+    column:
+      row anchor-name="--box" testId="box":
+        text "Anchor"
+      button id="a" "Show" press=show testId="a"
+      button "Reset" press=reset testId="reset"
+      column id="p" popover="manual" AREA:
+        text "Panel"
+"#;
+    for area in ["", r#"position-area="none""#, r#"position-anchor="--box""#] {
+        let (mut session, mut scene) = boot_popovers(&src.replace("AREA", area));
+        let anchor = if area.starts_with("position-anchor") {
+            scene.any_by_test_id("box")[0]
+        } else {
+            0
+        };
+        for (now, key) in (1..).zip(["a", "a", "reset", "reset", "a"]) {
+            let node = scene.any_by_test_id(key)[0];
+            let before = scene.revision;
+            assert!(session.press(before, node, scene.nodes[&node].generation, now));
+            let deltas = pump_all(&mut session, &mut scene);
+            if now == 2 || now == 4 {
+                assert!(deltas.is_empty(), "{area} {key}");
+                assert_eq!(before, scene.revision);
+            }
+            let tail = scene.dialogs.as_ref().unwrap();
+            let row = tail
+                .dialogs
+                .iter()
+                .find(|row| row.node == tail.open_stack[0])
+                .unwrap();
+            let expected = if key == "a" { [0, node] } else { [anchor, 0] };
+            assert_eq!(
+                row.place.map(|[a, b, _]| [a, b]),
+                Some(expected),
+                "{area} {key}"
+            );
+        }
+    }
+}
