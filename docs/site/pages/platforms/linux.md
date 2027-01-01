@@ -575,7 +575,15 @@ A click on the notification brings forward the window that the person used last,
 
 ## Show a collection in several windows
 
-The windows of an app share its [local collection](../data.md#keep-records-in-a-collection). Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.
+
+Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
 
 ```contract
 routes nav:
@@ -612,7 +620,7 @@ Press New window and add a book in either window. Both lists show it once it is 
 - A window that closes saves its edits first. The last one closes the store.
 - If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
 - Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
-- `exact check linux` refuses `openWindow` in an app with an account, because a sign-out reaches only the window that asks for it.
+- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
 
 ## Show a sidebar
 

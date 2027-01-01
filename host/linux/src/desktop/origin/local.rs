@@ -4,7 +4,8 @@ use super::*;
 /// Its tally is present when the store is on another thread.
 pub(super) struct Local(
     pub Collecting,
-    #[cfg(feature = "commands")] pub Option<exact_origin_home::threads::Tally<CollectionCapability>>,
+    #[cfg(feature = "collection-windows")]
+    pub  Option<exact_origin_home::threads::Tally<CollectionCapability>>,
 );
 impl Collection for Local {
     type Capability = CollectionCapability;
@@ -12,7 +13,7 @@ impl Collection for Local {
         self.0.opening()
     }
     fn take_collection_work(&mut self) -> Vec<CollectionWork<CollectionCapability>> {
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "collection-windows")]
         if let Some(tally) = &mut self.1 {
             if tally.reads_again() {
                 self.0.read_again();
@@ -26,7 +27,7 @@ impl Collection for Local {
         capability: &CollectionCapability,
         reply: CollectionReply,
     ) -> Verdict {
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "collection-windows")]
         if let Some(tally) = &mut self.1 {
             tally.settle(&reply);
         }

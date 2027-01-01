@@ -42,7 +42,7 @@ impl Group {
     }
 
     /// The windows over a collection, which are registered in `app`.
-    #[cfg(feature = "origin")]
+    #[cfg(feature = "collection-windows")]
     pub fn over(app: Arc<crate::host::ExactApp>) -> Arc<Self> {
         Arc::new(Self { app, lane: None })
     }

@@ -921,7 +921,7 @@ pub(super) fn provider_windows<'a>(
             calls
         })
     };
-    #[cfg(feature = "origin")]
+    #[cfg(feature = "collection-windows")]
     if api::origin::collection(&app)?.is_some() {
         return origin::several::run::<false>(
             data_dir(&app)?,

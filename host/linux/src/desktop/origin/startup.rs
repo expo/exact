@@ -109,7 +109,7 @@ pub(super) struct Startup<'a> {
     pub size: (u32, u32),
     pub seen: appearance::Seen,
     /// Where a sibling sent the window.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     pub asked: Option<String>,
     grace: Option<Duration>,
     prompt: u64,
@@ -123,7 +123,7 @@ impl<'a> Startup<'a> {
             channels,
             size,
             seen: channels.seen,
-            #[cfg(feature = "commands")]
+            #[cfg(feature = "collection-windows")]
             asked: None,
             grace: Some(Duration::from_millis(150)),
             prompt: 0,
@@ -164,7 +164,7 @@ impl<'a> Startup<'a> {
                     )?;
                     Ok(Local(
                         engine,
-                        #[cfg(feature = "commands")]
+                        #[cfg(feature = "collection-windows")]
                         None,
                     ))
                 },
@@ -234,7 +234,7 @@ impl<'a> Startup<'a> {
 
     fn hear(&mut self, action: &Action) -> Result<(), String> {
         self.seen.hear(action);
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "collection-windows")]
         if let Action::Open(_, url) = action {
             self.asked = Some(url.clone());
         }

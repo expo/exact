@@ -778,6 +778,8 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         super::tests::open(&app, &plan, root).unwrap();
         let services = WindowServices::for_app(&app, &plan);
         assert_eq!(services.map(|row| row.lock), lock);
+        let shares = "\"collection-windows";
+        assert!(!linked_for(root, &app, &plan).0.contains(shares));
         // Each window over the collection links packages of its own.
         if lock.is_some() {
             let opens = source
@@ -798,6 +800,7 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
             assert_eq!(services.map(|row| row.lock), lock);
             let main = self::main(root, &app, &plan);
             assert!(main.contains("run_provider_windows("), "{main}");
+            assert!(linked_for(root, &app, &plan).0.contains(shares));
         }
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
         write("modules/meter/linux/lib.rs", "// boundary double");
@@ -1237,6 +1240,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
+    }
+    if api::shares_collection(app, plan) {
+        features.push_str(r#"", "collection-windows"#);
     }
     if api::sidebar(app, plan) {
         features.push_str(r#"", "custom-sidebar"#);

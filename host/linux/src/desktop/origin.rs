@@ -35,7 +35,7 @@ pub(super) mod links;
 mod local;
 #[cfg(feature = "popover-commands")]
 mod popovers;
-#[cfg(feature = "commands")]
+#[cfg(feature = "collection-windows")]
 pub(super) mod several;
 pub(super) mod startup;
 pub(super) use local::open_collecting;
@@ -127,7 +127,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
     let catalogue = vector::decode(&app)?;
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connect(&mut app);
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     if api::opens_windows(plan.plan()) {
         return several::run::<MOTION>(
             data_dir(&app)?,
@@ -137,7 +137,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
             entry,
             dev,
             #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-            |_, _| calls.as_ref().map(|open| open()),
+            |_, _| calls.as_ref().map(|open| open.again()),
         );
     }
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
@@ -155,7 +155,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
         options.surfaces = surface::App::new(&app);
     }
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-    let calls = calls.map(|open| open());
+    let calls = calls.map(|open| open as script::Connect);
     window(app.name.clone(), options, move |font, channels| {
         run::<MOTION>(
             data_dir(&app)?,
@@ -249,8 +249,8 @@ pub(super) fn run<const MOTION: bool>(
         .transpose()?;
     let size = startup.size;
     channels.seen = startup.seen;
-    // A build with `commands` has one kind of window, whichever thread has its store.
-    #[cfg(feature = "commands")]
+    // This build has one kind of window, whichever thread has its store.
+    #[cfg(feature = "collection-windows")]
     let session = session.with_door(several::Way::Writer);
     serve::<MOTION, _>(
         session,
@@ -290,7 +290,7 @@ fn serve<const MOTION: bool, D: Store>(
     };
     host.settle()?;
     // A sibling can send this window to another page before it shows one.
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     let mut asked = None;
     // The engine refuses a write until its first read is answered, so no control shows before.
     while host.awaits_records() {
@@ -303,14 +303,14 @@ fn serve<const MOTION: bool, D: Store>(
             );
         }
         channels.seen.hear(&action);
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "collection-windows")]
         if matches!(action, Action::Open(..)) {
             asked = Some(action);
             continue;
         }
         host.input(action)?;
     }
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     if let Some(action) = asked {
         host.input(action)?;
     }
@@ -413,7 +413,7 @@ impl<D: Store> Backend for Device<D> {
         self.view.surface(&self.session.engine.0, self.size)
     }
 
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     fn report(&mut self, port: &mut super::windows::Port) {
         let engine = self.session.engine.0.engine_mut();
         port.report(engine.url(), engine.take_window_intents());
@@ -532,7 +532,7 @@ impl<D: Store> Backend for Device<D> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         #[cfg(feature = "providers")]
         let press = action.presses();
-        #[cfg(feature = "commands")]
+        #[cfg(feature = "collection-windows")]
         if let Action::Open(_, url) = &action {
             let engine = &mut self.session.engine.0;
             engine.open(url).map_err(|e| format!("{e:?}"))?;

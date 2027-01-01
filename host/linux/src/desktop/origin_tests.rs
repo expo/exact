@@ -161,10 +161,10 @@ fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Co
     #[cfg(feature = "script-http")]
     if _app.provider(_plan).app_http() {
         return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app)
-            .map(|open| open());
+            .map(|open| open as script::Connect);
     }
     #[cfg(feature = "script")]
-    return script::connect::<()>(_app).map(|open| open());
+    return script::connect::<()>(_app).map(|open| open as script::Connect);
     #[cfg(not(feature = "script"))]
     None
 }

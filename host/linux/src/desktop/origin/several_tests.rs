@@ -3,7 +3,7 @@ use crate::desktop::close_tests::window_tests::{press, showing, until};
 use crate::desktop::layers::tests::{alone, labelled};
 use crate::desktop::origin::tests::{channels, compiled, page};
 
-/// Each window names its rows after its page and counts them.
+/// Each window names its rows after its own address and counts them.
 const NOTES: &str = r#"routes nav:
   home "/"
   note "/note/:id"
@@ -18,7 +18,7 @@ component Notebook:
   action add:
     let next = made + 1
     made = next
-    write notes.add(Note(title=`${top(nav).name} ${next}`))
+    write notes.add(Note(title=`${top(nav).url} ${next}`))
   action open:
     openWindow(path("note", "1"), reuse=false)
   action show:
@@ -53,22 +53,22 @@ async fn use_windows(launches: Rc<Cell<u32>>) {
     press("Page /note/1", "Add").await;
     press("Page /", "Add").await;
     for page in ["Page /", "Page /note/1"] {
-        shows(page, &["home 1", "note 1"]).await;
+        shows(page, &["/ 1", "/note/1 1"]).await;
     }
     // The window closes before the store has its edits.
     for _ in 0..3 {
         press("Page /note/1", "Add").await;
     }
     press("Page /note/1", "Leave").await;
-    shows("Page /", &["note 2", "note 3", "note 4"]).await;
+    shows("Page /", &["/note/1 2", "/note/1 3", "/note/1 4"]).await;
     until("one window", || showing("Leave").len() == 1).await;
 
     // A window that opens later reads what the others saved. Its edit is theirs too.
     press("Page /", "Show").await;
-    shows("Page /note/2", &["home 1", "note 4"]).await;
+    shows("Page /note/2", &["/ 1", "/note/1 4"]).await;
     press("Page /", "Show").await;
     press("Page /note/2", "Add").await;
-    shows("Page /", &["note 1"]).await;
+    shows("Page /", &["/note/2 1"]).await;
     assert_eq!(showing("Leave").len(), 2, "the note opened again");
 
     // The last windows close with edits that the store does not have yet.
@@ -79,7 +79,16 @@ async fn use_windows(launches: Rc<Cell<u32>>) {
     until("the next launch", || launches.get() == 2).await;
     shows(
         "Page /",
-        &["home 1", "home 2", "note 1", "note 2", "note 3", "note 4"],
+        &[
+            "/ 1",
+            "/ 2",
+            "/note/1 1",
+            "/note/1 2",
+            "/note/1 3",
+            "/note/1 4",
+            "/note/2 1",
+            "/note/2 2",
+        ],
     )
     .await;
     press("Page /", "Leave").await;

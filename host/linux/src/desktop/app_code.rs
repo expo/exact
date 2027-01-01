@@ -328,59 +328,55 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     #[cfg(not(feature = "script-actor"))]
     let folder = data_dir(&app);
     let identity = AppIdentity::new(&app.id, app.dev);
-    let connect: script::Connections = Box::new(move || {
-        let (path, identity) = (path.clone(), identity.clone());
+    let connect: script::Connections = Box::new(move |plan: &Plan, input| {
+        let app_code = AppCode::open_file(
+            &path,
+            Some(digest),
+            plan,
+            HTTP && code_http,
+            identity.clone(),
+        )?;
         #[cfg(feature = "script-actor")]
-        let client = client.clone();
+        return client.collect_beside(app_code, plan, input);
         #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
-        let module = module.clone();
-        #[cfg(not(feature = "script-actor"))]
-        let folder = folder.clone();
-        Box::new(move |plan, input| {
-            let app_code =
-                AppCode::open_file(&path, Some(digest), plan, HTTP && code_http, identity)?;
-            #[cfg(feature = "script-actor")]
-            return client.collect_beside(app_code, plan, input);
-            #[cfg(all(feature = "app-code-direct", not(feature = "script-actor")))]
-            if let Some(module) = module {
-                #[cfg(feature = "app-http")]
-                let calls: Box<dyn crate::Calls + Send> = if HTTP {
-                    let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
-                    crate::worker::Requests::keep(&files, folder);
-                    Box::new(crate::app_code::ScriptWithAppCode::open(
-                        app_code,
-                        plan.clone(),
-                        module,
-                        files,
-                    )?)
-                } else {
-                    Box::new(crate::app_code::ScriptWithAppCode::open(
-                        app_code,
-                        plan.clone(),
-                        module,
-                        (),
-                    )?)
-                };
-                #[cfg(not(feature = "app-http"))]
-                let calls: Box<dyn crate::Calls + Send> = {
-                    let _ = folder;
-                    Box::new(crate::app_code::ScriptWithAppCode::open(
-                        app_code,
-                        plan.clone(),
-                        module,
-                        (),
-                    )?)
-                };
-                return Ok(script::CollectionCalls::app_code(calls, input));
-            }
-            #[cfg(not(feature = "script-actor"))]
-            {
+        if let Some(module) = module {
+            #[cfg(feature = "app-http")]
+            let calls: Box<dyn crate::Calls + Send> = if HTTP {
+                let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
+                crate::worker::Requests::keep(&files, folder);
+                Box::new(crate::app_code::ScriptWithAppCode::open(
+                    app_code,
+                    plan.clone(),
+                    module,
+                    files,
+                )?)
+            } else {
+                Box::new(crate::app_code::ScriptWithAppCode::open(
+                    app_code,
+                    plan.clone(),
+                    module,
+                    (),
+                )?)
+            };
+            #[cfg(not(feature = "app-http"))]
+            let calls: Box<dyn crate::Calls + Send> = {
                 let _ = folder;
-                Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
-            }
-        })
+                Box::new(crate::app_code::ScriptWithAppCode::open(
+                    app_code,
+                    plan.clone(),
+                    module,
+                    (),
+                )?)
+            };
+            return Ok(script::CollectionCalls::app_code(calls, input));
+        }
+        #[cfg(not(feature = "script-actor"))]
+        {
+            let _ = folder;
+            Ok(script::CollectionCalls::app_code(Box::new(app_code), input))
+        }
     });
-    #[cfg(feature = "commands")]
+    #[cfg(feature = "collection-windows")]
     if api::opens_windows(plan.plan()) {
         return origin::several::run::<MOTION>(
             data_dir(&app)?,
@@ -389,10 +385,9 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
             catalogue,
             entry,
             dev,
-            |_, _| Some(connect()),
+            |_, _| Some(connect.again()),
         );
     }
-    let connect = connect();
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     options.entry = entry;
     options.hint_delays = app.hint_delays;
