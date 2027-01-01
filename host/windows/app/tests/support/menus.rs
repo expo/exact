@@ -298,6 +298,9 @@ fn show_keeps_the_same_system_menu_open() -> Result<()> {
         window.press("Actions")?;
         let menu = until("the menu", || open(&window));
         let at = LPARAM((point.y as isize) << 16 | (point.x as isize & 0xffff));
+        // Drag away, then click twice. Only the releases on Show count.
+        PostMessageW(Some(window.hwnd), WM_LBUTTONDOWN, WPARAM(1), at)?;
+        PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0))?;
         for (down, count) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONDBLCLK, 2)] {
             PostMessageW(Some(window.hwnd), down, WPARAM(1), at)?;
             PostMessageW(Some(window.hwnd), WM_LBUTTONUP, WPARAM(0), at)?;

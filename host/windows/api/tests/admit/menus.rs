@@ -70,19 +70,16 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         button "Pin" role="menuitemcheckbox" press=save aria-checked=low disabled=low
       text result
 "#;
-    assert_eq!(
-        admit(&plan(PAGE), &App::default()).unwrap(),
-        Runner::Standard
-    );
     let show = PAGE.replace(
         r#"button "Actions""#,
         r#"button "Actions" popovertargetaction="show""#,
     );
-    assert_eq!(
-        admit(&plan(&show), &App::default()).unwrap(),
-        Runner::Standard
-    );
-    for page in [PAGE, &show] {
+    let toggle = show.replace("\"show\"", "\"ToGgLe\"");
+    for page in [PAGE, &show, &toggle] {
+        assert_eq!(
+            admit(&plan(page), &App::default()).unwrap(),
+            Runner::Standard
+        );
         let panel = page.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
         for mode in ["auto", "manual"] {
             let panel = plan(&panel.replace("auto", mode));

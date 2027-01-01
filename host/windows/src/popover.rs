@@ -194,26 +194,49 @@ fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect, bool)>) 
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn filter_click(message: u32, held: &mut bool, press: impl FnOnce() -> bool) -> bool {
+#[derive(Debug, PartialEq)]
+pub(crate) enum Click {
+    Pass,
+    Consume,
+    Show(u32),
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn filter_click(message: u32, held: &mut Option<u32>, hit: Option<u32>) -> Click {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     match message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            *held = press();
-            *held
+            *held = hit;
+            if hit.is_some() {
+                Click::Consume
+            } else {
+                Click::Pass
+            }
         }
-        WM_LBUTTONUP => std::mem::take(held),
-        _ => false,
+        WM_LBUTTONUP => match held.take() {
+            Some(button) if hit == Some(button) => Click::Show(button),
+            Some(_) => Click::Consume,
+            None => Click::Pass,
+        },
+        _ => Click::Pass,
     }
 }
 
 #[test]
-fn a_filtered_show_press_consumes_its_release_once_even_over_a_menu_row() {
+fn a_filtered_show_press_acts_only_on_release_over_the_same_button() {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     for down in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK] {
-        let mut held = false;
-        assert!(filter_click(down, &mut held, || true));
-        assert!(filter_click(WM_LBUTTONUP, &mut held, || unreachable!()));
-        assert!(!filter_click(WM_LBUTTONUP, &mut held, || unreachable!()));
-        assert!(!filter_click(down, &mut held, || false));
+        let mut held = None;
+        for release in [None, Some(2), Some(1)] {
+            assert_eq!(filter_click(down, &mut held, Some(1)), Click::Consume);
+            let expected = if release == Some(1) {
+                Click::Show(1)
+            } else {
+                Click::Consume
+            };
+            assert_eq!(filter_click(WM_LBUTTONUP, &mut held, release), expected);
+            assert_eq!(filter_click(WM_LBUTTONUP, &mut held, release), Click::Pass);
+        }
+        assert_eq!(filter_click(down, &mut held, None), Click::Pass);
     }
 }

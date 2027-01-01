@@ -23,7 +23,7 @@ struct State {
 enum Tracking {
     #[default]
     Idle,
-    Open(Arc<Shown>),
+    Open(Arc<Shown>, Option<u32>),
     Refreshing,
     Closed(u64),
 }
@@ -71,7 +71,7 @@ pub(super) unsafe fn show(
     let shown = {
         let mut state = targets.popover.0.lock().unwrap();
         match &state.tracking {
-            Tracking::Open(open) => {
+            Tracking::Open(open, _) => {
                 let changed = state.next.as_ref() != Some(open);
                 drop(state);
                 // Only this window thread dispatches messages inside TrackPopupMenuEx.
@@ -85,7 +85,7 @@ pub(super) unsafe fn show(
             _ => {}
         }
         let shown = state.next.clone()?;
-        state.tracking = Tracking::Open(shown.clone());
+        state.tracking = Tracking::Open(shown.clone(), None);
         shown
     };
     // The menu loop dispatches window messages. It must own no locks.
@@ -238,27 +238,10 @@ unsafe extern "system" fn filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 unsafe fn take_click(hwnd: HWND, msg: &MSG) -> bool {
-    if hwnd.is_null() {
+    if hwnd.is_null() || GetPropW(hwnd, FILTERING) != hwnd {
         return false;
     }
-    // The property lasts for this menu loop. Mark the interval from a
-    // filtered down to its release, which can land over a menu row.
-    let state = GetPropW(hwnd, FILTERING);
-    let mut held = state == INVALID_HANDLE_VALUE;
-    if !held && state != hwnd {
-        return false;
-    }
-    let taken = crate::popover::filter_click(msg.message, &mut held, || show_press(hwnd, msg));
-    let next = if held { INVALID_HANDLE_VALUE } else { hwnd };
-    if next != state {
-        SetPropW(hwnd, FILTERING, next);
-    }
-    taken
-}
-
-unsafe fn show_press(hwnd: HWND, msg: &MSG) -> bool {
-    // Under capture the menu can receive the press. Even a message addressed
-    // to the owner can land on a menu row covering the button.
+    // Capture can address the menu even over the page, or the page over a row.
     let mut at = msg.pt;
     if msg.hwnd == hwnd {
         at.x = msg.lParam as i16 as i32;
@@ -267,23 +250,40 @@ unsafe fn show_press(hwnd: HWND, msg: &MSG) -> bool {
             return false;
         }
     }
-    WindowFromPoint(at) == hwnd
-        && ScreenToClient(hwnd, &mut at) != 0
-        && SendMessageW(hwnd, PRESS, at.x as usize, at.y as isize) != 0
+    // A release away from the page still ends a filtered press.
+    let point = if WindowFromPoint(at) == hwnd && ScreenToClient(hwnd, &mut at) != 0 {
+        (at.y as isize) << 16 | at.x as u16 as isize
+    } else {
+        -1
+    };
+    SendMessageW(hwnd, PRESS, msg.message as usize, point) != 0
 }
 
-pub(super) fn press(targets: &Targets, x: i32, y: i32) -> Option<Message> {
+pub(super) fn press(
+    targets: &Targets,
+    message: u32,
+    point: LPARAM,
+    post: impl FnOnce(Message),
+) -> bool {
+    use crate::popover::{filter_click, Click};
     let (serial, button) = {
-        let state = targets.popover.0.lock().unwrap();
-        let Tracking::Open(open) = &state.tracking else {
-            return None;
+        let mut state = targets.popover.0.lock().unwrap();
+        let Tracking::Open(open, held) = &mut state.tracking else {
+            return false;
         };
-        let (button, true) = open.opener(x, y)? else {
-            return None;
+        let [x, y] = [point, point >> 16].map(|n| n as i16 as i32);
+        let hit = match open.opener(x, y) {
+            Some((button, true)) if point != -1 => Some(button),
+            _ => None,
         };
-        (open.menu.serial, button)
+        match filter_click(message, held, hit) {
+            Click::Pass => return false,
+            Click::Consume => return true,
+            Click::Show(button) => (open.menu.serial, button),
+        }
     };
     let mut message = targets.capture(Input::Tick);
     message.popover = Some(Event::Show { serial, button });
-    Some(message)
+    post(message);
+    true
 }
