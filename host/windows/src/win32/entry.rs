@@ -325,7 +325,7 @@ impl Port {
             let key =
                 super::keys::before_field(msg.wParam as u16, crate::Held { locks: 0, ..held });
             let code = super::keys::code(msg.wParam, msg.lParam);
-            self.post_field(self.targets.capture(Input::Release(code, key, held)))?;
+            self.post_field(self.targets.capture(crate::Input::Release(code, key, held)))?;
         }
         #[cfg(feature = "forms")]
         if let Some(editor) = &self.children.forms {
