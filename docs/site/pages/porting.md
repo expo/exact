@@ -166,8 +166,8 @@ Keep short calculations in a `derive`. Move parsing, formatting and validation t
 Check these limits as you move each function.
 
 - **No request in a function.** `fetch` and `setTimeout` aren't available as globals in an ordinary source. Declare the request as a Contract `source` and pass the reply to your function.
-- **No state between calls.** Without `dataActor` or [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for the web, Linux, iOS and macOS.
-- **Not every package loads.** Without [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses imports from `node_modules`. Copy the function you need into a file beside `app.ts`. ibex has no `Intl`, so format dates and numbers with [Contract's functions](contract.md#the-date).
+- **No state between calls.** Without `dataActor` or [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses a top-level `let`. Keep the value in Contract state, or see [Share TypeScript state across calls](typescript.md#share-typescript-state-across-calls) for the web, Linux, Android, iOS and macOS.
+- **Not every package loads.** Without [`app-sources`](typescript.md#keep-a-client-on-the-web), the web refuses imports from `node_modules`. Copy the function you need into a file beside `app.ts`. ibex has no `Intl.NumberFormat` or `Intl.DateTimeFormat`, so format dates and numbers with [Contract's functions](contract.md#the-date). For language and region names, use [`Intl.Locale` and `Intl.DisplayNames`](swift.md#localize-a-language-picker) on the web, iOS, macOS, Android and Windows. `exact check linux` refuses both.
 
 [What a function can use](typescript.md#what-a-function-can-use) lists the globals on each host.
 

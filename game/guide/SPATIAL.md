@@ -910,7 +910,7 @@ The loop that calls `step` needs the `Renderer`, so this is for a host that owns
 
 If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
 
-The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Native Contract apps cannot yet send these requests.
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Among native Contract apps, only Android can send `loadModel` and `unloadModel` (see below).
 
 **A Rust app that mounts an Android world.** If you call `Registered::make`, reserve the places in its preparation callback. The [preview game](../fixtures/model-preview/src/lib.rs) uses the same `places` function on the web and on Android.
 

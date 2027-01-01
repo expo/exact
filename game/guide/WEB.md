@@ -374,9 +374,19 @@ page made. A file on another origin needs that server's
 
 An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
-literal first argument. Other hosts do not load models into a running world yet,
-and `exact check` refuses the call there. In an app for those hosts as well, put
-the `send` under `if page.platform == "web":`, where `page` is `exactPage()`.
+literal first argument.
+
+An Android app answers the same calls for the canvas of a game that `worlds` in
+`app.json` names. The game's package exports `places` and sets `models = true`
+under `[package.metadata.exact.world]` in its `Cargo.toml`. Declare the mutation
+as `shape bool`, and give `loadModel` the converted file at a
+[direct HTTPS URL](SPATIAL.md#load-an-upload-into-a-running-renderer). A path
+such as `/uploads/fox.model` fails there.
+
+`exact check` refuses the calls for iOS, tvOS, macOS, Linux and Windows. In an
+app for those hosts as well, put the `send` under
+`if page.platform == "web" || page.platform == "android":`, where `page` is
+`exactPage()`.
 
 **From a page's own script,** the handle that `mount` or `open` returns has
 `loadModel(place, bytes)` and `unloadModel(place)`. Each promise settles as the
