@@ -213,8 +213,13 @@ component App
 "#,
     );
     fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"android":{"pictureCache":{"account":"account","sources":["thumb"]}}}}"#).unwrap();
-    let plan = android::compile(app, None, true).unwrap();
-    Features::for_app(&plan, app).unwrap();
+    let plan = contract::compile(&fs::read_to_string(app.join("app.contract")).unwrap()).unwrap();
+    assert_eq!(
+        exact_core_link::android_picture_cache(&plan, &app.join("app.json"))
+            .unwrap()
+            .as_deref(),
+        Some("account,thumb")
+    );
     let output = app.join("signed.apk");
     for error in [
         android::compile(app, Some(app), false).err(),
@@ -224,7 +229,9 @@ component App
     ] {
         let error = error.expect("prebuilt host accepted pictureCache");
         assert!(
-            error.contains("host.android.pictureCache") && error.contains("from source"),
+            error.contains("host.android.pictureCache")
+                && error.contains("macOS or Linux")
+                && error.contains("without --host-pack"),
             "{error}"
         );
     }
