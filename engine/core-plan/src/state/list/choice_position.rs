@@ -100,7 +100,8 @@ impl Choice {
         }
         for test in &self.blocked {
             let value = read(test)?;
-            if value == Value::Bool(true) || matches!(value.as_str(), Some("none" | "hidden")) {
+            let off = |word| word == "none" || crate::visibility::word(word) == Some(false);
+            if value == Value::Bool(true) || value.as_str().is_some_and(off) {
                 return Some(false);
             }
         }
@@ -414,7 +415,7 @@ fn reads_the_final_binding_and_only_simple_titles() {
   view:
     list virtualized=true role="listbox" height=120 estimated-item-height=40:
       for i in range(500) key=i:
-        row testId=i.toString() role="option" press=pick(i) height=40 inert=(i == 499) aria-hidden=false aria-label=(i == 401 ? "Zebra" : ""):
+        row testId=i.toString() role="option" press=pick(i) height=40 inert=(i == 498) visibility=(i == 499 ? "collapse" : "visible") aria-hidden=false aria-label=(i == 401 ? "Zebra" : ""):
           if i > 0:
             text "Badge"
           text "Zoom"
@@ -440,5 +441,5 @@ fn reads_the_final_binding_and_only_simple_titles() {
         )
         .map(|(_, i)| i)
     };
-    assert_eq!((go("End", false), go("z", true)), (Some(499), Some(401)));
+    assert_eq!((go("End", false), go("z", true)), (Some(498), Some(401)));
 }
