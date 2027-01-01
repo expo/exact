@@ -1363,8 +1363,8 @@
         "dialog-reuses-current-generation"
       ],
       "infrastructure": false,
-      "find": "    guard let host else { return }\n    if timing == .afterPostedTurn {\n",
-      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target, popover -> Presentation in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target,\n        popover\n      )\n    }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
+      "find": "    guard let host else { return }\n    for item in targets where item.popover { reportPopover(host, item.shown, open: false) }\n    if timing == .afterPostedTurn {\n",
+      "replace": "    guard let host else { return }\n    let targets = targets.map { seq, target, popover -> Presentation in\n      (\n        seq,\n        host.seeded(\"dialog-reuses-current-generation\")\n          ? host.snapshot?.nativeTarget(target.target.node) ?? target : target,\n        popover\n      )\n    }\n    for item in targets where item.popover { reportPopover(host, item.shown, open: false) }\n    if timing == .afterPostedTurn && !host.seeded(\"alert-drops-full-close\") {\n"
     },
     {
       "file": "Dialogs.swift",
