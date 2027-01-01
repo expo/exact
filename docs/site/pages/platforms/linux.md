@@ -808,6 +808,9 @@ With that renderer, the pictures in a window share 256 MiB of decoded pixels, wh
 
 Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
+For a shared operation, use a [compiled provider](../rust.md#share-an-operation-between-apps).
+Picture decoding uses a separate hook on the host adapter.
+
 **Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG. The same decoder reads [pictures from the web, from the package and from chosen files](#show-heic-and-avif-photos).
 
 Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.

@@ -1219,25 +1219,30 @@ module:
   async computerName() -> string
 ```
 
-Write them for Windows in one file, `modules/<name>/windows/lib.rs`. The build generates `super::api` from the declaration. It has the trait to implement, a type for the arguments of each function, and `windows_sys`, which is the [windows-sys](https://docs.rs/windows-sys) crate.
+For a [compiled provider](../rust.md#share-an-operation-between-apps),
+add `windows-sys` with the `Win32_System_SystemInformation` feature to the
+module's `Cargo.toml`. In `modules/<name>/app.rs`, write the following
+for a Windows app.
 
 ```rust
-use super::api::windows_sys::Win32::System::SystemInformation::{
+use exact_app::Error;
+use windows_sys::Win32::System::SystemInformation::{
     ComputerNamePhysicalDnsHostname, GetComputerNameExW,
 };
-use super::api::{ComputerNameArgs, Context, Operations};
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn computer_name(&mut self, _: &Context, _: ComputerNameArgs) -> Result<String, String> {
+exact_app::export!(Provider: computerName);
+
+impl Provider {
+    async fn computer_name(&self) -> Result<String, Error> {
         let mut name = [0u16; 256];
         let mut length = name.len() as u32;
         let kind = ComputerNamePhysicalDnsHostname;
         let ok = unsafe { GetComputerNameExW(kind, name.as_mut_ptr(), &mut length) };
         if ok == 0 {
-            return Err("Windows did not give a name.".into());
+            return Err(Error::code("E_NAME", "Windows did not give a name."));
         }
         Ok(String::from_utf16_lossy(&name[..length as usize]))
     }
@@ -1246,17 +1251,19 @@ impl Operations for Provider {
 
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
-Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take text, numbers and booleans. It can return one of them or a record, and a record can hold lists, optional values and other records. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+Use `exact_app::blocking` for work that might hold up other calls.
+Get the module's data folder with
+`exact_app::files::dirs().await?.module_dir("meter")?`, substituting
+your module's name for `meter`.
 
 A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. A baseline JPEG can have [64 megapixels](#show-large-photos). Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 
-A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else.
-
-- `lossless(n)`: `send` waits while the page has `n` values to take.
-- `loss-tolerant(n)`: `send` does not wait. When `n` values are waiting, the oldest gives way to the new one.
-- `latest-value`: keeps only the newest value for the page.
-
-The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
+For `stream presses: number latest-value`, take a final
+`exact_app::Stream<f64>` and call `push` when the value changes.
+For `lossless(n)` or `loss-tolerant(n)`, take an
+`exact_app::EveryStream<f64>`. The first waits for credit when the
+queue fills. The second drops the oldest queued sample. Use
+`on_close` to stop listening when the screen releases the stream.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need Rust, the C++ build tools and, for some apps, `clang-cl`, as [Install the tools](#install-the-tools) explains. The build names what is missing. The first build compiles the Windows host and takes several minutes.
 
@@ -1382,28 +1389,34 @@ An installer can check a copy before it replaces an older version. Run the app's
 
 ### Open a dialog over the app's window
 
-A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+For `async ask() -> bool`, add the `windows` crate with
+`Win32_UI_WindowsAndMessaging` to the module. Borrow the window for the
+duration of the dialog. Keep the handle inside the main-thread closure.
 
 ```rust
-use super::api::{AskArgs, Context, Operations};
+use exact_app::{platform::main_thread, Error};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
 use windows::core::w;
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
-        let window = context.app_window().ok_or("the app has no window")?;
-        let (text, title) = (w!("Start the recording?"), w!("Clips"));
-        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
-        Ok(answer == IDYES)
+exact_app::export!(Provider: ask);
+
+impl Provider {
+    async fn ask(&self) -> Result<bool, Error> {
+        main_thread(|platform| {
+            let window = platform.windows_hwnd()
+                .ok_or_else(|| Error::code("E_WINDOW", "The app has no window."))?;
+            let (text, title) = (w!("Start the recording?"), w!("Clips"));
+            let owner = Some(HWND(window.as_ptr()));
+            let answer = unsafe { MessageBoxW(owner, text, title, MB_YESNO) };
+            Ok(answer == IDYES)
+        }).await?
     }
 }
 ```
-
-The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 
