@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
+use super::{delivery, elf, game, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -51,14 +51,7 @@ pub(super) fn check_with_extra(
     extra: Option<&BTreeMap<String, String>>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
-    let mut approved = native_views::packaged(receipt, false)?;
-    if let Some(more) = extra {
-        for (k, v) in more {
-            if let Some(previous) = approved.insert(k.clone(), v.clone()) {
-                reject_if!(previous != *v => "Conflicting Android library receipts for {k}.");
-            }
-        }
-    }
+    let mut approved = super::library_files(receipt, false, extra)?;
     for (name, data) in found {
         let digest = approved.remove(*name);
         reject_if!(digest != Some(format!("{:x}", Sha256::digest(data))) =>

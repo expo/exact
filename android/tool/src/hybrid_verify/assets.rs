@@ -105,14 +105,7 @@ pub(super) fn check_with_extra<T>(
     extra: Option<&BTreeMap<String, String>>,
     read: impl Fn(T, &mut Sha256) -> Result<()>,
 ) -> Result<()> {
-    let mut selected = native_views::packaged(receipt, true)?;
-    if let Some(more) = extra {
-        for (k, v) in more {
-            if let Some(previous) = selected.insert(k.clone(), v.clone()) {
-                reject_if!(previous != *v => "Conflicting Android library receipts for {k}.");
-            }
-        }
-    }
+    let mut selected = super::library_files(receipt, true, extra)?;
     for (name, asset) in found {
         let mut hash = Sha256::new();
         let digest = selected.remove(name);

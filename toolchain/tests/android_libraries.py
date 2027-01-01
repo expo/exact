@@ -210,7 +210,7 @@ class AndroidLibraries:
             with ZipFile(root / "base.zip") as z:
                 complete = {n: z.read(n) for n in z.namelist()}
             self.assertEqual(complete[library], b"render")
-            for change in [{library: b"other"}, {library: None}, {library + "2": b"other"},
+            for change in [{"assets/unlisted": b"other"}, {library: b"other"}, {library: None}, {library + "2": b"other"},
                            {"lib/arm64-v8a/libother.so": b"other"}, {"lib/x86_64/librender.so": b"render"},
                            {style: b"other"}, {style: None}, {"assets/ExactKeep.json": b'["digest", [], []]'}]:
                 changed = {n: data for n, data in (complete | change).items() if data is not None}
@@ -253,6 +253,9 @@ class AndroidLibraries:
                    service: b"sdk.Provider\n"}
         with patch.object(release, "elf", return_value=(meta["native"], "code")):
             self.preview_module(root, meta, entries)
+            for change in [{"assets/unlisted": b"extra"}, {release.KOTLIN: json.dumps(receipt | {"assets": {}})}]:
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "unexpected base module entry"):
+                    self.preview_module(root, meta, entries | change)
             for change in [{asset: b"other"}, {lib: b"other"}, {service: b"sdk.Other\n"},
                            {service: b"sdk.Provider\nsdk.Provider\n"}, {"dex/classes.dex": dex(classes[1:])},
                            {"dex/classes.dex": dex(classes[:-1])}, {"assets/ExactKotlinAars.json": "{}"}]:
@@ -269,6 +272,12 @@ class AndroidLibraries:
                                "dex/classes2.dex": dex(["sdk.First", "sdk.Required",
                                                        "exact.android.app.ExactConsumerRelease_" + marker])}
             self.preview_module(root, meta, mixed)
+            for name, path, data in [("assets/map/Style.json", "assets/map/Style.json", b"style"),
+                                     ("libRender.so", "lib/arm64-v8a/libRender.so", b"render")]:
+                keep_files = json.dumps(["digest", [], [], {name: release.digest(data)}])
+                conflict = {path: data, "assets/ExactKeep.json": keep_files}
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "case conflict"):
+                    self.preview_module(root, meta, mixed | conflict)
             with self.assertRaisesRegex(ValueError, "unexpected providers"):
                 self.preview_module(root, meta, mixed | {service: b"sdk.Provider\nsdk.First\n"})
             for order in [{}, {"service_order": "unknown"}]:

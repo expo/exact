@@ -221,6 +221,27 @@ pub use play::check_play_input;
 #[cfg(test)]
 pub(crate) use play::check_play_providers;
 
+fn library_files(
+    receipt: Option<&[u8]>,
+    assets: bool,
+    kotlin: Option<&BTreeMap<String, String>>,
+) -> Result<BTreeMap<String, String>> {
+    let mut files = native_views::packaged(receipt, assets)?;
+    if let Some(extra) = kotlin {
+        for (name, digest) in extra {
+            if let Some(previous) = files.insert(name.clone(), digest.clone()) {
+                reject_if!(previous != *digest => "Conflicting Android library receipts for {name}.");
+            }
+        }
+        let mut names = HashSet::new();
+        for name in files.keys() {
+            reject_if!(!names.insert(name.to_lowercase()) =>
+                "Android library file names differ only in case at {name}. Use one spelling.");
+        }
+    }
+    Ok(files)
+}
+
 fn descriptor_entry(
     services: &mut native_views::Services,
     service: &str,

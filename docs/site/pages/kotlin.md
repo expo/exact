@@ -389,7 +389,7 @@ The Play bundle also carries library assets, JNI libraries and service descripto
 ]
 ```
 
-In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_droidsonroids_gif.so` and `root/META-INF/services/org.slf4j.spi.SLF4JServiceProvider`. Two libraries can supply the same asset or native library only if the bytes match. A service provider registered by both a module and a Kotlin dependency appears once.
+In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_droidsonroids_gif.so` and `root/META-INF/services/org.slf4j.spi.SLF4JServiceProvider`. Two libraries can supply the same asset or native library only if the names match exactly, including case, and the bytes match. A service provider registered by both a module and a Kotlin dependency appears once.
 
 Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
 

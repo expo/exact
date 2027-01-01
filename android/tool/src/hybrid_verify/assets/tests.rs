@@ -56,3 +56,23 @@ fn seeded_no_library_can_name_a_file_of_the_host() {
     }
     assert!(!is_host_asset("assets/map/app.plan"));
 }
+
+#[test]
+fn apk_rejects_case_conflicts_between_library_receipts() {
+    let digest = format!("{:x}", sha2::Sha256::digest(b"style"));
+    let module = serde_json::to_vec(&serde_json::json!([
+        "digest", [], [], {"assets/map/style.json": digest}
+    ]))
+    .unwrap();
+    let kotlin = std::collections::BTreeMap::from([("assets/map/Style.json".into(), digest)]);
+    let files = std::collections::BTreeMap::from([
+        ("assets/map/style.json", b"style"),
+        ("assets/map/Style.json", b"style"),
+    ]);
+    let error = super::check_with_extra(files, Some(&module), Some(&kotlin), |data, hash| {
+        hash.update(data);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(error.contains("case"), "{error}");
+}

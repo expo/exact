@@ -1024,3 +1024,66 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     fs::write(&descriptor, "sdk.Other\n").unwrap();
     assert!(check(&dex).is_err());
 }
+
+#[test]
+fn apk_checks_the_module_marker_before_kotlin_components_and_providers() {
+    let original = [1; 32];
+    let merged = [2; 32];
+    let providers = |names: &[&str]| {
+        BTreeMap::from([(
+            "sdk.Probe".into(),
+            names.iter().map(|s| s.to_string()).collect(),
+        )])
+    };
+    let module = providers(&["sdk.Module"]);
+    let services = providers(&["sdk.Module", "sdk.Kotlin"]);
+    let marker = |components| {
+        let name = crate::native_views::release_class(
+            EMPTY_MODULES,
+            None,
+            None,
+            Some(components),
+            &module,
+            None,
+        );
+        format!("exact.android.app.{name}")
+    };
+    let check = |receipt: &KotlinAarsReceipt, components, marker: Option<String>| {
+        let mut dex = std::collections::HashSet::from([
+            "ExactAppEntry".into(),
+            "sdk.Probe".into(),
+            "sdk.Module".into(),
+            "sdk.Kotlin".into(),
+        ]);
+        dex.extend(marker);
+        verify_components_and_services(
+            &dex,
+            Some(EMPTY_MODULES),
+            None,
+            None,
+            Some(components),
+            &services,
+            None,
+            Some(receipt),
+        )
+    };
+    let mut receipt = KotlinAarsReceipt {
+        components: Some(hex(&merged)),
+        module_components: Some(original),
+        services: providers(&["sdk.Kotlin"]),
+        service_order: Some(ServiceOrder::ModuleFirst),
+        ..Default::default()
+    };
+    check(&receipt, merged, Some(marker(original))).unwrap();
+    for wrong in [Some(marker(merged)), None] {
+        assert!(check(&receipt, merged, wrong)
+            .unwrap_err()
+            .contains("provider DEX"));
+    }
+    receipt.components = None;
+    check(&receipt, original, Some(marker(original))).unwrap();
+    receipt.module_components = Some(merged);
+    assert!(check(&receipt, original, Some(marker(original)))
+        .unwrap_err()
+        .contains("module components"));
+}

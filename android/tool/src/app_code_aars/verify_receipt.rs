@@ -118,26 +118,21 @@ pub(crate) fn verify_components_and_services(
     let mut remaining_services = services.clone();
     subtract_services(dex_classes, &mut remaining_services, kaars)?;
 
-    // Verify merged manifest components digest when `ExactKotlinAars.json` records one.
-    let pass_components = if let Some(expected_hex) = &kaars.components {
+    if let Some(expected_hex) = &kaars.components {
         let got = components.map(|h| hex(&h));
-        if got.as_deref() != Some(expected_hex.as_str()) {
-            bail!(
-                "Android manifest components disagree with {RECEIPT_ASSET} (expected {expected_hex}, got {:?}).",
-                got
-            );
-        }
-        kaars.module_components
+        reject_if!(got.as_ref() != Some(expected_hex) =>
+            "Android manifest components disagree with {RECEIPT_ASSET} (expected {expected_hex}, got {got:?}).");
     } else {
-        components
-    };
+        reject_if!(kaars.module_components != components =>
+            "Android module components disagree with {RECEIPT_ASSET}. Rebuild the app.");
+    }
 
     crate::native_views::check_release_class(
         dex_classes,
         modules,
         resource_inventory,
         notice_digest,
-        pass_components,
+        kaars.module_components,
         &remaining_services,
         keep,
     )

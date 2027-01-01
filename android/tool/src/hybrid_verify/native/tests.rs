@@ -106,3 +106,19 @@ fn seeded_a_play_stage_holds_the_same_libraries() {
     assert!(check_stage(tmp.path(), Some(&module), Some(&kotlin), needed).is_err());
     check_stage(tmp.path(), Some(&module), None, needed).unwrap();
 }
+
+#[test]
+fn apk_rejects_case_conflicts_between_library_receipts() {
+    let data = elf(16384);
+    let files = BTreeMap::from([("librender.so", &data[..]), ("libRender.so", &data[..])]);
+    let module = receipt(&[("librender.so", &data)]);
+    let kotlin = BTreeMap::from([(
+        "libRender.so".into(),
+        format!("{:x}", sha2::Sha256::digest(&data)),
+    )]);
+    let error = super::check_with_extra(&files, Some(&module), Some(&kotlin), |_, _| {
+        Ok(String::new())
+    })
+    .unwrap_err();
+    assert!(error.contains("case"), "{error}");
+}
