@@ -252,14 +252,12 @@ pub fn build_shared(
     } else {
         target
     };
-    let many_kotlin = langs
-        .iter()
-        .filter(|&&lang| lang == Language::Kotlin)
-        .count()
-        > 1;
     let many_rust = langs.iter().filter(|&&lang| lang == Language::Rust).count() > 1;
     for ((lang, source), symbol) in found.iter().zip(&symbols) {
         if windows && *lang == Language::Blood {
+            if blood.is_some() {
+                return Err("Blood 0.0.28 for Windows emits a DLL only. It cannot link two app.blood entries into a single DLL. Combine their sources in one library.".into());
+            }
             blood = Some(source);
             continue;
         }
@@ -304,14 +302,15 @@ pub fn build_shared(
                 library.build_entry(*lang, source, release, symbol)
             }
         })?;
+        crate::delivery::record(app, host, source, *lang, &built.files)?;
         files.extend(built.files);
         link_flags.extend(built.link_flags);
         if grouped && windows {
             rust_crates.push(built.library);
-        } else if grouped && target.contains("linux") || many_kotlin && *lang == Language::Kotlin {
+        } else if found.len() > 1 {
             archives.push((
                 *lang,
-                isolate_archive(work, target, &built.library, symbol)?,
+                isolate_archive(work, runtime_target, &built.library, symbol)?,
             ));
         } else {
             archives.push((*lang, built.library));
@@ -510,6 +509,22 @@ fn isolate_archive(
     symbol: &str,
 ) -> Result<PathBuf, String> {
     let object = work.join(format!("{symbol}.o"));
+    if target.contains("windows-msvc") {
+        return isolate_coff(work, archive, symbol);
+    }
+    if target.contains("apple-darwin") {
+        let mut link = Command::new("cc");
+        link.args([
+            "-nostdlib",
+            "-r",
+            &format!("-Wl,-u,_{symbol},-exported_symbol,_{symbol}"),
+        ])
+        .arg(archive)
+        .arg("-o")
+        .arg(&object);
+        run(link, "isolate Mach-O library")?;
+        return Ok(object);
+    }
     let (mut link, mut copy) = if target.contains("windows") {
         let tools = crate::kotlin_native::find_kotlin_native_tools(&[])?;
         let gcc = crate::kotlin_native_desktop::find_kn_mingw_gcc(&tools)?;
@@ -532,6 +547,42 @@ fn isolate_archive(
         .arg(&object);
     run(copy, "localize app library")?;
     Ok(object)
+}
+
+fn isolate_coff(work: &Path, archive: &Path, symbol: &str) -> Result<PathBuf, String> {
+    // MSVC cannot prelink a relocatable object. Rename definitions and their
+    // references together, leaving imports from the runtime unchanged.
+    let tool = |name: &str| {
+        crate::find_swift_org_toolchain(&[], false)
+            .ok()
+            .map(|tc| tc.swiftc.with_file_name(name))
+            .filter(|path| path.is_file())
+            .unwrap_or_else(|| PathBuf::from(name))
+    };
+    let mut nm = Command::new(tool("llvm-nm.exe"));
+    nm.args(["--defined-only", "--extern-only", "--just-symbol-name"])
+        .arg(crate::c::msvc_path(archive));
+    let bytes = crate::run_output(nm, "list COFF symbols with llvm-nm")?;
+    let names = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    let mut map = String::new();
+    for name in names.lines().collect::<std::collections::BTreeSet<_>>() {
+        if !name.is_empty() && !name.ends_with(':') && name != symbol {
+            map.push_str(&format!("{name} {symbol}_{name}\n"));
+        }
+    }
+    if map.is_empty() {
+        return Ok(archive.to_owned());
+    }
+    let file = crate::c::msvc_path(&work.join(format!("{symbol}.map")));
+    write_changed(&file, &map)?;
+    let out = crate::c::msvc_path(&work.join(format!("{symbol}.lib")));
+    let mut copy = Command::new(tool("llvm-objcopy.exe"));
+    copy.arg("--redefine-syms")
+        .arg(file)
+        .arg(crate::c::msvc_path(archive))
+        .arg(&out);
+    run(copy, "isolate COFF symbols with llvm-objcopy")?;
+    Ok(out)
 }
 
 /// MSVC has no relocatable link. Let rustc include the runtime once, keeping
@@ -576,3 +627,6 @@ fn rust_archive(
     run(rustc, "link app.rs providers")?;
     Ok(out)
 }
+
+#[cfg(all(test, unix))]
+mod tests;
