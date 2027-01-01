@@ -385,9 +385,6 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         && view.caret.is_none()
         && view.companion.open_modals.is_empty()
         && view.snapshot.roots().len() == 1;
-    // The kept rows carry no places.
-    #[cfg(feature = "places")]
-    let eligible = eligible && !view.places;
     // A projected pane has its own origin and its controls stay still as the page scrolls.
     #[cfg(feature = "custom-sidebar")]
     let eligible =
@@ -1311,8 +1308,13 @@ fn node<'scene, const HARDWARE: bool>(
                 let barred = false;
                 #[cfg(feature = "pull-refresh")]
                 let barred = barred || view.pulls.is_some();
+                // Rows whose pixels are copied would have no places.
+                #[cfg(feature = "places")]
+                let whole = barred || view.places;
+                #[cfg(not(feature = "places"))]
+                let whole = barred;
                 if batch.is_none()
-                    && !barred
+                    && !whole
                     && rect == out.frame.bounds()
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
