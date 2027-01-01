@@ -9,7 +9,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
 let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
@@ -131,6 +131,54 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
 
+test('early login submits each field once even when focus moves', () => visit(async (page, reads, resume) => {
+  await page.locator('form>button[hidden][type=submit]').waitFor({state: 'attached'});
+  await page.getByLabel('Name', {exact: true}).press('Enter');
+  await page.getByLabel('Password').press('Enter');
+  await page.getByLabel('Message').focus();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'NP');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit skips a field disabled by an earlier press', () => visit(async (page, reads, resume) => {
+  await page.getByRole('button', {name: 'Lock'}).press('Space');
+  const field = page.getByLabel('Message');
+  await field.press('Enter');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.ok(await field.isDisabled());
+  assert.equal(await page.getByTestId('sent').textContent(), '');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit warns when the command needs a more recent press', () => visit(async (page, reads, resume) => {
+  const warnings = [];
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().includes('needs a more recent press')) warnings.push(message.text());
+  });
+  const field = page.getByLabel('Copy');
+  await field.press('Enter');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+    navigator.clipboard.writeText = async () => { window.copied = true; };
+  });
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(warnings.length, 1);
+  assert.equal(await page.evaluate(() => !!window.copied), false);
+}, {session: 'shell-forms'}), 30000);
+
+test('a refused shell URL releases the early submit listener', () => visit(async (page, reads, resume) => {
+  const field = await page.getByLabel('Message').elementHandle();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(JSON.parse(await page.locator('body').textContent()).reason, 'Utf8');
+  assert.ok(await field.evaluate(input => {
+    const form = document.body.appendChild(input.parentElement);
+    return form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  }));
+}, {session: 'shell-forms', address: '/products/%FF'}), 30000);
+
 for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
   const field = page.getByLabel('Draft');
   await field.fill('ab');
@@ -149,10 +197,12 @@ for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot
 
 test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
   await page.getByLabel('Here').press('Space');
+  await page.getByLabel('Child').press('Space');
   await page.getByLabel('Available').press('Space');
   resume();
   await page.waitForLoadState('networkidle');
   assert.equal(await page.getByTestId('here').textContent(), 'Here true');
+  assert.equal(await page.getByTestId('child').textContent(), 'Child true');
   assert.equal(await page.getByTestId('available').textContent(), 'Available false');
 }, {session: 'controls', page: 'fallback'}), 30000);
 

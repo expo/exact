@@ -237,7 +237,11 @@ fn runtime(
         late = late,
         waits = waits,
         opens = opens,
-        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
+        // The form owns the event, but its field can become disabled before replay.
+        blocked = inert.closest(
+            choose(submit, "(n.localName==='form'?n.querySelector('[data-submit]')??n:n)", "n"),
+            ":disabled:not(fieldset),[inert]",
+        ),
         present = pick(!media, "n.isConnected&&"),
         change = change,
         early = pick(
@@ -580,10 +584,11 @@ fn shell_boot(
     let open = format!(
         concat!(
             "Promise.resolve().then(()=>{{{inspect}let names;try{{names=opening()}}",
-            "catch(e){{r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}}",
+            "catch(e){{r.removeEventListener('click',d,1);{unsubmit}r.textContent=JSON.stringify(e);return}}",
             "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n])){load}])",
             ".then(([m])=>m.default(s,names,d,regionPaths))}})"
         ),
+        unsubmit = pick(cold.module_controls.submit, "r.removeEventListener('submit',d,1);"),
         inspect = inspect,
         load = load,
     );
@@ -1120,7 +1125,13 @@ pub(crate) fn split(
             let (_, body) = text
                 .split_once("</head><body")
                 .ok_or("Missing document body")?;
-            let (_, content) = body.split_once('>').ok_or("Missing document content")?;
+            let (_, mut content) = body.split_once('>').ok_or("Missing document content")?;
+            // The login listener must route an implicit click before we record the submit.
+            while let Some(script) = content.strip_prefix(crate::control::RECORDER) {
+                (_, content) = script
+                    .split_once("</script>")
+                    .ok_or("Unclosed control script")?;
+            }
             let start = html.len() - content.len();
             html.splice(start..start, recorder.bytes());
         }
