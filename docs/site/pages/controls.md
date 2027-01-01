@@ -1084,15 +1084,39 @@ component App:
         text (tab == "day" ? "Today" : "This week")
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows.
 
 - On the web, the arrow keys move focus between the tabs of a `tablist`: left and right, or up and down with `aria-orientation="vertical"`.
-- On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
+- On Linux, the arrow keys move to the next or previous `tab` button in its group and press it. They do the same for `radio` buttons that stand side by side without a `radiogroup` around them.
+- On the web, Windows and Linux, the radio buttons in a `role="radiogroup"` share one Tab stop. On the web, put the buttons directly inside the group.
+  - Tab enters at the checked button if it is enabled. Otherwise Windows and Linux start at the first enabled button. The web starts there too, but remembers the last focused button on return if it is still enabled.
+  - The arrow keys focus and press the next or previous enabled button, wrapping at the ends. Left and Right follow the writing direction.
+  - If you handle `keydown`, `keyup` or `keycapture` on the group or a radio button, you supply the navigation. On Windows and Linux this also applies to other elements in the group except text fields. Windows accepts only `keydown`.
 - On Android, the arrow keys move focus between the tabs of a `tablist`, without pressing them. [Toolbars and grids](#toolbars-and-grids) describes these keys.
 - On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
+
+To catch a change that would split the picker, add `requires="segmented-control"` to the row on iOS or macOS.
+
+```contract
+style Compact:
+  -exact-control-size="small"
+
+component App:
+  state grid = false
+  action choose(value: bool):
+    grid = value
+  view:
+    row role="radiogroup" aria-label="View" class=Compact requires="segmented-control":
+      button "List" role="radio" aria-checked=(!grid) press=choose(false)
+      button "Grid" role="radio" aria-checked=grid press=choose(true)
+```
+
+Keep at least two plain radio buttons side by side with no gap and one choice checked. Let all the buttons size themselves or give them the same height. Use one text label per button. On macOS, each button needs a `press` action and can use one untinted symbol with an `aria-label` instead of text. On iOS, an empty, absolutely positioned `box` with `pointer-events="none"` can draw a divider.
+
+You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
 
 On the web, macOS and iPad with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. On the Apple hosts, use buttons or give each item a `press` action so it can take keyboard focus. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
