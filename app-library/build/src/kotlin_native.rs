@@ -1010,9 +1010,13 @@ impl Package<'_> {
             cc.arg("-fPIC");
         }
         cc.arg("-I")
-            .arg(self.root.join("app-library/abi/include"))
+            .arg(crate::c::msvc_path(
+                &self.root.join("app-library/abi/include"),
+            ))
             .arg("-I")
-            .arg(self.root.join("app-library/kotlin/shim"))
+            .arg(crate::c::msvc_path(
+                &self.root.join("app-library/kotlin/shim"),
+            ))
             .arg("-c")
             .arg(&entry_c)
             .arg("-o")
