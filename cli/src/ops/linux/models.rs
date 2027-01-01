@@ -7,7 +7,7 @@ pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> 
     exact_plan_analysis::arguments::model_call(plan, "linux", |call, canvas| {
         if canvas != "world" {
             return Err(format!(
-                "A Linux window has one game, on the canvas surface=world(). Write \"world\" in place of \"{canvas}\" in {call}, or leave {call} out of the Linux entry."
+                "A Linux window loads models into a game that Exact provides, on the canvas surface=world(). Write \"world\" in place of \"{canvas}\" in {call}, or leave {call} out of the Linux entry."
             ));
         }
         let manifest = contract::Manifest::read(root)?;
@@ -16,7 +16,7 @@ pub(super) fn check(root: &Path, plan: &exact_plan::Plan) -> Result<(), String> 
             return Ok(());
         }
         Err(format!(
-            "{call} needs a Linux game with places for models. Name \"exact-game-animated-preview\" as worlds.world in app.json, or leave {call} out of the Linux entry."
+            "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" as worlds.world in app.json, or leave {call} out of the Linux entry."
         ))
     })
     .map(drop)

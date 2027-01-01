@@ -8,6 +8,11 @@ use exact_game_core::*;
 use exact_game_render_core::Place;
 use exact_game_web::{Renderer, WebGame};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod hosted;
+#[cfg(not(target_arch = "wasm32"))]
+pub use hosted::{hosted_world, hosted_world_for};
+
 /// The game's identity, which a save carries and a load checks: change `logic` when
 /// a change to the rules makes an older save mean something else.
 pub const IDENTITY: Identity = Identity {
@@ -61,6 +66,18 @@ pub const REACH: i32 = 160;
 /// How far the marker moves toward its target in one tick.
 pub const GLIDE: i32 = 4;
 
+/// The topic of the words that an app around the game sends it with `postMessage`.
+pub const COMMANDS: &str = "commands";
+
+/// The steps to the right that this tick's words ask for.
+fn told(input: &Input) -> i32 {
+    let words = input.messages().iter().filter(|m| m.topic == COMMANDS);
+    let words = words.filter_map(|m| m.value::<String>().ok());
+    words
+        .map(|word| i32::from(word == "right") - i32::from(word == "left"))
+        .sum()
+}
+
 pub struct TheGame;
 
 impl Game for TheGame {
@@ -83,7 +100,7 @@ impl Game for TheGame {
         // A tap that is pressed and released within one tick is held for none of it.
         let player = input.player(Player(0));
         let moving = |action| i32::from(player.held(action) || player.pressed(action));
-        let direction = moving("right") - moving("left");
+        let direction = moving("right") - moving("left") + told(input);
         let mut markers = world.query::<&Marker>();
         let found = markers
             .iter()

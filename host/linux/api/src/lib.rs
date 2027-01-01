@@ -363,7 +363,7 @@ fn describe_build(
     }
     let uniform = json["renderer"] == "uniform";
     let mut app = App {
-        world: world::binding(&json)?,
+        world: world::binding(&json),
         surfaces: surfaces::Surfaces::declared(&json, plan),
         #[cfg(feature = "app-code")]
         app_code,

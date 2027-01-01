@@ -3,6 +3,7 @@
     surface_test.py exact            the example, its wheel, keys and messages, its rest, and four terminals. It
                                      sets the keyboard of the display to the US layout.
     surface_test.py --panes exact    the four terminals alone, beside a live Rust query
+    surface_test.py --game exact     the game that `game new` copies, which an app brings as its own
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
 `exact` is the CLI beside presenters that have the `script-http`, `queries` and `surfaces` features. The surfaces
@@ -512,6 +513,16 @@ def strokes(shown, keys):
             shown.send("keyup", held)
 
 
+def refuses_another_build(program):
+    """A library that is not the one which the app was sealed with is not loaded."""
+    library = Path(program).with_name("surface.so")
+    whole = library.read_bytes()
+    library.write_bytes(whole + b"x")
+    refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
+    assert "of another build" in refused.stderr, refused
+    library.write_bytes(whole)
+
+
 def scripted(cli, folder):
     """The same surface in an app whose `app.ts` can send requests, which another program shows."""
     (folder / "app.ts").write_text(SCRIPT)
@@ -520,12 +531,7 @@ def scripted(cli, folder):
     contract = contract.replace("text `Failed", "text greeting\n      text `Failed")
     (folder / "app.contract").write_text(contract)
     program = built(cli, folder)
-    library = Path(program).with_name("surface.so")
-    whole = library.read_bytes()
-    library.write_bytes(whole + b"x")
-    refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
-    assert "of another build" in refused.stderr, refused
-    library.write_bytes(whole)
+    refuses_another_build(program)
     with Shown(program, "Probe", (560, 420)) as shown:
         shown.get("Hello from app.ts")
         shown.click(shown.get("Ask"))
@@ -656,6 +662,55 @@ def drive_panes(shown):
         shown.until(f"new lines in pane {pane}", lambda: shown.picture(f"Shell {pane}") != before)
 
 
+GAME = """
+type Marker = { at: number }
+component App:
+  resource marker = exactSurface("arena") as shape Marker
+  action right:
+    postMessage("right", "arena")
+  view:
+    main padding=20 gap=8 display="flex" flex-direction="column":
+      canvas surface=arena() width=320 height=180 aria-label="Arena"
+      text `At ${marker.at}`
+      button "Right" press=right
+"""
+
+
+def game(cli):
+    """The app's own game draws, hears the page and a key, answers the page and comes to rest."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        (folder / "app.contract").write_text(GAME)
+        (folder / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.arena", "name": "Arena"},
+            "host": {"linux": {}}, "worlds": {"arena": "exact-game-starter-2d"}}))
+        program = built(cli, folder)
+        refuses_another_build(program)
+        with Shown(program, "Arena", (560, 420)) as shown:
+            def puck():
+                """The left edge of the orange marker on the middle line of the canvas."""
+                x, y, w, h = shown.bounds("Arena")
+                line = (near(shown.pixel(x + at, y + h // 2), (252, 106, 68)) for at in range(w))
+                return next((at for at, orange in enumerate(line) if orange), None)
+
+            shown.get("At 0")
+            start = shown.until("the marker", puck)
+            shown.click(shown.get("Right"))
+            shown.get("At 4")
+            shown.until("the marker on its way", lambda: (puck() or 0) > start)
+            shown.click(shown.get("Arena"))
+            shown.send("keydown", "Right")
+            shown.get("At 160")
+            shown.send("keyup", "Right")
+            still = shown.until("a marker at its stop", lambda: (
+                before := shown.picture("Arena")) and time.sleep(0.5) is None
+                and before == shown.picture("Arena") and before)
+            shown.click(shown.get("Right"))
+            time.sleep(0.5)
+            assert shown.picture("Arena") == still
+    print("Game passed")
+
+
 def pace(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 200, 60, (1600, 1020), True)
@@ -669,6 +724,8 @@ def pace(cli):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--pace":
         pace(str(Path(sys.argv[2]).resolve()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--game":
+        game(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 3 and sys.argv[1] == "--panes":
         panes(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 2:
@@ -676,5 +733,6 @@ if __name__ == "__main__":
         meter(cli)
         heard(cli)
         panes(cli)
+        game(cli)
     else:
-        sys.exit("usage: surface_test.py [--panes | --pace] exact")
+        sys.exit("usage: surface_test.py [--game | --panes | --pace] exact")

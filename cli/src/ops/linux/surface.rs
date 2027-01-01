@@ -1,4 +1,4 @@
-//! The library of an app whose own Rust types draw its canvases (LLP 1231.000 D11).
+//! The library of an app whose own Rust types or games draw its canvases (LLP 1231.000 D11).
 use super::*;
 pub(super) use stage::Surfaces as Library;
 
@@ -10,7 +10,7 @@ pub(super) fn library(
 ) -> Result<Option<Library>, String> {
     app.surfaces
         .as_ref()
-        .map(|_| Library::new(map, plan))
+        .map(|_| Library::new(map, plan, true))
         .transpose()
 }
 

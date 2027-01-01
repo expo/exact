@@ -506,7 +506,7 @@ pub(super) fn require_verifier_success(
 ) -> Result<()> {
     return_if!(ok => Ok(()));
     Err(format!(
-        "pre-embed Metal shader verification failed for {package} ({bake_target}) at {}",
+        "pre-embed shader verification failed for {package} ({bake_target}) at {}",
         dest.display()
     )
     .into())

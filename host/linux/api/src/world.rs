@@ -1,5 +1,6 @@
-//! A Linux world is a toolchain choice. A HUD can read its record and send
-//! the commands in its versioned description (LLP 1231.000 D14).
+//! The games that the toolchain provides. A HUD can read a game's record and send
+//! the commands in its versioned description (LLP 1231.000 D14). The app's own games
+//! are [`crate::surfaces`].
 use super::*;
 use exact_plan::{
     bytecode, ActionsId, ArgsId, ComponentUsesId, ComponentUsesRow, Opcode, TypeKind, TypesId,
@@ -54,19 +55,12 @@ impl World {
     }
 }
 
-pub(super) fn binding(manifest: &Value) -> Result<Option<World>, String> {
-    let Some(worlds) = manifest.get("worlds") else {
-        return Ok(None);
-    };
-    if !worlds
-        .as_object()
-        .is_some_and(|m| m.len() == 1 && m.contains_key("world"))
-    {
-        return Err("declare exactly one Linux game surface named world".into());
-    }
-    serde_json::from_value(worlds["world"].clone())
-        .map(Some)
-        .map_err(|_| "the installed Linux toolchain does not provide this world".into())
+/// The provided game that `worlds` names alone, as "world". The build makes any other from its
+/// package.
+pub(super) fn binding(manifest: &Value) -> Option<World> {
+    let worlds = manifest.get("worlds")?.as_object()?;
+    let world = worlds.get("world").filter(|_| worlds.len() == 1)?;
+    serde_json::from_value(world.clone()).ok()
 }
 
 #[derive(Deserialize)]
