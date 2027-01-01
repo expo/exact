@@ -1,9 +1,10 @@
 //! Resolve overflow at target admission, after the complete layout is known.
 use crate::SourceMap;
 use contract_lower::tags::AttrTarget;
-use exact_core_plan::{AdmissionHost, Links, StyleColumn};
+use exact_core_plan::{AdmissionHost, AdmissionSite, ComponentCache, Links, Mounts, StyleColumn};
 use exact_kernel_style::NodeType;
-use exact_plan::Plan;
+use exact_plan::{NodesId, Plan};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The engine and presenter selected by a named target check.
 pub fn target_links(host: &str, plan: &Plan) -> (Links, AdmissionHost) {
@@ -71,13 +72,14 @@ impl SourceMap {
     }
 
     /// Compare whole-plan findings and sites, including those on dependent lists
-    /// and positioned children. Use `select_scroll_views` if a later substitution
-    /// can hide an earlier presenter refusal.
+    /// and positioned children. `presenter` passes the site and the text of each refusal
+    /// to its last argument, so that only the box at the site stays a view. Use
+    /// `select_scroll_views` if a later substitution can hide an earlier presenter refusal.
     pub fn select_native_scroll_views<E: Eq>(
         &self,
         plan: &mut Plan,
         host: &str,
-        presenter: impl Fn(&Plan, bool) -> E,
+        presenter: impl Fn(&Plan, bool, &mut dyn FnMut(AdmissionSite, &str)) -> E,
     ) {
         let ids = &self.parts().0.scroll_boxes;
         if ids.is_empty() {
@@ -86,25 +88,112 @@ impl SourceMap {
         let (links, target) = target_links(host, plan);
         let inspect = |p: &Plan| {
             let mut sites = Vec::new();
-            let missing = links
-                .admit_on(target, p, |id, key| sites.push((id, key.to_owned())))
-                .map(|a| a.missing);
+            let mut site = |id, text: &str| sites.push((id, text.to_owned()));
+            let missing = links.admit_on(target, p, &mut site).map(|a| a.missing);
             let linked = missing.as_ref().is_ok_and(|gaps| gaps.is_empty());
             let android = (host == "android").then(|| {
                 exact_core_link::android_presenter_refusals(p)
-                    .map(|r| (r.key, r.message, r.sites))
+                    .map(|r| {
+                        r.sites.iter().for_each(|&id| site(id, &r.key));
+                        (r.key, r.message)
+                    })
                     .collect::<Vec<_>>()
             });
-            (missing, sites, android, presenter(p, linked))
+            let presented = presenter(p, linked, &mut site);
+            (sites, (missing, android, presented))
         };
         let original = inspect(plan);
-        admit_scroll_batch(plan, ids, &original, &inspect);
+        admit_scroll_boxes(plan, ids, &original, &inspect);
     }
+}
+
+/// The site and the text of each finding, and what an inspection found besides.
+type Findings<E> = (Vec<(AdmissionSite, String)>, E);
+
+/// Each inspection reads the whole plan, so boxes share them. A box changes the findings on
+/// itself and inside it. Boxes that do not enclose each other can therefore be inspected
+/// together, and the site of a finding tells which of them the host refuses.
+fn admit_scroll_boxes<E: Eq>(
+    plan: &mut Plan,
+    ids: &[NodesId],
+    original: &Findings<E>,
+    inspect: &impl Fn(&Plan) -> Findings<E>,
+) {
+    set_node_types(plan, ids, NodeType::ScrollView);
+    if inspect(plan) == *original {
+        return;
+    }
+    set_node_types(plan, ids, NodeType::View);
+    let boxes: BTreeSet<_> = ids.iter().copied().collect();
+    let tree = plan.clone();
+    let mut index = ComponentCache::default();
+    let mounts = <Mounts>::new(&tree, &mut index);
+    let above = |id: NodesId| {
+        let mut above = mounts.ancestors(&tree.node(id));
+        above.retain(|id| boxes.contains(id));
+        above
+    };
+    // A box has more boxes above it than each of those has.
+    let mut layers = BTreeMap::<_, Vec<_>>::new();
+    for &id in ids {
+        layers.entry(above(id).len()).or_default().push(id);
+    }
+    for layer in layers.values() {
+        admit_scroll_layer(plan, layer, &above, original, inspect);
+    }
+}
+
+fn admit_scroll_layer<E: Eq>(
+    plan: &mut Plan,
+    layer: &[NodesId],
+    above: &impl Fn(NodesId) -> Vec<NodesId>,
+    original: &Findings<E>,
+    inspect: &impl Fn(&Plan) -> Findings<E>,
+) {
+    set_node_types(plan, layer, NodeType::ScrollView);
+    let found = inspect(plan);
+    if found == *original {
+        return;
+    }
+    let before: BTreeSet<_> = original.0.iter().collect();
+    let after: BTreeSet<_> = found.0.iter().collect();
+    let boxes: BTreeSet<_> = layer.iter().collect();
+    let mut refused = BTreeSet::new();
+    let mut unsure = BTreeSet::new();
+    for (site, _) in before.symmetric_difference(&after) {
+        use AdmissionSite::{Handler, Node, NodeBinding};
+        let (Node(id) | Handler(id, _) | NodeBinding(id, _)) = *site else {
+            continue;
+        };
+        let mut around = above(id);
+        around.push(id);
+        around.retain(|id| boxes.contains(id));
+        match around[..] {
+            [only] => refused.insert(only),
+            // A component used in several boxes does not say which of them it means.
+            _ => {
+                unsure.extend(around);
+                false
+            }
+        };
+    }
+    unsure.retain(|id| !refused.contains(id));
+    let left: Vec<_> = refused.union(&unsure).copied().collect();
+    set_node_types(plan, &left, NodeType::View);
+    if inspect(plan) == *original {
+        if !unsure.is_empty() {
+            admit_scroll_batch(plan, &Vec::from_iter(unsure), original, inspect);
+        }
+        return;
+    }
+    // A finding has no site, or the site is not in the box that causes it.
+    set_node_types(plan, layer, NodeType::View);
+    admit_scroll_batch(plan, layer, original, inspect);
 }
 
 fn admit_scroll_batch<E: Eq>(
     plan: &mut Plan,
-    ids: &[exact_plan::NodesId],
+    ids: &[NodesId],
     original: &E,
     inspect: &impl Fn(&Plan) -> E,
 ) {
@@ -121,7 +210,7 @@ fn admit_scroll_batch<E: Eq>(
     admit_scroll_batch(plan, right, original, inspect);
 }
 
-fn set_node_types(plan: &mut Plan, ids: &[exact_plan::NodesId], kind: NodeType) {
+fn set_node_types(plan: &mut Plan, ids: &[NodesId], kind: NodeType) {
     let nodes = plan.nodes.to_mut();
     for id in ids {
         nodes[id.0 as usize].node_type = kind as u8;

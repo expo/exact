@@ -5,7 +5,7 @@ use exact_plan::{NodesId, Plan};
 fn native(source: &str, host: &str) -> Plan {
     let (mut plan, map) =
         contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source).unwrap();
-    map.select_native_scroll_views(&mut plan, host, |_, _| ());
+    map.select_native_scroll_views(&mut plan, host, |_, _, _| ());
     plan
 }
 
@@ -346,7 +346,7 @@ fn many_admitted_scroll_boxes_are_checked_in_one_batch() {
         contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
             .unwrap();
     let calls = Cell::new(0usize);
-    map.select_native_scroll_views(&mut plan, "macos", |_, _| {
+    map.select_native_scroll_views(&mut plan, "macos", |_, _, _| {
         calls.set(calls.get() + 1);
     });
     assert_eq!(calls.get(), 2);
@@ -356,6 +356,73 @@ fn many_admitted_scroll_boxes_are_checked_in_one_batch() {
         .filter(|n| n.node_type == NodeType::ScrollView as u8)
         .count();
     assert_eq!(promoted, 32);
+}
+
+#[test]
+fn refused_scroll_boxes_share_inspections_of_the_plan() {
+    use std::cell::Cell;
+    let gradient = r##"background-image="linear-gradient(#ff0000, #0000ff)""##;
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..24 {
+        source += &format!(
+            r#"      column testId="refused-{i}" height=40 overflow-y="auto" {gradient}:
+        column testId="inner-{i}" height=40 overflow-y="auto":
+          column testId="deep-{i}" height=40 overflow-y="auto" {gradient}
+      column testId="admitted-{i}" height=40 overflow-y="auto"
+      Card()
+"#
+        );
+    }
+    source += &format!(
+        r#"component Card:
+  view:
+    column testId="card" height=40 overflow-y="auto" {gradient}
+"#
+    );
+    let (mut plan, map) =
+        contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+            .unwrap();
+    let calls = Cell::new(0);
+    map.select_native_scroll_views(&mut plan, "ios", |_, _, _| calls.set(calls.get() + 1));
+    // The plan as written, every box at once, and at most two for each of the three layers.
+    assert!(calls.get() <= 8, "{} inspections", calls.get());
+    let gradients = |n: &exact_plan::NodesRow| {
+        n.bindings.iter().any(|id| {
+            let b = plan.binding(id);
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::BackgroundImage as u16
+        })
+    };
+    let scrolls = |n: &exact_plan::NodesRow| n.node_type == NodeType::ScrollView as u8;
+    let refused: Vec<_> = plan.nodes.iter().filter(gradients).collect();
+    assert_eq!(refused.len(), 49);
+    assert!(!refused.iter().any(scrolls));
+    assert_eq!(plan.nodes.iter().filter(scrolls).count(), 48);
+}
+
+/// A presenter can refuse a box without naming it.
+#[test]
+fn a_refusal_without_a_site_leaves_only_its_own_box_alone() {
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..8 {
+        source += &format!("      column testId=\"box-{i}\" height=40 overflow-y=\"auto\"\n");
+    }
+    for wrong_site in [false, true] {
+        let (mut plan, map) =
+            contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+                .unwrap();
+        map.select_native_scroll_views(&mut plan, "ios", |p, _, site| {
+            let refused = p.node(NodesId(4)).node_type == NodeType::ScrollView as u8;
+            if refused && wrong_site {
+                site(exact_core_plan::AdmissionSite::Node(NodesId(2)), "refused");
+            }
+            refused
+        });
+        for id in 1..=8 {
+            let scrolls = plan.node(NodesId(id)).node_type == NodeType::ScrollView as u8;
+            assert_eq!(scrolls, id != 4, "{id} {wrong_site}");
+        }
+    }
 }
 
 #[test]
@@ -388,7 +455,7 @@ fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
             contract::compile_path_source_mapped(std::path::Path::new("app.contract"), source)
                 .unwrap();
         let mut sequential = batched.clone();
-        map.select_native_scroll_views(&mut batched, host, |_, _| ());
+        map.select_native_scroll_views(&mut batched, host, |_, _, _| ());
         map.select_scroll_views(&mut sequential, |p| {
             let (links, target) = contract::target_links(host, p);
             let mut sites = Vec::new();
@@ -444,7 +511,7 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
     }
     for host in ["ios", "macos", "android"] {
         let mut batched = plan.clone();
-        map.select_native_scroll_views(&mut batched, host, |_, _| ());
+        map.select_native_scroll_views(&mut batched, host, |_, _, _| ());
         for id in [1, 3] {
             assert_eq!(
                 batched.node(NodesId(id)).node_type,

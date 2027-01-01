@@ -299,7 +299,7 @@ pub(super) fn check_report(
         if !is_origin {
             match host {
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
-                "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
+                "android" => map.select_native_scroll_views(&mut plan, host, |_, _, _| ()),
                 "linux" => linux::select_scroll_views(map, &mut plan),
                 "windows" => windows::select_scroll_views(map.compiled_app_root(), map, &mut plan),
                 _ => (),

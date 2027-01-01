@@ -966,7 +966,7 @@ fn compile_for(
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
-    map.select_native_scroll_views(&mut plan, "android", |_, _| ());
+    map.select_native_scroll_views(&mut plan, "android", |_, _, _| ());
     if crate::surfaces::first_shader(&plan).is_some() {
         return Err(crate::NO_SURFACES.into());
     }

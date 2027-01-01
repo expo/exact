@@ -577,7 +577,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
     if let Some(host @ ("ios" | "macos" | "android")) = target {
-        source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
+        source_map.select_native_scroll_views(&mut plan, host, |_, _, _| ());
     }
     let collection = match kept
         .map(|declaration| CollectionPlan::encode(&plan, &[declaration]))
