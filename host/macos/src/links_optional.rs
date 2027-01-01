@@ -500,6 +500,26 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     } else {
         include_str!("../swift/NoAccessSets.swift")
     });
+    if selected.archive_plan.choice_keys {
+        header.push_str(exact_apple_tool::selection::CHOICE_HEADER);
+        writeln!(
+            swift,
+            "let choiceUnavailable: UInt32 = {}",
+            exact_scene::state::ARIADISABLED | exact_scene::state::HIDDEN
+        )
+        .unwrap();
+        swift.push_str(include_str!("../../../apple/scene/ChoiceKeys.swift"));
+        swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
+    } else if selected.archive_plan.mac_key_groups {
+        swift.push_str(r#"
+func choiceControlled(_: Snapshot, _: UInt32) -> Bool { false }
+func choiceHidden(_: Snapshot, _: UInt32, _: UInt32) -> Bool { false }
+extension MacKeyGroups {
+  static func choiceInput(_: NSEvent) -> String? { nil }
+  static func choiceCommand(_: NSEvent, _: SessionView, _: Snapshot, _: FocusGroup, _: FocusStop) -> Bool { false }
+}
+"#);
+    }
     if selected.archive_plan.mac_key_groups {
         header.push_str(exact_apple_tool::selection::FOCUS_HEADER);
     }
@@ -1130,7 +1150,7 @@ fn emit_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
-  @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
+  @inline(__always) func show(_: MacButtonFace, _: SessionView, _: Snapshot, _: inout MacUpdateFonts) {}
 }
 typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }

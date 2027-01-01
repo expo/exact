@@ -438,7 +438,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
-            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS, Android, Linux and Windows, only text fields send these events. On macOS, buttons and other focusable controls send them too. Windows refuses `focusin` and `focusout`.");
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants sends `focusout` before `focusin`. On macOS, removing the focused child also sends `focusout`.\n  `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID or `none`.\n  On iOS and macOS, text fields and controls that take keyboard focus send these events. On iOS, a `view` or `canvas` with `tabindex` and a key handler can be the other element. Taking keys alone sends no focus event. Tapping a button on iOS does not give it keyboard focus. On Android, Linux and Windows, only text fields send these events. Windows refuses `focusin` and `focusout`.");
         }
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
@@ -731,12 +731,12 @@ fn command_text(name: &str) -> String {
     let what = match name {
         "cancelClose" => ". On macOS, `cancelClose()` declines a quit held by `beforeunload`. Use `close()` to approve it.",
         "blur" => "; `blur()` or `blur(id)` removes focus. On the web, Android and Windows, `blur(id)` does nothing while another element has the focus",
-        "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
+        "focus" => "; `focus(id)` focuses an element. `focus()` asks to bring the window forward. On the web this calls `window.focus()`",
         "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
         "setSelectionRange" => r#"; `setSelectionRange(id, start, end[, direction])` selects a range in a field. Focus the field first on iOS, Android and Windows. iOS refuses the direction. For a textarea caret on iOS and macOS, use equal offsets and replace the direction with `affinity="upstream"` or `affinity="downstream"` to choose a line at a soft wrap"#,
         "removeAllRanges" => "; `removeAllRanges()` clears the document selection on the web, macOS and Linux",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
-        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS, macOS and Windows. `togglePopover(id)` does either. On iOS, iPadOS and macOS, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
+        "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS, macOS, Windows and Linux. `togglePopover(id)` does either. On iOS, iPadOS and macOS, show and toggle take `source=\"page\", sourceRect=DOMRect(x=20, y=32, width=64, height=18)`",
         "openWindow" => "; `openWindow(location)` opens a route in a window. The app needs `routes`",
         "showPane" | "hidePane" => "; `showPane(route)` and `hidePane(route)` show and hide the list of a route with `split`",
         "copyImage" => r##"; `copyImage("#chart")` copies a picture of the mounted element with `id="chart"` on iOS and macOS. Declare `clipboard.write` in app.json"##,

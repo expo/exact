@@ -581,7 +581,7 @@ struct MacInlineRuns: Hashable {
 }
 "#);
     swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
-@inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+@inline(__always) func macRunPill(_: SessionView, _: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
 extension SceneTextView {
@@ -597,6 +597,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.tier2 && selected.inline_pills && selected.archive_plan.platform_paint && !selected.uniform => [
+        include_str!("../swift/GlyphBackgrounds.swift")
+    ]);
     swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
         include_str!("../swift/GlyphLinks.swift")
     ]);
@@ -1364,7 +1367,10 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let rows = selected.collects_menu_rows();
     let images = selected.archive_plan.images;
     swift_sources! { swift;
-        images && (rows || selected.status_items) => [include_str!("../swift/MenuSymbol.swift")];
+        images && (rows || selected.status_items) => [
+            include_str!("../swift/MenuSymbol.swift"),
+            exact_apple_tool::build::images::menu_picture_swift(rows && selected.menu_pictures)
+        ];
         rows && images => [include_str!("../../../apple/scene/MenuImage.swift")];
         rows && !images => ["func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n\
              @inline(__always) func preferMenuImage(_ item: NSMenuItem, informative: Bool) {}\n"];

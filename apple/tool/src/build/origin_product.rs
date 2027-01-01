@@ -309,9 +309,11 @@ pub(super) fn account_archive<'a>(
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         focus_pairs: hooks.focus_pairs,
+        control_events: hooks.control_events,
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
+        choice_keys: hooks.choice_keys,
         press_detail: hooks.press_detail,
         hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
@@ -368,7 +370,8 @@ pub(super) fn command(
         || hooks.context_events
         || hooks.hover_pointer
         || hooks.pointer_events
-        || hooks.access_focus;
+        || hooks.access_focus
+        || hooks.control_events;
     // Native controls also carry typography, including the line height for system gaps.
     let supported = (!needs_native || flags.contains(&"exact_native"))
         && (!(selected.system_spacing || selected.text_language || selected.text_line_ink)
@@ -408,6 +411,7 @@ pub(super) fn command(
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
+        (hooks.choice_keys, "-choices", "exact_choice_keys"),
         (
             hooks.apple_backdrop,
             "-apple-backdrop",
@@ -469,6 +473,11 @@ pub(super) fn command(
         ),
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
         (hooks.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
+        (
+            hooks.control_events,
+            "-control-events",
+            "exact_control_events",
+        ),
         (
             hooks.access_disabled,
             "-access-disabled",

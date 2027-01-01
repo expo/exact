@@ -30,7 +30,72 @@ extension ControlEnvironment {
   }
 }
 
+@MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
+@MainActor private func showKeyboardLook<T>(_: T) {}
+
+extension UIControl {
+  fileprivate func canActivate(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    if showsMenuAsPrimaryAction { return true }
+    guard let node = scene.node(id),
+      !allControlEvents.isDisjoint(with: [
+        .touchUpInside, self is UISwitch ? .valueChanged : .primaryActionTriggered,
+      ])
+    else { return false }
+    switch SceneKind(rawValue: node.kind) {
+    case .button, .pressable:
+      return node.flags & SceneFlag.fieldInput != 0 || scene.hasControlDestination(id)
+    default: return true
+    }
+  }
+
+  fileprivate func activateFromKeyboard() {
+    if opensButtonMenu(self) { return }
+    if showsMenuAsPrimaryAction {
+      if #available(iOS 17.4, *) {
+        performPrimaryAction()
+      } else {
+        _ = accessibilityActivate()
+      }
+    } else if let toggle = self as? UISwitch {
+      toggle.setOn(!toggle.isOn, animated: true)
+      toggle.sendActions(for: .valueChanged)
+      toggle.sendActions(for: .touchUpInside)
+    } else {
+      sendActions(
+        for: allControlEvents.contains(.primaryActionTriggered)
+          ? .primaryActionTriggered : .touchUpInside)
+    }
+  }
+}
+
 extension SessionView: ControlEnvironment {
+  override var keyCommands: [UIKeyCommand]? { controlCommands ?? super.keyCommands }
+
+  var controlCommands: [UIKeyCommand]? {
+    guard let scene = snapshot, let stop = focusedControl(scene) else { return nil }
+    let keys = keysForControl(scene, stop)
+    return keys.isEmpty ? nil : keys
+  }
+
+  func activationKeys(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand] {
+    guard let control = focusView(stop, scene), control.canActivate(scene, stop.id) else {
+      return []
+    }
+    return [" ", "\r"].map { input in
+      let key = UIKeyCommand(input: input, modifierFlags: [], action: #selector(activateControl))
+      key.wantsPriorityOverSystemBehavior = true
+      return key
+    }
+  }
+
+  @objc func activateControl(_ key: UIKeyCommand) {
+    guard let scene = snapshot, let stop = focusedControl(scene),
+      let control = focusView(stop, scene), control.canActivate(scene, stop.id)
+    else { return }
+    showKeyboardLook(self)
+    control.activateFromKeyboard()
+  }
+
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     preferredControl ?? super.preferredFocusEnvironments
   }
@@ -46,7 +111,7 @@ extension SessionView: ControlEnvironment {
   // A toolbar chooses its entry while the page may still be waiting for a key window.
   func focusCandidate(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
     let id = stop.id
-    guard scene.controlStop(id) == stop, !scene.inert(id),
+    guard scene.controlStop(id) == stop, !scene.inert(id), !unavailableChoice(scene, id),
       scene.acceptsTarget(id, generation: stop.generation), let view = views[id] as? UIControl,
       view.isEnabled, view.canBecomeFocused,
       !scene.focusPath(id).contains(where: scene.displayNone),
@@ -87,7 +152,11 @@ extension SessionView: ControlEnvironment {
   return host.focusControl(stop)
 }
 
-private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
+private func unavailableChoice<T>(_: T, _: UInt32) -> Bool { false }
+private func choiceReferencesChanged<T>(_: T) -> Bool { false }
+private func focusGrid(_: some UIView, _: Snapshot, _: UInt32, releasing: Bool) -> FocusGroup? {
+  nil
+}
 
 @MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> ControlRecovery {
   ControlRecovery(host, revision)
@@ -99,7 +168,10 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
 
   init(_ host: SessionView, _ revision: Revision) {
     guard let scene = host.snapshot, let stop = host.focusedControl(scene) else { return }
-    if revision.header.whole == 0 && revision.removals.isEmpty {
+    // A separate controller can release a group without changing the focused item's path.
+    let releasing =
+      choiceReferencesChanged(revision) && [.option, .treeitem].contains(scene.role(stop.id))
+    if !releasing && revision.header.whole == 0 && revision.removals.isEmpty {
       let path = Set(scene.focusPath(stop.id))
       guard
         revision.nodes.contains(where: { path.contains($0.node) })
@@ -107,7 +179,7 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
       else { return }
     }
     let group: FocusGroup
-    if let grid = focusGrid(host, scene, stop.id) {
+    if let grid = focusGrid(host, scene, stop.id, releasing: releasing) {
       group = grid
     } else {
       guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return }

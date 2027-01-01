@@ -665,7 +665,7 @@ fn check_node_features(
             id: "type-popover-command",
             span: site.map_or(Span::default(), |(_, span)| span),
             message: format!(
-                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web and Windows, `showPopover("reading", source="sentence")`."#
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, Windows and Linux, `showPopover("reading", source="sentence")`."#
             ),
         });
         error.file = site.map(|(file, _)| file.into());
@@ -956,11 +956,23 @@ fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-attr-value",
-        message: format!("`-exact-system` is the distance that SwiftUI puts between views, and `{target}` has none. Write a number or a token of the app's design: `gap=\"space.sm\" padding=\"space.md\"`."),
-        span,
-    }.into())
+    let message = match target {
+        "ios" | "macos" => return None,
+        "web" | "android" | "linux" | "windows" => format!(
+            "This plan needs pairwise `-exact-system` spacing. Rebuild from source for `{target}` to use fixed spacing."
+        ),
+        _ => format!(
+            r#"`{target}` cannot measure `-exact-system` spacing. Write a number or a design token such as `gap="space.sm"` or `padding="space.md"`."#
+        ),
+    };
+    Some(
+        contract_lower::LowerError {
+            id: "lower-attr-value",
+            message,
+            span,
+        }
+        .into(),
+    )
 }
 
 fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {

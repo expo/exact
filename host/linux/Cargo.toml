@@ -249,6 +249,10 @@ shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
 status-item = []
+# `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
+popover-actions = []
+# The same in a GTK window, with `popovertargetaction="show"`.
+popover-commands = ["context-menus", "popover-actions", "exact-core-engine/popover-show", "exact-linux-api/popover-commands"]
 # A status item in the panel of the desktop (LLP 1231.000 D15). It adds no dependency, so
 # the lock files of the provider SDK stay as they are.
 tray = ["desktop", "status-item", "kept-window", "exact-linux-api/tray"]
@@ -351,8 +355,10 @@ reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/d
 surfaces = ["desktop", "exact-linux-api/surfaces"]
 # The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
+# What each turn asks of a player of declared sounds, for a host that brings its own (LLP 1096 D13).
+sound-turns = ["dep:exact-sounds"]
 # The declared sounds of the app, which GStreamer plays (LLP 1096 D12).
-sounds = ["desktop", "exact-linux-api/sounds", "dep:exact-sounds", "dep:gstreamer", "dep:gstreamer-app"]
+sounds = ["desktop", "exact-linux-api/sounds", "sound-turns", "exact-sounds/player", "dep:gstreamer", "dep:gstreamer-app"]
 guest-trial = ["reader", "dep:getrandom", "exact-linux-api/bundled-page"]
 page-activities = ["vulkan-canvas", "guest-trial", "exact-linux-api/page-activities"]
 world-trial = ["desktop", "motion-answer"]

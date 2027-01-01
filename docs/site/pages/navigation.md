@@ -478,6 +478,8 @@ On Android, the system navigation buttons can have a different colour from the s
 
 On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
 
+If the Mac window opens with `host.macos.window.hiddenTitle: true`, put `navigationBar="clear"` on the detail page and a heading such as `h2 "Book"` in its `header`. The title appears in the same toolbar, at the same height. It follows the heading unless `head` supplies a title. A wordmark or a tab list keeps the title position. Back restores the previous page’s wordmark or hidden title.
+
 Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:
@@ -786,6 +788,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
 - `rel="search"` marks one tab as the search tab on iOS 18 and later. On the web, Linux and Windows, which draw the row as you wrote it, that tab looks and works like the others. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
+- On a web page, a `button role="tab"` accepts `rel=""`, `rel="search"` and `rel="search action"`. The words can come in either order. Case and repetition make no difference. The HTML button omits `rel`. A link keeps its link types.
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS. There or on a `tab`, it also removes the line that Android draws under the selected tab, as a border of your own does.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
