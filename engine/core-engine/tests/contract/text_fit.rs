@@ -700,3 +700,42 @@ fn only_a_named_look_links_a_shrinking_title() {
         assert_eq!(exact_core_plan::shrinking_titles(&plan), links, "{view}");
     }
 }
+
+#[test]
+fn scroll_reaches_the_last_line_at_the_fit_limit() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state high = 48
+  action grow:
+    high = 144
+  view:
+    column:
+      button "Grow" testId="grow" press=grow
+      scroll testId="panel" height=high:
+        text "abcdefghi-abcdefghi-abcdefghi-abcdefghij" testId="card" font-size=24 min-height=high flex-shrink=0 text-fit="shrink 75%"
+"#,
+    )
+    .unwrap();
+    let panel = find(&mut engine, "panel").unwrap();
+    let card = find(&mut engine, "card").unwrap();
+    // Forty characters take four lines at 18 in 90 points, or two at 24 in 320.
+    for (width, size, height) in [(90., 18., 72.), (320., 24., 48.), (90., 18., 72.)] {
+        assert_eq!(
+            engine.resize(super::super::sample(width)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(find(&mut engine, "card"), Some(card));
+        assert_eq!(drawn(&mut engine, &scene, "card"), (size, [width, height]));
+        let extent = scene
+            .row::<exact_scene::ScrollExtent>(panel)
+            .map_or(0., |row| row.0.height);
+        assert_eq!(extent, if height > 48. { height } else { 0. });
+    }
+    super::assert_scroll_end(&mut engine, panel, 24.);
+    let node = find(&mut engine, "grow").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(drawn(&mut engine, &scene, "card"), (24., [90., 144.]));
+}

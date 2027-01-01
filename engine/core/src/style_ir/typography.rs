@@ -286,7 +286,8 @@ impl ComputedStyle {
         self.measurement_typography() == other.measurement_typography()
             && self.text_fit() == other.text_fit()
             // Two line heights that agree at the authored size can differ at a smaller one.
-            && (self.text_fit().is_none() || self.text.start == other.text.start)
+            && (self.text_fit().is_none()
+                || self.text.start == other.text.start && self.limits[0][1] == other.limits[0][1])
     }
 
     #[cfg(exact_typography)]

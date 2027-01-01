@@ -12,8 +12,8 @@ const holder=text=>text.parentElement??text;
 // What the size depends on: the box, and what the text inherits.
 function room(text){
   if(!text.getClientRects().length)return '';
-  const {width,height}=getComputedStyle(text),around=getComputedStyle(holder(text));
-  return [width,height,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
+  const {width,height,minHeight}=getComputedStyle(text),around=getComputedStyle(holder(text));
+  return [width,height,minHeight,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
     around.fontStyle,around.lineHeight,around.letterSpacing,around.whiteSpace,around.overflowWrap,limit(around)].join();
 }
 const limit=style=>style.getPropertyValue('--exact-text-fit');
@@ -76,7 +76,10 @@ function fit(text){
     return size;
   };
   // The parent sizes the box by the text that fits its width. Then the height of the box counts.
-  draw(largest(draw(largest(most,'Infinity')),style.height));
+  const wide=draw(largest(most,'Infinity'));
+  // A positive minimum gives the lines a target even when the box can grow past it.
+  const target=style.minHeight.endsWith('px')&&parseFloat(style.minHeight);
+  draw(largest(wide,target||style.height));
   for(const copy of copies)copy.remove();
 }
 function refit(texts){
@@ -94,11 +97,12 @@ function observe(){
     sizes.observe(holder(text));
   }else known.delete(text);
 }
-function find(){
+// A function declaration in a classic script would replace window.find.
+const find=()=>{
   const added=[...root.querySelectorAll('[data-exact-text-fit]')].filter(text=>!known.has(text));
   for(const text of added)known.set(text,'');
   refit(added);
-}
+};
 function change(rows){
   const texts=new Set();
   for(const {type,target} of rows){

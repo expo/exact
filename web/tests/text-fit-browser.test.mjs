@@ -246,3 +246,33 @@ test('a font that finishes loading changes the size in a fixed box', () => open(
   await frames(page);
   expect(await size(page, 'word')).toBe(28);
 }));
+
+test('a fitted paragraph grows past the panel at its limit and refits on resize', () => open('panel', `component App:
+  view:
+    scroll testId="panel" height=96 width="100%":
+      text ${JSON.stringify(long + '\nLast line')} testId="card" white-space="pre-wrap" user-select="text" font-size=24 min-height=96 flex-shrink=0 text-fit="shrink 75%"
+`, [], async page => {
+  await page.getByTestId('card').evaluate(node => getSelection().selectAllChildren(node));
+  for (const width of [140, 1100, 140]) {
+    await page.setViewportSize({ width, height: 400 });
+    await frames(page);
+    const narrow = width === 140;
+    expect(await size(page, 'card')).toBe(narrow ? 18 : 24);
+    expect(await page.evaluate(() => getSelection().toString())).toBe(long + '\nLast line');
+    const panel = page.getByTestId('panel');
+    expect(await panel.evaluate(node => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollTop > 0;
+    })).toBe(narrow);
+    expect(await page.getByTestId('card').evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const panel = node.parentElement.getBoundingClientRect();
+      return range.getBoundingClientRect().bottom <= panel.bottom + 1;
+    })).toBe(true);
+  }
+  expect(await page.evaluate(() => {
+    getSelection().removeAllRanges();
+    return [window.find('Last line'), window.find('Last line')];
+  })).toEqual([true, false]);
+}));
