@@ -20,6 +20,7 @@ exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
 exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","pull-refresh","transfers","account","script","data-actor","script-app-code","providers","query-motion","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","popover-commands","collections","reader","surfaces","videos","sounds","event-streams","socket-streams","pasted"] }
+if-addrs = { version = "0.16", features = ["link-local"] }
 same-file = "1"
 tempfile = "3"
 url = "2"
@@ -55,6 +56,7 @@ exact-library-build = { path = "../app-library/build" }
 exact-macos = { path = "../host/macos" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-plan = { path = "../plan" }
+exact-plan-analysis = { path = "../plan/analysis" }
 exact-schema = { path = "../kernel/schema" }
 exact-vector = { path = "../vector" }
 exact-windows-api = { path = "../host/windows/api", features = ["picture-cache", "modules", "script", "app-code", "script-app-code", "pull-refresh", "share", "sounds", "surfaces", "video"] }
