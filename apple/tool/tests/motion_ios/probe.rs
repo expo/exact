@@ -509,6 +509,12 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
 
+    let repeated = include_str!("RepeatedEntries.swift");
+    let pulse = |ms| anim_op("pulse", ms, 0., 1., 0, 0, false, 0., 1.);
+    let single = wire(&[pulse(10000.)], &[]);
+    let pair = wire(&[pulse(200.), pulse(10000.)], &[]);
+    let short = wire(&[pulse(100.)], &[]);
+    let long_first = wire(&[pulse(10000.), pulse(100.)], &[]);
     let midpoints = super::list_midpoints();
     let harness = format!(
         r#"import Foundation
@@ -516,6 +522,7 @@ import QuartzCore
 import UIKit
 
 {mock_scene}
+{repeated}
 {route_motion}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
@@ -1115,6 +1122,12 @@ func runProbe() {{
   let entryEnd = Date().addingTimeInterval(5)
   while entries.isEmpty && Date() < entryEnd {{ RunLoop.main.run(mode: .default, before: entryEnd) }}
   check(entries == [true], "the entry must finish once, got \(entries)")
+  let rows = ["single": {single:?}, "pair": {pair:?}, "short": {short:?}, "longFirst": {long_first:?}]
+  checkRepeatedEntries(session, entryId) {{ name in
+    beginMotionResults(session)
+    snap.keyframeWires[entryId] = rows[name].map {{ Array($0.utf8) }}
+    session.syncMotionApply([entryId])
+  }}
   session.layers.removeValue(forKey: entryId)
   entryPaint.removeFromSuperlayer()
   entry.removeFromSuperview()

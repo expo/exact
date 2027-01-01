@@ -25,11 +25,13 @@
   }
 }
 
+@inline(__always) func watchesEntries(_: SessionView) -> Bool { true }
+
 @MainActor func watchEntry(
-  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String,
-  _ reattaching: @autoclosure () -> Bool
+  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation?, _ track: String,
+  _ reattaching: Bool
 ) {
-  watchMotion(host, id, animation, track, reattaching())
+  watchMotion(host, id, animation, track, reattaching)
 }
 
 @MainActor func macExitResult(_ host: SessionView, _ id: UInt32) -> (Bool) -> Void {

@@ -5,6 +5,10 @@ import UIKit
   static let token = MotionHostAssocKey()
 }
 
+@inline(__always) private func watchMotion(
+  _: some UIView, _: UInt32, _: CAAnimation?, _: @autoclosure () -> String, _: Bool, _: String
+) {}
+
 private let pressDuration: CFTimeInterval = 0.12
 private let pressEaseOutTiming = CAMediaTimingFunction(name: .easeOut)
 
@@ -949,7 +953,8 @@ final class MotionHost: NSObject {
       let outcome = attachSingleKeyframeSpec(
         spec, index: idx, initialLocalTime: time, nodeId: id, runToken: state.runToken,
         layers: layers, bgLayer: backgroundLayer, basis: basis, restingBg: background,
-        isDark: isDark, isExit: false, reattaching: reattaching)
+        isDark: isDark, isExit: false,
+        observe: { watchMotion(session, id, $0, enterSpecs.entryKey(idx), reattaching, $1) })
       let holdsPose: Bool
       switch outcome {
       case .running(let added):
@@ -960,6 +965,7 @@ final class MotionHost: NSObject {
         state.keys.append(contentsOf: added)
         holdsPose = spec.fillsBefore
       case .completedImmediately:
+        if reattaching { watchMotion(session, id, nil, enterSpecs.entryKey(idx), true, "") }
         state.completedSpecs.insert(idx)
         holdsPose = spec.fillsAfter
       case .paused:
@@ -974,6 +980,7 @@ final class MotionHost: NSObject {
       return true
     }
 
+    var prior: AnimState?
     if var existing = animStates[id] {
       existing.parentId = parentId
       existing.lastWire = wire
@@ -1123,6 +1130,11 @@ final class MotionHost: NSObject {
         }
         existing.committedPose = preSupersedePose
       }
+      if sameStart, existing.generation == gen, existing.lastViewLayerId == viewLayerId,
+        !reduced, !existing.reducedMotion
+      {
+        prior = existing
+      }
       clearEnterAnimations(existing, id: id, on: session)
     }
 
@@ -1147,8 +1159,19 @@ final class MotionHost: NSObject {
       let layers = targetLayers()
       let background = restingBackgroundColor(for: id, view: view, on: session)
       for idx in enterSpecs.indices {
+        var elapsed = now - attachedAt
+        var resumes = false
+        if let prior, let old = enterSpecs.predecessor(idx, in: prior.enterSpecs) {
+          if start == nil {
+            let began = prior.specStartTimes[old] ?? begin(prior, at: now)
+            elapsed = prior.pausedTimes[old] ?? max(0, now - began)
+            state.specStartTimes[idx] = now - elapsed
+            if enterSpecs[idx].paused { state.pausedTimes[idx] = elapsed }
+          }
+          resumes = !prior.enterSpecs[old].paused && !prior.enterSpecs[old].infinite
+        }
         _ = attach(
-          idx, at: now - attachedAt, to: &state, layers: layers,
+          idx, at: elapsed, reattaching: resumes, to: &state, layers: layers,
           backgroundLayer: primaryBg,
           basis: rest, background: background)
       }

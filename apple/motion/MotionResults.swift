@@ -8,7 +8,12 @@ import QuartzCore
   private static let key = unsafeBitCast(MotionResults.self, to: UnsafeRawPointer.self)
   var ticket: UInt32 = 0
   var groups: [UInt32: MotionGroup] = [:]
-  private var keyframes: [String: MotionStop] = [:]
+  private struct Track: Hashable {
+    let id: UInt32
+    let entry: String
+    let property: String
+  }
+  private var keyframes: [Track: MotionStop] = [:]
 
   static func of(_ host: SessionView) -> MotionResults {
     if let current = objc_getAssociatedObject(host, key) as? MotionResults { return current }
@@ -34,10 +39,17 @@ import QuartzCore
     keyframes = keyframes.filter { $0.value.end != nil }
   }
 
-  /// A host plays the rest of a keyframe track again when its element takes a new size. The
-  /// answer stays with the update that started the track.
-  func watch(_ id: UInt32, _ animation: CAAnimation, _ track: String, resumes: Bool) {
-    let key = "\(id).\(track)"
+  /// Resizing or retiming keeps the original answer. A past end has no replacement animation.
+  func watch(
+    _ id: UInt32, _ animation: CAAnimation?, _ entry: String, resumes: Bool, property: String
+  ) {
+    guard let animation else {
+      for (key, stop) in keyframes where key.id == id && key.entry == entry {
+        stop.release()?(true)
+      }
+      return
+    }
+    let key = Track(id: id, entry: entry, property: property)
     let held = resumes ? keyframes[key]?.release() : nil
     let stop = MotionStop(animation, held ?? group(id).start())
     animation.delegate = stop
@@ -114,9 +126,10 @@ private final class MotionStop: NSObject, CAAnimationDelegate {
 }
 
 @MainActor func watchMotion(
-  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String, _ resumes: Bool
+  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation?, _ track: @autoclosure () -> String,
+  _ resumes: Bool, _ property: String = ""
 ) {
-  MotionResults.of(host).watch(id, animation, track, resumes: resumes)
+  MotionResults.of(host).watch(id, animation, track(), resumes: resumes, property: property)
 }
 
 @MainActor func beginMotionResults(_ host: SessionView) {

@@ -492,7 +492,8 @@ extension MotionHost: AppleKeyframeTracks {
   func attachSingleKeyframeSpec(
     _ spec: MotionAnimSpec, index idx: Int, initialLocalTime: Double, nodeId: UInt32,
     runToken: UInt64, layers: [CALayer], bgLayer: CALayer, basis: KeyframeBasis,
-    restingBg: CGColor?, isDark: Bool, isExit: Bool, reattaching: Bool = false,
+    restingBg: CGColor?, isDark: Bool, isExit: Bool,
+    observe: (CAAnimation, String) -> Void = { _, _ in },
     exitDelayDelegate: CAAnimationDelegate? = nil
   ) -> AttachSpecOutcome {
     if spec.stops.isEmpty { return .none }
@@ -564,9 +565,7 @@ extension MotionHost: AppleKeyframeTracks {
         anim.delegate = exitDelayDelegate
       }
       let key = "exact.keyframe.\(idx).delay"
-      if !isExit, let session {
-        watchMotion(session, nodeId, anim, key, reattaching)
-      }
+      observe(anim, "delay")
       target.add(anim, forKey: key)
       delayedKeys.append(key)
       return .delayedZeroActive(delayedKeys)
@@ -599,9 +598,7 @@ extension MotionHost: AppleKeyframeTracks {
           anim.delegate = MotionCompletionDelegate(
             host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
         }
-        if !isExit && !spec.infinite && li == 0, let session {
-          watchMotion(session, nodeId, anim, key, reattaching)
-        }
+        if !spec.infinite && li == 0 { observe(anim, path) }
         target.add(anim, forKey: key)
       }
       if !targets.isEmpty { addedKeys.append(key) }
@@ -818,10 +815,6 @@ extension MotionHost: AppleKeyframeTracks {
 }
 
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
-
-@inline(__always) private func watchMotion(
-  _: some UIView, _: UInt32, _: CAAnimation, _: String, _: Bool
-) {}
 
 @MainActor func refreshScopedPress(_ session: SessionView, _ id: UInt32) {
   MotionHost.attached(to: session)?.refreshPressColor(id, on: session)
