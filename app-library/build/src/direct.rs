@@ -514,6 +514,49 @@ pub(crate) fn return_record_of(schema: &TableSchema) -> Option<Vec<ReturnField>>
         .collect()
 }
 
+// A decoder has one fixed signature. The compilers check the generated
+// call against the definition. Its byte spans occupy the same argument and
+// result slots as strings, with a distinct digest and no UTF-8 conversion.
+pub(crate) fn decoder() -> DirectFunction {
+    DirectFunction {
+        name: exact_library_abi::IMAGE_DECODER.into(),
+        params: vec![
+            DirectParam::String,
+            DirectParam::Number,
+            DirectParam::Number,
+        ],
+        ret: DirectReturn::String,
+    }
+}
+
+pub use exact_library_abi::IMAGE_DIGEST;
+
+/// Decoder exports are local to a library. Only the image worker calls them.
+pub fn image_decoders(
+    app: &Path,
+    host: crate::Host,
+) -> Result<Vec<(crate::Language, PathBuf)>, String> {
+    let mut result = Vec::new();
+    for (lang, file) in crate::detect_all_for(app, host)? {
+        if !lang.supports_direct()
+            || !fs::read_to_string(&file)
+                .map_err(|e| e.to_string())?
+                .contains(exact_library_abi::IMAGE_DECODER)
+        {
+            continue;
+        }
+        let surface = inspect_lang(file.parent().unwrap(), lang)?;
+        if surface
+            .functions
+            .iter()
+            .any(|f| f.name == exact_library_abi::IMAGE_DECODER)
+        {
+            result.push((lang, file));
+        }
+    }
+    Ok(result)
+}
+
 pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
     let langs = crate::detect_all(app)?;
@@ -554,6 +597,9 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
             .zip(surface.fallible)
             .zip(owned_iter)
         {
+            if func.name == exact_library_abi::IMAGE_DECODER {
+                continue;
+            }
             if let Some(prev) = seen.insert(func.name.clone(), *lang) {
                 return Err(format!(
                     "{} and {} both export direct function `{}`. Remove it from one of them.",
@@ -674,6 +720,12 @@ fn inspect_sources_with_shapes(
         (Vec::new(), Vec::new(), Vec::new());
 
     for name in &decl.direct {
+        if name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         if is_reserved_direct_fn_name(name) {
             return Err(sig_err(
                 name,

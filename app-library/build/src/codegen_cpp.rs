@@ -1236,6 +1236,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(out, "        bool a{i} = args[{i}].boolean != 0; \\");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                call_args.push(format!("args[{i}].bytes"));
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -1268,6 +1271,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let write_ret = |val_expr: &str| -> String {
         match &f.ret {
             DirectReturnIr::Unit => format!("(void)({val_expr});"),
+            DirectReturnIr::String if f.decoder() => format!(
+                "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_bytes bytes_{{ rv_.data(), rv_.size() }}; if (!exact_bytes_into_direct_view_(bytes_, &view_)) return EXACT_ERR_INVALID; memcpy(out, &view_, sizeof(exact_view));"
+            ),
             DirectReturnIr::String => format!(
                 "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_str sv_{{ rv_.data(), rv_.size() }}; if (!exact_str_into_direct_view_(sv_, &view_)) return EXACT_ERR_UTF8; memcpy(out, &view_, sizeof(exact_view));"
             ),

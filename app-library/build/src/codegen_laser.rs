@@ -1285,6 +1285,9 @@ fn emit_direct_door(out: &mut String, f: &DirectFnIr) {
     }
     match &f.ret {
         DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("\treturn exact_lsr_direct_ret_bytes(res)\n\n");
+        }
         DirectReturnIr::String => {
             out.push_str("\treturn exact_lsr_direct_ret_str(res)\n\n");
         }

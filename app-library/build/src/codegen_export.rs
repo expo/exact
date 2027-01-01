@@ -433,6 +433,10 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
                 )
             }
             DirectReturnIr::Unit => ("()".to_owned(), "let _ = v".to_owned()),
+            DirectReturnIr::String if func.decoder() => (
+                "::std::vec::Vec<u8>".to_owned(),
+                "unsafe { out.cast::<::exact_app::abi::View>().write(::exact_app::slab::bytes_into_direct_view(v)) }".to_owned(),
+            ),
             DirectReturnIr::String => (
                 "::std::string::String".to_owned(),
                 "unsafe { out.cast::<::exact_app::abi::View>().write(::exact_app::slab::string_into_direct_view(v)) }"
@@ -482,6 +486,11 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr) {
                         "                let a{i} = unsafe {{ (*args.add({i})).boolean != 0 }};"
                     )
                     .unwrap();
+                }
+                DirectParamIr::String if func.decoder() => {
+                    param_tys.push("&'a [u8]".into());
+                    lts.push("'a".to_owned());
+                    writeln!(reads, "                let a{i} = unsafe {{ ::exact_app::slab::read_bytes_arg(&(*args.add({i})).bytes) }}?;").unwrap();
                 }
                 DirectParamIr::String => {
                     let lt = format!("'a{}", lts.len());

@@ -265,6 +265,7 @@ fn jni_direct_signature(f: &DirectFnIr) -> String {
         match p {
             DirectParamIr::Number => sig.push('D'),
             DirectParamIr::Bool => sig.push('Z'),
+            DirectParamIr::String if f.decoder() => sig.push_str("[B"),
             DirectParamIr::String => sig.push_str("Ljava/lang/String;"),
             DirectParamIr::Table { owned, .. } => {
                 if *owned {
@@ -325,6 +326,10 @@ fn emit_c_direct_trampoline(out: &mut String, idx: usize, f: &DirectFnIr) {
                     out,
                     "    jboolean a{i} = args[{i}].boolean != 0 ? JNI_TRUE : JNI_FALSE;"
                 );
+                jni_args.push(format!("a{i}"));
+            }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(out, "    if (args[{i}].bytes.length > INT32_MAX) {{ rc = -2; goto done; }}\n    jbyteArray a{i} = (*env)->NewByteArray(env, (jsize)args[{i}].bytes.length);\n    if (clear_if_exception(env) || !a{i}) {{ rc = -1; goto done; }}\n    if (args[{i}].bytes.length) (*env)->SetByteArrayRegion(env, a{i}, 0, (jsize)args[{i}].bytes.length, (const jbyte *)args[{i}].bytes.data);\n    if (clear_if_exception(env)) {{ rc = -1; goto done; }}");
                 jni_args.push(format!("a{i}"));
             }
             DirectParamIr::String => {

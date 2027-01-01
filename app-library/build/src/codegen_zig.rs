@@ -782,6 +782,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(out, "    const a{i} = args[{i}].boolean != 0;");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(out, "    const a{i} = args[{i}].bytes.slice();");
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -828,6 +831,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let _ = writeln!(out, "    {res_binding} res = {call_expr};");
     match &f.ret {
         DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n    dst.* = exact.bytesIntoDirectView(res) catch return exact.slab.ERR_INVALID;\n");
+        }
         DirectReturnIr::String => {
             out.push_str(
                 "    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n\

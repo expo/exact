@@ -233,6 +233,13 @@ pub(crate) fn inspect_swift_direct(
     let mut all_labels = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
+        if fn_name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            all_labels.push(vec![None; 3]);
+            continue;
+        }
         let sig = find_swift_fn_signature(&clean, fn_name).ok_or_else(|| {
             format!(
                 "app.swift names direct function `{fn_name}` in exactExport, but defines no top-level `func {fn_name}(...)`."

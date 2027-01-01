@@ -1329,6 +1329,10 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
                 params.push(format!("p{i}: bool"));
                 args.push(format!("p{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                params.push(format!("p{i}: [u8]"));
+                args.push(format!("p{i}"));
+            }
             DirectParamIr::String => {
                 params.push(format!("p{i}: [u8]"));
                 let _ = writeln!(
@@ -1388,6 +1392,9 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
     }
     match &f.ret {
         DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("        exact.direct_ret_bytes(res)\n    }\n}\n\n");
+        }
         DirectReturnIr::String => {
             out.push_str("        exact.direct_ret_str(res)\n    }\n}\n\n");
         }

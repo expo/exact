@@ -219,6 +219,12 @@ pub(crate) fn inspect_c_direct(
     let mut owned_table_params = Vec::with_capacity(decl.direct.len());
 
     for name in &decl.direct {
+        if name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         if is_reserved_direct_fn_name(name) {
             return Err(sig_err(
                 name,

@@ -575,7 +575,11 @@ pub fn build(
         };
         direct_functions.push(DirectFnIr {
             name: func.name.clone(),
-            digest: func.digest(),
+            digest: if func.name == exact_library_abi::IMAGE_DECODER {
+                exact_library_abi::IMAGE_DIGEST.to_owned()
+            } else {
+                func.digest()
+            },
             params,
             ret,
             fallible,
@@ -970,4 +974,10 @@ fn build_source(
         scalar_count,
         table_count,
     })
+}
+
+impl DirectFnIr {
+    pub(crate) fn decoder(&self) -> bool {
+        self.digest == exact_library_abi::IMAGE_DIGEST
+    }
 }

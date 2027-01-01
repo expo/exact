@@ -642,3 +642,29 @@ fn direct_owners_distinguish_two_libraries_in_the_same_language() {
     assert_eq!(surface.functions.len(), 2);
     assert_ne!(surface.owners[0], surface.owners[1]);
 }
+
+#[test]
+fn picture_decoders_are_private_to_each_library() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"packages":["local/dots","local/lines"]}"#,
+    )
+    .unwrap();
+    for name in ["dots", "lines"] {
+        let dir = app.join("modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("module.contract"),
+            "module:\n  read name() -> string\n",
+        )
+        .unwrap();
+        fs::write(dir.join("app.rs"), "exact_app::export!(direct: decodeImage);\nfn decodeImage(file: &[u8], w: f64, h: f64) -> Vec<u8> { Vec::new() }\n").unwrap();
+        assert_eq!(
+            inspect_lang(&dir, crate::Language::Rust).unwrap().functions[0].name,
+            "decodeImage"
+        );
+    }
+    assert!(inspect(app).unwrap().functions.is_empty());
+}

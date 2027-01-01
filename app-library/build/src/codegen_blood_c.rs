@@ -509,6 +509,10 @@ fn emit_bridge_direct_c(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(out, "    bool a{i} = args[{i}].boolean != 0;");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                call_args.push(format!("args[{i}].bytes.data"));
+                call_args.push(format!("args[{i}].bytes.length"));
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,

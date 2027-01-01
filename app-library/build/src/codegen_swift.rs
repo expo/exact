@@ -1288,6 +1288,9 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
             DirectParamIr::Bool => {
                 let _ = writeln!(out, "  let a{i} = args[{i}].boolean != 0");
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(out, "  let a{i} = UnsafeBufferPointer(start: args[{i}].bytes.data, count: args[{i}].bytes.length)");
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -1336,6 +1339,12 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
 
     match &f.ret {
         DirectReturnIr::Unit => {}
+        DirectReturnIr::String if f.decoder() => {
+            let _ = writeln!(
+                out,
+                "{indent}out.storeBytes(of: intoDirectBytesView(rv), as: exact_view.self)"
+            );
+        }
         DirectReturnIr::String => {
             let _ = writeln!(
                 out,

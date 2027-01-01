@@ -114,6 +114,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         match p {
             DirectParamIr::Number => sig_params.push(format!("p{i}: Double")),
             DirectParamIr::Bool => sig_params.push(format!("p{i}: Boolean")),
+            DirectParamIr::String if f.decoder() => sig_params.push(format!("p{i}: ByteArray")),
             DirectParamIr::String => sig_params.push(format!("p{i}: String")),
             DirectParamIr::Table { owned, .. } => {
                 if *owned {
@@ -241,6 +242,11 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         DirectReturnIr::Unit => {
             out.push_str("            0\n");
         }
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str(
+                "            outMeta[0] = 0L\n            outMeta[1] = 0L\n            rv\n",
+            );
+        }
         DirectReturnIr::String => {
             out.push_str(
                 "            outMeta[0] = 0L\n\
@@ -336,6 +342,12 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
             DirectParamIr::Bool => {
                 let _ = writeln!(out, "        val a{i} = WasmDirect.readBool(argsPtr, {i})");
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(
+                    out,
+                    "        val a{i} = WasmDirect.readBytes(argsPtr, {i}) ?: return EXACT_ERR_UTF8"
+                );
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -400,6 +412,12 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
         }
         DirectReturnIr::Unit => {
             out.push_str("        0\n");
+        }
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str(
+                "        if (!WasmDirect.writeBytes(outPtr, rv)) return EXACT_ERR_INVALID\n\
+                 \x20       0\n",
+            );
         }
         DirectReturnIr::String => {
             out.push_str(

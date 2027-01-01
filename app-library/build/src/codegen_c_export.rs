@@ -331,6 +331,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
             DirectReturnIr::Unit => "void".to_owned(),
             DirectReturnIr::Number => "double".to_owned(),
             DirectReturnIr::Bool => "bool".to_owned(),
+            DirectReturnIr::String if f.decoder() => "exact_bytes".to_owned(),
             DirectReturnIr::String => "exact_str".to_owned(),
             DirectReturnIr::Record { name, .. } => c_type_name(name),
             DirectReturnIr::Table { record, .. } => format!("{}Table", c_type_name(record)),
@@ -378,6 +379,10 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
                     sig_params.push("bool".into());
                     writeln!(reads, "        bool a{i} = args[{i}].boolean != 0; \\").unwrap();
                 }
+                DirectParamIr::String if f.decoder() => {
+                    sig_params.push("exact_bytes".into());
+                    writeln!(reads, "        exact_bytes a{i} = args[{i}].bytes; \\").unwrap();
+                }
                 DirectParamIr::String => {
                     sig_params.push("exact_str".into());
                     writeln!(
@@ -390,6 +395,9 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, paired_with_sources: bool) {
         }
         let write_out = match &f.ret {
             DirectReturnIr::Unit => format!("{cleanups}return 0; \\"),
+            DirectReturnIr::String if f.decoder() => format!(
+                "exact_view view_; if (!exact_bytes_into_direct_view_(result_, &view_)) return EXACT_ERR_INVALID; {cleanups}memcpy(out, &view_, sizeof(view_)); return 0; \\"
+            ),
             DirectReturnIr::String => format!(
                 "exact_view view_; \\\n        \
                  if (!exact_str_into_direct_view_(result_, &view_)) {{ {cleanups}return EXACT_ERR_UTF8; }} \\\n        \

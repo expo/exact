@@ -11,6 +11,7 @@ doctest = false
 bench = false
 
 [dependencies]
+exact-library-abi = { path = "../abi" }
 cc = "1"
 contract-syntax = { path = "../../contract/syntax" }
 exact-grants = { path = "../../grants" }
@@ -30,7 +31,6 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
-exact-library-abi = { path = "../abi" }
 exact-library-carrier = { path = "../carrier" }
 exact-slab = { path = "../slab", features = ["plan", "test-golden"] }
 libloading = "0.8"

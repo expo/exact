@@ -235,6 +235,12 @@ pub(crate) fn inspect_blood_direct(
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
+        if fn_name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         let (params_raw, ret_raw, is_fallible) =
             find_blood_fn_signature(app_blood, fn_name).ok_or_else(|| {
                 format!(
