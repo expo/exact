@@ -362,6 +362,22 @@ fn seeded_program_transfer_catch_and_refusals() {
             companions: Vec::new(),
             initial_value: None,
         }),
+        GestureProgram::Single(SingleProgram {
+            node: 1,
+            property: Property::Translate,
+            channel: InputChannel::PanY,
+            input_scale: 1.0,
+            bounds: TransferBounds::Unbounded,
+            release: ReleaseRule::ReturnToRest,
+            spring: None,
+            scroll: ScrollPolicy::BlockScroll,
+            knee_percent: None,
+            press_ends_at_knee: false,
+            follow_y: true,
+            haptics: Vec::new(),
+            companions: Vec::new(),
+            initial_value: None,
+        }),
         // Degenerate companion RangeMap (in_min == in_max)
         GestureProgram::Single(SingleProgram {
             node: 1,

@@ -1101,6 +1101,7 @@ fn curved_swipe_keeps_horizontal_ownership_and_decisions() {
     use PointerPhase::*;
     for (option, first, x, end, action) in [
         ("", (20., 0.), 60., Up, None),
+        ("", (20., 0.), 60., Cancel, None),
         (", follow=both", (0., 20.), 95., Up, None),
         (", follow=both", (20., 0.), 60., Up, None),
         (
@@ -1161,6 +1162,9 @@ fn curved_swipe_keeps_horizontal_ownership_and_decisions() {
                 .collect::<Vec<_>>(),
             action.into_iter().collect::<Vec<_>>()
         );
+        if option.is_empty() && end == Cancel {
+            assert_eq!(engine.value(1, Property::Translate), Some(Value::ZERO));
+        }
         if expected.y != 0. {
             engine.advance(0.22).unwrap();
             let returning = engine.value(1, Property::Translate).unwrap();
@@ -1214,4 +1218,26 @@ fn curved_swipe_keeps_the_first_contact_and_retunes_only_x() {
     rt.step(point(1, Cancel, 190., 210., 0.07), &mut engine)
         .unwrap();
     assert_eq!(engine.value(1, Property::Translate), Some(Value::ZERO));
+}
+
+#[test]
+fn curved_swipe_refuses_to_switch_axes_during_a_hold() {
+    use PointerPhase::*;
+    let x = "swipe(both, follow=x)";
+    let both = "swipe(both, follow=both)";
+    for (from, to, y) in [(both, x, 130.), (x, both, 0.)] {
+        let mut engine = Engine::new();
+        seed_all(&mut engine, 1, None);
+        let mut rt = GestureRuntime::new();
+        rt.register_dsl(1, from).unwrap();
+        let sample = |phase, x, y, t| PointerSample::new(1, phase, x, y, t);
+        rt.step_down(sample(Down, 0., 0., 0.), &[1], &mut engine)
+            .unwrap();
+        rt.step(sample(Move, 20., 0., 0.01), &mut engine).unwrap();
+        rt.step(sample(Move, 60., 120., 0.02), &mut engine).unwrap();
+        let changed = rt.retune(1, from, to);
+        rt.step(sample(Move, 65., 130., 0.03), &mut engine).unwrap();
+        assert_eq!(engine.value(1, Property::Translate).unwrap().y, y, "{from}");
+        assert!(!changed);
+    }
 }

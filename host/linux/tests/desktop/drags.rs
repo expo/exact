@@ -117,9 +117,13 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool, travel: i32) {
     let title = format!("{name}-{}", std::process::id());
     stage.state.window.set_title(Some(&title));
     stage.wait();
-    let gestured = |n: &&Native| n.rest.is_some();
-    let card = stage.state.widgets.values().find(gestured).unwrap();
-    let card = card.widget.clone();
+    let (&target, native) = stage
+        .state
+        .widgets
+        .iter()
+        .find(|(_, n)| n.rest.is_some())
+        .unwrap();
+    let card = native.widget.clone();
     let bounds = stage
         .state
         .fixed
@@ -186,7 +190,16 @@ fn follow_the_pointer(source: &str, name: &str, stays: bool, travel: i32) {
         drag.reset();
         if travel != 0 && card.settings().is_gtk_enable_animations() {
             assert_ne!(top(), home);
-            settle();
+            // Interrupt before the first tick, while the mark is still at half travel.
+            assert!(stage.widget().opacity() > 0.);
+            let parent = card.parent().and_downcast::<Fixed>().unwrap();
+            native.rest.as_ref().unwrap().interrupt(
+                &parent,
+                &card,
+                target,
+                Some(&stage.player.dragged()),
+            );
+            assert_eq!(stage.widget().opacity(), 0.);
         }
         stage.wait();
         assert_eq!((left(), stage.widget().opacity()), (0., 0.), "cancelled");

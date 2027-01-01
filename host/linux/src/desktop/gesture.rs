@@ -78,6 +78,12 @@ pub(super) struct Held {
     pub swipe: Option<f64>,
 }
 
+impl Drop for Rest {
+    fn drop(&mut self) {
+        self.stop_return();
+    }
+}
+
 impl Rest {
     pub fn new(origin: Origin) -> Self {
         Self {
@@ -121,6 +127,21 @@ impl Rest {
             return true;
         }
         false
+    }
+
+    pub fn interrupt(
+        &self,
+        parent: &Fixed,
+        widget: &Widget,
+        target: Target,
+        follow: Option<&motion::Dragged>,
+    ) {
+        if self.stop_return() {
+            self.show(parent, widget);
+            if let Some(follow) = follow {
+                follow(target, self.origin().pose.offset.map(f64::from), 0.);
+            }
+        }
     }
 
     pub fn hold(&self, held: Option<Held>) {
@@ -209,6 +230,7 @@ impl Drag {
     }
 
     fn finish(&mut self, rest: &Rc<Rest>, parent: &Fixed, widget: &Widget) {
+        rest.stop_return();
         let target = self.target;
         let key = u64::from(target.node);
         let translate = exact_motion::Property::Translate;
@@ -226,8 +248,11 @@ impl Drag {
         let runtime = std::mem::take(&mut self.runtime);
         let follow = self.follow.take();
         let start = std::time::Instant::now();
-        let shown = rest.clone();
+        let shown = Rc::downgrade(rest);
         let tick = widget.add_tick_callback(move |widget, _| {
+            let Some(shown) = shown.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
             let Some(parent) = widget.parent().and_downcast::<Fixed>() else {
                 shown.returning.take();
                 shown.hold(None);
@@ -446,9 +471,7 @@ pub(super) fn attach(
             g.set_state(EventSequenceState::Denied);
             return;
         }
-        if shown.stop_return() {
-            shown.show(&parent, &widget);
-        }
+        shown.interrupt(&parent, &widget, target, follow.as_ref());
         let origin = shown.origin();
         runtime.measure(key, origin.pose.width());
         let resizes = runtime.has_height_program(key);
@@ -620,9 +643,9 @@ pub(super) fn attach(
                 drag.runtime.step(up, &mut drag.engine).ok()
             })
             .unwrap_or_else(|| drag.runtime.cancel_node(key, &mut drag.engine));
-        drag.finish(&shown, &parent, &widget);
         let waited = drag.press == KneePress::Waits;
         drag.press.step(&events, &drag.runtime);
+        drag.finish(&shown, &parent, &widget);
         // The button hears this release next, unless its swipe claims it. A tap leaves it.
         if waited && drag.claims() {
             claim(g, &drag.hit);
