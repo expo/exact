@@ -49,7 +49,7 @@ impl Stager<'_> {
                 && self.staged_before.get(rel) == Some(&hit.cleaned)
                 && present(dest, len)
             {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "watch-counts"))]
                 if ty.is_some() {
                     cache.hits += 1;
                 }
@@ -72,7 +72,7 @@ impl Stager<'_> {
                 .filter(|m| m.raw == raw)
                 .and_then(|m| m.refs.as_ref())
             {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "watch-counts"))]
                 {
                     cache.hits += 1;
                 }

@@ -28,14 +28,14 @@ const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 pub(super) struct StageCache {
     modules: HashMap<PathBuf, CachedModule>,
     last: Option<kept::Stage>,
+    #[cfg(any(test, feature = "watch-counts"))]
+    pub(super) hits: usize,
     #[cfg(test)]
-    hits: usize,
+    pub(super) misses: usize,
     #[cfg(test)]
-    misses: usize,
+    pub(super) reads: usize,
     #[cfg(test)]
-    reads: usize,
-    #[cfg(test)]
-    now: Option<std::time::SystemTime>,
+    pub(super) now: Option<std::time::SystemTime>,
 }
 
 struct CachedModule {

@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Native TypeScript type-checking, bundling, and origin-aware admission without a JS runtime"
 
+[features]
+watch-counts = []
+
 [dependencies]
 exact-filesystem = { path = "../../filesystem" }
 exact-grants = { path = "../../grants" }

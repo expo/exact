@@ -259,9 +259,9 @@ impl Data {
         paths.map(|path| (path.clone(), probe(&path))).collect()
     }
 
-    fn find(&mut self, root: &Path) {
+    fn update(&mut self, found: Result<BTreeSet<PathBuf>, String>) {
         // A manifest that is wrong now can be repaired in any file of before.
-        if let Ok(paths) = (self.find)(root) {
+        if let Ok(paths) = found {
             self.paths[0] = paths;
         }
         self.seen = self.read();
@@ -328,13 +328,26 @@ impl InputWatch {
     }
 
     /// The inputs whose stamps the next look compares.
-    fn stamped(&self) -> impl Iterator<Item = &PathBuf> {
-        let files = self.seen.files.iter().map(|(path, _)| path);
-        files
-            .chain(self.seen.imports.iter().map(|(path, _)| path))
-            .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
-            .chain(self.data.iter().flat_map(|data| data.seen.keys()))
-            .chain([&self.surface_path])
+    fn stamped(&mut self) -> impl Iterator<Item = (&PathBuf, &mut Stamp)> {
+        let files = self
+            .seen
+            .files
+            .iter_mut()
+            .map(|(path, stamp)| (&*path, stamp));
+        let imports = self
+            .seen
+            .imports
+            .iter_mut()
+            .chain(self.ts_imports.iter_mut().flatten());
+        let imports = imports.filter_map(|(path, stamp)| Some((&*path, stamp.as_mut()?)));
+        let data = self.data.iter_mut().flat_map(|data| &mut data.seen);
+        let data = data.filter_map(|(path, stamp)| Some((path, stamp.as_mut()?)));
+        let surface = self
+            .seen
+            .surface
+            .as_mut()
+            .map(|stamp| (&self.surface_path, stamp));
+        files.chain(imports).chain(data).chain(surface)
     }
 
     /// The inputs that the running build has to look at again, also those of the builds before it
@@ -422,9 +435,11 @@ impl InputWatch {
     fn refresh_contents(&mut self, mut edits: Option<&mut BTreeSet<PathBuf>>) {
         let since = self.captured;
         let mut files = Vec::new();
+        let before = std::mem::take(&mut self.contents);
         let mut contents = BTreeMap::new();
-        for path in self.stamped() {
-            if contents.contains_key(path) {
+        for (path, captured) in self.stamped() {
+            if let Some(&(now, _)) = contents.get(path) {
+                *captured = now;
                 continue;
             }
             let Ok(meta) = fs::symlink_metadata(path) else {
@@ -456,18 +471,24 @@ impl InputWatch {
                 continue;
             }
             let now = stamp(path, meta, true);
-            let previous = self.contents.get(path);
+            if edits.is_none() && *captured != now {
+                // A build can add a watch after reading this file. Leave the edit pending.
+                continue;
+            }
+            let previous = before.get(path);
             let check = fresh || edits.as_ref().is_some_and(|paths| paths.contains(path));
             let known = match previous {
                 Some((then, known)) if !check && *then == now => *known,
                 _ => digest(path),
             };
-            if let (Some(paths), Some((_, Some(old)))) = (&mut edits, previous) {
-                if known == Some(*old) {
+            if let Some(paths) = &mut edits {
+                let old = previous.and_then(|(_, digest)| *digest);
+                if old.is_some() && known == old {
                     paths.remove(path);
-                } else {
+                } else if old.is_some() || *captured != now {
                     paths.insert(path.clone());
                 }
+                *captured = now;
             }
             if fresh {
                 files.push((path.clone(), known));
@@ -494,9 +515,12 @@ impl InputWatch {
             return true;
         }
         // The build can have retired some of them.
-        let inputs: BTreeSet<_> = self.stamped().collect();
-        let mut files = self.fresh.files.iter();
-        let kept = files.all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        let files = std::mem::take(&mut self.fresh.files);
+        let inputs: BTreeSet<_> = self.stamped().map(|(path, _)| path).collect();
+        let kept = files
+            .iter()
+            .all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        self.fresh.files = files;
         if !kept {
             // A save between the walk and the contents check would give this build
             // the old stamp and the new contents, starting a second build for one save.
@@ -525,24 +549,26 @@ impl InputWatch {
     }
 
     pub fn watch_typescript(&mut self) {
+        self.ts_imports = Some(self.typescript_inputs());
+    }
+
+    fn typescript_inputs(&mut self) -> Vec<(PathBuf, Option<Stamp>)> {
         let scripts = self.scripts.get_or_insert_with(Default::default);
         let paths = scripts.paths(&self.root, self.watch_ios);
-        self.ts_imports = Some(
-            unwalked(&self.root, self.data_dir.as_deref(), paths)
-                .into_iter()
-                .map(|path| {
-                    let stamp = probe(&path);
-                    (path, stamp)
-                })
-                .collect(),
-        );
+        unwalked(&self.root, self.data_dir.as_deref(), paths)
+            .into_iter()
+            .map(|path| {
+                let stamp = probe(&path);
+                (path, stamp)
+            })
+            .collect()
     }
 
     pub fn watch_data(&mut self, find: Find) {
         self.captured = SystemTime::now();
         let (paths, seen) = Default::default();
         let mut data = Data { find, paths, seen };
-        data.find(&self.root);
+        data.update(find(&self.root));
         self.data = Some(data);
         self.remember();
     }
@@ -676,12 +702,13 @@ impl InputWatch {
             {
                 return true;
             }
+            // Check the old dependencies after discovery, before replacing their stamps.
+            let scripts = self.ts_imports.is_some().then(|| self.typescript_inputs());
+            let found = self.data.as_ref().map(|data| (data.find)(&self.root));
             let mut changed = (!manual).then(|| self.differing());
-            if self.ts_imports.is_some() {
-                self.watch_typescript();
-            }
-            if let Some(data) = &mut self.data {
-                data.find(&self.root);
+            self.ts_imports = scripts;
+            if let (Some(data), Some(found)) = (&mut self.data, found) {
+                data.update(found);
             }
             if self.app_dirs.is_none() {
                 self.app_dirs = directory_ids(&self.root);

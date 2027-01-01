@@ -190,9 +190,12 @@ fn a_save_during_the_dependency_walk_builds_both_edits_once() {
     fs::write(&data, "one").unwrap();
     dev.watch.watch_data(|root| {
         let data = root.join(".data");
-        if fs::read_to_string(&data).unwrap() == "two"
-            && fs::read_to_string(root.join("app.contract")).unwrap() == "start"
-        {
+        if fs::read_to_string(&data).unwrap() == "two" {
+            assert_eq!(
+                fs::read_to_string(root.join("app.contract")).unwrap(),
+                "start",
+                "a second dependency walk after the save"
+            );
             fs::write(root.join("app.contract"), "during the walk").unwrap();
         }
         Ok([data].into())
@@ -204,4 +207,52 @@ fn a_save_during_the_dependency_walk_builds_both_edits_once() {
     });
     assert_eq!(dev.built, ["during the walk"]);
     assert_eq!(changes, [[dev.entry, data].into()]);
+}
+
+#[test]
+fn a_large_save_during_discovery_survives_an_equal_save_or_a_shortcut() {
+    for (name, equal) in [
+        (".external", true),
+        ("app.contract", true),
+        ("app.contract", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().canonicalize().unwrap();
+        let code = app.join("app.rs");
+        let source = app.join(name);
+        fs::write(&code, "one").unwrap();
+        let large = " ".repeat(SETTLED_SIZE as usize + 1);
+        fs::write(&source, &large).unwrap();
+        let mut watch = InputWatch::new(&app);
+        watch.watch_data(|app| {
+            for name in ["app.contract", ".external"] {
+                let path = app.join(name);
+                let pending = app.join(".pending");
+                if path.exists() && pending.exists() {
+                    fs::rename(pending, path).unwrap();
+                }
+            }
+            Ok([app.join(".external")].into())
+        });
+        watch.scan_after_timestamp_margin();
+        watch.remember();
+        assert!(!watch.contents.contains_key(&source));
+
+        let copy = app.join(".copy");
+        fs::write(&copy, if equal { "one" } else { "two" }).unwrap();
+        fs::rename(copy, &code).unwrap();
+        fs::write(app.join(".pending"), format!("{large}saved")).unwrap();
+        let mut builds = Vec::new();
+        for _ in 0..2 {
+            watch.rebuild(false, |watch| {
+                builds.push(watch.changed().unwrap().clone());
+                assert!(!watch.superseded());
+            });
+        }
+        let mut expected = BTreeSet::from([source]);
+        if !equal {
+            expected.insert(code);
+        }
+        assert_eq!(builds, [expected]);
+    }
 }

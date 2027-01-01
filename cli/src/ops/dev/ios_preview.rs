@@ -4,6 +4,8 @@ use super::*;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 struct Completed {
+    #[cfg(test)]
+    scan_hits: usize,
     started: SystemTime,
     paths: Vec<PathBuf>,
     revision: Option<IosRevision>,
@@ -35,6 +37,8 @@ impl Worker {
                     paths.extend(scripts.paths(&app, false));
                     if send
                         .send(Completed {
+                            #[cfg(test)]
+                            scan_hits: scripts.app_scan_hits(),
                             started,
                             paths,
                             revision,
@@ -247,6 +251,26 @@ mod tests {
     use super::*;
 
     const DECLARED: &str = r#"{"app":{"id":"org.example.edits","name":"Edits"},"variants":{"test":{"idSuffix":".test","name":"Test"}}}"#;
+
+    #[test]
+    fn ios_worker_reuses_the_entry_scan_when_an_import_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().canonicalize().unwrap();
+        fs::write(app.join("app.ts"), "import './word';").unwrap();
+        // Even after a failed Contract compile, the worker watches the imports for a repair.
+        let worker = Worker::start(app.clone()).unwrap();
+        for (value, hits) in [("1", 0), ("2", 1)] {
+            fs::write(app.join("word.ts"), format!("export const n = {value};")).unwrap();
+            worker.jobs.send(value.into()).unwrap();
+            let done = worker
+                .results
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap();
+            assert!(done.paths.contains(&app.join("word.ts")));
+            assert_eq!(done.scan_hits, hits);
+        }
+        worker.stop();
+    }
 
     #[test]
     fn ios_activation_from_environment() {
