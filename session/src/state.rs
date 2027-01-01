@@ -28,6 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 pub(crate) use window::account_change;
 pub(crate) type Seen = Work<CapabilityInfo>;
+/// Navigation resets and login changes independently retire a session actor.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ActorEpoch {
+    navigation: u64,
+    account: u64,
+}
 pub(crate) const CALL: &str = "call";
 /// The release's answer route survives verification of the same release on reopen.
 pub(crate) struct Asked {
@@ -306,7 +312,7 @@ pub(crate) struct State<E: Engine> {
     /// When the next timer of the session actor is due.
     script_timer: Option<f64>,
     /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
-    actor_calls: BTreeMap<Ticket, (u64, String)>,
+    actor_calls: BTreeMap<Ticket, (ActorEpoch, String)>,
     asking: Option<replies::Asking>,
     /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
     pub(crate) restarted: bool,
@@ -628,6 +634,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             && by.as_ref()
                                 .is_none_or(|how| hit.ends.is_finite() && how == hit.by)
                     }))
+                })));
+            }
+            Op::TestTool { name, arguments } => {
+                let plan = self.engine.read_engine().plan();
+                let args = self
+                    .require_test()
+                    .and_then(|()| crate::test_driver::tools::arguments(plan, &name, &arguments))
+                    .map_err(|why| Refused::new(Code::Malformed, why))?;
+                return self.handle(Op::Input(Event::Tool {
+                    name,
+                    arguments: exact_plan::Value::list(args).to_bytes(),
+                }));
+            }
+            Op::TestToolResult {
+                name,
+                failed,
+                returns,
+            } => {
+                return Ok(Answer::TestMatches(self.require_test().and_then(|()| {
+                    crate::test_driver::tools::check(
+                        self.engine.read_engine(),
+                        &name,
+                        failed,
+                        returns.as_deref(),
+                    )
                 })));
             }
             Op::TestMatches { path, comparison } => {
