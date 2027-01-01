@@ -3,6 +3,7 @@
 
 use crate::components_admit_sites::{attrs_of, holding, holding_slot_wrappers};
 use crate::components_frames::is_scroller;
+use crate::tags::AttrTarget;
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node};
 use exact_kernel_style::StyleId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -279,11 +280,25 @@ fn same_window(left: &[Attr], right: &[Attr]) -> bool {
         attrs.iter().filter(reads).cloned().collect()
     };
     let [left, right] = [left, right].map(decides);
+    let sets = |a: &Attr| match crate::tags::attr(property(a)) {
+        Some(AttrTarget::Styles(rows)) => rows,
+        Some(AttrTarget::Shorthand) => crate::shorthands::rows(property(a)),
+        _ => &[],
+    };
+    let place = |a: &Attr| {
+        right
+            .iter()
+            .position(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
+    };
+    let places: Option<Vec<_>> = left.iter().map(place).collect();
+    // Of two attributes that set one property, the later one wins.
     left.len() == right.len()
-        && left.iter().all(|a| {
-            right
-                .iter()
-                .any(|b| a.name == b.name && contract_syntax::same::same(&a.value, &b.value))
+        && places.is_some_and(|places| {
+            left.iter().enumerate().all(|(i, a)| {
+                left[..i].iter().zip(&places).all(|(before, at)| {
+                    *at < places[i] || !sets(a).iter().any(|row| sets(before).contains(row))
+                })
+            })
         })
 }
 

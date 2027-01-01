@@ -539,8 +539,8 @@ fn only_exclusive_windows_can_share_the_same_rows() {
         )
     };
     let reordered = differ(
-        "padding-top=8 border-width=1 padding-bottom=4",
-        "padding-bottom=4 padding-top=8 border-width=1",
+        "padding=8 border-width=1 padding-bottom=4",
+        "border-width=1 padding=8 padding-bottom=4",
     );
     let together = source
         .replace("if end:", "column:")
@@ -556,6 +556,7 @@ fn only_exclusive_windows_can_share_the_same_rows() {
             differ("border-width=2", ""),
             differ("border-top-width=1", "border-top-width=2"),
             differ("padding-top=8", "padding-bottom=8"),
+            differ("padding=0 padding-left=8", "padding-left=8 padding=0"),
             differ("scroll-start=\"end\"", ""),
             source.replacen("item-height=30", "item-height=55", 1),
         ] {
