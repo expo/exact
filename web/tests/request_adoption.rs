@@ -251,8 +251,35 @@ fn split() -> String {
     )
 }
 
+fn drafts(source: &str, persist: &str) -> String {
+    let state = format!(
+        r#"  state draft = ""{persist}
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  action follow"#
+    );
+    let view = r#"        if item.name != "":
+          input aria-label="Draft" value=draft input=edit
+          button "Keep" press=keep
+          text `${draft}/${kept}` testId="draft"
+        link href="/""#;
+    replace(
+        source,
+        &[
+            ("  action follow", &state),
+            (r#"        link href="/""#, view),
+        ],
+    )
+}
+
 fn controls() -> String {
     let state = r#"  state draft = ""
+  state presses = 0
+  action count:
+    presses = presses + 1
   state always = false
   state available = false
   action toggle(value: bool):
@@ -294,6 +321,8 @@ fn controls() -> String {
           text `Available ${available}` testId="available"
         SaveButton()"#;
     let tail = r#"          text "Product 7"
+      button "Count" press=count
+      text `Count ${presses}` testId="count"
       input type="checkbox" checked=always change=toggle aria-label="Always"
       text `Always ${always}` testId="always""#;
     replace(
@@ -414,8 +443,11 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
+        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
+        ("lazy-controls", drafts(&lazy(), "")),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
@@ -471,7 +503,13 @@ fn publish_request_adoption() {
         assert_eq!(built.exit_code, 0, "{built:?}");
         let files = matches!(
             name,
-            "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
+            "lazy"
+                | "lazy-controls"
+                | "shared"
+                | "shared-edits"
+                | "split"
+                | "shell-split"
+                | "shell-guarded-split"
         );
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
         let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));

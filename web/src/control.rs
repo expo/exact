@@ -143,6 +143,25 @@ pub(crate) struct Picks {
     pub request: bool,
 }
 
+/// Controls a shared script must sample at each early press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct FieldTags {
+    pub input: bool,
+    pub select: bool,
+    pub textarea: bool,
+}
+
+impl FieldTags {
+    pub fn include(&mut self, tag: &[u8]) {
+        match tag {
+            b"input" => self.input = true,
+            b"select" => self.select = true,
+            b"textarea" => self.textarea = true,
+            _ => {}
+        }
+    }
+}
+
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
 /// `cut` takes are each false where the part is shipped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -175,6 +194,7 @@ pub(crate) struct ColdControls {
     pub submit: bool,
     pub login: bool,
     pub mounted_reader: bool,
+    pub request_fields: FieldTags,
     pub persisted_text: bool,
     /// The cold document mounts a managed control, which the reference writer's activation adopts.
     pub mounted: bool,

@@ -240,7 +240,7 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     page.media
         .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
-    let (kind, text_reader) = early_controls(
+    let (kind, persisted) = early_controls(
         plan,
         page,
         census,
@@ -418,8 +418,7 @@ pub(super) fn open(
         page.cold.gesture_values = true;
         attrs.push_str(&format!(" data-gesture-slot=\"{slot}\""));
     }
-    if *live && text_reader && crate::web_persist::persisted_field(plan, census, site.0 as usize) {
-        page.cold.persisted_text = true;
+    if persisted {
         attrs.push_str(" data-exact-persist");
     }
     attrs.push_if(
@@ -1050,6 +1049,7 @@ pub(super) fn request_inputs(
         }
         if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
             let input_type = props::literal(plan, site, PropId::Type);
+            page.cold.request_fields.include(tag.as_bytes());
             early_controls(
                 plan,
                 page,
@@ -1115,5 +1115,7 @@ fn early_controls(
         page.cold.mounted = true;
         page.cold.discrete |= kind == 1;
     }
-    (kind, text_reader)
+    let persisted = live && text_reader && crate::web_persist::persisted_field(plan, census, site);
+    page.cold.persisted_text |= persisted;
+    (kind, persisted)
 }

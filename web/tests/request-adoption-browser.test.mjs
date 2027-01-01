@@ -10,6 +10,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
+const paused = kind => ['controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
 let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
@@ -47,7 +48,7 @@ beforeAll(async () => {
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))});
     const html = read(file);
-    if (kind !== 'controls') return void response.end(html);
+    if (!paused(kind)) return void response.end(html);
     const cut = html.indexOf('<script type="application/json" data-exact-answers');
     assert.ok(cut >= 0, 'expected the answer block before activation');
     pause.then(() => response.end(html.slice(cut)));
@@ -75,7 +76,7 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
-    await page.goto(site.origin + address, {waitUntil: session === 'controls' ? 'commit' : 'networkidle'});
+    await page.goto(site.origin + address, {waitUntil: paused(session) ? 'commit' : 'networkidle'});
     await check(page, reads, resume);
     assert.deepEqual(errors, []);
   } finally {
@@ -96,11 +97,13 @@ test('activation keeps edits and media events on elements added by an answer', (
   await page.waitForFunction(() => document.images.length === 2 && [...document.images].every(n => n.complete), null, {polling: 20});
   const snapshot = () => field.evaluate(n => [
     n.value, n.selectionStart, n.selectionEnd, n === document.activeElement,
-    document.querySelector('[type=checkbox]').checked, document.querySelector('select').value,
+    document.querySelector('[aria-label="Ready"]').checked,
+    document.querySelector('[aria-label="Always"]').checked,
+    document.querySelector('[aria-label="Choice"]').value,
     document.querySelector('details').open, document.querySelector('[data-testid=pane]').scrollTop,
   ]);
   const before = await snapshot();
-  assert.deepEqual(before, ['ab', 1, 1, true, true, 'b', true, 42]);
+  assert.deepEqual(before, ['ab', 1, 1, true, true, true, 'b', true, 42]);
   resume();
   await page.waitForLoadState('load');
   assert.deepEqual(await snapshot(), before);
@@ -109,6 +112,60 @@ test('activation keeps edits and media events on elements added by an answer', (
   await reads('always', 'Always true');
   assert.equal(await page.getByTestId('result').textContent(), 'ab true b 1 1');
 }, {session: 'controls'}));
+
+test('a press keeps the choice recorded before it', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Ready').press('Space');
+  await page.getByText('Count', {exact: true}).click();
+  resume();
+  await reads('count', 'Count 1');
+  await reads('result', ' true a 1 1');
+}, {session: 'controls'}));
+
+test('a deferred script keeps an edit on a field added by the answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Draft').fill('ab');
+  resume();
+  await reads('draft', 'ab/');
+}, {session: 'lazy-controls'}));
+
+test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
+  const loading = Promise.withResolvers(), start = Promise.withResolvers();
+  await page.route('**/regions/**', async route => {
+    loading.resolve();
+    await start.promise;
+    await route.continue();
+  });
+  resume();
+  try {
+    await loading.promise;
+    const field = page.getByLabel('Draft');
+    await field.fill('ab');
+    await page.getByText('Keep', {exact: true}).click();
+    await field.fill('cd');
+  } finally {
+    start.resolve();
+  }
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session: 'shared-edits'}));
+
+test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
+  resume();
+  await page.waitForLoadState('load');
+  const field = page.getByLabel('Draft');
+  await field.fill('saved');
+  await reads('draft', 'saved/');
+  const reload = Promise.withResolvers();
+  pause = reload.promise;
+  try {
+    await page.reload({waitUntil: 'commit'});
+    // Browsers can restore text during parsing without sending an input event.
+    await field.evaluate(n => n.value = 'restored');
+  } finally {
+    reload.resolve();
+  }
+  await page.waitForLoadState('load');
+  assert.equal(await field.inputValue(), 'saved');
+}, {session: 'stored'}));
 
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
