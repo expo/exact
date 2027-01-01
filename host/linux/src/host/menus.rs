@@ -99,7 +99,6 @@ impl<
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
         if let Some(depth) = self.menus.open(&binding) {
-            #[cfg(feature = "popover-commands")]
             if self.companion.only_shows(binding.opener.node) {
                 return;
             }
@@ -355,13 +354,14 @@ impl<
         (self.companion).names_popover(&self.snapshot, node, open, stack, covered)
     }
 
-    /// Whether a press on `node` would open the open menu again, for a window whose press outside
-    /// the menu has closed it. That window drops the press.
+    /// Whether a window drops the press on `node` that has closed the open menu, because it would
+    /// open the menu again. A button that only shows the menu does open it again.
     #[cfg(feature = "status-item")]
     pub fn reopens_menu(&self, node: u32) -> bool {
         let popover = self.companion.node(node).and_then(|m| m.popover.as_ref());
         let open = self.menus.stack.last();
-        !popover.is_some_and(|p| p.hide) && open.is_some_and(|open| self.toggles(open, node))
+        !popover.is_some_and(|p| p.hide || p.show)
+            && open.is_some_and(|open| self.toggles(open, node))
     }
 
     /// The box beside which the open system menu asks to stand. An action can name one.

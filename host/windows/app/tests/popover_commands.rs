@@ -1204,26 +1204,30 @@ fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
     }
 }
 
-/// The cases that a GTK window and Chromium run too. Windows takes only `hide` as a command.
+/// The cases that a GTK window and Chromium run too. Windows takes `show` for a menu alone, and no
+/// `toggle`.
 #[test]
 fn a_button_toggles_a_popover_that_another_opened() {
     let source = include_str!("../../../linux/tests/popover-buttons/app.contract");
     let cases = include_str!("../../../linux/tests/popover-buttons/cases.tsv");
-    let other = ["Show", "Toggle"];
-    let lines = source.lines().filter(|line| {
-        let named = |name| line.contains(&format!("button \"{name}\""));
-        !other.iter().any(named)
-    });
-    let source = lines.collect::<Vec<_>>().join("\n");
     let mut ran = 0;
     for case in cases.lines().filter(|line| !line.starts_with('#')) {
         let [kinds, presses, heard] = case.split('\t').collect::<Vec<_>>()[..] else {
             panic!("{case}");
         };
-        if presses.split(' ').any(|name| other.contains(&name)) {
-            continue;
-        }
         for kind in kinds.split(' ') {
+            let other: &[_] = match kind {
+                "menu" => &["Toggle"],
+                _ => &["Show", "Toggle"],
+            };
+            if presses.split(' ').any(|name| other.contains(&name)) {
+                continue;
+            }
+            let lines = source.lines().filter(|line| {
+                let named = |name| line.contains(&format!("button \"{name}\""));
+                !other.iter().any(named)
+            });
+            let source = lines.collect::<Vec<_>>().join("\n");
             let source = match kind {
                 "menu" => source
                     .replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\"")
@@ -1234,14 +1238,20 @@ fn a_button_toggles_a_popover_that_another_opened() {
             let mut told = String::new();
             for (name, event) in presses.split(' ').zip(heard.split(' ')) {
                 press_past_menu(&mut d, name);
-                if event != "-" {
-                    told = format!("{told} {event}");
+                match (event, name) {
+                    // The menu of the system closed before the button opened it again.
+                    ("-", "Show") => told.push_str(" closed open"),
+                    ("-", _) => {}
+                    _ => told = format!("{told} {event}"),
                 }
                 let said = said(&d);
                 assert_eq!(said, format!("Said{told}"), "{kind}: {presses}, {name}");
                 // Each button that can open it says whether it is open.
                 let open = told.ends_with("open");
-                for button in ["First", "Second"] {
+                for button in ["First", "Second", "Show"] {
+                    if other.contains(&button) {
+                        continue;
+                    }
                     let button = d.host.find(button).unwrap();
                     assert_eq!(
                         d.host.unfolds(button),

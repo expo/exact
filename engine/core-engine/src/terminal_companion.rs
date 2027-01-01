@@ -354,7 +354,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            #[cfg(feature = "popover-show")]
             if prev
                 .popover
                 .as_ref()

@@ -20,7 +20,6 @@ pub struct Popover {
     pub target: Option<String>,
     pub hide: bool,
     /// The button leaves its popover open.
-    #[cfg(feature = "popover-show")]
     pub show: bool,
     /// The popover is a hint, which only `interestfor` opens.
     pub hint: bool,
@@ -145,7 +144,6 @@ impl TerminalCompanion {
     }
 
     /// Whether this button only opens its popover.
-    #[cfg(feature = "popover-show")]
     pub fn only_shows(&self, button: u32) -> bool {
         let popover = self.node(button).and_then(|m| m.popover.as_ref());
         popover.is_some_and(|p| p.show)

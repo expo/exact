@@ -1056,7 +1056,6 @@ impl Display {
         if menu.anchor.is_some() {
             self.menus.replace_context(&menu);
         }
-        #[cfg(feature = "popover-commands")]
         if self.menus.open(&menu).is_some() && self.companion.only_shows(menu.opener.node) {
             return;
         }

@@ -806,7 +806,6 @@ pub(super) fn popover(
         site,
         target,
         hide,
-        #[cfg(feature = "popover-show")]
         show: shows(columns),
         hint,
         anchor: None,
@@ -815,9 +814,9 @@ pub(super) fn popover(
 }
 
 /// Whether the button's `popovertargetaction` is `show`.
-#[cfg(feature = "popover-show")]
 pub(super) fn shows(columns: Columns<'_>) -> bool {
-    text(columns, PropId::Popovertargetaction).as_deref() == Some("show")
+    text(columns, PropId::Popovertargetaction)
+        .is_some_and(|a| exact_core_plan::native_tables::is_popover_show_action(&a))
 }
 
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
