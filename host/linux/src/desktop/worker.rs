@@ -1033,6 +1033,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                // A motion of an account that is leaving answers nobody.
+                #[cfg(feature = "account")]
+                Action::Moved(_) if screen.expired() => continue,
                 // It names the revision that it saw, so it need not wait for the next frame.
                 Action::Moved(_) => {
                     host.input(action)?;

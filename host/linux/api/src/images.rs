@@ -394,16 +394,6 @@ impl Images {
         !self.packaged() && !self.remote()
     }
 
-    /// Whether the app shows a document in an `iframe` or a picture from the clipboard.
-    #[cfg(feature = "account")]
-    pub(super) fn opens_more(&self) -> bool {
-        #[cfg(feature = "pasted")]
-        if self.pasted.is_some() {
-            return true;
-        }
-        !self.documents.is_empty()
-    }
-
     /// Whether a picture comes from the package, a document or the clipboard.
     pub(super) fn packaged(&self) -> bool {
         #[cfg(feature = "pasted")]

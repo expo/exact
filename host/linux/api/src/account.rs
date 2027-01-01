@@ -325,7 +325,11 @@ fn check(app: &App, project: Option<&str>) -> Result<(), String> {
             "Linux account apps require an isolated origin without game or region providers".into(),
         );
     }
-    if app.images.opens_more() {
+    #[cfg(feature = "pasted")]
+    let pasted = app.images.pasted.is_some();
+    #[cfg(not(feature = "pasted"))]
+    let pasted = false;
+    if pasted || !app.images.documents.is_empty() {
         return Err("The Linux window of an app with sign-in shows pictures from the package and from its requests. Remove `iframe`, and `readImage` with its pasted pictures, from its Linux entry.".into());
     }
     Ok(())
