@@ -153,6 +153,7 @@ fn seeded_the_arrow_keys_of_each_group_stop_at_a_box_on_wayland() {
 "#,
         1,
     );
+    window.host.window_focus(true);
     // Tab enters at the checked button. An arrow picks the next radio button and the next tab, and only moves in a toolbar.
     for (key, focus, picks) in [
         ("Tab", "B", false),
