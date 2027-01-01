@@ -402,7 +402,13 @@ impl Early {
         let needs = &mut self.needs;
         let possible = |id| {
             props.map_or_else(
-                || first_prop(plan, node, id).is_some(),
+                || {
+                    first_prop(plan, node, id).is_some_and(|row| {
+                        crate::expr::constant(plan, row.expr, &Scope::default())
+                            .and_then(|value| value.as_bool())
+                            != Some(false)
+                    })
+                },
                 |props| props.bool(id) == Some(true),
             )
         };

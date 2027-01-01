@@ -253,6 +253,12 @@ fn split() -> String {
 
 fn controls() -> String {
     let state = r#"  state draft = ""
+  state always = false
+  state available = false
+  action toggle(value: bool):
+    always = value
+  action mark(value: bool):
+    available = value
   state checked = false
   state choice = "a"
   state failures = 0
@@ -283,10 +289,20 @@ fn controls() -> String {
           image "/missing.png" loading="eager" alt="Missing" error=fail
           image "/picture.svg" loading="eager" alt="Picture" load=loaded
           text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        if item.name != "Hidden":
+          input type="checkbox" checked=available change=mark aria-label="Available"
+          text `Available ${available}` testId="available"
         SaveButton()"#;
+    let tail = r#"          text "Product 7"
+      input type="checkbox" checked=always change=toggle aria-label="Always"
+      text `Always ${always}` testId="always""#;
     replace(
         FIXTURE,
-        &[("  action again", state), ("        SaveButton()", view)],
+        &[
+            ("  action again", state),
+            ("        SaveButton()", view),
+            ("          text \"Product 7\"", tail),
+        ],
     )
 }
 

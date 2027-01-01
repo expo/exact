@@ -180,7 +180,11 @@ fn routes(plan: &Plan, codes: Vec<Code>) -> bool {
 /// its element to another item, value or use.
 pub(crate) fn picks(plan: &Plan, node: &NodesRow, request: bool) -> Option<super::Picks> {
     let still = presses(plan).still;
-    (still || request || !held(plan, node)).then_some(super::Picks { still, request })
+    let conditional = !still && held(plan, node);
+    (!conditional || request).then_some(super::Picks {
+        still,
+        request: conditional,
+    })
 }
 
 /// A control's own press does not reach its ancestors. Stop at a marked parent

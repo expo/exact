@@ -1026,8 +1026,21 @@ fn cold_presents_modal(
 
 // The published script also serves the settled document. An answer can mount any
 // branch of the route before the browser starts reading the page.
-pub(super) fn request_inputs(plan: &Plan, page: &mut Page, census: &crate::census::Census) {
+pub(super) fn request_inputs(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    page: &mut Page,
+    census: &crate::census::Census,
+) {
+    // A client shell serves every address. A route document has one known route name.
+    let mut route = plan.selection();
+    if !plan.facts.route_options.client_shell {
+        route.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
+    }
     for (site, node) in plan.view_nodes() {
+        if !crate::regions::included(&route, node.parent, node.arm) {
+            continue;
+        }
         page.media.hear(plan, (site, &node), None, census);
         if !matches!(
             NodeType::from_wire(node.node_type),
@@ -1087,7 +1100,9 @@ fn early_controls(
         let own_script = !census.split_regions && census.literal_window.is_none();
         if own_script && crate::control::admission::outside(plan) {
             let kept = crate::control::large_presses::picks(plan, authored, mounted.is_none());
-            page.cold.picked = kept.or(page.cold.picked);
+            if let Some(picks) = kept {
+                page.cold.picked.get_or_insert(picks).request |= picks.request;
+            }
         }
     }
     if live

@@ -10,7 +10,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-let resume, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -49,7 +49,8 @@ beforeAll(async () => {
     const html = read(file);
     if (kind !== 'controls') return void response.end(html);
     const cut = html.indexOf('<script type="application/json" data-exact-answers');
-    resume = () => { resume = null; response.end(html.slice(cut)); };
+    assert.ok(cut >= 0, 'expected the answer block before activation');
+    pause.then(() => response.end(html.slice(cut)));
     response.write(html.slice(0, cut));
   });
 }, 600000);
@@ -61,6 +62,8 @@ afterAll(() => {
 
 async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
+  const {promise, resolve: resume} = Promise.withResolvers();
+  pause = promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
@@ -73,15 +76,16 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
     await page.goto(site.origin + address, {waitUntil: session === 'controls' ? 'commit' : 'networkidle'});
-    await check(page, reads);
+    await check(page, reads, resume);
     assert.deepEqual(errors, []);
   } finally {
-    resume?.();
+    resume();
     await context.close();
   }
 }
 
-test('activation keeps edits and media events on elements added by an answer', () => visit(async page => {
+test('activation keeps edits and media events on elements added by an answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
   await page.getByLabel('Ready').press('Space');
   await page.getByLabel('Choice').press('b');
   await page.locator('summary').press('Enter');
@@ -102,6 +106,7 @@ test('activation keeps edits and media events on elements added by an answer', (
   assert.deepEqual(await snapshot(), before);
   await page.getByTestId('save').click();
   assert.equal(await page.getByTestId('save').textContent(), 'Saved');
+  await reads('always', 'Always true');
   assert.equal(await page.getByTestId('result').textContent(), 'ab true b 1 1');
 }, {session: 'controls'}));
 
@@ -405,6 +410,16 @@ for (const session of ['public', 'public-numbered', 'public-numbered-members', '
   }, {session, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
+test('a rejected answer leaves only unconditional choices to replay', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(asked.toSorted(), again);
+  await reads('always', 'Always true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', seed: stale}));
+
 for (const [what, seed, address, session] of [
   ['another plan', stale],
   ['another plan in a lazy script', stale, undefined, 'lazy'],
