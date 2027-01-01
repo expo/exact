@@ -400,8 +400,8 @@ pub(crate) fn holding(
     }
 }
 
-/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
-/// scroller of its route.
+/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or
+/// is the scroller of its route.
 pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
     let Node::Element { attrs, .. } = n else {
         return false;

@@ -1218,8 +1218,8 @@ A component with local state can be the row itself or appear just once inside th
 
 A component can also hold a grouped list, around `children` or with sections of its own. Uses share it unless one of these applies:
 
-- A condition or an attribute in a section reads a prop. Text, `press`, `href` and `testId` can read props. Keep other choices in a state of the component.
-- A section holds a control or another component.
+- A condition or an attribute in one of its own sections reads a prop. Text, `press`, `href` and `testId` can read props. Keep other choices in a state of the component.
+- One of its own sections holds a control or another component.
 - The list is a sidebar. A list around `children` also cannot have `compact`, `class`, `role` or `cardInset`.
 
 On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
