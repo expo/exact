@@ -187,6 +187,42 @@ struct History {
 }
 
 impl History {
+    // A background worker can extend the archive while this window is suspended.
+    // Complete segments below the contiguous cursor never change.
+    async fn restore(&mut self, dir: &str) -> Result<(), Error> {
+        for name in private::list(dir).await? {
+            let Some(id) = name
+                .strip_suffix(".exch")
+                .and_then(|n| n.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if id < self.through / ROWS_PER_FILE {
+                continue;
+            }
+            let bytes = private::read(&format!("{dir}/{name}"))
+                .await?
+                .ok_or_else(corrupt)?;
+            let segment = Segment::open(bytes)?;
+            if self.segments.contains_key(&id) {
+                self.merge(segment)?;
+                continue;
+            }
+            for row in &segment.rows {
+                if row.seq == 0
+                    || row.seq > (1 << 53) - 1
+                    || (row.seq - 1) / ROWS_PER_FILE != id
+                    || self.seen.contains(&row.seq)
+                {
+                    return Err(corrupt());
+                }
+                self.remember(row.seq, segment.field(row, 2));
+            }
+            self.segments.insert(id, segment);
+        }
+        Ok(())
+    }
+
     fn remember(&mut self, seq: u64, client: &str) {
         self.seen.insert(seq);
         if !client.is_empty() {
@@ -248,29 +284,7 @@ impl Room {
         let key = encode(&(&login.server, &login.user))?;
         let dir = format!("rooms/{}", hex(&key));
         let mut history = History::default();
-        for name in private::list(&dir).await? {
-            let Some(id) = name
-                .strip_suffix(".exch")
-                .and_then(|n| n.parse::<u64>().ok())
-            else {
-                continue;
-            };
-            let bytes = private::read(&format!("{dir}/{name}"))
-                .await?
-                .ok_or_else(corrupt)?;
-            let segment = Segment::open(bytes)?;
-            for row in &segment.rows {
-                if row.seq == 0
-                    || row.seq > (1 << 53) - 1
-                    || (row.seq - 1) / ROWS_PER_FILE != id
-                    || history.seen.contains(&row.seq)
-                {
-                    return Err(corrupt());
-                }
-                history.remember(row.seq, segment.field(row, 2));
-            }
-            history.segments.insert(id, segment);
-        }
+        history.restore(&dir).await?;
         let mut outbox: Vec<Pending> = private::read(&format!("{dir}/outbox"))
             .await?
             .map(|bytes| decode(&bytes))
@@ -467,7 +481,22 @@ impl ChatApp {
                     foreground = false;
                 }
                 match events.next().await {
-                    Some(life::Event::Foreground) => foreground = true,
+                    Some(life::Event::Foreground) => {
+                        foreground = true;
+                        let mut guard = app.room.lock().await;
+                        let Some(room) = guard.as_mut() else { return };
+                        match room.history.restore(&room.dir).await {
+                            Ok(()) => {
+                                room.last_query = None;
+                                drop(guard);
+                                refresh_chat_views();
+                            }
+                            Err(e) => {
+                                app.live.borrow_mut().detail = e.to_string();
+                                refresh("sessionState");
+                            }
+                        }
+                    }
                     Some(_) => (),
                     None => return,
                 }
@@ -1000,7 +1029,8 @@ impl ChatApp {
             }
         }
         self.progress("", 0, 0);
-        self.detail(format!("Uploaded {name} ({size} B in {parts} parts)"))
+        let unit = if parts == 1 { "part" } else { "parts" };
+        self.detail(format!("Uploaded {name} ({size} B in {parts} {unit})"))
     }
 
     async fn enable_alerts(&self) -> Result<String, Error> {
