@@ -2,6 +2,21 @@ private let scaleAxes: [String: CAValueFunctionName] = [
   "transform.scale.x": .scaleX, "transform.scale.y": .scaleY,
 ]
 
+@MainActor func macKeyframeFill(_ box: SceneBoxView) -> Bool {
+  guard macFillKeyframes, let scene = box.enclosingSessionView()?.snapshot,
+    let _: ExactSceneKeyframeAnim = scene.row(box.nodeId, .keyframeanim)
+  else { return false }
+  return true
+}
+
+@MainActor func refreshKeyframeFills(
+  _ host: SessionView, _ scene: Snapshot, _ ids: some Collection<UInt32>
+) {
+  guard macFillKeyframes else { return }
+  let changed = ids.filter { host.fades.hasFill($0) }
+  if !changed.isEmpty { host.fades.apply(host, scene, changed) }
+}
+
 /// Keep animation time on the layer. A retained row can move or receive
 /// different exit instructions without restarting its entrance.
 @MainActor final class MacFades: AppleKeyframeTracks {
@@ -269,6 +284,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     }
   }
 
+  fileprivate func hasFill(_ id: UInt32) -> Bool { states[id]?.fill != nil }
+
   func apply(_ host: SessionView, _ snapshot: Snapshot, _ updates: [UInt32]) {
     guard !states.isEmpty || snapshot.hasTable(.keyframeanim) else { return }
     lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -309,11 +326,12 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         basis.dark = macViewIsDark(view)
         // AppKit may defer painting until after the animation has started.
         if let box = view as? SceneBoxView {
+          if states[id]?.fill == nil { box.invalidateLayer() }
           box.updateLayer()
           fill = box.fillLayer ?? box.paintSurface.layer
         } else {
           view.displayIfNeeded()
-          fill = layer
+          fill = macShadowBackground(view) ?? layer
         }
         basis.background = Self.rgba(fill ?? layer)
       }
@@ -832,7 +850,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         let x = take(writers.translate, b.x) { $0.translate.map { $0.0 + $0.2 * b.w } }
         let y = take(writers.translate, b.y) { $0.translate.map { $0.1 + $0.3 * b.h } }
         let live = departure.presentation() ?? departure
-        let color = writers.background.map { _ in MacFades.rgba(live) }
+        let color = writers.background.map { _ in MacFades.rgba(live.sublayers?.first ?? live) }
         shown = MotionStopSpec(
           offset: 0, easing: nil, opacity: live.opacity,
           translate: (x, y, 0, 0),
@@ -896,20 +914,40 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
       let alpha = source.opacity
       source.opacity = 1
+      var backdrop: CALayer?
+      var picture: CALayer = ghost
       var basis = pose?.basis ?? b.shown(live.affineTransform())
       if macFillKeyframes, Channels(specs).background != nil {
         let shape = fill as? CAShapeLayer
         let saved = shape?.fillColor ?? fill.backgroundColor
         let displayed = fill.presentation() ?? fill
         basis.background = Self.rgba(displayed)
-        ghost.backgroundColor = packedCGColor(basis.background)
-        ghost.cornerRadius = fill.cornerRadius
-        ghost.cornerCurve = fill.cornerCurve
-        if let path = shape?.path {
-          let mask = CAShapeLayer()
-          mask.frame = bounds
-          mask.path = path
-          ghost.mask = mask
+        let frame = source.convert(fill.bounds, from: fill)
+        if shape != nil || frame != bounds || fill.mask != nil {
+          // Keep the fill's outline off the captured borders and children.
+          let ink = shape == nil ? CALayer() : CAShapeLayer()
+          ink.frame = frame
+          if let mask = fill.mask as? CAShapeLayer {
+            let clip = CAShapeLayer()
+            clip.frame = mask.frame
+            clip.path = mask.path
+            ink.mask = clip
+          }
+          ghost.addSublayer(ink)
+          backdrop = ink
+          picture = CALayer()
+          picture.frame = bounds
+          picture.contentsScale = factor
+          ghost.addSublayer(picture)
+        }
+        let target = backdrop ?? ghost
+        if let outline = target as? CAShapeLayer {
+          outline.path = shape?.path
+          outline.fillColor = packedCGColor(basis.background)
+        } else {
+          target.backgroundColor = packedCGColor(basis.background)
+          target.cornerRadius = fill.cornerRadius
+          target.cornerCurve = fill.cornerCurve
         }
         if let shape { shape.fillColor = nil } else { fill.backgroundColor = nil }
         source.render(in: context)
@@ -919,7 +957,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       source.opacity = alpha
       guard let image = context.makeImage() else { return }
-      ghost.contents = image
+      picture.contents = image
       parent.insertSublayer(ghost, above: source)
       CATransaction.begin()
       let finish = finish()
@@ -936,7 +974,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         ghost?.removeFromSuperlayer()
         finish(true)
       }
-      play(specs, ghost, basis, now)
+      play(specs, ghost, basis, now, fill: backdrop)
       CATransaction.commit()
     }
   #else

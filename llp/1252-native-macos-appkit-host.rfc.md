@@ -1506,8 +1506,14 @@ AppKit accepts background colour, opacity, translation, scale and planar rotatio
 choice of each entry and exit animation. Report the authored binding if
 any choice uses an unsupported track.
 
+Animate the layer that paints the background, including the separate
+fill behind shadowed text. A rounded fill keeps its path and clock even
+when the box starts transparent or shrinks to zero. When the appearance
+changes, resolve the colours again on the same clock.
+
 For an exit that changes the background, capture the contents with the
-fill cleared. Animate the fill behind the picture. An implicit stop takes
+fill cleared. Keep the fill’s outline on the layer behind the picture so
+it cannot clip the captured borders or children. An implicit stop takes
 the displayed colour on exit and the new model colour on return. The
 motion results window checks the alpha of the picture and samples the
 presentation colour before and after interruption.

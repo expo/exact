@@ -81,6 +81,50 @@ extension ExactMacAppDelegate {
     sampleFill(dark: false, reduced: false)
     sampleFill(dark: true, reduced: false)
     sampleFill(dark: true, reduced: true)
+    var failures = [String]()
+    func check(_ ok: Bool, _ message: String) {
+      if !ok { failures.append(message) }
+    }
+    func track(_ layer: CALayer?) -> CAKeyframeAnimation? {
+      guard let layer,
+        let key = layer.animationKeys()?.first(where: { $0.hasPrefix("exact.keyframe") })
+      else { return nil }
+      return layer.animation(forKey: key) as? CAKeyframeAnimation
+    }
+    let shape = host.views[find("shape")!] as! SceneBoxView
+    let target = shape.fillLayer as? CAShapeLayer
+    check(target?.path != nil && track(target) != nil, "missing transparent shape track")
+    let outlined = host.views[find("outlined")!] as! SceneBoxView
+    let originalFill = outlined.fillLayer
+    let width = outlined.frame.width
+    outlined.frame.size.width += 1
+    outlined.invalidateLayer()
+    outlined.updateLayer()
+    check(
+      outlined.fillLayer === originalFill && track(originalFill) != nil, "resize lost shape track")
+    outlined.frame.size.width = 0
+    check(outlined.bounds.width == 0, "box did not collapse")
+    outlined.updateLayer()
+    outlined.frame.size.width = width
+    outlined.updateLayer()
+    check(
+      outlined.fillLayer === originalFill && track(outlined.fillLayer) != nil, "collapse lost track"
+    )
+    let ink = host.views[find("ink")!]!
+    check(track(macShadowBackground(ink)) != nil, "shadow covers track")
+    let id = find("scheme")!
+    let box = host.views[id] as! SceneBoxView
+    let initial = track(box.fillLayer ?? box.layer)
+    let dark = !macViewIsDark(box)
+    box.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    host.refreshAppearances(in: [id])
+    let rounded = box.fillLayer ?? box.layer!
+    check(rounded.cornerRadius == 4, "lost uniform radius")
+    let updated = track(rounded)
+    check(updated?.beginTime == initial?.beginTime && updated != nil, "scheme reset clock")
+    check(
+      (updated?.values as? [CGColor])?.first == packedCGColor(dark ? 0x0000_ffff : 0xff00_00ff),
+      "stale scheme")
     let original = find("tip")!
     press("toggle")
     until("Tooltip did not fade") {
@@ -94,14 +138,27 @@ extension ExactMacAppDelegate {
     }
     let turn = departing()!.presentation()!.opacity
     func picture(_ width: CGFloat) -> CALayer {
-      layers("holder").first { $0.name == "exact.exit" && $0.bounds.width == width }!
-        .presentation()!
+      let ghosts = layers("holder").filter { $0.name == "exact.exit" }
+      guard let picture = ghosts.first(where: { $0.bounds.width == width })?.presentation()
+      else { fatalError("missing \(width) in \(ghosts.map { $0.bounds.width })") }
+      return picture
     }
     func blue(_ layer: CALayer) -> CGFloat {
-      guard let fill = layer.backgroundColor,
+      guard let fill = (layer as? CAShapeLayer)?.fillColor ?? layer.backgroundColor,
         let color = NSColor(cgColor: fill)?.usingColorSpace(.sRGB)
       else { fatalError("missing animated fill") }
       return color.blueComponent
+    }
+    let shaped = picture(40)
+    check(shaped.mask == nil && shaped.sublayers?.first is CAShapeLayer, "masked whole picture")
+    let outlineLevel = blue(shaped.sublayers?.first ?? shaped)
+    check(abs(outlineLevel - CGFloat(1 - turn)) < 0.04, "outline lost its fill clock")
+    let shadow = picture(41)
+    check(blue(shadow) > 0, "missing shadow exit")
+    if let image = shadow.contents {
+      check(
+        NSBitmapImageRep(cgImage: image as! CGImage).colorAt(x: 39, y: 1)?.alphaComponent == 0,
+        "shadow baked fill")
     }
     let tint = picture(43)
     let level = blue(tint)
@@ -116,10 +173,6 @@ extension ExactMacAppDelegate {
     let moving = picture(48).affineTransform().tx
     let offset = picture(46).opacity
     let waiting = picture(59).opacity
-    var failures = [String]()
-    func check(_ ok: Bool, _ message: String) {
-      if !ok { failures.append(message) }
-    }
     func presented(_ name: String) -> CALayer { layers(name)[0].presentation()! }
     let returned = CACurrentMediaTime()
     press("toggle")
@@ -131,6 +184,8 @@ extension ExactMacAppDelegate {
     guard abs(first - turn) < 0.1 else { fatalError("Tooltip jumped from \(turn) to \(first)") }
     let color = blue(presented("tint"))
     check(abs(color - level) < 0.05, "fill jumped from \(level) to \(color)")
+    let returnedBox = host.views[find("outlined")!] as! SceneBoxView
+    check(abs(blue(returnedBox.fillLayer!.presentation()!) - outlineLevel) < 0.05, "outline jumped")
     let resumed = layers("slide")[0].presentation()!.affineTransform()
     let enter = layers("enter")[0]
     let alpha = enter.presentation()!.opacity
@@ -225,7 +280,10 @@ extension ExactMacAppDelegate {
       let matrix = presented(name).affineTransform()
       check(abs(matrix.a - 1) < 0.04 && abs(matrix.b) < 0.04, "\(name) still moving \(matrix)")
     }
-    if !failures.isEmpty { fatalError(failures.joined(separator: ", ")) }
+    if !failures.isEmpty {
+      fputs(failures.joined(separator: ", ") + "\n", stderr)
+      fatalError("motion checks failed")
+    }
     let took = CACurrentMediaTime() - last
     guard took > 0.55, finished == false, text("log").isEmpty else {
       fatalError("repeat \(took), finished \(String(describing: finished)), log \(text("log"))")
