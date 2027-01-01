@@ -182,7 +182,7 @@ impl Server {
             anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
             app_mutations, web_tools, id_declarations, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
-            slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
+            slider_css, dims_alike, materials, row_command_ids, dialog_row_ids, dialog_row_handlers,
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
             option_lines, formats, adoption, viewport_bake, derive_cache, styles,
             snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,

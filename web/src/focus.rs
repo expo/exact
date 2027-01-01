@@ -152,8 +152,14 @@ pub(crate) fn validate(
     }
     let origin = from.map_or_else(Vec::new, |site| row_sites(plan, site));
     // The acting row breaks ties between mounted copies after the action commits.
-    if command == "focus" && !origin.is_empty() {
-        return Ok(());
+    if !origin.is_empty() {
+        plan.facts
+            .row_command_ids
+            .borrow_mut()
+            .insert(id.to_owned());
+        if command == "focus" {
+            return Ok(());
+        }
     }
     let mut nearest = 0;
     let mut same_row_mounted = 0usize;

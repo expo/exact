@@ -319,6 +319,8 @@ pub(crate) struct Facts {
     pub(crate) slider_css: OnceCell<String>,
     pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
+    /// Literal targets resolved by the key of the row that ran the command.
+    pub(crate) row_command_ids: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
