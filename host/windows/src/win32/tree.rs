@@ -471,13 +471,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 self.pattern::<IWindowProvider>()
             }
             (UIA_TogglePatternId, _) if kind.toggles() => self.pattern::<IToggleProvider>(),
-            // The page does not say that a part of a grid can be selected until it is.
-            (UIA_SelectionItemPatternId, Kind::GridRow | Kind::Cell)
-                if bits & state::SELECTED == 0 =>
-            {
-                Err(Error::empty())
-            }
-            (UIA_SelectionItemPatternId, _) if kind.selected_by().is_some() => {
+            (UIA_SelectionItemPatternId, _) if self.read(|e, _| e.selected().is_some())? => {
                 self.pattern::<ISelectionItemProvider>()
             }
             (UIA_ExpandCollapsePatternId, _)
@@ -846,7 +840,7 @@ impl ISelectionItemProvider_Impl for Node_Impl {
     }
 
     fn IsSelected(&self) -> Result<BOOL> {
-        self.read(|e, _| (e.state & e.kind.selected_by().unwrap_or(0) != 0).into())
+        self.read(|e, _| (e.selected() == Some(true)).into())
     }
 
     fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> {
@@ -1181,15 +1175,16 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
                 turned(property, i32::from(from).into(), i32::from(to).into());
             }
         }
-        if let Some(bits) = e.kind.selected_by() {
-            let (from, to) = (on(p, bits), on(e, bits));
-            if from != to {
-                turned(
-                    UIA_SelectionItemIsSelectedPropertyId,
-                    from.into(),
-                    to.into(),
-                );
-            }
+        let (from, to) = (p.selected(), e.selected());
+        if from.is_some() != to.is_some() {
+            let property = UIA_IsSelectionItemPatternAvailablePropertyId;
+            turned(property, from.is_some().into(), to.is_some().into());
+        }
+        // Without the pattern, a client reads the property as false.
+        let (from, to) = (from == Some(true), to == Some(true));
+        if from != to {
+            let property = UIA_SelectionItemIsSelectedPropertyId;
+            turned(property, from.into(), to.into());
         }
         if on(p, state::EXPANDED) != on(e, state::EXPANDED) {
             let fold = |open: bool| VARIANT::from(i32::from(open));

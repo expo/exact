@@ -105,7 +105,7 @@ impl Kind {
     }
 
     /// The states that select it, for a kind that UI Automation reads as selected or not.
-    pub fn selected_by(self) -> Option<u32> {
+    fn selected_by(self) -> Option<u32> {
         match self {
             Kind::Tab | Kind::Option | Kind::TreeItem | Kind::GridRow | Kind::Cell => {
                 Some(state::SELECTED)
@@ -159,6 +159,15 @@ pub struct Element {
     pub parent: Option<u32>,
     /// Indexes into the tree, in reading order.
     pub children: Vec<u32>,
+}
+
+impl Element {
+    /// Whether UI Automation reads it as selected. None when it says nothing about that, as for a
+    /// part of a grid that is not selected: the page does not say that it can be.
+    pub fn selected(&self) -> Option<bool> {
+        let on = self.state & self.kind.selected_by()? != 0;
+        (on || !matches!(self.kind, Kind::GridRow | Kind::Cell)).then_some(on)
+    }
 }
 
 /// One frame's elements in reading order. A parent comes before its children.

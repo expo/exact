@@ -1047,7 +1047,7 @@ fn seeded_an_item_of_a_tree_or_a_menu_says_whether_it_is_on() {
         // What UI Automation reads of each: whether it is checked, and whether it is selected.
         let says = |e: &Element| {
             let checked = e.state & state::CHECKED != 0;
-            let selected = e.kind.selected_by().map(|bits| e.state & bits != 0);
+            let selected = e.selected();
             (e.kind.toggles().then_some(checked), selected)
         };
         let all = tree
@@ -1085,6 +1085,7 @@ fn seeded_a_pressed_box_is_what_a_button_of_its_role_is() {
         ("tab", "aria-selected"),
         ("option", "aria-selected"),
         ("treeitem", "aria-selected"),
+        ("gridcell", "aria-selected"),
         ("menuitem", "aria-expanded"),
         ("menuitemcheckbox", "aria-checked"),
         ("menuitemradio", "aria-checked"),
@@ -1147,7 +1148,7 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
         input aria-label="Note" width=80 height=30
       column role="grid" aria-label="Names":
         row role="row" aria-selected=(n == 101) press=press height=40:
-          text "Ada" role="gridcell" press=inner
+          text "Ada" role="gridcell" aria-selected=(n == 304) press=inner
           text "Lind" role="gridcell"
       text `Count ${n}`
 "#,
@@ -1168,10 +1169,14 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
             (Kind::Text, "Count 0"),
         ]
     );
+    let selected = || ["Ada Lind", "Ada"].map(|name| named(&watch.tree(), name).selected());
+    assert_eq!(selected(), [None, None]);
     // A press also runs the action of the control around it, as a click does.
     act(&mut display, &watch, "Share", Action::Press);
     named(&watch.tree(), "Count 101");
+    assert_eq!(selected(), [Some(true), None]);
     click(&mut display, "share");
+    assert_eq!(selected(), [None, None]);
     for (name, count) in [
         ("Song Share", "Count 203"),
         ("Ada", "Count 304"),
@@ -1179,6 +1184,8 @@ fn seeded_controls_inside_a_control_are_elements_of_their_own() {
     ] {
         act(&mut display, &watch, name, Action::Press);
         named(&watch.tree(), count);
+        let cell = (count == "Count 304").then_some(true);
+        assert_eq!(selected(), [None, cell]);
     }
 }
 
