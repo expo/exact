@@ -313,13 +313,20 @@ pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
     {
         return Err("needs one beforeunload listener on a permanent root view");
     }
+    Ok(true)
+}
+
+/// Check an update against the parts that the installed app's plan selected. The link already
+/// checked that plan, so its own launch skips this.
+#[cfg(feature = "before-unload")]
+pub fn admit_replacement(_plan: &Plan) -> Result<(), &'static str> {
     #[cfg(not(exact_mounted_reports))]
-    if mounted_reports(plan) {
+    if mounted_reports(_plan) {
         return Err(
             "needs a mounted report reader for beforeunload. Rebuild the app with this plan",
         );
     }
-    Ok(true)
+    Ok(())
 }
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {

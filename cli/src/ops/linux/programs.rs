@@ -68,6 +68,7 @@ pub(super) fn link_window(
         root: &sdk,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &root.join("target/exact-linux/modules/v1"),
         key: sdk_key(&sdk)?,
     };
@@ -77,7 +78,6 @@ pub(super) fn link_window(
         release,
         ("exact-linux-provider", &output.join("app")),
         |cargo, _, _| {
-            crate::ops::providers::select_reports(cargo, plan);
             if let Some(renderer) = renderer {
                 renderer.configure(cargo);
             }

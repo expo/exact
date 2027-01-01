@@ -1314,6 +1314,7 @@ pub(super) fn link(
         root: &sdk,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &root.join("target/exact-linux/modules/v1"),
         key: version,
     };
@@ -1324,7 +1325,6 @@ pub(super) fn link(
         release,
         built,
         |cargo, _, _| {
-            crate::ops::providers::select_reports(cargo, plan);
             if exact_lock {
                 cargo.arg("--locked");
             }

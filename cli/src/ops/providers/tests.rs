@@ -157,8 +157,17 @@ fn a_picture_loads_only_a_provider_with_a_decoder() {
     }
 }
 
+/// Every Linux and Windows program for one app compiles through `Sdk::build`. This Cargo only tells
+/// what it was asked for.
+#[cfg(unix)]
 #[test]
 fn desktop_programs_link_only_the_reports_a_close_guard_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let cargo = temp.path().join("cargo");
+    let script = "#!/bin/sh\necho \"reports=$EXACT_DESKTOP_REPORTS\" >&2\nexit 1\n";
+    fs::write(&cargo, script).unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
     let source = r#"component App:
   collect:
     dirty: bool = any
@@ -176,14 +185,27 @@ component Draft:
 "#;
     let check = |source: &str, expected: &str| {
         let plan = contract::compile(source).unwrap();
-        let mut cargo = Command::new("cargo");
-        select_reports(&mut cargo, &plan);
-        let setting = cargo
-            .get_envs()
-            .find(|(key, _)| *key == "EXACT_DESKTOP_REPORTS");
-        assert_eq!(
-            setting.and_then(|(_, value)| value),
-            Some(expected.as_ref())
+        let sdk = Sdk {
+            host: "Linux",
+            root: &contract::root::sdk_root(),
+            lock: b"",
+            manifest: "",
+            plan: &plan,
+            builds: &temp.path().join("builds"),
+            key: [0; 32],
+        };
+        let output = temp.path().join("app");
+        let built = sdk.build(
+            &Stage::default(),
+            &cargo,
+            true,
+            ("app", &output),
+            |_, _, _| Ok(()),
+        );
+        let refusal = built.unwrap_err();
+        assert!(
+            refusal.ends_with(&format!("reports={expected}\n")),
+            "{refusal}"
         );
     };
     check(source, "1");

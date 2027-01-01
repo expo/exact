@@ -243,8 +243,8 @@ component App:
 
 #[cfg(feature = "before-unload")]
 #[test]
-fn desktop_without_a_report_reader_refuses_an_editor_that_needs_it() {
-    use exact_core_plan::native_tables::root_before_unload;
+fn desktop_without_a_report_reader_refuses_an_update_that_needs_it() {
+    use exact_core_plan::native_tables::{admit_replacement, root_before_unload};
     let source = r#"component App:
   collect:
     saving: bool = any
@@ -260,12 +260,15 @@ component Editor:
   view:
     text "Draft"
 "#;
-    let admitted = |s| root_before_unload(&contract::compile(s).unwrap());
+    let plan = contract::compile(source).unwrap();
     let guard = source.replace("  report:\n    saving = true\n", "");
-    assert_eq!(admitted(&guard), Ok(true));
+    let guard = contract::compile(&guard).unwrap();
+    // Launch checks the listener alone. Only an update searches for reports.
+    assert_eq!(root_before_unload(&plan), Ok(true));
+    assert_eq!(admit_replacement(&guard), Ok(()));
     if option_env!("EXACT_DESKTOP_REPORTS") == Some("0") {
-        assert!(admitted(source).unwrap_err().contains("report"));
+        assert!(admit_replacement(&plan).unwrap_err().contains("report"));
     } else {
-        assert_eq!(admitted(source), Ok(true));
+        assert_eq!(admit_replacement(&plan), Ok(()));
     }
 }

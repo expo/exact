@@ -654,6 +654,7 @@ pub(super) fn link(
         root: &source,
         lock: &lock,
         manifest: &manifest,
+        plan,
         builds: &builds.join("v1"),
         key: key(&source)?,
     };
@@ -663,7 +664,6 @@ pub(super) fn link(
         release,
         (PROGRAM, output),
         |cargo, target, vendor| {
-            crate::ops::providers::select_reports(cargo, plan);
             if testing {
                 cargo.args(["--features", "exact-windows-app/authored-tests"]);
             }
