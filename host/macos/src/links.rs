@@ -231,6 +231,10 @@ class MacMenuView: SceneSelectView {
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
         }
+        if selected.archive_plan.world_models {
+            swift.push_str("typealias ModelCanvasBase = MacWorldView\n");
+            exact_apple_tool::build::emit_model_calls(selected.captured, &mut header, &mut swift);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
@@ -472,6 +476,10 @@ class MacMenuView: SceneSelectView {
     crate::links_uniform::emit_uniform_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
+    bindings! { header, swift, selected.view_prefix();
+        selected.archive_plan.development && selected.origin && selected.account.is_none() && selected.radio_strips,
+            "bool", "development_sites", "void *, const uint8_t *, size_t" => "let exact_session_development_sites";
+    }
     emit_font_links(selected, &mut swift);
     let observers = selected.archive_plan.geometry_observers;
     if observers {
@@ -539,25 +547,6 @@ extension SessionView {
         swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
     }
     (header, swift)
-}
-
-pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
-    swift.push_str(
-        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
-    );
-    if selected.surfaces {
-        let view = if selected.surface_editor {
-            "WritingSurface"
-        } else {
-            "SurfaceView"
-        };
-        writeln!(
-            swift,
-            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
-        )
-        .unwrap();
-    }
-    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
 }
 
 pub(crate) fn href_schemes() -> String {
@@ -1436,6 +1425,12 @@ mod media;
 use media::emit_media_and_vector_links;
 
 fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.archive_plan.development;
+        @MainActor "prepareMacDevelopment(_ host: SessionView, _ session: UnsafeMutableRawPointer)" => [r#"{
+  if macTabContainer(.radiogroup) { loadMacSites(host, session) }
+  applyAppFixturesIfRequested(session)
+}"#];
+    }
     hooks! { swift, selected.archive_plan.development && !selected.origin;
         "applyAppFixturesIfRequested(_ session: UnsafeMutableRawPointer)" => [r#"{
   let args = ProcessInfo.processInfo.arguments
@@ -1452,6 +1447,8 @@ fn emit_font_links(selected: &SelectedPlan, swift: &mut String) {
         hooks! { swift, !selected.origin && !selected.worker_engine;
             "readMacSession(_ session: UnsafeMutableRawPointer, _ query: [UInt8]) -> String" =>
                 "query.withUnsafeBufferPointer { bytes in stringBytes { exact_session_drive(session, bytes.baseAddress, bytes.count, $0) } }", r#""{}""#;
+        }
+        hooks! { swift, !selected.worker_engine && (!selected.origin || selected.radio_strips);
             "installMacSites(_ session: UnsafeMutableRawPointer, _ sites: Data) -> Bool" =>
                 "sites.withUnsafeBytes { exact_session_development_sites(session, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }", "false";
         }

@@ -3977,8 +3977,11 @@ gives and pass its name. An operation or a stream in `linux/lib.rs` or
 [read a stream of `bytes`](#read-a-stream-in-appts).
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows, and not on the web. Views, published values and
-`present` operations need a provider in the host’s own folder on every host.
+Android, Linux and Windows. On the web it has no threads, but
+[its calls can send](#add-a-stream). Views, published values and `present`
+operations need a provider in the host’s own folder. Linux refuses published
+values there too. Windows refuses all three, except for `startListening()` of the
+installed `global-pointer` module.
 
 The build needs [Rust](https://rustup.rs) and the target
 `aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
@@ -4242,10 +4245,11 @@ export function implementation() {
 #### Add a stream
 
 A module with a `stream` can run in Rust on the web too. The provider has no
-threads there, so it sends only while one of its calls runs: from the function
-that opens the stream, or from a later call through a `Sender` that it kept. The
-page gets the values when that call returns. This module counts, and tells each
-reader the new total:
+threads there, so its calls send the values: the function that opens the
+stream, or a later call through a `Sender` that the provider kept. When the page
+closes a stream, its `on_close` hook can also send to another open stream. The
+page gets the values when that call or close returns. This module counts, and
+tells each reader the new total:
 
 ```text
 module:
@@ -6585,11 +6589,13 @@ class ItemEntry {
 export const roster = { "item-entry": { view: ItemEntry } }
 ```
 
-After the page opens, it fetches the code of the app's own modules when it is
-idle, so a page that goes offline later can still show their views and call
-their operations. If the connection is lost before that, the view shows
-“View unavailable. Retry”. Load a file that the module fetches itself, such as
-a font or a WebAssembly binary, before the person needs it offline.
+When the page mounts, it waits up to two seconds for idle time before
+fetching the code of the app's own modules. A view or a call that needs a
+module sooner starts the download at once. Once the code arrives, the page
+can show the view or make the call offline. If the connection is lost
+before that, the view shows “View unavailable. Retry”. Load a file that
+the module fetches itself, such as a font or a WebAssembly binary, before
+the person needs it offline.
 
 A view also shows “View unavailable. Retry” when its `constructor` or
 `setProps` throws. Each time a view shows it, the browser console has the
@@ -8421,9 +8427,9 @@ call. For live registration, enable push on the app identifier and sign
 with a matching profile.
 
 The app must select the module: mount its view, call one of its operations or
-add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
-in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
-them, `exact check ios` refuses the requirement of a selected module.
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, `worlds` and
+Canvas drawers in `data/`. With any of them, `exact check ios` refuses the
+requirement of a selected module.
 
 Prebuilt hosts, other platforms and Rust providers cannot use this callback.
 If the app also ships on another platform, [use the module on iOS
@@ -9471,8 +9477,8 @@ an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
 For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
-or `worlds`), let one Swift provider map the selected item to a route.
+collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
+let one Swift provider map the selected item to a route.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.
