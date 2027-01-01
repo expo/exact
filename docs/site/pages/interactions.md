@@ -1193,7 +1193,7 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
-On the web, Windows and Linux, a press on any button that names the open panel in `popovertarget` closes it, whichever button opened it. So **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
+On the web, macOS, Windows and Linux, a button that names a panel in `popovertarget` toggles it by default. Set `popovertargetaction="show"` to leave an open panel open. With the default action, **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
 
 ```contract
 component App:
@@ -1874,6 +1874,16 @@ A person with only a mouse cannot pull, so also offer a button such as `button "
 
 A `list virtualized=true` builds the rows in and near the visible area. Give the list a bounded height and one direct `for` with a `key`. A list needs a height for each item before it measures it. It takes the numeric `height`, `min-height` and `max-height` of the element under the `for`, combined as CSS combines them. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. `reachend` calls an action as the person nears the end, which suits [loading the next page](contract.md#load-more-pages).
 
+For a long feed, start with `virtualized=true`. For a day’s schedule where you want to keep every row mounted, use a plain list. On iOS, you can limit the rows Core Animation draws during a fling. Add this setting to `app.json` and rebuild the app.
+
+```json
+{
+  "apple": { "cullRows": true }
+}
+```
+
+This setting applies to the app’s vertical scroll views. iOS counts the adjusted content insets on both axes. Vertical travel must exceed 1 pt and be greater than horizontal travel, so a small width overrun is fine. A development build explains once per scroll view why it skipped one. Rows more than 200 pt above or below the visible area stop drawing. Keep decorations within 200 pt of their row or they can disappear with it. The switch leaves memory use for mounted rows in place. To keep just a few rows of a virtualized list alive, use `keep-mounted`.
+
 Use a stable key for an ordinary list beside a virtualized one. Here, adding day 1 leaves days 2 through 4 with the same keys and labels. The engine can reuse their rows when the app does not read the loop index. Selecting a different day also changes the hour labels, so the list updates the visible hours.
 
 ```contract
@@ -2008,7 +2018,21 @@ test "A keyed jump keeps the left edge clear":
 
 For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
 
-On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
+In a vertical list, the same offset counts down from the top of the row’s space. On the web, use `display="block" max-height="none"` to scroll the page. Use `height=300` instead to scroll inside the list on any host. In either case, **Restore** moves 7 points into row 40. With a 6-point top margin, the first point of the row is above the visible area. If the saved position is past the end of the scroll range, the list stops at the end.
+
+```contract
+component App:
+  state h = 100
+  action restore:
+    scrollIntoView("rows", 40, offset=7, behavior="instant")
+  view:
+    column width=390:
+      button "Restore" press=restore
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=106:
+        for i in range(80) key=i:
+          view height=h margin-top=6:
+            text `Row ${i}`
+```
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
