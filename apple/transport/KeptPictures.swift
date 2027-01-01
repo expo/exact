@@ -75,12 +75,16 @@ public final class KeptPictures: @unchecked Sendable {
     let info = describe(raw)
     guard sources.contains(info.name) else { return nil }
     return lock.withLock {
-      guard let id, !id.isEmpty else { return nil }
-      return Request(
-        self, raw, id, info.name, info.refresh, info.version == 0 ? version : info.version)
+      let generation = info.version == 0 ? version : info.version
+      // Keep a stale worker request identifiable even after sign-out. A nil
+      // request would let the carrier send it without checking its generation.
+      guard let id, !id.isEmpty || generation != version else { return nil }
+      return Request(self, raw, id, info.name, info.refresh, generation)
     }
   }
 
+  /// Borrows the carrier request. Finish all lookups, saves and validity checks
+  /// before calling exact_carrier_release or the account origin's answered callback.
   final class Request: @unchecked Sendable {
     private let owner: KeptPictures
     private let raw: UnsafeMutableRawPointer
@@ -104,6 +108,16 @@ public final class KeptPictures: @unchecked Sendable {
 
     var current: Bool {
       owner.lock.withLock { owner.version == version } && !owner.describe(raw).name.isEmpty
+    }
+
+    /// Account changes and admission to the network must take effect in one order.
+    func resumeIfCurrent(_ task: URLSessionTask) -> Bool {
+      guard !owner.describe(raw).name.isEmpty else { return false }
+      return owner.lock.withLock {
+        guard owner.version == version else { return false }
+        task.resume()
+        return true
+      }
     }
 
     /// Both carriers call this off the presentation thread, before resuming the task.

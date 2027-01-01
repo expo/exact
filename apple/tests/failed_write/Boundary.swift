@@ -16,6 +16,7 @@ final class LentBytes {
   }
 }
 final class CarrierCall {
+  var preparing: (() -> Void)?
   var released: (() -> Void)?
   deinit { released?() }
   let url: LentBytes
@@ -66,7 +67,11 @@ func exact_carrier_url(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>) 
 >? { call(raw).url.lend(n) }
 func exact_carrier_method(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>) -> UnsafePointer<
   UInt8
->? { call(raw).method.lend(n) }
+>? {
+  let request = call(raw)
+  request.preparing?()
+  return request.method.lend(n)
+}
 func exact_carrier_request_body(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>)
   -> UnsafePointer<UInt8>?
 { call(raw).body.lend(n) }

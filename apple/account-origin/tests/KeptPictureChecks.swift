@@ -24,11 +24,12 @@ func checkKeptPictures(
   var source = "thumb"
   var refresh = false
   var live = true
-  func open(_ id: String, login: UInt64? = nil) -> KeptPictures {
-    let cache = KeptPictures(sources: ["thumb", "cover"], root: root) { _, context, read in
+  func open(_ id: String, login: UInt64? = nil, worker: UInt64 = 0) -> KeptPictures {
+    let folder = worker == 0 ? root : root.appendingPathComponent("worker")
+    let cache = KeptPictures(sources: ["thumb", "cover"], root: folder) { _, context, read in
       if live {
         Array(source.utf8).withUnsafeBufferPointer {
-          read(context, $0.baseAddress, $0.count, refresh, 0)
+          read(context, $0.baseAddress, $0.count, refresh, worker)
         }
       }
     }
@@ -177,6 +178,58 @@ func checkKeptPictures(
   engine.sync { carrier.close() }
   check(count == 1, "decoded \(count) queued hits")
   check(!missed(open("one").request(raw)!), "cancelled refresh deleted picture")
+
+  // An old request can outlive lookup, preparation of the GET or the worker handoff.
+  let local = "http://127.0.0.1:1/held"
+  let seed = cache.request(raw)!
+  precondition(seed.lookup(local, decode: decode) == nil)
+  seed.save(png, response())
+  for end in ["cancel", "account change", "change during send", "worker sign-out"] {
+    let cancel = end == "cancel"
+    let worker = end == "worker sign-out"
+    let window = open("one", worker: worker ? 1 : 0)
+    if worker { window.observe(Data(), version: 2, clear: true) }
+    let boundary = CarrierBoundary()
+    let carrier = URLCarrier(queue: engine)
+    carrier.attach(session: Unmanaged.passUnretained(boundary).toOpaque(), changed: {})
+    carrier.keptPictures = window
+    var starts = 0
+    var preparations = 0
+    carrier.didStart = { _ in starts += 1 }
+    carrier.picture = { [unowned carrier] request in
+      { _ in
+        engine.sync {
+          if cancel {
+            boundary.cancel = exact_carrier_ticket(request)
+            carrier.pump()
+          } else if end == "account change" {
+            window.observe(Data("two".utf8), version: 0, clear: false)
+          }
+        }
+        return nil
+      }
+    }
+    engine.sync {
+      let call = CarrierCall(local, "GET", Data())
+      call.preparing = {
+        preparations += 1
+        if end == "change during send" {
+          window.observe(Data("two".utf8), version: 0, clear: false)
+        }
+      }
+      call.released = { released.signal() }
+      boundary.next = Unmanaged.passRetained(call).toOpaque()
+      carrier.pump()
+    }
+    precondition(released.wait(timeout: .now() + 10) == .success)
+    engine.sync { carrier.close() }
+    check(
+      preparations == (end == "change during send" ? 1 : 0),
+      "\(end) prepared \(preparations) requests")
+    check(starts == 0, "\(end) miss started \(starts) requests")
+    check(carrier.delivered == (cancel ? 0 : 1), "\(end) miss delivered \(carrier.delivered) times")
+    check(cancel || boundary.answer.kind == 1, "stale miss was not refused")
+  }
 
   let id = Data("one".utf8)
   let door = open("one", login: 1)

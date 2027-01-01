@@ -440,29 +440,20 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       #if KEPT_PICTURES
         let live = { [self] in admission.withLock { self.live.contains(ticket) } }
         guard live() else { return exact_carrier_release(raw) }
-        if let kept, let decode = picture?(raw) {
+        if let kept {
           let url = carrierText { exact_carrier_url(raw, $0) }
-          if let body = kept.lookup(url, live: live, decode: decode), let address = URL(string: url)
-          {
-            postReply { [self, raw] in
-              defer { exact_carrier_release(raw) }
-              guard !closed, retire(ticket) else { return }
-              let response = HTTPURLResponse(
-                url: address, statusCode: 200, httpVersion: nil, headerFields: nil)
-              if kept.current {
-                finish(raw, response, body, nil, 1)
-              } else {
-                finish(raw, nil, Data(), "picture account changed", 1)
-              }
-              changed?()
-            }
-            return
+          let hit = picture?(raw).flatMap { kept.lookup(url, live: live, decode: $0) }
+          guard live() else { return exact_carrier_release(raw) }
+          if let hit, let address = URL(string: url) {
+            return postPicture(raw, ticket, kept, hit: (address, hit))
           }
+          guard kept.current else { return postPicture(raw, ticket, kept) }
+          saving[ticket] = kept
         }
       #endif
       let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin)
       #if KEPT_PICTURES
-        if sent { saving[ticket] = kept }
+        if !sent { saving[ticket] = nil }
       #endif
       #if CARRIER_CHECK || DEVELOPMENT
         if sent, let started {
@@ -472,6 +463,25 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       #endif
     }
   }
+  #if KEPT_PICTURES
+    private func postPicture(
+      _ raw: UnsafeMutableRawPointer, _ ticket: UInt64, _ kept: KeptPictures.Request,
+      hit: (URL, Data)? = nil
+    ) {
+      postReply { [self] in
+        defer { exact_carrier_release(raw) }
+        guard !closed, retire(ticket) else { return }
+        if let (url, body) = hit, kept.current {
+          let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+          finish(raw, response, body, nil, 1)
+        } else {
+          finish(raw, nil, Data(), "picture account changed", 1)
+        }
+        changed?()
+      }
+    }
+  #endif
   /// Wait for data at least as long as the source's `timeout` allows, if it is longer than the
   /// session's limit. The session's limit for a whole transfer still applies.
   private static func allow(_ limit: UInt32, _ request: inout URLRequest) {
@@ -576,11 +586,20 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     guard
       admission.withLock({
         guard live.contains(ticket) else { return false }
+        #if KEPT_PICTURES
+          if let kept = saving[ticket] { return kept.resumeIfCurrent(task) }
+        #endif
         task.resume()
         return true
       })
     else {
       task.cancel()
+      #if KEPT_PICTURES
+        if let kept = saving[ticket] {
+          postPicture(raw, ticket, kept)
+          return false
+        }
+      #endif
       exact_carrier_release(raw)
       return false
     }
