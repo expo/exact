@@ -610,8 +610,6 @@ impl Worker {
             let mut awaited = self.awaited.lock().unwrap();
             awaited.insert(ticket, call.capability.clone());
         }
-        #[cfg(feature = "data-actor")]
-        self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
@@ -668,21 +666,30 @@ impl Worker {
         self.waiting == live
     }
 
-    fn deliver(&mut self, engine: &mut Interim, ticket: Ticket, reply: Reply) {
-        #[cfg(feature = "data-actor")]
-        let retry = self
-            .issued
-            .stale(ticket.info().ticket, engine.navigation_epoch())
-            && engine.retry_actor_read(&ticket);
-        #[cfg(feature = "data-actor")]
-        let reply = self
-            .issued
-            .settle(ticket.info().ticket, engine.navigation_epoch(), reply);
-        #[cfg(not(feature = "data-actor"))]
-        let retry = false;
-        if !retry {
-            let _ = engine.deliver(&ticket, reply);
+    fn answers<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        answers: Answers,
+    ) -> Result<(), String> {
+        for (ticket, reply) in answers {
+            #[cfg(feature = "data-actor")]
+            self.sync_actor(state, &engine, &settle, &mut Vec::new())?;
+            let core = engine(state);
+            let before = core.next_turn_index();
+            #[cfg(feature = "data-actor")]
+            let reply = self.issued.answer(core, &ticket, reply);
+            #[cfg(not(feature = "data-actor"))]
+            let reply = Some(reply);
+            if let Some(reply) = reply {
+                core.deliver(&ticket, reply);
+            }
+            if before != core.next_turn_index() {
+                settle(state, before);
+            }
         }
+        Ok(())
     }
 
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
@@ -823,16 +830,13 @@ impl Worker {
             }
         }
         self.exchange(|_worker, answers| {
-            for (ticket, reply) in answers {
-                // Only the engine can decide whether a reply still applies after navigation.
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                _worker.deliver(&mut loaded.engine, ticket, reply);
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
-            }
+            let (turns, hook) = (session.turns, session.settle);
+            _worker.answers(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                answers,
+            )?;
             #[cfg(exact_app_library)]
             {
                 let engine = &mut session.engine()?.engine;
@@ -842,12 +846,6 @@ impl Worker {
                     engine.account_seal(),
                     fenced,
                 );
-            }
-            #[cfg(feature = "data-actor")]
-            {
-                // A reply handler can itself reset navigation before issuing the next call.
-                let engine = &mut session.engine()?.engine;
-                engine.sync_auth_fence();
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -888,15 +886,12 @@ impl Worker {
             )]
             let mut calls = session.ordinary_calls()?;
             #[cfg(feature = "data-actor")]
-            {
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                _worker.sync_actor(&mut loaded.engine, &mut calls)?;
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
-            }
+            _worker.sync_actor(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                &mut calls,
+            )?;
             #[cfg(exact_live_queries)]
             {
                 let engine = &session.engine()?.engine;
@@ -1094,11 +1089,18 @@ pub unsafe fn exchange_origin_calls<T>(
     plan: &exact_plan::Plan,
     state: &mut T,
     engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
     next: impl FnOnce(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
     #[cfg(feature = "data-actor")]
-    engine(state).sync_auth_fence();
+    {
+        let before = engine(state).next_turn_index();
+        engine(state).sync_auth_fence();
+        if before != engine(state).next_turn_index() {
+            settle(state, before);
+        }
+    }
     #[cfg(any(
         exact_app_library,
         all(feature = "ibex-carrier", any(exact_app_http, test))
@@ -1119,21 +1121,23 @@ pub unsafe fn exchange_origin_calls<T>(
     let _ = plan;
     #[cfg(feature = "data-actor")]
     for update in worker.issued.reads.try_iter().collect::<Vec<_>>() {
+        let before = engine(state).next_turn_index();
         if worker
             .issued
             .publish(engine(state), update, &worker.requests)?
         {
             worker.waiting -= 1;
         }
+        if before != engine(state).next_turn_index() {
+            settle(state, before);
+        }
     }
     worker.exchange(|worker, answers| {
-        for (ticket, reply) in answers {
-            worker.deliver(engine(state), ticket, reply);
-        }
+        worker.answers(state, &engine, &settle, answers)?;
         #[cfg_attr(not(feature = "data-actor"), allow(unused_mut))]
         let mut calls = next(state)?;
         #[cfg(feature = "data-actor")]
-        worker.sync_actor(engine(state), &mut calls)?;
+        worker.sync_actor(state, engine, settle, &mut calls)?;
         Ok(calls)
     })
 }

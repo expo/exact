@@ -225,10 +225,18 @@ fn seeded_data_actor_sources_share_one_realm() {
 
     // Each caller learns its own source, whether its call was queued or already answered.
     let mut issued = actor::Issued::new(actor::Sources(SOURCES), mpsc::channel().1);
-    issued.record(&batch, 0);
-    let settled = batch
-        .iter()
-        .map(|c| issued.settle(c.capability.info().ticket, 1, value(5.)));
+    for call in &batch {
+        issued.read(
+            call.capability.ticket(),
+            actor::Sources(SOURCES).find(&call.source).unwrap(),
+        );
+    }
+    assert_eq!(h.engine.reset("/"), exact_engine_api::Verdict::Accepted);
+    let settled = batch.iter().map(|c| {
+        issued
+            .answer(&mut h.engine, &c.capability, value(5.))
+            .unwrap()
+    });
     for (reply, call) in run(stale)
         .into_iter()
         .chain(settled)
@@ -1115,10 +1123,8 @@ fn exchange(s: &mut Session, w: &mut Worker) {
             &plan,
             s,
             |s| &mut s.engine().unwrap().engine,
-            |s| {
-                s.settler()(s.engine()?);
-                s.ordinary_calls()
-            },
+            |s, _| s.settler()(s.engine().unwrap()),
+            Session::ordinary_calls,
         )
         .unwrap();
     }

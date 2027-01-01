@@ -2563,8 +2563,9 @@ A local collection can use TypeScript and app-owned Swift calls
 in the same window. Pin the bytecode once at launch. Give the worker
 the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
-worker. Settle replies through the collection engine so an action that
-writes a row observes the same ordering as a press. A window without
+worker. Settle each reply and its row writes through the collection engine
+before delivering the next reply. A cancelled turn discards only its own
+writes. A window without
 TypeScript needs no script carrier.
 
 When the manifest names actor sources, give each local collection window

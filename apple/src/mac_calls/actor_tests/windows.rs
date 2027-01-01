@@ -34,7 +34,10 @@ fn windows(source: &str) -> (Window, Window, std::sync::Arc<exact_core_engine::E
         "app.ts",
         r#"
 let count = 0;
-export function countCalls(step) { return ++count; }
+export function countCalls(step) {
+  if (step === 0) return { async next() { return {value: 1}; } };
+  return ++count;
+}
 export function ordinary(step) { return step * 10 + (++count); }
 "#,
     )
@@ -137,6 +140,20 @@ fn queued_reset(run: fn(&mut Session, &mut Worker), sibling_reset: bool) {
 }
 
 #[test]
+fn an_iterator_cannot_leave_a_mutation_pending() {
+    let plan = APP
+        .replace("countCalls(now)", "countCalls(0)")
+        .replace("    send plain = ordinary(now)", "");
+    let ((mut s, mut w, rx), _, _) = windows(&plan);
+    pump(&mut s, &mut w);
+    press(&mut s, "save");
+    exchange(&mut s, &mut w);
+    rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    exchange(&mut s, &mut w);
+    assert_eq!(read(&mut s, "actor"), "failed 0");
+}
+
+#[test]
 fn sibling_keeps_held_send() {
     let plan = APP.replace("    send plain = ordinary(now)", "");
     let ((mut s, mut w, rx), (mut other, mut sibling, _), _) = windows(&plan);
@@ -223,10 +240,7 @@ fn seeded_data_actor_pump_settles_both_writes_across_reset() {
             // Only the ordinary send reaches the worker. No actor code runs
             // with the next login's credentials.
             assert_eq!(w.waiting, 1);
-            assert_eq!(
-                read(&mut s, "actor"),
-                if sibling { "idle 0" } else { "failed 0" }
-            );
+            assert_eq!(read(&mut s, "actor"), "failed 0");
             while w.waiting != 0 {
                 rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
                 turn(&mut s, &mut w);

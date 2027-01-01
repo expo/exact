@@ -22,11 +22,10 @@ use std::sync::{
 };
 use std::time::Duration;
 
-/// Retain only the epoch of outgoing actor calls. A reply can already be in
-/// the receiver when the host resets navigation or another reply triggers a reset.
+/// Reads may open iterators. The engine owns the lifetime of every mutation.
 pub(super) struct Issued {
     sources: Sources,
-    epochs: BTreeMap<u64, (u64, &'static str)>,
+    read_sources: BTreeMap<u64, &'static str>,
     readers: BTreeMap<u64, (ActorTicket, Ticket, u64)>,
     pub reads: Receiver<Update>,
 }
@@ -42,14 +41,66 @@ impl Sources {
 }
 
 impl super::Worker {
-    pub(super) fn sync_actor(
+    pub(super) fn sync_actor<T>(
         &mut self,
-        engine: &mut Interim,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
         calls: &mut Batch,
     ) -> Result<(), String> {
-        self.issued.retire_stale(engine, calls);
-        self.issued.cancel_left(engine, &self.requests)?;
-        let epoch = engine.navigation_epoch();
+        use exact_engine_api::Engine;
+        let core = engine(state);
+        core.sync_auth_fence();
+        let sources = self.issued.sources;
+        // A mixed queue can release an old send even after the reset pump.
+        if core.navigation_epoch() != self.scope.epoch
+            || calls.iter().any(|call| {
+                sources.find(&call.source).is_some() && core.actor_epoch(&call.capability).is_none()
+            })
+        {
+            let mut row = 0;
+            loop {
+                let core = engine(state);
+                let before = core.next_turn_index();
+                let epoch = core.navigation_epoch();
+                if !core
+                    .retire_actor_send(&mut row, sources.0)
+                    .map_err(|v| format!("actor mutation did not retire: {v:?}"))?
+                {
+                    break;
+                }
+                settle(state, before);
+                if engine(state).navigation_epoch() != epoch {
+                    row = 0;
+                }
+            }
+        }
+        calls.retain(|call| {
+            let Some(name) = sources.find(&call.source) else {
+                return true;
+            };
+            let cap = &call.capability;
+            let core = engine(state);
+            if !core.accepts_reply(cap) {
+                return false;
+            }
+            if core.actor_epoch(cap).is_none() {
+                let before = core.next_turn_index();
+                if !core.retry_actor_read(cap) {
+                    core.deliver(cap, Runtime::unavailable(&format!("{name}: [js:retired]")));
+                }
+                settle(state, before);
+                return false;
+            }
+            if let Some(first) = core.dispatch_actor_mutation(cap) {
+                return first;
+            }
+            self.issued.read(cap.ticket(), name);
+            true
+        });
+        let core = engine(state);
+        self.issued.cancel_left(core, &self.requests)?;
+        let epoch = core.navigation_epoch();
         if epoch != self.scope.epoch {
             self.scope.advance(epoch);
             self.requests
@@ -61,58 +112,33 @@ impl super::Worker {
 }
 
 impl Issued {
-    // The module pump can hold a batch across a reset in this or another window.
-    fn retire_stale(&self, engine: &mut Interim, calls: &mut Batch) {
-        use exact_engine_api::Engine;
-        calls.retain(|call| {
-            let cap = &call.capability;
-            if self.sources.find(&call.source).is_none() || engine.actor_epoch(cap).is_some() {
-                return true;
-            }
-            if !engine.accepts_reply(cap) {
-                engine.retire_queued_actor_mutation(cap);
-            } else if !engine.retry_actor_read(cap) {
-                engine.deliver(
-                    cap,
-                    Runtime::unavailable(&format!("{}: [js:retired]", call.source)),
-                );
-            }
-            false
-        });
-    }
-
     pub fn new(sources: Sources, reads: Receiver<Update>) -> Self {
         Self {
             sources,
-            epochs: BTreeMap::new(),
+            read_sources: BTreeMap::new(),
             readers: BTreeMap::new(),
             reads,
         }
     }
 
-    pub fn record(&mut self, calls: &Batch, epoch: u64) {
-        for call in calls {
-            if let Some(name) = self.sources.find(&call.source) {
-                self.epochs
-                    .insert(call.capability.info().ticket, (epoch, name));
-            }
-        }
+    pub(super) fn read(&mut self, ticket: u64, name: &'static str) {
+        self.read_sources.insert(ticket, name);
     }
 
-    pub fn stale(&self, ticket: u64, epoch: u64) -> bool {
-        self.epochs
-            .get(&ticket)
-            .is_some_and(|(issued, _)| *issued != epoch)
-    }
-
-    pub fn settle(&mut self, ticket: u64, epoch: u64, reply: Reply) -> Reply {
-        self.readers.remove(&ticket);
-        match self.epochs.remove(&ticket) {
-            Some((issued, name)) if issued != epoch => {
-                Runtime::unavailable(&format!("{name}: [js:retired]"))
+    pub(super) fn answer(
+        &mut self,
+        core: &mut Interim,
+        cap: &Ticket,
+        reply: Reply,
+    ) -> Option<Reply> {
+        self.readers.remove(&cap.ticket());
+        if let Some(name) = self.read_sources.remove(&cap.ticket()) {
+            if core.actor_epoch(cap).is_none() {
+                return (!core.retry_actor_read(cap))
+                    .then(|| Runtime::unavailable(&format!("{name}: [js:retired]")));
             }
-            _ => reply,
         }
+        Some(reply)
     }
 }
 
@@ -654,11 +680,11 @@ impl Issued {
         let id = cap.ticket();
         if matches!(read, ActorRead::End) {
             self.readers.remove(&id);
-            self.epochs.remove(&id);
+            self.read_sources.remove(&id);
             engine.finish_actor_read(&cap);
             return Ok(true);
         }
-        let Some(&(epoch, _)) = self.epochs.get(&id) else {
+        let Some(epoch) = engine.actor_epoch(&cap) else {
             return Ok(false);
         };
         let accepted = epoch == engine.navigation_epoch()
@@ -701,11 +727,11 @@ impl Issued {
         requests: &Sender<super::Request>,
     ) -> Result<(), String> {
         let mut closed = false;
-        self.readers.retain(|id, (reader, cap, _)| {
+        self.readers.retain(|_, (reader, cap, _)| {
             if engine.accepts_reply(cap) {
                 return true;
             }
-            if self.epochs[id].0 != engine.navigation_epoch() {
+            if engine.actor_epoch(cap).is_none() {
                 return false;
             }
             closed |= requests
