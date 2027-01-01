@@ -526,7 +526,8 @@ fn the_full_evaluator_already_links_calls_in_style_conditions() {
     let source = r#"component App:
   state query = " "
   view:
-    text "Lake" opacity=(query == " " ? 1 : 0)
+    column display=(query == " " ? "flex" : "none"):
+      text "Lake"
 "#;
     let before = contract::compile(source).unwrap();
     let after =
@@ -537,13 +538,16 @@ fn the_full_evaluator_already_links_calls_in_style_conditions() {
         record
             .each_missing_style(&after, |name, _| missing.push(name))
             .unwrap();
-        let expected = if any { &[][..] } else { &["opacity"][..] };
+        let expected = if any { &[][..] } else { &["display"][..] };
         assert_eq!(missing, expected);
-        let mut mac_needs_guard = false;
-        exact_core_link::each_appkit_style(&after, any, &mut |_, key| {
-            mac_needs_guard |= key == exact_core_link::STYLE_GUARD_READER
-        })
-        .unwrap();
-        assert_eq!(mac_needs_guard, !any);
+        let mut keys = Vec::new();
+        exact_core_link::each_appkit_style(&after, any, &mut |_, key| keys.push(key.to_owned()))
+            .unwrap();
+        assert_eq!(
+            keys.iter()
+                .any(|key| key == exact_core_link::STYLE_GUARD_READER),
+            !any,
+            "{keys:?}"
+        );
     }
 }

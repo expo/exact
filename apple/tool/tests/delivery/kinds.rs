@@ -262,7 +262,7 @@ fn install_with<const N: usize>(
         !link::live(&link::link_map(&app), entry).is_empty(),
         "missing {entry}"
     );
-    let device = Simulator::fresh_named(name).unwrap();
+    let device = Simulator::fresh_for_automation(name).unwrap();
     device.install(&app).unwrap();
     let journey = Journey {
         device,
