@@ -6,6 +6,15 @@ use super::{
 use crate::{plan::Plan, projection::props};
 use exact_kernel_style::PropId;
 
+pub(super) const BACK_JS: &str = include_str!("route-back.js");
+
+/// Whether a page over another can have the control that `navigationBack` names.
+pub(crate) fn names_back(plan: &Plan) -> bool {
+    declared_sheets(plan)
+        || has_route_modal(plan)
+            && (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, PropId::NavigationBack))
+}
+
 /// Whether the runtime of declared sheets can present this page. A page that computes its
 /// presentation presents itself.
 pub(crate) fn presents_declared(plan: &Plan, site: usize) -> bool {
@@ -201,7 +210,7 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let runtime = sheet_template(plan, &runtime)
         .replace("$asksOnTop", &asks)
         .replace("$asksAt", &initial);
-    format!("const routeSheets={specs};{runtime}")
+    format!("const routeSheets={specs};{}{runtime}", BACK_JS)
 }
 
 const MODAL: &str = "[navigationpresentation=modal]";

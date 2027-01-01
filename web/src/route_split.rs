@@ -10,11 +10,11 @@ use exact_plan::{Items, RoutePresentation, RouteSplitsRow, Value};
 mod sheets;
 #[path = "route_split_storage.rs"]
 mod storage;
-use sheets::sheet_rows;
 pub(crate) use sheets::{
-    has_sheet_preferences, limits_stops, owns_stops, presents_declared, sheet_notes, sheet_runtime,
-    sheet_selector, sheet_style,
+    has_sheet_preferences, limits_stops, names_back, owns_stops, presents_declared, sheet_notes,
+    sheet_runtime, sheet_selector, sheet_style,
 };
+use sheets::{sheet_rows, BACK_JS};
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -627,7 +627,11 @@ pub(crate) fn modal_escape_js(plan: &Plan) -> String {
         true => format!("routeSlide(()=>{back})"),
         false => back.into(),
     };
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
+    let (press, unless) = match (names_back(plan), declared_sheets(plan)) {
+        (false, _) => ("", ""),
+        (true, sheets) => (pick(!sheets, BACK_JS), "if(!routeBackPress(page))"),
+    };
+    format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;const page=r.querySelector('[data-route-modal]:not([inert])');if(page){{e.preventDefault();{unless}{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).

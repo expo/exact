@@ -674,3 +674,39 @@ ${'        text "Row"\n'.repeat(90)}
   expect(await at.page.evaluate(() => navigation.currentEntry.getState().router.stack.at(-1)[1])).toBe('note');
   await at.close();
 }, 15000);
+
+test('Escape over a computed modal presses the control that navigationBack names', async () => {
+  const at = await open('computed-escape', `routes nav:
+  home "/"
+    note "/note"
+component App:
+  state asked = 0
+  state modal = true
+  state named = true
+  action open:
+    nav = push(nav, "/note")
+  action ask:
+    asked = asked + 1
+  action drop:
+    named = false
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigationBack="shut" width="100%" height="100%":
+      if top(nav).name == "home":
+        button "Open" press=open testId="open"
+      else:
+        column navigationKey=\`\${top(nav).id}\` navigationPresentation=(modal ? "modal" : ""):
+          if named:
+            button "Cancel" id="shut" press=ask
+          button "Drop" press=drop testId="drop"
+          text \`asked \${asked}\` testId="asked"
+`);
+  await at.press('open');
+  await at.node('asked').waitFor();
+  await at.page.keyboard.press('Escape');
+  expect(await at.text('asked')).toBe('asked 1');
+  expect(new URL(at.page.url()).pathname).toBe('/note');
+  await at.press('drop');
+  await at.page.keyboard.press('Escape');
+  await at.node('open').waitFor();
+  await at.close();
+});
