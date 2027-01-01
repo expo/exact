@@ -127,3 +127,84 @@ fn the_view_check_reads_a_shared_list_again_under_a_different_binding() {
     let ids: Vec<_> = sink.errors.iter().map(|e| e.id).collect();
     assert_eq!(ids, ["type-condition"]);
 }
+
+#[test]
+fn a_settled_layout_checks_the_same_label_once_per_binding() {
+    let source = r#"style Plain:
+  padding=4
+style Compact:
+  padding=2
+component App:
+  view:
+    column:
+      Item(label="one")
+      Item(label="two")
+      Item(label="one")
+component Item(label: string):
+  view:
+    Frame(compact=true):
+      row:
+        text label
+component Frame(compact: bool):
+  slot
+  view:
+    if compact:
+      view class=Compact:
+        children
+    else:
+      view class=Plain:
+        children
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked = super::check_all_with_holes(&file, false, |_| false, None)
+        .0
+        .unwrap();
+    let sink = check_again(&checked);
+    assert!(sink.errors.is_empty(), "{:?}", sink.errors);
+    let labels: Vec<_> = contract_syntax::Node::walk_once(&checked.expanded.root.view)
+        .filter_map(|node| match node {
+            contract_syntax::Node::Element { positional, .. } => positional.first(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert_eq!(sink.view_nodes, checked.expanded.counts()[0].1);
+}
+
+#[test]
+fn a_shallow_choice_keeps_each_deeper_outlets_depth_error() {
+    let mut source = String::from("component App:\n  view:\n    column:\n      Frame(n=0):\n");
+    for i in 0..252 {
+        source += &format!("{}view:\n", "  ".repeat(i + 4));
+    }
+    source += &format!("{}text \"end\"\n", "  ".repeat(256));
+    source += r#"component Frame(n: number):
+  slot
+  view:
+    if n == 0:
+      view class=Plain:
+        children
+    elif n == 1:
+      view class=Plain:
+        children
+    elif n == 2:
+      view class=Plain:
+        children
+    else:
+      view class=Plain:
+        children
+style Plain:
+  padding=8
+"#;
+    let file = contract_syntax::parse(&source).unwrap();
+    let full = super::check_all(&file, false, |_| false, None)
+        .err()
+        .unwrap();
+    let shared = super::check_all_with_holes(&file, false, |_| false, None)
+        .0
+        .err()
+        .unwrap();
+    assert_eq!(full.len(), 2, "{full:?}");
+    assert!(full.iter().all(|e| e.id == "syntax-inline-depth"));
+    assert_eq!(shared, full);
+}

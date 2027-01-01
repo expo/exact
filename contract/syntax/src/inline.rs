@@ -758,6 +758,7 @@ fn expand_once<'a>(
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        checking_wrapper: false,
         wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
@@ -995,6 +996,8 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    /// Only check the enclosing elements here. Another arm expands their child list.
+    checking_wrapper: bool,
     wrapper_parent: vnext::WrapperParent,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
@@ -1133,6 +1136,8 @@ fn inline_children(
     out
 }
 
+const MAX_SITE_DEPTH: usize = 256;
+
 /// Inline each of `nodes`. The stack holds this frame under every view site,
 /// so what makes a node is in functions of its own.
 fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
@@ -1142,15 +1147,16 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         if let Some(view) = checked {
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
-        let (n, owned_arm) = match n {
+        let (n, choice) = match n {
+            Node::Children { .. } if ctx.checking_wrapper => continue,
             Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
-            _ => (n, None),
+            _ => (n, arms::Choice::Both),
         };
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
         );
-        if is_site && ctx.site_depth >= 256 {
+        if is_site && ctx.site_depth >= MAX_SITE_DEPTH {
             ctx.refuse_depth(n.span());
             continue;
         }
@@ -1234,20 +1240,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             } => vnext::inline_element(
                 tag, positional, attrs, children, *span, subst, ctx, &mut out,
             ),
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                span,
-                ..
-            } => {
-                let arms: (&[Node], &[Node]) = match owned_arm {
-                    Some(true) => (then, &[]),
-                    Some(false) => (&[], otherwise),
-                    None => (then, otherwise),
-                };
-                inline_when(cond, arms.0, arms.1, *span, subst, ctx, &mut out)
-            }
+            Node::When { .. } => inline_when(n, choice, subst, ctx, &mut out),
             Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,

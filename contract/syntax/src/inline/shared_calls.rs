@@ -391,24 +391,27 @@ impl<'a> Ctx<'a> {
         Some(Values { exprs, args })
     }
 
-    /// What tells instances of this component apart here, if the page is large enough to share.
-    fn body_of(&mut self, index: usize) -> Option<Rc<Body<'a>>> {
-        if !self.shares_calls() {
+    /// What tells instances of this component apart here, if this call can share.
+    fn body_of(&mut self, index: usize, layout: bool) -> Option<Rc<Body<'a>>> {
+        if !self.shares_calls(layout) {
             return None;
         }
         Some(self.body(index)).filter(|body| !body.apart && !self.inside(body))
     }
 
-    /// Whether the page is large enough to share, and this is not the view of a screen, which can
-    /// take the key and the path of the visit that draws it.
-    fn shares_calls(&self) -> bool {
+    /// A layout can share even on a small page. A screen can take the
+    /// key and path of the visit that draws it, so it always stays apart.
+    fn shares_calls(&self, layout: bool) -> bool {
         let apart = || self.file.vnext().is_some_and(|v| v.expand_all_calls);
         let screen = || {
             (self.route_entry.as_ref()).is_some_and(|visit| {
                 visit.parent_instance == self.instance && visit.depth == self.gates.len()
             })
         };
-        self.mode.places() == Places::Checked && self.sites > LOOK_AHEAD && !apart() && !screen()
+        self.mode.places() == Places::Checked
+            && (self.sites > LOOK_AHEAD || layout)
+            && !apart()
+            && !screen()
     }
 
     fn body(&mut self, index: usize) -> Rc<Body<'a>> {
@@ -432,8 +435,17 @@ impl<'a> Ctx<'a> {
         inputs: &BTreeMap<String, Expr>,
         subst: &Subst<'_, Expr>,
     ) -> Option<(u64, Call)> {
-        let body = self.body_of(index).filter(|body| !body.looks)?;
         let c = &self.file.components[index];
+        // The same component can call this wrapper many times with one
+        // written label. Reuse its checks even below the large-page cutoff.
+        let layout = self.sites <= LOOK_AHEAD
+            && self.mode.places() == Places::Checked
+            && self.instance != 0
+            && !children.is_empty()
+            && matches!(c.view.as_slice(), [Node::When { .. }])
+            && super::arms::layout_depth(&c.view)
+                .is_some_and(|d| super::arms::elements(children, self.site_depth + d));
+        let body = self.body_of(index, layout).filter(|body| !body.looks)?;
         let given = ordered(c, args);
         let drawn = || c.slot && !self.discarded_slots.contains(&c.name);
         if given.len() != args.len() || !children.is_empty() && !drawn() {
@@ -470,7 +482,7 @@ impl<'a> Ctx<'a> {
         let holds =
             |n: &Node| matches!(n, Node::Use { .. }) || n.child_lists().any(|l| !l.is_empty());
         // A component with more than one place for its fill holds the first draw in the others.
-        if fill.draws.is_some() || !self.shares_calls() || !nodes.iter().any(holds) {
+        if fill.draws.is_some() || !self.shares_calls(false) || !nodes.iter().any(holds) {
             return None;
         }
         let read = self.written_in(fill, slot, nodes)?;
@@ -613,7 +625,7 @@ impl<'a> Ctx<'a> {
         number: u32,
     ) -> (u32, bool) {
         let own = (number, false);
-        let Some(body) = self.body_of(index) else {
+        let Some(body) = self.body_of(index, false) else {
             return own;
         };
         // A state can start from a request of the same owner, which each instance is told of.
