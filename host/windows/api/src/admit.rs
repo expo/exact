@@ -608,7 +608,7 @@ impl Report<'_> {
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
-                        None => format!("Windows does not support the property {prop:?} yet."),
+                        None => format!("Windows does not support the property `{}` yet.", exact_linux_api::spelling::property(prop)),
                     },
                     Some(site),
                 ),
@@ -666,10 +666,10 @@ const RUN_POINTER: &str =
     "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
-    "Windows opens a link with `target=\"_blank\"` to a page of the app in another window and one to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https://. Otherwise remove `target` or `window`.";
+    "Windows opens a link with `target=\"_blank\"` or `window` to a page of the app in another window, and one with `target=\"_blank\"` to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https:// for the browser. Otherwise remove `target` or `window`.";
 
 const OVERLAY: &str =
-    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow` and `target=\"_blank\"`, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
+    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow`, and `target=\"_blank\"` or `window` on links, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -822,13 +822,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
-                    format!("Windows does not deliver the event {:?} yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event.name())
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
-                    format!("Windows does not deliver the event {:?} yet.", handler.event)
+                    format!("Windows does not deliver the event `{}` yet.", handler.event.name())
                 },
                 owner.map(|n| AdmissionSite::Node(NodesId(n as u32))),
             );

@@ -125,7 +125,7 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
-An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`.
 
 ## Play short sounds
 
@@ -492,10 +492,10 @@ At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts w
 
 An app without an icon opens its window at login.
 
-An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
-- With a collection that belongs to an account, the clipboard without `readImage`. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -573,7 +573,54 @@ component App:
 
 A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
 
-An app with a collection or an account has one window on Linux.
+## Show a collection in several windows
+
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.
+
+Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
+
+```contract
+routes nav:
+  shelf "/"
+type Book = {
+  id: string,
+  title: string,
+}
+collection books: Book key id origin:
+  order (id)
+component Books:
+  state draft = ""
+  action edit(text: string):
+    draft = text
+  action add:
+    write books.add(Book(title=draft))
+    draft = ""
+  action another:
+    openWindow(path("shelf"), reuse=false)
+  view:
+    column gap=8:
+      input value=draft input=edit submit=add aria-label="Title"
+      button "Add" press=add
+      button "New window" press=another
+      list virtualized=true height=300 estimated-item-height=32:
+        for book in books:
+          row height=32:
+            text book.title
+```
+
+Press New window and add a book in either window. Both lists show it once it is saved. Each window keeps its own draft and its own place in the app.
+
+- Edits are saved one at a time, and those of one window in the order it made them. Two windows can show the same record, so change it with [`set`](../data.md#change-records), which leaves the other fields as another window saved them.
+- A window that closes saves its edits first. The last one closes the store.
+- If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
+- Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
+- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
 
 ## Show a sidebar
 
@@ -617,7 +664,7 @@ component App:
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
 - A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). To choose the pages that a web page can open, also on other sites, [decide in its `navigate` action](../contract-grammar.md#decide-where-a-web-page-goes). A page saves no file and reads no file of the computer.
 - `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
-- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` with a route named `help`.
+- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` or `link "Help" href="/help" window="new"` with a route named `help`.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.

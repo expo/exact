@@ -52,6 +52,7 @@ pub const KEYWORDS: &[&str] = &[
     "let",
     "limit",
     "match",
+    "members",
     "more",
     "mutation",
     "never",
@@ -72,6 +73,7 @@ pub const KEYWORDS: &[&str] = &[
     "some",
     "source",
     "state",
+    "store",
     "style",
     "task",
     "test",
@@ -85,6 +87,11 @@ pub const KEYWORDS: &[&str] = &[
     "where",
     "within",
     "with",
+];
+
+/// Declarations a separate `members` block can contribute to its component.
+pub(crate) const MEMBER_KINDS: &[&str] = &[
+    "state", "derive", "query", "resource", "mutation", "action", "task", "sequence", "provide",
 ];
 
 /// Top-level declaration starter keywords (column-0 recovery table).
@@ -103,10 +110,12 @@ pub const TOP_LEVEL_KEYWORDS: &[&str] = &[
     "fn",
     "font",
     "keyframes",
+    "members",
     "never",
     "preview",
     "routes",
     "source",
+    "store",
     "style",
     "test",
     "theme",

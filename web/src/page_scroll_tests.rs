@@ -101,11 +101,59 @@ fn page_scroll_makes_a_block_box_around_the_page_a_column() {
 }
 
 #[test]
+fn page_scroll_keeps_paint_text_and_timeline_styles_on_ancestors() {
+    let root = r#"width="100%" position="relative" outline="none" timeline-scope="--drawer" -webkit-font-smoothing="antialiased" box-shadow="0px 2px 4px #000000" cursor="pointer""#;
+    let html = publish(&page(root, "", "document", "", ""), false).unwrap();
+    for css in [
+        "outline-style:none",
+        "timeline-scope:--drawer",
+        "-webkit-font-smoothing:antialiased",
+        "box-shadow:",
+        "cursor:pointer",
+    ] {
+        assert!(html.contains(css), "{css}: {html}");
+    }
+}
+
+#[test]
+fn page_scroll_skips_siblings_that_take_no_space() {
+    let source = |sibling: &str| {
+        let before = format!("      {sibling}\n");
+        let app = page("width=\"100%\"", &before, "document", "", "");
+        format!("style Hidden:\n  display=\"none\"\n\n{app}")
+    };
+    for sibling in [
+        r#"view display="none" aria-hidden=true"#,
+        r#"row role="tablist" class=Hidden"#,
+        r#"header display="none""#,
+        r#"view display=(n == 0 ? "none" : "flex") position="absolute" top=0"#,
+        r#"dialog id="sheet" aria-label="Sheet""#,
+        r#"view popover="auto" id="tip""#,
+    ] {
+        let html = publish(&source(sibling), false).unwrap_or_else(|e| panic!("{sibling}: {e}"));
+        assert!(!html.contains("--exact-page-bar"), "{sibling}");
+    }
+    for sibling in [
+        "view aria-hidden=true",
+        r#"view visibility="hidden""#,
+        r#"view class=Hidden display="flex""#,
+        r#"view class=(n == 0 ? Hidden : none)"#,
+        r#"view display=(n == 0 ? "none" : "flex")"#,
+    ] {
+        let error = publish(&source(sibling), false).expect_err(sibling);
+        assert!(error.contains("would scroll away"), "{sibling}: {error}");
+    }
+}
+
+#[test]
 fn page_scroll_prints_style_only_where_a_scroller_says_document() {
-    let on = publish(&page("height=\"100%\"", "", "document", "", ""), false).unwrap();
+    let pin = "        text \"Top\" position=\"sticky\" top=0\n";
+    let on = publish(&page("height=\"100%\"", "", "document", pin, ""), false).unwrap();
+    assert!(on.contains("overflow-anchor:none"), "{on}");
     assert!(on.contains("{overflow:clip visible!important"), "{on}");
     for word in ["", "document=false"] {
-        let off = publish(&page("height=\"100%\"", "", word, "", ""), false).unwrap();
+        let off = publish(&page("height=\"100%\"", "", word, pin, ""), false).unwrap();
+        assert!(!off.contains("overflow-anchor"), "{word}: {off}");
         assert!(!off.contains("scroll-document"), "{word}: {off}");
         assert!(!off.contains("scrollbar-gutter"), "{word}: {off}");
     }
@@ -228,15 +276,29 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     for style in [
         "padding=20",
         "transform=\"translate(0px, 40px)\"",
+        "scale=0",
+        "overflow-y=\"hidden\"",
+        "border-top-width=1",
+        "border-style=\"solid\"",
+        "filter=\"blur(2px)\"",
+        "content-visibility=\"auto\"",
         "aspect-ratio=\"2 / 1\"",
         "margin-left=16",
     ] {
         let root = format!("{full} {style}");
         refused(
             surrounding(&root, "", ""),
-            "move the other styles into the scroller",
+            "from that box or move it into the scroller",
         );
     }
+    let hover = "      :hover:\n        scale=0.5\n";
+    refused(surrounding(full, hover, ""), "scale");
+    let animated = |property| {
+        let app = surrounding(r#"animation="fade 1s""#, "", "");
+        format!("keyframes fade:\n  from {property}=0.5\n  to {property}=1\n\n{app}")
+    };
+    publish(&animated("opacity"), false).unwrap();
+    refused(animated("scale"), "animation");
     refused(surrounding("height=300", "", ""), "fills the window");
     let row = format!("{full} flex-direction=\"row\"");
     refused(surrounding(&row, header, ""), "write `column`");
@@ -252,6 +314,8 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     for (before, after) in [(bar, ""), (&moving[..], ""), ("", bar), (badges, badge)] {
         refused(surrounding(full, before, after), "would scroll away");
     }
+    let hidden = badge.replace("row:", "row display=\"none\":");
+    publish(&surrounding(full, badges, &hidden), false).unwrap();
     let inside = badges.replace("      B", "        B");
     let sticky = badge.replace("row", "row position=\"sticky\" top=0");
     refused(
@@ -276,9 +340,25 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
         "  view:\n",
         "  derive half = n == 1 ? \"50%\" : \"auto\"\n  view:\n",
     );
-    let coarse =
-        "height=\"100%\" overflow-y=(viewport.pointer == \"coarse\" ? \"hidden\" : \"visible\")";
-    let coarse = page(coarse, header, "document", "", "").replace("component App:\n", "type Viewport = {\n  pointer: string,\n}\n\ncomponent App:\n  resource viewport = exactViewport() as shape Viewport\n");
+    let pointer = |root, before| {
+        surrounding(root, before, "").replace("component App:\n", "type Viewport = { pointer: string }\ncomponent App:\n  resource viewport = exactViewport() as shape Viewport\n")
+    };
+    let coarse = pointer(
+        r#"overflow-y=(viewport.pointer == "coarse" ? "hidden" : "visible")"#,
+        header,
+    );
+    let hidden = pointer(
+        full,
+        "      view display=(viewport.pointer == \"coarse\" ? \"flex\" : \"none\")\n",
+    );
+    let positioned = pointer(
+        full,
+        "      view position=(viewport.pointer == \"coarse\" ? \"relative\" : \"fixed\")\n",
+    );
+    let responsive = hidden.replace("view display", "header display");
+    assert!(publish(&responsive, false)
+        .unwrap()
+        .contains("--exact-page-bar"));
     // Fixed at some widths only: a header stays at the top all the same, and another box is refused.
     let narrow = |tag: &str| {
         let position = "position=(viewport.width < 700 ? \"relative\" : \"fixed\")";
@@ -289,7 +369,9 @@ fn page_scroll_refuses_what_the_window_cannot_do() {
     for (source, reason) in [
         (half, "height in percent"),
         (narrow("column"), "would scroll away"),
-        (coarse, "move the other styles into the scroller"),
+        (coarse, "Remove `overflow-y`"),
+        (hidden, "would scroll away"),
+        (positioned, "would scroll away"),
     ] {
         let error = publish(&source, false).expect_err(&source);
         assert!(error.contains(reason), "{source}\n{error}");
@@ -442,6 +524,23 @@ fn page_scroll_marks_modal_presenter_only_for_apps_with_overlays() {
 
     // Modal route marks its immediate presenter in cold HTML and runtime, while fullscreen does not.
     let modal = "routes nav:\n  home \"/\" render=build Home:\n    sheet \"/sheet\" render=build Sheet\n    full \"/full\" render=build Full\n  notfound render=build Home\n\ncomponent App:\n  action follow(url: string):\n    nav = go(nav, url)\n  action open(url: string):\n    nav = push(nav, url)\n  action close:\n    nav = back(nav)\n  provide:\n    open\n    close\n  view:\n    view navigationKey=`${top(nav).id}` navigate=follow width=\"100%\" min-height=\"100dvh\":\n      outlet\n\ncomponent Home(entry: Entry):\n  inject:\n    open: action(string)\n  view:\n    view width=\"100%\" min-height=\"100dvh\":\n      scroll document width=\"100%\" height=\"100dvh\":\n        button \"Sheet\" press=open(\"/sheet\")\n\ncomponent Sheet(entry: Entry):\n  inject:\n    close: action\n  view:\n    view navigationPresentation=\"modal\" position=\"fixed\" inset=0:\n      button \"Close\" press=close\n\ncomponent Full(entry: Entry):\n  inject:\n    close: action\n  view:\n    view navigationPresentation=\"fullscreen\" position=\"fixed\" inset=0:\n      button \"Close\" press=close\n";
+    let sheet = modal.replace(
+        r#"navigationPresentation="modal""#,
+        r#"navigationPresentation="modal" navigationDetent="large""#,
+    );
+    let error = publish(&sheet, false).unwrap_err();
+    assert!(error.contains("two visits at once"), "{error}");
+
+    let local = modal.replace(
+        r#"button "Sheet""#,
+        r#"dialog id="sheet" aria-label="Sheet" navigationDetent="large":
+          text "Content"
+        button "Sheet""#,
+    );
+    let html = publish(&local, false).unwrap();
+    assert!(html.contains("<dialog"));
+    assert!(html.contains("data-exact-scroll-document"));
+
     // Fullscreen visits alone add nothing either, and a computed presentation can be a modal.
     let presents = |value: &str| {
         let source = modal.replace("\"modal\"", value);

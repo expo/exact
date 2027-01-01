@@ -11,6 +11,7 @@ impl SwiftHooks {
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
         self.control_events = reloadable || selection::control_events(plan);
         self.choice_keys = reloadable || selection::choice_keys(plan);
+        self.window_choices = reloadable || exact_core_link::window_choices(plan);
         self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
             self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
@@ -114,6 +115,7 @@ extension FocusGroup {
             } else {
                 *header += selection::CHOICE_HEADER;
             }
+            writeln!(swift, "let windowChoices = {}", self.window_choices).unwrap();
             files.swift(true, "scene/ChoiceKeys");
             files.swift(true, "keyboard/ChoiceCommands");
         }
@@ -178,13 +180,16 @@ extension FocusGroup {
     }
 
     fn checks_plan(&self) -> bool {
-        self.delivery == DeliveryHooks::View && !self.resident
+        matches!(
+            self.delivery,
+            DeliveryHooks::View | DeliveryHooks::Account { .. }
+        ) && !self.resident
     }
 
     pub(in crate::build) fn link_update_check(
         &self,
         plan: &exact_plan::Plan,
-        own: &crate::build::core_product::Selected,
+        own: &mut crate::build::core_product::Selected,
         header: &mut String,
         registry: &mut String,
     ) -> Result<(), String> {
@@ -195,7 +200,12 @@ extension FocusGroup {
         header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
         let mut kinds = Vec::new();
         // A dynamic core links every reader. Its placeholder plan cannot select them.
-        if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
+        if matches!(self.delivery, DeliveryHooks::Account { .. }) {
+            let links =
+                crate::build::delivery::LinkedValues::account(plan, own.config.any_expression)?;
+            kinds = links.installed_kinds().unwrap().to_vec();
+            own.delivery = Some(links);
+        } else if !own.is_dynamic_core() && (self.canvas || !own.is_core()) {
             kinds = exact_core_link::kinds(plan)?;
             kinds.extend(crate::selection::registry_kinds(plan));
         }
@@ -219,20 +229,6 @@ extension FocusGroup {
             DeliveryHooks::Account { script } => script,
             DeliveryHooks::View | DeliveryHooks::Origin => self.ibex_carrier,
         }
-    }
-
-    pub(in crate::build) fn link_script_sources(
-        &self,
-        dir: &std::path::Path,
-        registry: &mut String,
-    ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
-        Ok(())
     }
 
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
@@ -626,7 +622,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             }
         }
         swift_sources! { out;
-            self.checks_plan() => [
+            self.checks_plan() && delivery_view => [
                 swift(
                     self.canvas || self.worker_engine,
                     "func deliverySessionRefusal(_ plan: Data) -> String? { deliveryStageRefusal(plan) }\n",
@@ -673,9 +669,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             library_http && !library_transfers,
             crate::build::LIBRARY_TRANSFERS_STUB,
         );
-        out.when(
+        crate::build::http_links::background_session_delegate(
+            out,
             library_transfers,
-            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+            self.module_background_sessions,
         );
         out.when(
             library_transfers,
@@ -1042,10 +1039,8 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut links = String::new();
         hooks.emit(&mut links);
         let session = links.contains("func deliverySessionRefusal(");
-        assert_eq!(
-            links.contains("func deliveryAdmitsStage("),
-            session || hooks.checks_script()
-        );
+        let stage = session || matches!(hooks.delivery, DeliveryHooks::Account { .. });
+        assert_eq!(links.contains("func deliveryAdmitsStage("), stage);
         assert_eq!(
             links.contains("func runsDeliveredPlan("),
             hooks.development && hooks.delivery == DeliveryHooks::View
@@ -1053,12 +1048,12 @@ fn delivery_checks_the_plan_before_starting_each_standalone_session() {
         let mut header = String::new();
         let mut registry = String::new();
         hooks
-            .link_update_check(&plan, &Default::default(), &mut header, &mut registry)
+            .link_update_check(&plan, &mut Default::default(), &mut header, &mut registry)
             .unwrap();
-        assert_eq!(header.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("exact_apple_check_update("), session);
-        assert_eq!(registry.contains("func deliveryStageRefusal("), session);
-        assert_eq!(registry.contains("node.Text"), session);
+        assert_eq!(header.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("exact_apple_check_update("), stage);
+        assert_eq!(registry.contains("func deliveryStageRefusal("), stage);
+        assert_eq!(registry.contains("node.Text"), stage);
         session
     };
     let view = || SwiftHooks {

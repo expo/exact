@@ -317,18 +317,19 @@ export async function statusCode(): Promise<number> {
   const token = await read("chat.session")
   if (!token) return 401
   const response = await fetch("https://chat.example.com/me", {
+    exactTimeout: 5000,
     headers: { Authorization: "Bearer " + token }
   })
   return response.status
 }
 ```
 
-The local collection cannot fill a Contract `{secret:chat.session}` header. Omit `exactTimeout` from `exact:http` options. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
+The actor gives the request five seconds, including redirects. If time runs out, the promise rejects with `kind` set to `"Timeout"`. The local collection cannot fill a Contract `{secret:chat.session}` header. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds and Windows refuse session actors, and a session actor on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
+| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. Windows refuses session actors, and one on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
 | Mac message attachments | With a local collection, use [file transfers](typescript.md#send-an-app-file), [`resizeImage`](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload), [`copyImage`](../../@main/modules/BUILTINS.md#copy-a-picture) and [`DataTransfer`](interactions.md#drag-and-drop). |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
@@ -380,9 +381,19 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `secret.keep` | Preserve credentials in the platform store under the same app ID. Allow for sign-in again until that handoff is available. |
 | `storage.fs` | On iOS and macOS, [copy and verify named files before activation](../../@main/modules/AUTHORING.md#import-exact-2-files-on-apple-platforms). The storage provider is app-wide. Keep private records in an account collection. |
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
-| Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
+| Over-the-air updates | Ship the new trust root in the replacement app. Start a separate stream and retire the old update directory after a successful launch. |
 
-Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. A Mac app with a collection needs a new binary for each update. Leave `delivery.json` out of that build. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. The prebuilt iOS development host refuses `delivery.json`, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+
+For a Mac app with a device-local collection, keep the app ID and the collection's name, fields, key and order. For example, ship Rooms with `delivery.json` and save the signed app. After editing the room list or its TypeScript, check the update against that copy from the app directory.
+
+```sh
+exact push macos --against ../Rooms.app --check
+```
+
+The signed update replaces the view, collection declaration and bytecode together. A rollback reopens the same rows, including writes made after the update. A change to the record layout needs a new binary.
+
+Test the first replacement with a copy of the old installation. For an existing Mac Keychain item, preserve the app's signing requirement and use an app-owned Swift provider to read the same service and account. Check that the replacement can read it before retiring the old login path. Import named files with `AppFiles.importIfAbsent` so a second launch preserves later edits.
 
 The [`variants`](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) of an Exact 2 app keep their members, except `host.macos.icon`: a Mac app takes its icon from `icons`. In Exact 3, the app's own schemes in `protocol_handlers` also take the suffix, so add the variant's sign-in callback to your login server.
 

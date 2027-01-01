@@ -251,7 +251,11 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
+    // An account has one window.
+    let windows = cfg!(feature = "collection-windows")
+        && provider.is_some_and(|p| p.base() == api::Provider::Origin);
     let linked: String = parts
+        .chain(windows.then_some(api::COLLECTION_WINDOWS))
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -320,6 +324,8 @@ fn verify_queries(
     let (app, _plan) = api::live::decode(bytes, worker, provider)?;
     #[cfg(all(feature = "query-clock", feature = "commands"))]
     super::start::linked_transport(&app, &_plan)?;
+    #[cfg(feature = "app-code")]
+    super::app_code::verify_at(&app, worker.with_file_name(api::app_code::FILE))?;
     check_surfaces(&app)
 }
 

@@ -314,7 +314,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "commands")]
     fn report(&mut self, port: &mut windows::Port) {
-        port.report(self.url(), self.engine.take_window_intents());
+        let intents = self.window_report(windows::Ticket::for_port(Some(port)).epoch());
+        port.report(self.url(), intents);
     }
     fn surface(&self) -> Surface<'_> {
         Surface {
@@ -401,6 +402,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             Action::RequestClose => self.request_desktop_close(),
+            Action::Choice(target, text, typing, reply) => {
+                if let Some(node) = groups::seek(&mut self.engine, target, &text, typing, reply) {
+                    self.settle()?;
+                    let aims = groups::destination(&self.engine, node);
+                    self.native_aim().extend(aims);
+                }
+                Ok(())
+            }
             Action::Key(_, focus, key, answer) => {
                 let node = focus.map(|(node, _)| node);
                 let prevented =
@@ -501,6 +510,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "custom-sidebar")]
             Action::Sidebar(sb) => self.set_custom_sidebar(Some(sb)),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Reach(owner, focused, stops, reach) => {
+                self.reach_native(owner.node, focused, &stops, &reach)
+            }
             Action::Hint(opener) => {
                 self.show_hint(opener.map(|t| t.node));
                 Ok(())
@@ -572,6 +584,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.press_with(t.node, release.press(t.node))
             }
             Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
+            #[cfg(feature = "commands")]
+            Action::Apart(t) => self.open_apart(t.node),
             #[cfg(feature = "commands")]
             Action::Check(t, release) => {
                 // Settle once so the display never sees the edit without its press.

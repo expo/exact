@@ -174,7 +174,7 @@ pub fn check_ios_bundles(
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
-    if let Err(message) = manifest.admit_data_actor(shares, !release) {
+    if let Err(message) = manifest.admit_data_actor(shares, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
     let stream =
@@ -239,6 +239,9 @@ pub fn check_ios_bundles(
             Ok(true) => check(Some(("grants", "A module with `requires notifications.push` needs a standalone iOS app. Remove the requirement or build without collections, Canvas or a world."))),
             Err(message) => check(Some(("packages", &message))),
             Ok(false) => {}
+        }
+        if manifest.handles_background_url_sessions() {
+            check(Some(("grants", "app.background-url-session needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }
         if manifest.maps_spotlight() {
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));

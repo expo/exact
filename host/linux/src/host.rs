@@ -53,6 +53,10 @@ pub(crate) use focus::displayed;
 ))]
 pub(crate) use focus::opens_picker;
 mod follow;
+#[cfg(feature = "commands")]
+mod format;
+#[cfg(feature = "commands")]
+pub(crate) use format::{unformatted, NO_MARKDOWN};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
@@ -214,18 +218,6 @@ pub enum Aimed {
     #[cfg(feature = "commands")]
     Picker,
 }
-
-/// Say in the log why a `format` changes nothing.
-#[cfg(feature = "commands")]
-pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
-    if let exact_core_engine::EditorCommand::Format(words) = edit {
-        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
-    }
-}
-
-/// Why a `format` with this id is dropped.
-#[cfg(feature = "commands")]
-pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
 
 #[cfg(any(
     feature = "commands",
@@ -1387,11 +1379,6 @@ impl<
     /// app. With none, or when it takes the app nowhere, the key reports [`After::Leave`].
     pub fn leave_with(&mut self, leave: Leave) {
         self.leave = Some(leave);
-    }
-
-    /// Transfer ordered focus, reveal and editor requests to the native presenter.
-    pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
-        std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

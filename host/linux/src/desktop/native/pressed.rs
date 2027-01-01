@@ -59,6 +59,11 @@ macro_rules! presses {
                 }
             }
 
+            impl AsRef<Press> for $data {
+                fn as_ref(&self) -> &Press {
+                    &self.0
+                }
+            }
             impl ObjectImpl for $data {}
             impl WidgetImpl for $data {}
             impl FixedImpl for $data {}
@@ -104,21 +109,36 @@ glib::wrapper! {
 }
 
 #[derive(Default)]
-struct PressedTextData(Press);
+struct PressedTextData {
+    press: Press,
+    mark: active::Mark,
+}
 
 #[glib::object_subclass]
 impl ObjectSubclass for PressedTextData {
     const NAME: &'static str = "ExactDesktopPressedText";
     type Type = PressedText;
     type ParentType = inline::Paragraph;
+    type Interfaces = (gtk4::Accessible,);
 
     fn class_init(class: &mut Self::Class) {
-        class.install_action(CLICK, None, |w, _, _| w.imp().0.run(w.upcast_ref()));
+        class.install_action(CLICK, None, |w, _, _| w.imp().press.run(w.upcast_ref()));
     }
 }
 
+active::marked!(PressedTextData);
+impl AsRef<Press> for PressedTextData {
+    fn as_ref(&self) -> &Press {
+        &self.press
+    }
+}
 impl ObjectImpl for PressedTextData {}
 impl WidgetImpl for PressedTextData {}
+
+/// Where a text with a press notes that it is the active element.
+pub(super) fn mark(w: &Widget) -> Option<&active::Mark> {
+    w.downcast_ref::<PressedText>().map(|w| &w.imp().mark)
+}
 
 macro_rules! mount {
     ($box:ty, $c:expr, $tx:expr) => {{
@@ -127,7 +147,8 @@ macro_rules! mount {
         let send = move || {
             let _ = input.send(Action::Press(target));
         };
-        let _ = made.imp().0 .0.set(Box::new(send));
+        let press: &Press = made.imp().as_ref();
+        let _ = press.0.set(Box::new(send));
         made.upcast()
     }};
 }
@@ -162,9 +183,8 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
     let gesture = gtk4::GestureClick::new();
     let clicks = Rc::<aim::Clicks>::default();
     let target = c.target;
-    let presses = clicks.clone();
-    gesture.connect_pressed(move |gesture, n, _, _| presses.pressed(gesture, n));
-    let (input, mouse) = (tx.clone(), c.meta.mouse_press);
+    clicks.follow(&gesture);
+    let (input, mouse) = (tx.clone(), aim::hears_mouse(c));
     gesture.connect_released(move |gesture, _, x, y| {
         let widget = gesture.widget().filter(|w| w.contains(x, y));
         let Some(widget) = widget.filter(|w| !concealed(w)) else {
@@ -177,9 +197,29 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
         let _ = input.send(action);
     });
     widget.add_controller(gesture);
+    #[cfg(feature = "commands")]
+    if c.apart {
+        middle(widget, target, tx);
+    }
     if stops(c) {
         press_by_key(widget, c.role != Role::Link);
     }
+}
+
+/// Hear a middle click on a link, which asks for its page in a new window.
+#[cfg(feature = "commands")]
+pub(super) fn middle(link: &Widget, target: Target, tx: &Sender<Action>) {
+    let gesture = gtk4::GestureClick::new();
+    gesture.set_button(gdk::BUTTON_MIDDLE);
+    let input = tx.clone();
+    gesture.connect_released(move |gesture, _, x, y| {
+        let inside = gesture.widget().filter(|w| w.contains(x, y));
+        if inside.is_some_and(|w| !concealed(&w)) {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            let _ = input.send(Action::Apart(target));
+        }
+    });
+    link.add_controller(gesture);
 }
 
 /// Whether a key belongs to a shortcut of the app or the desktop.

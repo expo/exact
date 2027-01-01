@@ -376,6 +376,9 @@ impl Parser<'_> {
             let mut params = Vec::new();
             while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
                 let (pname, pspan) = self.ident()?;
+                if let Some(first) = params.iter().find(|p: &&Param| p.name == pname) {
+                    return super::duplicate("style parameter", &pname, pspan, first.span);
+                }
                 self.expect_punct(":")?;
                 let ty = self.type_expr()?;
                 params.push(Param {
@@ -1112,7 +1115,10 @@ impl Parser<'_> {
         let steps = self.block_or_brace(|p| {
             if p.at_ident("do") {
                 let dspan = p.next().span;
-                let (action, _) = p.ident()?;
+                let (mut action, _) = p.ident()?;
+                if p.eat_punct(".") {
+                    action = format!("{action}.{}", p.ident()?.0);
+                }
                 let args = if p.eat_punct("(") {
                     let mut list = Vec::new();
                     while !p.at_punct(")") && !matches!(p.peek_kind(), TokenKind::Eof) {

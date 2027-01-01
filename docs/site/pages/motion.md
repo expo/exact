@@ -293,28 +293,32 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 
 When a name occurs twice, Exact pairs entries from the end of the list. Press Start, then Add while the pulse is running. The last pulse keeps its clock. Only the new 200 ms pulse delays `done`. Pressing Add again without changing the list runs `done` right away.
 
+On a fresh run, press Start and wait 3 seconds before pressing Extend. The pulse resumes about three quarters of the way through its new 4 seconds. Extending it starts no new wait, so the count goes up on the next turn. With `-exact-animation-start-time`, time counts even before the first visible frame.
+
 ```contract
 keyframes pulse:
   from opacity=0
   to opacity=1
 component App:
-  state playing = false
-  state added = false
+  state pulses = "none"
   state count = 0
   action start:
-    playing = true
-    added = false
+    pulses = "pulse 2s linear"
+  action extend:
+    pulses = "pulse 4s linear"
+    motion("card", then=done)
   action add:
-    added = true
+    pulses = "pulse 200ms linear, pulse 2s linear"
     motion("card", then=done)
   action done:
     count = count + 1
   view:
     column:
       box id="card" width=80 height=40 background-color="AccentColor"
-        animation=(added ? "pulse 200ms linear, pulse 2s linear" : playing ? "pulse 2s linear" : "none")
+        animation=pulses
       button "Start" testId="start" press=start
       button "Add" testId="add" press=add
+      button "Extend" press=extend
       text `Finished ${count}`
 ```
 
@@ -1264,6 +1268,8 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `pan(x\|y\|any, slop=4, cross-slop=…, pointers=1)` | `panrelease` | Horizontal and vertical velocity, then an optional [`PanEvent`](#tell-one-pan-from-another) |
 | `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web, Android, iOS and macOS](#pinch-a-grid-or-a-map) | Scale, x, y |
 | `rotate(min-deg=5)` | None yet | |
+
+A pinch with `photo-transform` keeps the point between the fingers where it is. Its `x` and `y` are the distance from the element's own place, and the element scales around its centre. Pinching a 300 by 120 photo to twice its size with the fingers 40 pixels left of its centre and 20 above it therefore reports 40, 20, wherever the photo is on the page. `cx` and `cy` measure from another point, given as its distance from the centre. Leave them at 0 for an element that scales around its centre.
 
 On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. The button can also be inside an element with a `swipe` or a `pan`: a hold runs `longpress`, and a drag moves the element.
 

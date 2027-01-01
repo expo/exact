@@ -1515,6 +1515,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-data-seam",
+ "exact-delivery",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
@@ -1553,10 +1554,14 @@ dependencies = [
  "exact-store-file-host",
  "exact-svg-parse",
  "exact-text-android",
+ "exact-trust",
  "exact-uniform-text",
  "exact-vector",
  "getrandom 0.4.4",
  "libc",
+ "png",
+ "ring",
+ "rustix",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -1658,6 +1663,7 @@ dependencies = [
  "exact-delivery",
  "exact-engine-carrier",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",
@@ -1907,6 +1913,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-product-tests"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-app",
+ "exact-apple-session",
+ "exact-engine-api",
+ "exact-js-api",
+ "exact-js-ibex-compile",
+ "exact-library-session",
+ "exact-plan",
+ "exact-scene",
+ "exact-slab",
+ "serde_json",
+]
+
+[[package]]
 name = "exact-apple-session"
 version = "0.1.0"
 dependencies = [
@@ -1956,12 +1979,12 @@ dependencies = [
  "exact-service-secrets",
  "exact-service-sockets",
  "exact-service-timers",
- "exact-slab",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
  "exact-uniform-text",
  "libc",
+ "libloading",
  "serde_json",
  "sha2 0.10.9",
  "socket2",
@@ -3533,6 +3556,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-schema",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-painted",
@@ -3605,6 +3629,7 @@ name = "exact-linux-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-auth-oauth",
  "exact-core-link",
  "exact-core-plan",
@@ -3717,6 +3742,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-build",
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",

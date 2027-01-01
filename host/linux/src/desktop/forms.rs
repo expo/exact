@@ -53,13 +53,24 @@ pub(super) fn label_click(row: &Widget) {
     click.set_button(1);
     let pressed = Rc::new(Cell::new(None));
     let start = pressed.clone();
-    click.connect_pressed(move |click, n, x, y| {
+    click.connect_pressed(move |click, _, x, y| {
         let input = label_target(click, x, y);
         if let Some(state) = input.as_ref().and_then(label_press) {
-            state.clicks.pressed(click, n);
+            state.clicks.pressed(click);
         }
         start.set(input.map(|w| w.downgrade()));
     });
+    let held = pressed.clone();
+    let moved = move |click: &gtk4::GestureClick, _: Option<&_>| {
+        let input = held.take();
+        let widget = input.as_ref().and_then(|w| w.upgrade());
+        if let Some(state) = widget.as_ref().and_then(label_press) {
+            state.clicks.moved(click);
+        }
+        held.set(input);
+    };
+    click.connect_update(moved.clone());
+    click.connect_cancel(moved);
     click.connect_released(move |click, _, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;
@@ -463,6 +474,8 @@ impl Slide {
         let lost = lose.clone();
         slide.widget.connect_unmap(move |_| lost(true));
         let events = gtk4::EventControllerLegacy::new();
+        // Without a listener of its own, the element around the slider hears its press.
+        events.set_name(slide.hears.any().then_some(native::yields::PRESSES));
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak = Rc::downgrade(&slide);
         events.connect_event(move |_, event| {
@@ -553,11 +566,12 @@ impl Slide {
     }
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
-        if let Some(contact) = contact {
-            // As in a browser, the slider holds the pointer.
+        if let Some(contact) = contact.filter(|_| self.hears.any()) {
+            // As in a browser, the slider holds the pointer. The engine reads what a press is on.
+            let aim = contact.aim.filter(|_| edge == ContactEdge::Down);
             let contact = Contact {
                 edge,
-                aim: None,
+                aim,
                 ..contact
             };
             (self.trail).tell(self.hears, self.target, &self.tx, contact);
@@ -643,8 +657,14 @@ pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
                 check.set_inconsistent(mixed);
                 check.set_active(checked);
             } else if let Some(switch) = w.downcast_ref::<gtk4::Switch>() {
-                switch.set_active(checked);
-                switch.set_state(checked);
+                // Each of these ends the slide of a switch that was pressed, which toggles it only
+                // at its end.
+                if switch.is_active() != checked {
+                    switch.set_active(checked);
+                }
+                if switch.state() != checked {
+                    switch.set_state(checked);
+                }
             }
         }
         FormState::Range {

@@ -16,6 +16,7 @@ use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 mod details;
 pub use details::ActiveDescendant;
 mod facts;
+mod hints;
 mod input;
 mod keys;
 #[cfg(feature = "gtk-video")]
@@ -269,7 +270,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Option<Box<FieldPreferences>> {
         let columns = row.properties.carried();
         #[cfg_attr(not(feature = "field-decorations"), allow(unused_mut))]
-        let mut prefs = preferences(columns.as_deref(), control, colour);
+        let mut prefs = preferences(
+            columns.as_deref(),
+            control,
+            colour,
+            string(row, StringProperty::Placeholder),
+        );
         #[cfg(feature = "field-decorations")]
         if (columns.as_deref())
             .and_then(|set| carried::column_text(set, PropId::Decorations))
@@ -561,6 +567,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         ("setWindowOpacity", args)
                     }
                     Focus(id) => ("focus", text(&id.id)),
+                    #[cfg(all(exact_native, exact_choice_keys))]
+                    ChoiceFocus(_) => continue,
                     ReplaceText(..) | Format(..) => {
                         unreachable!("text edits are only drained on Apple hosts")
                     }
@@ -651,6 +659,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.view.status.changed(false);
         }
         closed
+    }
+
+    /// A dialog that leaves the page is open no longer (HTML, "removing steps" of `dialog`).
+    pub fn forget_removed_modals(&mut self) {
+        for id in self.open_modals() {
+            if self.terminal_dialog(&id).is_none() {
+                self.close_terminal_modal_silently(&id);
+            }
+        }
     }
 
     /// The Linux host sends Cancel before dismissing and Close only after a transition.
@@ -1077,7 +1094,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 meta.anchor_name = names.as_ref().is_some_and(|[name, _]| name.is_some());
                 named.extend(names.map(|names| (node_num, slot_id, names)));
             }
-            meta.placeholder = string(row, StringProperty::Placeholder);
             meta.value = string(row, StringProperty::Value);
             meta.image_source = string(row, StringProperty::ImageSource);
             meta.semantic_tag = string(row, StringProperty::SemanticTag);
@@ -1177,7 +1193,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
-            if let Some(style) = reader.computed_style(slot_id) {
+            let style = reader.computed_style(slot_id);
+            let insets = reader.reader_extended(slot_id);
+            let insets = insets.and_then(|e| e.content_insets());
+            meta.placeholder = self.placeholder(row, style.as_deref(), item.node.width, insets);
+            if let Some(style) = style {
                 #[cfg(any(windows, test))]
                 if let Some(kind) = Kind::of(item.node.kind) {
                     let caption = self.caption_facts(session.core(), row, kind, &style);

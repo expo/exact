@@ -136,6 +136,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
+    let windows = api::shares_collection(app, plan);
+    let windows = windows.then_some((api::COLLECTION_WINDOWS, api::COLLECTION_WINDOWS_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
     let drags = app.provider(plan) == api::Provider::ScriptActor
         && exact_core_plan::native_tables::plan_uses_transfers(plan);
@@ -148,6 +150,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     parts
         .chain(popovers)
         .chain(context)
+        .chain(windows)
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -551,7 +554,8 @@ fn described(
     if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
             .with_services(code.service_names());
-        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+        let queries = !code.script_sources.is_empty() && root.join("logic").exists();
+        if let Some(package) = package.as_deref().filter(|_| queries) {
             live::selection(root, package)?;
             return Ok((
                 api::live::product_with_app_code(root, plan, dev, package, meta, release)?,
@@ -788,6 +792,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
+        || api::links_windows(plan)
         || api::videos::used(plan)
         || api::sounds::used(plan)
         || api::reads_with_headers(plan)

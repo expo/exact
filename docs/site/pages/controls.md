@@ -106,7 +106,7 @@ On the web, call `showPicker` in the press handler and supply [`pickFiles` in a 
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
-A default button that is wider than its caption centers it. On the web, iOS, macOS, Android and Windows, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS and Windows, where it stays at the button's edge.
+A default button that is wider than its caption centers it. On the web, iOS, macOS, Android and Windows, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS and Windows, where it stays at the button's edge. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) both move on every native host.
 
 A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
 
@@ -434,7 +434,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, macOS and the web, the field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
+Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, Linux, macOS, Windows and the web, the field shows the first hint that fits, or the last if none fits. Android, Linux and Windows measure the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. Without a `font-size`, an `input` in a GTK window has the font and size of the system’s theme, and the field chooses for that font. Screen readers get the hint that the field shows. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -446,7 +446,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-On hosts without fitting, including Linux, Windows and the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
+On hosts without fitting, such as the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
 
 You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
@@ -1201,7 +1201,26 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. On macOS, iPad and Android, a choice nested inside another box participates only while mounted.
+
+With this row structure, Home and End reach the first and last available choices. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
+
+For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
+
+On Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. Use one virtualized list in the group, without sections. The search for nested items can check the whole list. It also handles a second letter that arrives before the window shows the first match.
+
+```contract
+component App:
+  state town = "Town 1"
+  action pick(name: string):
+    town = name
+  view:
+    list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
+      for n in range(1000) key=n:
+        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+```
+
+Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 
@@ -1351,9 +1370,9 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Linux, Space does not press a `link` or an `a` with `href`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box keeps its own press, and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
 
-A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. The name of the outer item leaves the group out, so the first item here is "Verbs".
+A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. On every host the name of the outer item leaves the group out, so the first item here is "Verbs".
 
 ```contract
 component App:

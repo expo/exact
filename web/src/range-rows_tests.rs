@@ -318,3 +318,64 @@ fn seeded_text_frame_reuse_requires_stable_fields() {
         }
     }
 }
+
+#[test]
+fn seeded_passive_range_tracks_both_count_and_style() {
+    use crate::component_factories::component_dom;
+    let source = r#"component App:
+  state count = 2
+  state tick = 0
+  action move:
+    tick = tick + 1
+  action resize:
+    count = 5 - count
+  view:
+    column:
+      button "Move" press=move
+      button "Resize" press=resize
+      column:
+        for i in range(count) key=i:
+          view position="absolute" left=(i * 10 + tick)
+"#;
+    let page = crate::expr_tests::build(source).unwrap();
+    assert!(!page.contains("function each("));
+    let empty = source.replace("count = 2", "count = 0");
+    let release = crate::expr_tests::build(&empty).unwrap();
+    let (head, script) = release.split_once("</head>").unwrap();
+    assert!(head.contains("position:absolute;"));
+    assert!(!script.contains("position:absolute;"));
+    for other in [
+        source.replace("key=i", "key=i % 2"),
+        format!("{}:\n            text \"Child\"\n", source.trim_end()),
+    ] {
+        assert!(crate::expr_tests::build(&other)
+            .unwrap()
+            .contains("function each("));
+    }
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const field = root.firstElementChild.children[2];
+const first = field.firstElementChild;
+function check(count, tick) {
+  assert.equal(field.children.length, count);
+  assert.equal(field.firstElementChild, first);
+  field.children.forEach((child, i) => {
+    assert.ok(child.getAttribute('class'));
+    const inline = child.getAttribute('style');
+    assert.ok(!inline.includes('position:'));
+    assert.ok(inline.includes('left:' + (10 * i + tick) + 'px'));
+  });
+}
+check(2, 0);
+const [move, resize] = buttons(root);
+move.onclick(ev());
+check(2, 1);
+resize.onclick(ev());
+check(3, 1);
+resize.onclick(ev());
+check(2, 1);
+"#,
+    );
+}

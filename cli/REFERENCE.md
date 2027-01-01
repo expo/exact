@@ -1328,7 +1328,7 @@ iOS/Android face-tracking, gallery
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac desktop-accessibility, files, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture
 Desktop login-item
 Apple/Android documents, storage
@@ -6268,6 +6268,27 @@ Its result, when it passes:
     },
     "fleet_sha256": {
       "type": "string"
+    },
+    "ios_compiled": {
+      "description": "An older record cannot establish which functions the installed library supplies.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose compiled functions the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
     },
     "ios_expressions": {
       "properties": {

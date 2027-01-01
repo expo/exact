@@ -13,6 +13,20 @@ pub use exact_library_build::{
 };
 use std::{process::Command, result::Result};
 
+/// The installed library answers the same calls in the staged script check and the build record.
+pub(super) fn compiled_sources(linked: bool, app_dir: &Path) -> Result<Vec<String>, String> {
+    if linked {
+        sources(app_dir)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+pub fn delivery_sources(linked: bool, app_dir: &Path) -> Result<String, String> {
+    let native = compiled_sources(linked, app_dir)?.join(" ");
+    Ok(format!("private let deliveryNativeSources = {native:?}\n"))
+}
+
 /// Its place in a development app for the Mac.
 pub const BUNDLED: &str = "Contents/Frameworks/AppCode.dylib";
 /// Its place in a development app for the iOS Simulator.

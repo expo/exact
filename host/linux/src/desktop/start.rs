@@ -72,7 +72,7 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
 }
 
 #[cfg(all(feature = "query-clock", feature = "commands"))]
-const QUERY_MOTION: bool = cfg!(feature = "query-motion");
+pub(super) const QUERY_MOTION: bool = cfg!(feature = "query-motion");
 
 /// Opens the windows of an app with Rust queries that needs commands. Each window has a session of
 /// its own, and so a worker.
@@ -95,38 +95,43 @@ pub fn run_query_windows() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    query_windows(app, plan, entry, dev, file)
+    query_windows(app, plan, entry, dev, file, |queries, _| Ok(queries))
 }
 
+/// `beside` adds what else answers the calls of a window.
 #[cfg(all(feature = "query-clock", feature = "commands"))]
-pub(super) fn query_windows(
+pub(super) fn query_windows<C: crate::Calls + 'static>(
     mut app: api::App,
     plan: exact_plan::Plan,
     entry: LaunchUrl,
     dev: bool,
     file: std::path::PathBuf,
+    beside: impl Fn(crate::live::Queries, &exact_plan::Plan) -> Result<C, String>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 ) -> Result<(), String> {
     let transport = linked_transport(&app, &plan)?;
     let workers = QueryWorkers::new(&mut app, file);
+    let open = {
+        let workers = workers.clone();
+        move |plan: &_| beside(workers.start(crate::live::Queries::start)?, plan)
+    };
     let result = match transport {
-        api::Transport::Offline => {
-            let workers = workers.clone();
-            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| {
-                workers.start(crate::live::Queries::start)
-            })
-        }
+        api::Transport::Offline => windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, open),
         #[cfg(feature = "reads")]
         api::Transport::Reads => {
-            data::read_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
-                let workers = workers.clone();
-                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            data::read_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, move |_| {
+                let open = open.clone();
+                move |plan: &_, _: &mut _| open(plan)
             })
         }
         #[cfg(feature = "sends")]
         api::Transport::Sends => {
-            data::send_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
-                let workers = workers.clone();
-                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            data::send_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, move |_| {
+                let open = open.clone();
+                move |plan: &_, _: &mut _| open(plan)
             })
         }
         #[cfg(not(feature = "sends"))]
@@ -207,7 +212,10 @@ pub(super) fn linked_transport(
 }
 
 #[cfg(feature = "query-files")]
-fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App, String> {
+pub(super) fn query_pictures(
+    mut app: api::App,
+    plan: &exact_plan::Plan,
+) -> Result<api::App, String> {
     if api::live::keeps_files(&app) {
         let folder = data_dir(&app)?;
         api::live::open_pictures(&mut app, plan, Some(folder));
@@ -634,7 +642,7 @@ pub(super) fn show_providers(
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
     if api::opens_windows(&plan) {
-        return Err("This program shows one window of the app. Remove `openWindow` from its Linux entry, or open the app that `exact build linux` makes.".into());
+        return Err("This program shows one window of the app. Remove `openWindow`, and `window` and `target` on links to its pages, from its Linux entry. Or open the app that `exact build linux` makes.".into());
     }
     let catalogue = vector::decode(&app)?;
     #[cfg(feature = "queries")]
@@ -883,7 +891,7 @@ pub(super) fn provider_windows<'a>(
         (badge, Cell::new(Some(badges)))
     };
     let first = Cell::new(Some(connected));
-    let prepare = |options: &mut Options| {
+    let connected = |options: &mut Options| {
         let connected = first.take().map_or_else(
             || linked().and_then(|linked| connect(&app, &plan, linked)),
             Ok,
@@ -900,7 +908,7 @@ pub(super) fn provider_windows<'a>(
         {
             options.badges = badges.take();
         }
-        let calls = connected.map(|connected| {
+        connected.map(|connected| {
             options.views = connected.views;
             options.editors = connected.editors;
             #[cfg_attr(
@@ -911,7 +919,38 @@ pub(super) fn provider_windows<'a>(
             #[cfg(all(feature = "notifications", feature = "tray"))]
             calls.tell_badges(badge.clone());
             calls
-        });
+        })
+    };
+    #[cfg(feature = "collection-windows")]
+    if api::origin::collection(&app)?.is_some() {
+        return origin::several::run::<false>(
+            data_dir(&app)?,
+            app.clone(),
+            &plan,
+            vector::decode(&app)?,
+            entry,
+            dev,
+            |options, images| {
+                let calls = connected(options);
+                if let Ok(calls) = &calls {
+                    calls.install_decoders(images);
+                }
+                let (answers, nav) = (answers.clone(), nav.clone());
+                Some(Box::new(move |plan, input| {
+                    let mut calls = calls?;
+                    let _actor = answers.link(&mut calls, plan, nav, true)?;
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = _actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
+                }))
+            },
+        );
+    }
+    let prepare = |options: &mut Options| {
+        let calls = connected(options);
         let (answers, nav) = (answers.clone(), nav.clone());
         #[cfg(feature = "queries")]
         let workers = workers.clone();

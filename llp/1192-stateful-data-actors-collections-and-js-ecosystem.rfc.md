@@ -32,21 +32,58 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
+When a native session actor retires, the runtime revokes access to secrets,
+HTTP and the turn host before calling `return()` on its iterators. Cleanup
+can release local state but cannot restore a token after sign-out, send a
+request or open another socket. Cancelling one reader in a live actor
+leaves the actor's grants in force.
+
 A session actor can coexist with prerendered routes. For each `render=build` route the compiler checks the app root, the selected screen and its ancestors, layout components and their transitive uses. Provider requests, fallback sources and page enumeration count. Any reachable app source may run the shared TypeScript module, so an uncertain call fails admission with the route and source. A static landing page loads no actor code (`bun test web/tests/app-client-browser.test.mjs -t "prerendered landing"`).
 
 #### Android session driver
 
-The Android Rust driver can supply the names of the retained sources and
-a wake callback at boot. One worker runs calls, timers and iterator pulls.
+The first call starts the worker. Only an app that uses the network waits
+for the launcher to install its clients. A queued call keeps the scope that
+issued it, so a reset before launch cancels it too. If the worker cannot start,
+the owner wakes and fails the calls already waiting. One worker runs calls, iterator pulls, replies
+and socket events. Between jobs it checks silent sockets and gives one due
+timer a turn, so a busy queue cannot starve either.
 The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
-starting the next call. A standalone Android APK binds the source names at build time
-and wakes the window owner through the same callback as a login change.
-The actor dispatches each granted fetch on its own thread through the
-app’s HTTP client. One fetch may serve several callers. A reset or a fault that retires the realm closes
-every outstanding exchange. The runtime checks the instance on each
-completion. An app with signed updates cannot bind this list.
+starting the next call. A reset or the end of the session cancels the requests from
+the owner's thread and closes the sockets with code 1000. Once the reset returns,
+nothing that the old turn still asks for reaches the network. A read still
+in Keystore returns no secret to that turn. A reset and the final rename
+or removal of a secret take the same lock. Neither the lease wait nor
+encryption holds it.
+
+A standalone Android APK binds the source names at build time and wakes the window
+owner through the same callback as a login change. Each of up to eight HTTP requests
+uses a thread and the client of `exact:http`. One request may serve several callers.
+A reset revokes the request immediately. A thread inside a system name lookup
+can exit only once the lookup returns.
+
+Development APKs add WebSockets and `exact:secrets`. Release APKs refuse the
+`net.websocket` and `secret.keep` grants beside `dataActor` by name, until a run on a
+physical phone. Only a development APK whose module asks for
+`net.websocket` links the actor's socket client and checks for silence.
+Sockets use the WebSocket client of
+compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
+name and applies the address check of `exact:http` with the `net.websocket`
+grants, so the connection cannot follow a second lookup or a proxy elsewhere.
+The client counts the fragments of a message and closes with code 1009 past 1 MiB,
+before it copies them. A write that fails closes only its own connection.
+The actor reports code 1006 with an empty reason when a connection ends
+without a closing handshake. A call can settle in the close handler even
+when the failed socket was its last source of events. At most one message of a socket waits for the worker. A socket that is silent
+for 60 seconds gets a ping, and ends when 60 more bring nothing. `exact:secrets`
+encrypts each saved secret with a key from Android Keystore. Rotation keeps
+the activity, so the session and its actor survive.
+
+Installed hosts, host packs, the Play profile and apps with signed updates
+refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
+app code or `rust.module` cannot have WebSockets or secrets in the actor.
 
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because
@@ -73,21 +110,31 @@ these carry the press that started the mutation, in the actor and in every other
 source. Module initialization runs before that interval. Outside the actor, `fetch` of
 `exact:http` blocks the turn and can take as long as the network does, so calling it
 ends the interval, whether it returns or throws. iOS and macOS give no press to a request
-of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
-Android actor built with `exact_no_actor_modules` marks nothing.
+of TypeScript. An Android actor built with `exact_no_actor_modules` marks nothing.
+
+Android supports a session actor alongside a device collection. Each module
+stream keeps one Kotlin ticket across pulls. The iterator opens during
+its first `next()` so a loop before the first `await` belongs to the source
+that started it (LLP 1172.008.003 D3). The last caller
+leaving, a loop closing or a realm ending retires that ticket. A pull carries
+the next promise on the same ticket and admits one sample. If the provider
+ends or fails between pulls, the next pull receives that outcome. When the
+last caller leaves, the worker rejects any pending pull so the loop can run
+its cleanup. The account provider reports sign-out success independently
+of the fields the app reads. A successful sign-out or a refused token refresh
+ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
 generated bindings for `@exact/location` and `@exact/clipboard`, with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_app_sockets --cfg exact_actor_sockets --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 
-The owner waiver of 2026-12-23 covers standalone macOS builds, including
-Mac App Store releases, and standalone iOS development builds. An iOS
-release needs a run on a physical iPhone first. Both hosts refuse
+A standalone app can use a session actor on macOS, including Mac App Store
+releases, and in direct, App Drop and App Store builds on iOS. Both hosts refuse
 `delivery.json` because updates do not bind the source list or WebSocket
-transport linked into the binary. Mac releases refuse grants that allow
+transport linked into the binary. Both hosts refuse release grants that allow
 cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
@@ -101,7 +148,7 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. In a macOS account app or an iOS account development build, each window owns one worker
+generation. In a macOS or iOS account app, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
 window’s actor. Check with `account_readers_follow_their_window_and_login`.
@@ -199,8 +246,7 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, on Linux, in standalone macOS apps, standalone iOS
-development apps and in
+On the web, on Linux, in standalone macOS and iOS apps and in
 `exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and
@@ -270,7 +316,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - In either origin, a word after `#` names a private class element, even when it spells a global or a keyword, as in `this.#process` or `#with(x)`. Refuse and trap nothing there, and check what follows it.
    - In either origin, recognize static names such as `process` and `with` on methods and accessors of classes and objects in the parsed module, even when a segment ends inside a method. Use the key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
-   - A private module variable may cache `globalThis.crypto` behind a presence check. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
+   - A private module variable may cache `globalThis.crypto` behind a presence check. Accept the initializer at the declaration or as the sole assignment to an uninitialized module `var` in an `__esm` method. The assignment must be a statement so its value cannot escape. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
    - Admit `ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array"` with the same local receiver and a literal comparison string. Preserve the property reads. Outside the stateless profile below, refuse the constructor as a value or a callee.
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.

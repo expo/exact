@@ -106,14 +106,27 @@ impl DevSession {
         out: &Path,
         path: &Path,
     ) -> Option<(String, Vec<PathBuf>)> {
+        let tag = path.file_stem()?.to_str()?;
+        let (_, paths) = self.publish_translation_files(old, out, path)?;
+        Some((tag.into(), paths))
+    }
+
+    /// Return the languages whose published messages changed, including any that
+    /// borrow an edited base message, and the inputs to keep watching.
+    pub fn publish_translation_files(
+        &mut self,
+        old: &Path,
+        out: &Path,
+        path: &Path,
+    ) -> Option<(Vec<String>, Vec<PathBuf>)> {
         if std::env::var_os("EXACT_EMIT_PLAN").is_some() {
             return None;
         }
         let mut edit = self.cache.site.translation.take()?;
-        let tag = edit.publish(old, out, path, &self.cache.assets)?;
+        let tags = edit.publish(old, out, path, &self.cache.assets)?;
         let paths = edit.paths.clone();
         self.cache.site.translation = Some(edit);
-        Some((tag, paths))
+        Some((tags, paths))
     }
 
     /// Call this when the last build is not published. The next edit then needs a whole build.
@@ -315,6 +328,13 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            let sites = census.dev_site.as_ref().and_then(|_| {
+                prepared
+                    .files
+                    .keys()
+                    .find(|path| path.starts_with("regions/") && path.ends_with(".sites.json"))
+                    .cloned()
+            });
             #[cfg(test)]
             crate::unbound_tests::check(&prepared.files);
             let packing = contract_syntax::progress::phase("web_assets", || {
@@ -398,6 +418,9 @@ fn publish(
                         outcome.result["route_loading"] = json!(loading);
                     }
                     list_hint::attach(&mut outcome.result, &prepared.long_list_hints);
+                    if let Some(sites) = sites {
+                        outcome.result["development_sites"] = sites.into();
+                    }
                     if let Some(regions) = prepared.regions {
                         outcome.result["regions"] = regions;
                     }
@@ -463,7 +486,7 @@ fn publish(
     let absent = control::admission::absent();
     control::admission::mark(&mut outcome.text, &mut outcome.result, absent);
     let mut input = json!({
-        "app": options.app, "out": options.out, "dev": options.development,
+        "app": options.app.to_string_lossy(), "out": options.out.to_string_lossy(), "dev": options.development,
         "fragment": options.fragment, "inputs_sha256": hash,
     });
     if let Some(digest) = wasm {

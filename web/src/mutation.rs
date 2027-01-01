@@ -210,10 +210,10 @@ pub(crate) fn script(
             // Capture the address before removing this script. The import runs later.
             js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
         }
-        if crate::texts::base_file(plan, census) {
+        if crate::texts::separate(plan, census) {
             // attach_launch schedules a microtask to retire unclaimed requests. Wait here
             // so the opening turn can claim the replies before that microtask runs.
-            js.push_str(&crate::texts::open_base(plan));
+            js.push_str(&crate::texts::open(plan, census)?);
             ""
         } else {
             "document.currentScript.remove();"
@@ -343,6 +343,7 @@ pub(crate) fn script(
         let build_session = |deferred_local, has_continuation| {
             let options = crate::routes::Session {
                 deferred_local,
+                cold_opener: false,
                 has_continuation,
                 startup: startup && !has_continuation,
                 data_module,
@@ -517,7 +518,7 @@ pub(crate) fn script(
     for flag in [
         &f.view_each,
         &f.range_selection,
-        &f.fixed_text_range,
+        &f.mapped_range,
         &f.range_prior,
         &f.filtered_text,
         &f.filtered_rows,
@@ -560,7 +561,7 @@ pub(crate) fn script(
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
-        || plan.facts.fixed_text_range.get()
+        || plan.facts.mapped_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
     let ranges_only = if f.tx_split {
@@ -759,13 +760,16 @@ pub(crate) fn script(
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !sheet
-        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
+        && (!platform || plan.regions.len() == 1 && plan.facts.mapped_range.get());
     let cold_rows = !development
         && !variable_address
         && !ordered
         && !sheet
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
+        // Only a routed, unsplit cold patch can compare the markup again after a
+        // different language loads. Other pages need the ordinary first patch.
+        && (routed && !plan.facts.tx_split || !crate::texts::separate(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
     let cold_patch = cold_rows
         && cold_writer
@@ -781,7 +785,7 @@ pub(crate) fn script(
                 guards,
                 crate::request_answers::enabled(plan, census),
             ],
-            &crate::texts::redrawn(plan, census.data_regions),
+            &crate::texts::redrawn(plan, census),
         )
     });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
@@ -1093,7 +1097,7 @@ pub(crate) fn script(
         page.rebind_controls = true;
     }
     head.push_str(&row_hooks.binding);
-    let plain = plan.facts.fixed_text_range.get()
+    let plain = plan.facts.mapped_range.get()
         && pins.is_empty()
         && !retire
         && row_hooks.mount.is_empty()
@@ -1134,7 +1138,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::changes_pages(plan) {
+    if routed && crate::routes::split::declared_sheets(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.

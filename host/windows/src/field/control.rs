@@ -312,6 +312,18 @@ impl Control {
         })
     }
 
+    /// Show other words for the hint of the editor that is open. It keeps its text, selection and
+    /// composition. An editor whose hint comes or goes is opened again.
+    pub fn set_hint(&self, hint: Option<&super::Hint>) -> Result<()> {
+        let Some(hint) = hint.filter(|hint| self.line.set_placeholder(&hint.text)) else {
+            return Ok(());
+        };
+        if let Some(access) = &self.access {
+            access.set_help(&hint.text);
+        }
+        unsafe { self.invalidate(WM_SIZE) }
+    }
+
     pub fn set_width(&self, dips: i32) -> Result<()> {
         if self.multiline {
             self.store()
@@ -848,7 +860,9 @@ impl Control {
             None => Motion::WordAt(point),
         };
         self.navigate(motion, extend, 1)?;
-        if msg != WM_LBUTTONUP && GetCapture() == self.hwnd {
+        // No drag changes a password that the press selected whole.
+        let drags = !matches!(motion, Motion::SelectAll);
+        if drags && msg != WM_LBUTTONUP && GetCapture() == self.hwnd {
             let Some(target) = store.edit_target() else {
                 return ReleaseCapture();
             };
@@ -858,6 +872,14 @@ impl Control {
             self.gesture.set(Some(Drag { at, word, target }));
         }
         self.paint()
+    }
+
+    /// Whether a drag of the held mouse selects text.
+    fn selects(&self) -> bool {
+        let drag = self.gesture.take();
+        let selects = drag.is_some();
+        self.gesture.set(drag);
+        selects
     }
 
     unsafe fn stop_scroll(&self) -> Result<()> {
@@ -1311,7 +1333,7 @@ impl Control {
             return Ok(result);
         }
         let drag = match msg {
-            WM_MOUSEMOVE | WM_LBUTTONUP if GetCapture() == self.hwnd => Some(l),
+            WM_MOUSEMOVE | WM_LBUTTONUP if GetCapture() == self.hwnd && self.selects() => Some(l),
             WM_TIMER if w.0 == self.drag_timer.get() => self.drag_point.get(),
             _ => None,
         };
@@ -1412,9 +1434,7 @@ impl Control {
                 if GetFocus() == self.hwnd {
                     self.paint()?;
                     self.gesture.take();
-                    if msg == WM_LBUTTONDOWN || self.private.is_none() {
-                        SetCapture(self.hwnd);
-                    }
+                    SetCapture(self.hwnd);
                     const MK_SHIFT: usize = 0x0004;
                     self.point(l, msg, w.0 & MK_SHIFT != 0)?;
                 }

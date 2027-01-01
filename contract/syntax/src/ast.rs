@@ -210,7 +210,7 @@ pub struct File {
     pub sources: Vec<SourceDecl>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
-    /// Events declared by app-local views, keyed by the resolved tag.
+    /// Events declared by native views, keyed by the resolved tag.
     pub view_events: BTreeMap<String, ViewEvents>,
     /// `test` declarations, in order (LLP 1017 P7) — normally in a file of
     /// their own beside the app, `app.test.contract`.
@@ -248,6 +248,10 @@ impl File {
     /// Describe an unknown component and the merged declarations in source order.
     /// Only refusal paths call this; valid uses allocate no diagnostic list.
     pub fn unknown_component_message(&self, name: &str) -> String {
+        if self.stores().iter().any(|c| c.name == name) {
+            let name = self.store_name(name);
+            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in the root or in a route's screen, and read its members in a component");
+        }
         let names = self
             .components
             .iter()
@@ -404,6 +408,36 @@ pub struct StyleDecl {
     pub media: Vec<Attr>,
     /// Where.
     pub span: Span,
+}
+
+impl StyleDecl {
+    /// The rows of `@media` blocks that no element applies, as written in the block.
+    /// Normalization moves the others into `attrs`.
+    pub fn unapplied_media(&self) -> impl Iterator<Item = Attr> + '_ {
+        self.media.iter().map(|row| {
+            let name = row.name.strip_prefix(crate::normalize_vnext::WIDTH_PREFIX);
+            let Expr::Ternary(_, value, ..) = &row.value else {
+                unreachable!("the parser guards every media row")
+            };
+            Attr {
+                name: name.unwrap_or(&row.name).to_owned(),
+                value: (**value).clone(),
+                ..*row
+            }
+        })
+    }
+
+    /// What the refusal of an unknown name in a row says after the style's name.
+    pub fn reads(&self) -> String {
+        let listed: Vec<_> = (self.params.iter())
+            .map(|p| format!("`{}`", p.name))
+            .collect();
+        if listed.is_empty() {
+            ", which takes no parameters".to_owned()
+        } else {
+            format!(": a bare name here is a parameter ({})", listed.join(", "))
+        }
+    }
 }
 /// `keyframes Name`: CSS `@keyframes` (LLP 1055 D5).
 #[derive(Debug, Clone, PartialEq)]
@@ -589,6 +623,8 @@ pub struct Component {
     pub anatomy: crate::anatomy::Anatomy,
     /// Its `members` lines (LLP 1091.002).
     pub members: crate::members::Members,
+    /// Its `store` lines, or that it is a `store` itself (LLP 1035.005.004).
+    pub stores: crate::stores::Stores,
     /// Where.
     pub span: Span,
 }

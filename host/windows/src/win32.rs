@@ -41,6 +41,7 @@ mod hotkey;
 #[cfg(feature = "surfaces")]
 pub(crate) mod ime;
 mod keys;
+use keys::{message_keys, modifiers};
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
 #[cfg(feature = "authored-tests")]
@@ -109,7 +110,7 @@ use engine::engine;
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "app-code")]
-const PLATFORM_MAIN: u32 = WM_APP + 55;
+const PLATFORM_MAIN: u32 = WM_APP + 59;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -366,6 +367,8 @@ struct Port {
     tree: Option<tree::Provider>,
     #[cfg(feature = "slider")]
     drag: std::cell::RefCell<Drag>,
+    #[cfg(feature = "app-windows")]
+    middle: crate::viewport::Middle,
     #[cfg(feature = "before-unload")]
     guard: Option<closing::Guard>,
     #[cfg(feature = "folder-drop")]
@@ -596,6 +599,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         tree: Some(tree::Provider::new()),
         #[cfg(feature = "slider")]
         drag: Default::default(),
+        #[cfg(feature = "app-windows")]
+        middle: Default::default(),
         #[cfg(feature = "before-unload")]
         guard,
         #[cfg(feature = "folder-drop")]
@@ -813,36 +818,6 @@ unsafe extern "system" fn procedure(
     })
 }
 
-/// Snapshot modifiers and toggles together on the thread that took the message.
-unsafe fn message_keys() -> Held {
-    let mut state = [0; 256];
-    let ready = GetKeyboardState(state.as_mut_ptr()) != 0;
-    let key = |vk: u16| {
-        if ready {
-            state[usize::from(vk)]
-        } else {
-            let value = GetKeyState(vk.into());
-            (value as u8 & 1) | if value < 0 { 0x80 } else { 0 }
-        }
-    };
-    let down = |vk| key(vk) & 0x80 != 0;
-    let held = Held {
-        shift: down(VK_SHIFT),
-        control: down(VK_CONTROL),
-        alt: down(VK_MENU),
-        meta: down(VK_LWIN) || down(VK_RWIN),
-        locks: 0,
-    };
-    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
-}
-
-unsafe fn modifiers() -> Held {
-    Held {
-        locks: 0,
-        ..message_keys()
-    }
-}
-
 #[cfg(feature = "copy-text")]
 unsafe fn in_foreground(hwnd: HWND) -> bool {
     GetForegroundWindow() == hwnd && holds(hwnd, GetFocus()) && IsWindowVisible(hwnd) != 0
@@ -1034,6 +1009,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
         }
         return 0;
+    }
+    #[cfg(feature = "tray")]
+    if message == popover::PRESS {
+        return popover::press(&targets, wparam as u32, lparam, |mut event| {
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }) as LRESULT;
     }
     #[cfg(feature = "tray")]
     if message == popover::CHANGED {
@@ -1287,7 +1273,18 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 ReleaseCapture();
             }
         }
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONDOWN => (*sender).middle.down(&targets, (x, y)),
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONUP => {
+            let click = (*sender).middle.up((x, y)).map(|click| tx.try_send(click));
+            if let Some(Err(TrySendError::Full(_))) = click {
+                PostQuitMessage(2);
+            }
+        }
         WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE => {
+            #[cfg(feature = "app-windows")]
+            (*sender).middle.cancel();
             #[cfg(feature = "surfaces")]
             if message == WM_KILLFOCUS {
                 post(Input::BlurCanvas);
@@ -1296,7 +1293,22 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if message != WM_CAPTURECHANGED {
                 post(Input::ClearSelection);
             }
-            post(Input::Cancel);
+            // The press that gave a field the focus goes on in the field.
+            #[cfg(all(feature = "pointers", feature = "forms"))]
+            let goes_on = {
+                let to = match message {
+                    WM_KILLFOCUS => wparam as isize,
+                    WM_CAPTURECHANGED => lparam,
+                    _ => 0,
+                };
+                let editor = (*sender).children.forms.as_ref();
+                editor.is_some_and(|editor| editor.takes_over(to))
+            };
+            #[cfg(not(all(feature = "pointers", feature = "forms")))]
+            let goes_on = false;
+            if !goes_on {
+                post(Input::Cancel);
+            }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         WM_CONTEXTMENU if wparam == hwnd as usize => {

@@ -830,6 +830,9 @@ pub enum Input {
     /// Primary press with the modifiers from the window message.
     #[cfg(feature = "pointers")]
     MouseDown(i32, i32, Held),
+    /// A primary press in the field that has the focus, whose editor acts on it.
+    #[cfg(feature = "pointers")]
+    FieldDown(i32, i32, Held),
     /// A move with the modifiers and the primary button.
     #[cfg(feature = "pointers")]
     MouseMove(i32, i32, Held, Button),
@@ -838,6 +841,9 @@ pub enum Input {
     Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
+    /// A click of the middle button: where it went down and where it came up.
+    #[cfg(feature = "app-windows")]
+    Middle((i32, i32), (i32, i32)),
     /// Secondary press at a client point, or on the focused control, with the keys held and what
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
@@ -886,6 +892,8 @@ impl Targets {
             #[cfg(all(windows, feature = "forms"))]
             releases: (_program.app.plan().handlers.iter())
                 .any(|h| h.event == exact_plan::EventKind::Keyup),
+            #[cfg(all(feature = "app-windows", any(windows, test)))]
+            apart: app_windows::uses(_program.app.plan()),
             ..Self::default()
         };
         #[cfg(feature = "drops")]
@@ -935,6 +943,9 @@ pub struct Targets {
     /// The app has a `keyup` action. The window wakes it for no other release.
     #[cfg(all(windows, feature = "forms"))]
     releases: bool,
+    /// The app opens other windows. The window takes a middle press in no other app.
+    #[cfg(all(feature = "app-windows", any(windows, test)))]
+    apart: bool,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
@@ -996,9 +1007,9 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
-    /// The menu of a button that the system closed, and the row that the person picked in it.
+    /// A show press while the menu stays open, or its closure with any row the person picked.
     #[cfg(all(windows, feature = "tray"))]
-    popover: Option<win32::popover::Closed>,
+    popover: Option<win32::popover::Event>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
     /// How fast the pointer was at a release.
@@ -1250,6 +1261,8 @@ impl<C: Sources> Display<C> {
         let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
+        #[cfg(all(windows, feature = "uniform"))]
+        let _fonts = uniform::Opening;
         let host = if !program.needs_wake {
             Host::boot_window_with(
                 (&program.app, &program.admitted),
@@ -1478,6 +1491,8 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(any(feature = "drops", all(feature = "outside", any(windows, test))))]
+mod file_name;
 #[cfg(all(feature = "share", any(windows, test)))]
 mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]
