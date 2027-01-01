@@ -813,6 +813,7 @@ impl Turn<'_> {
             }
         }?;
         let saved = params.start;
+        #[cfg(not(exact_no_actor_modules))]
         if let Some((host, _)) = &self.own {
             host.borrow_mut().entering = true;
         }

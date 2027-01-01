@@ -19,6 +19,8 @@ use ibex_vm::{Vm, VmError};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// A call to one of this plan's declared operations. Arguments and successful
 /// replies use the same plan value wire format as a Contract send. Those of a call with bytes
@@ -34,8 +36,9 @@ pub struct LocalRequest {
     pub package: String,
     pub operation: String,
     pub args: Vec<u8>,
-    /// Whether the source asked before it first waited or returned. Only such a request can use
-    /// the press that sent the mutation. Module initialization comes too early for it.
+    /// Whether the source asked before it first waited or returned. A `fetch` that blocks the
+    /// turn is a wait, however it ends. Only such a request can use the press that sent the
+    /// mutation. Module initialization comes too early for it.
     pub before_wait: bool,
 }
 
@@ -68,6 +71,8 @@ pub(crate) struct Host {
     pub(crate) actor: Option<Box<dyn turn_host::ActorCalls>>,
     /// Whether a source runs that has yet to wait.
     pub(crate) entering: bool,
+    /// [`crate::CallGate::waited`] of a call that can block on `fetch`.
+    waited: Option<Arc<AtomicBool>>,
 }
 
 impl Host {
@@ -125,7 +130,12 @@ impl Host {
             streams: BTreeMap::new(),
             actor: None,
             entering: false,
+            waited: None,
         }
+    }
+
+    fn before_wait(&self) -> bool {
+        self.entering && !(self.waited.as_ref()).is_some_and(|w| w.load(Ordering::Relaxed))
     }
 
     /// Queue a request that the script waits for, and return its number.
@@ -137,7 +147,7 @@ impl Host {
             package,
             operation: operation.into(),
             args,
-            before_wait: self.entering,
+            before_wait: self.before_wait(),
         });
         self.next
     }
@@ -159,7 +169,7 @@ impl Host {
                     package: reading.package,
                     operation: CLOSE.into(),
                     args,
-                    before_wait: self.entering,
+                    before_wait: self.before_wait(),
                 });
             }
             return Ok(String::new());
@@ -539,6 +549,7 @@ impl Invocation {
             .engine_for(carrier.engine.config.clone())?
             .with_turn_host();
         let _bound = engine.turn_host.as_ref().unwrap().bind(host.clone());
+        host.borrow_mut().waited = engine.call_gate.as_ref().map(|gate| gate.waited.clone());
         let prelude = engine.host_state.clone();
         // Each call's engine is opened alike, so what one kept of the module serves the next.
         // The call borrows it only to prepare its realm, and returns it when preparing fails
@@ -565,6 +576,9 @@ impl Invocation {
         };
         let ret = {
             let _gate = engine.open_gate(target, source, false);
+            if let Some(gate) = &engine.call_gate {
+                gate.waited.store(false, Ordering::Relaxed);
+            }
             let vm = engine.pooled_vm.as_mut().unwrap();
             host.borrow_mut().entering = true;
             let ret = Host::invoke_observed(vm, &engine.config, exports, source, params, on_throw);

@@ -69,9 +69,10 @@ Ibex marks the requests that a source makes from its invocation until it first
 waits or returns (`LocalRequest::before_wait`). On Android, Linux and Windows only
 these carry the press that started the mutation, in the actor and in every other
 source. Module initialization runs before that interval. Outside the actor, `fetch` of
-`exact:http` blocks and returns its reply, which ends the interval only if the source
-awaits it. iOS and macOS give no press to a request of TypeScript. The build refuses
-module streams in the actor’s TypeScript bundle.
+`exact:http` blocks the turn and can take as long as the network does, so calling it
+ends the interval, whether it returns or throws. iOS and macOS give no press to a request
+of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
+Android actor built with `exact_no_actor_modules` marks nothing.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

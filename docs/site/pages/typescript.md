@@ -172,7 +172,7 @@ export async function checkIn(): Promise<string> {
 }
 ```
 
-- **Android, Linux and Windows:** a call has the press only if the function makes it before its first `await`. A call after any `await` has none, and neither has code that runs when the module loads. The sources that `dataActor` names follow the same rule as the others.
+- **Android, Linux and Windows:** a call has the press only if the function makes it before its first `await`. A call after any `await` has none, and neither has code that runs when the module loads. Outside `dataActor`, calling `fetch` from `exact:http` ends the press too, even if the request fails or the function does not await it. On Android and Linux, the sources that `dataActor` names follow the same rule as the others.
 - **iOS and macOS:** a call from `app.ts` never has the press.
 - **Web:** the browser decides. A press counts [for a short time](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation), also after an `await`.
 

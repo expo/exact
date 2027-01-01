@@ -241,45 +241,57 @@ fn probe_plan() -> exact_plan::Plan {
     contract::compile_path(&write("app.contract", CONTRACT)).unwrap()
 }
 
-/// The worker stays in the turn of the press until the server answers.
+/// The worker stays in the turn of the press until the request ends.
 #[test]
-fn a_press_ends_where_a_call_first_waits_for_a_request() {
-    // What `exact-ts-build` makes of an import of `read`.
-    let source = r#"import { fetch } from "exact:http";
+fn a_press_ends_with_the_first_request() {
+    let mut kept = Vec::new();
+    for (request, answers) in [
+        (r#"await fetch(url, "GET");"#, true),
+        ("fetch(url, {});", true),
+        ("try { await fetch(url, {}); } catch {}", false),
+        (r#"try { await fetch(url, "GET"); } catch {}"#, false),
+    ] {
+        // What `exact-ts-build` makes of an import of `read`.
+        let source = r#"import { fetch } from "exact:http";
 function read(label) {
     __exact_turn_host("local/probe#read", JSON.stringify({ label }));
 }
 async function save(url) {
     if (url.endsWith("preview")) return "preview";
     read("before");
-    await fetch(url, "GET");
+    REQUEST
     read("after");
     return new Promise(() => {});
 }
 function __exactLocalPump() { return false; }
 export { save, __exactLocalPump };"#;
-    let bodies = Mutex::new(vec![vec![], b"done".to_vec()]);
-    let answer = move |step, _: &[u8]| match step {
-        Step::Head => Some(encode_http_headers(&[(":status".into(), "200".into())]).unwrap()),
-        _ => bodies.lock().unwrap().pop(),
-    };
-    let mut app = boot(
-        &probe_plan(),
-        source,
-        &["save", "__exactLocalPump"],
-        &[],
-        Box::new(answer),
-    );
-    app.press("save");
-    app.wake();
-    let frames = app.session.take_local_calls();
-    let size = 4 + u32::from_le_bytes(frames[..4].try_into().unwrap()) as usize;
-    let press = |frame, label| {
-        let options = Value::record(vec![Value::from(label)]);
-        wire::local_call(frame, "local/probe", "read", Value::list(vec![options])).1
-    };
-    assert_ne!(press(&frames[..size], "before"), 0);
-    assert_eq!(press(&frames[size..], "after"), 0);
+        let bodies = Mutex::new(vec![vec![], b"done".to_vec()]);
+        let head = encode_http_headers(&[(":status".into(), "200".into())]).unwrap();
+        let answer = move |step, _: &[u8]| match step {
+            Step::Head => answers.then(|| head.clone()),
+            _ => bodies.lock().unwrap().pop(),
+        };
+        let mut app = boot(
+            &probe_plan(),
+            &source.replace("REQUEST", request),
+            &["save", "__exactLocalPump"],
+            &[],
+            Box::new(answer),
+        );
+        app.press("save");
+        app.wake();
+        let frames = app.session.take_local_calls();
+        let size = 4 + u32::from_le_bytes(frames[..4].try_into().unwrap()) as usize;
+        let press = |frame, label| {
+            let options = Value::record(vec![Value::from(label)]);
+            wire::local_call(frame, "local/probe", "read", Value::list(vec![options])).1
+        };
+        assert_ne!(press(&frames[..size], "before"), 0, "{request}");
+        if press(&frames[size..], "after") != 0 {
+            kept.push(request);
+        }
+    }
+    assert!(kept.is_empty(), "these keep the press: {kept:?}");
 }
 
 #[test]
