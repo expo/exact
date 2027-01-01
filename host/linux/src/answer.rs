@@ -136,6 +136,7 @@ impl Mailbox {
     }
 
     #[cfg(any(
+        test,
         feature = "app-code",
         feature = "data-actor",
         feature = "script-worker",
