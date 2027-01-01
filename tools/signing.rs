@@ -13,20 +13,32 @@ use roots::Roots;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A failed write, named without its folder, which can be the one with the keys.
+fn unwritten<'a>(path: &'a Path) -> impl Fn(std::io::Error) -> String + 'a {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    move |e| format!("cannot write {name}: {}", e.kind())
+}
+
+fn temporary(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    let write = || {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        file.write_all(bytes)?;
+        file.as_file().sync_all()?;
+        Ok(file)
+    };
+    Ok(write().map_err(unwritten(path))?)
+}
+
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)?;
+    let kept = temporary(path, bytes)?.persist_noclobber(path);
+    kept.map_err(|e| unwritten(path)(e.error))?;
     Ok(())
 }
 
 /// Writes a whole file in place of the one before it.
 fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
+    let kept = temporary(path, bytes)?.persist(path);
+    kept.map_err(|e| unwritten(path)(e.error))?;
     Ok(())
 }
 
@@ -40,14 +52,13 @@ fn private_dir(path: &Path) -> Result<()> {
 /// Keeps a second signer out of `dir` until the file is dropped. Its keys can change, so the
 /// lock has a file of its own.
 fn lock(dir: &Path) -> Result<fs::File> {
-    let path = dir.join("lock");
     let mut options = fs::OpenOptions::new();
     let file = options
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .open(dir.join("lock"))
+        .map_err(|e| format!("lock in the keys folder: {e}"))?;
     file.lock()?;
     Ok(file)
 }
@@ -159,7 +170,7 @@ pub(crate) fn sign(
     seq: u64,
     commit: &str,
     now: u64,
-) -> Result<RootMetadata> {
+) -> Result<String> {
     let mut manifest = String::new();
     let limit = exact_delivery::host::METADATA_JSON_LIMIT;
     fs::File::open(path)?
@@ -176,7 +187,7 @@ pub(crate) fn sign(
 }
 
 /// Signs for the binary that `bootstrap` belongs to, under the newest root of the record in
-/// `dir`. The release carries the roots that lead there. Returns it with that root.
+/// `dir`. The release carries the roots that lead there. Returns it with the text of that root.
 pub(crate) fn sign_manifest(
     dir: &Path,
     bootstrap: &[u8],
@@ -184,7 +195,7 @@ pub(crate) fn sign_manifest(
     seq: u64,
     commit: &str,
     now: u64,
-) -> Result<(Vec<u8>, RootMetadata)> {
+) -> Result<(Vec<u8>, String)> {
     let (app, _) = DeliveryBootstrap::parse_for_launch(bootstrap)?;
     check_host_plan(&app, &manifest)?;
     // Another release can be signing. A process that starts meanwhile can also hold a copy
@@ -266,11 +277,8 @@ pub(crate) fn sign_manifest(
         return Err("signed metadata exceeds the host limit".into());
     }
     // Reserve the sequence before exposing its signature, even if publication fails.
-    let mut next = tempfile::NamedTempFile::new_in(dir)?;
-    write!(next, "{seq}")?;
-    next.as_file().sync_all()?;
-    next.persist(sequence)?;
-    Ok((update, root))
+    replace(&sequence, seq.to_string().as_bytes())?;
+    Ok((update, roots.list().newest().0.clone()))
 }
 
 /// A build's host features describe the plan it built (LLP 1172.014 E2).

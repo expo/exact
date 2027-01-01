@@ -103,10 +103,15 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         let args: Vec<_> = line.split_whitespace().map(String::from).collect();
         exact_cli::run(&args, &dir.0)
     };
+    let said_so_far = std::cell::RefCell::new(Vec::new());
     let pass = |line: &str| {
         let out = run(line);
         assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
         assert!(out.findings.is_empty(), "{line}: {:?}", out.findings);
+        let said = serde_json::to_string(&out).unwrap();
+        let root = dir.0.to_str().unwrap();
+        assert!(!line.contains("keys") || !said.contains(root), "{said}");
+        said_so_far.borrow_mut().push(said.into_bytes());
         out
     };
     let digest = format!("{:x}", Sha256::digest(&manifest));
@@ -126,10 +131,7 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     assert_eq!(renewed.result["root_version"], 3);
     assert_eq!(
         renewed.result["release_files"],
-        serde_json::json!([
-            "private/release/roots.json",
-            "private/release/targets.3.pk8"
-        ])
+        serde_json::json!(["release/roots.json", "release/targets.3.pk8"])
     );
     pass(&sign("next", 2));
     let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
@@ -140,6 +142,31 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     ));
 
     let update = std::fs::read(dir.0.join("stage/candidate.json")).unwrap();
+    // No key reaches what the commands say or what the feed serves.
+    let mut public = said_so_far.take();
+    public.push(update.clone());
+    for entry in std::fs::read_dir(dir.0.join("stage/blobs")).unwrap() {
+        public.push(std::fs::read(entry.unwrap().path()).unwrap());
+    }
+    let mut keys = 0;
+    for folder in ["private", "private/release"] {
+        for entry in std::fs::read_dir(dir.0.join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "pk8") {
+                // The seed of an Ed25519 PKCS#8 file follows its 16 bytes of header.
+                let seed: [u8; 32] = std::fs::read(path).unwrap()[16..48].try_into().unwrap();
+                let hex = encode_hex(seed);
+                let listed = format!("{seed:?}").replace(' ', "");
+                for form in [&seed[..8], &hex.as_bytes()[..16], &listed.as_bytes()[1..25]] {
+                    assert!(!public
+                        .iter()
+                        .any(|p| p.windows(form.len()).any(|w| w == form)));
+                }
+                keys += 1;
+            }
+        }
+    }
+    assert_eq!(keys, 5);
     let signed: exact_delivery::host::SignedUpdateMetadata =
         serde_json::from_slice(&update).unwrap();
     assert_eq!(signed.root_chain.len(), 2);
@@ -198,7 +225,7 @@ fn a_release_signed_before_a_renewal_still_warns() {
     let shipped = files[0].1;
     assert_eq!(files[0].0, "delivery.json");
     let mut source: serde_json::Value = serde_json::from_slice(shipped).unwrap();
-    let text = source["root_text"].as_str().unwrap();
+    let text = source["root_text"].as_str().unwrap().to_owned();
     let (_, mut root) = exact_trust::parse_root(text.as_bytes()).unwrap();
     root.version = 2;
     root.expires_at = root.issued_at + 80 * 86_400;
@@ -228,6 +255,97 @@ fn a_release_signed_before_a_renewal_still_warns() {
         "{}",
         warning.message
     );
+
+    // A later version that another key signed is no renewal, so the old root is still the one
+    // that runs out.
+    let (_, mut root) = exact_trust::parse_root(text.as_bytes()).unwrap();
+    root.version = 2;
+    root.expires_at = root.issued_at + 80 * 86_400;
+    let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+    use ring::signature::KeyPair;
+    let public_key = key.public_key().as_ref().try_into().unwrap();
+    root.root.keys = vec![exact_trust::PublicKeyEntry {
+        key_id: exact_trust::key_id(&public_key),
+        public_key,
+    }];
+    let other = mobile::common::sign_with(&key, &exact_trust::serialize_root(&root));
+    let mut unrelated: serde_json::Value = serde_json::from_slice(shipped).unwrap();
+    unrelated["root_version"] = 2.into();
+    unrelated["root_text"] = String::from_utf8(other).unwrap().into();
+    let unrelated = unrelated.to_string();
+    files[0].1 = unrelated.as_bytes();
+    let (check, _) = run(&against(mobile::CHECK), &files);
+    let [warning] = &check.findings[..] else {
+        panic!("{:?}", check.findings)
+    };
+    assert!(
+        warning.message.contains("Root 1 runs out"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn a_release_under_an_older_root_than_the_app_has_warns_at_once() {
+    let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
+    let manifest = br#"{"target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[],"schema":{"min_read":1,"max_read":1,"writes":1},"assets":{}}"#;
+    let dir = Scratch::new(&[("config.json", config), ("next/manifest.json", manifest)]);
+    let run = |line: &str| {
+        let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+        let out = exact_cli::run(&args, &dir.0);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+        out
+    };
+    let copy = |from: &str, to: &str| std::fs::copy(dir.0.join(from), dir.0.join(to)).unwrap();
+    run("keys config.json --out private");
+    copy("private/delivery.json", "shipped.json");
+    copy("private/release/roots.json", "stale.json");
+    run("keys renew shipped.json --keys private");
+    copy("private/delivery.json", "delivery.json");
+    // The signing machine did not get the new list.
+    copy("stale.json", "private/release/roots.json");
+    let digest = format!("{:x}", Sha256::digest(manifest));
+    let out = run(&format!("sign next/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence 1 --commit r1"));
+    let [warning] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert!(
+        warning.message.contains("signed under root 1")
+            && warning.message.contains("delivery.json has root 2"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn a_built_mac_file_renews_to_one_that_a_build_accepts() {
+    use exact_apple_tool::build::delivery::record_mac_host;
+    use exact_delivery::DeliveryBootstrap;
+    use exact_module_schema::local::Release;
+    let module = format!("{}ab", Release::CAPABILITY_PREFIX);
+    let config = serde_json::json!({
+        "domain": "example.app", "channel": "stable", "origin": "https://example.org",
+        "target": "macos-arm64", "runtime_abi": 1, "plan_format": 7, "schema_version": 1,
+        "linked_capabilities": ["scanner", &module]
+    });
+    let dir = Scratch::new(&[("config.json", config.to_string().as_bytes())]);
+    let run = |line: &str| {
+        let args: Vec<_> = line.split_whitespace().map(String::from).collect();
+        let out = exact_cli::run(&args, &dir.0);
+        assert_eq!(out.verdict, Verdict::Pass, "{line}: {:?}", out.findings);
+    };
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let build = |file: &str| {
+        let bytes = std::fs::read(dir.0.join(file)).unwrap();
+        record_mac_host(&bytes, ["field"], &dir.0, (&plan, b"plan"), b"").unwrap()
+    };
+    run("keys config.json --out private");
+    std::fs::write(dir.0.join("built.json"), build("private/delivery.json")).unwrap();
+    run("keys renew built.json --keys private");
+    let (app, _) = DeliveryBootstrap::parse_for_launch(&build("private/delivery.json")).unwrap();
+    assert_eq!(app.root_version, 2);
+    assert!(app.linked_capabilities.contains("scanner"));
+    assert!(!app.linked_capabilities.contains(&module));
 }
 
 #[test]

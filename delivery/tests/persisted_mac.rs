@@ -46,6 +46,11 @@ fn reads(old: &[u8], new: &[u8], newest: Option<&[u8]>) -> std::result::Result<b
     Ok(old != b"unknown")
 }
 
+/// The roots of a stream that was never renewed.
+fn only(app: &DeliveryBootstrap) -> RootList {
+    RootList::first(app.root_text.clone()).unwrap()
+}
+
 const NEEDS: PlanNeeds = PlanNeeds {
     installed: |_, _, _, _, _| Ok(()),
     persisted: reads,
@@ -109,7 +114,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
             seq,
             &manifest,
             NEEDS,
-            &[],
+            &only(&boot),
             || Ok(signed(&f, seq, &manifest)),
         )
         .unwrap();
@@ -134,7 +139,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
         5,
         &manifest,
         NEEDS,
-        &[],
+        &only(&boot),
         || panic!("must compare before signing"),
     )
     .unwrap_err();
@@ -166,9 +171,27 @@ fn a_mac_receipt_names_the_releases_it_compares() {
         fs::write(origin.join("update.json"), signed(&f, 7, &manifest)).unwrap();
     };
     head(b"unknown", true);
-    let check = || mac_saved_states(&origin, &boot, b"required", (&candidate, b"short"), NEEDS);
+    let check = || {
+        mac_saved_states(
+            &origin,
+            &boot,
+            b"required",
+            (&candidate, b"short"),
+            NEEDS,
+            &only(&boot),
+        )
+    };
     assert!(check().unwrap_err().to_string().contains("cart.rating"));
-    let check = || mac_saved_states(&origin, &boot, b"shipped", (&candidate, b"short"), NEEDS);
+    let check = || {
+        mac_saved_states(
+            &origin,
+            &boot,
+            b"shipped",
+            (&candidate, b"short"),
+            NEEDS,
+            &only(&boot),
+        )
+    };
     assert_eq!(
         check().unwrap().0,
         "shipped build; newest release not compared (plan cannot be read)"
@@ -180,9 +203,16 @@ fn a_mac_receipt_names_the_releases_it_compares() {
     );
     head(b"short", true);
     assert_eq!(
-        mac_saved_states(&origin, &boot, b"required", (&candidate, b"short"), NEEDS)
-            .unwrap()
-            .0,
+        mac_saved_states(
+            &origin,
+            &boot,
+            b"required",
+            (&candidate, b"short"),
+            NEEDS,
+            &only(&boot)
+        )
+        .unwrap()
+        .0,
         "shipped build and newest release"
     );
 }
@@ -231,26 +261,39 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
     fs::write(resources.join("delivery.json"), boot(2, &renewed)).unwrap();
     let listed = serde_json::to_vec(&manifest.assets).unwrap();
     fs::write(resources.join("delivery-assets.json"), listed).unwrap();
-    let built = mac_manifest(&installed, &resources).unwrap();
+    let first = only(&installed);
+    let mut roots = only(&installed);
+    roots.push(renewed.clone()).unwrap();
+    let built = mac_manifest(&installed, &resources, &roots).unwrap();
     assert_eq!(built.assets, manifest.assets);
     // Another root 1 is not a renewal.
     let mut other = Fixture::new();
     other.root.issued_at += 1;
     fs::write(resources.join("delivery.json"), boot(1, &root(&other))).unwrap();
-    let error = mac_manifest(&installed, &resources).unwrap_err();
+    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
+    assert!(error.to_string().contains("same delivery.json"), "{error}");
+
+    // A later version number alone is no renewal, whatever signed it.
+    fs::write(resources.join("delivery.json"), boot(2, &renewed)).unwrap();
+    assert!(mac_manifest(&installed, &resources, &first).is_err());
+    let mut forged = f.root.clone();
+    forged.issued_at -= 1;
+    let forged = String::from_utf8(f.sign(&exact_trust::serialize_root(&forged))).unwrap();
+    fs::write(resources.join("delivery.json"), boot(2, &forged)).unwrap();
+    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     // A source with an earlier root than the shipped build is not a renewal either.
     fs::write(&path, boot(2, &renewed)).unwrap();
     fs::write(resources.join("delivery.json"), boot(1, &shipped)).unwrap();
-    let error = mac_manifest(&mac_build(&path).unwrap(), &resources).unwrap_err();
+    let error = mac_manifest(&mac_build(&path).unwrap(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     let signatures = std::cell::Cell::new(0);
-    let publish = |sequence: u64, chain: &[&String]| {
+    let publish = |sequence: u64, roots: &RootList| {
         let bytes = signed(&f, sequence, &manifest);
         let mut update: host::SignedUpdateMetadata = serde_json::from_slice(&bytes).unwrap();
-        update.root_chain = chain.iter().map(|root| (*root).clone()).collect();
+        update.root_chain = roots.published().cloned().collect();
         publish_mac(
             &origin,
             &resources,
@@ -259,78 +302,148 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
             sequence,
             &manifest,
             NEEDS,
-            &update.root_chain,
+            roots,
             || {
                 signatures.set(signatures.get() + 1);
                 Ok(serde_json::to_vec(&update).unwrap())
             },
         )
     };
-    publish(1, &[&renewed]).unwrap();
+    publish(1, &roots).unwrap();
     assert_eq!(
-        publish(2, &[&renewed]).unwrap(),
+        publish(2, &roots).unwrap(),
         "shipped build and newest release"
     );
-    let error = publish(3, &[]).unwrap_err();
+    let error = publish(3, &first).unwrap_err();
     assert!(error.to_string().contains("newest roots.json"), "{error}");
     assert_eq!(signatures.get(), 2, "a refusal must not use up a sequence");
 }
 
+/// Root `version` of the fixture's stream, all signed by one root key.
+fn later(f: &Fixture, version: u64, new_targets: bool) -> String {
+    let mut root = f.root.clone();
+    root.version = version;
+    if new_targets {
+        let public_key = [9; 32];
+        root.targets.keys = vec![exact_trust::PublicKeyEntry {
+            key_id: exact_trust::key_id(&public_key),
+            public_key,
+        }];
+    }
+    String::from_utf8(f.sign(&exact_trust::serialize_root(&root))).unwrap()
+}
+
 #[test]
-fn a_new_mac_build_follows_a_release_under_an_earlier_root() {
+fn a_new_mac_build_verifies_a_release_under_an_earlier_root() {
     let (f, shipped) = setup();
     let origin = f.dir.path().join("origin");
     fs::create_dir_all(origin.join("blobs")).unwrap();
-    fs::write(
-        origin
-            .join("blobs")
-            .join(exact_trust::sha256_hex(b"required")),
-        b"required",
-    )
-    .unwrap();
-    let mut prior = f.manifest(&[("plan.bin", b"required"), (VECTORS, b"")]);
-    prior
-        .linked_capabilities
-        .extend(FEATURE_HOSTS[0].plan_files(&prior.assets));
-    let candidate = f.manifest(&[("plan.bin", b"short"), (VECTORS, b"")]);
+    let plan = exact_trust::sha256_hex(b"required");
+    fs::write(origin.join("blobs").join(plan), b"required").unwrap();
+    let mut manifest = f.manifest(&[("plan.bin", b"required"), (VECTORS, b"")]);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
 
-    let renewed = |version: u64, new_targets: bool| {
-        let mut root = f.root.clone();
-        root.version = version;
-        if new_targets {
-            let public_key = [9; 32];
-            root.targets.keys = vec![exact_trust::PublicKeyEntry {
-                key_id: exact_trust::key_id(&public_key),
-                public_key,
-            }];
-        }
-        String::from_utf8(f.sign(&exact_trust::serialize_root(&root))).unwrap()
-    };
-    for (chain, version, new_targets) in [
-        (vec![], 2, true),
-        (vec![renewed(2, false)], 3, false),
-        (vec![renewed(2, false)], 3, true),
+    // The release was signed under root `signed`, for a build that held root `held`.
+    for (held, signed_under, version, new_targets) in [
+        (1, 1, 2, true),
+        (1, 2, 3, false),
+        (1, 2, 3, true),
+        (2, 2, 3, true),
     ] {
+        let mut roots = only(&shipped);
+        for v in 2..=version {
+            let root = later(&f, v, new_targets && v == version);
+            roots.push(root).unwrap();
+        }
         let mut update: host::SignedUpdateMetadata =
-            serde_json::from_slice(&signed(&f, 7, &prior)).unwrap();
-        update.root_chain = chain;
-        let head = origin.join("update.json");
-        fs::write(&head, serde_json::to_vec(&update).unwrap()).unwrap();
+            serde_json::from_slice(&signed(&f, 7, &manifest)).unwrap();
+        let chain = &roots.roots()[held..signed_under];
+        update.root_chain = chain.iter().map(|(text, _)| text.clone()).collect();
         let mut boot = shipped.clone();
         boot.root_version = version;
-        boot.root_text = renewed(version, new_targets);
-        let check = |candidate: (&BundleManifest, &[u8])| {
-            mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS)
+        boot.root_text.clone_from(&roots.newest().0);
+        let check = |update: &host::SignedUpdateMetadata, roots: &RootList| {
+            let head = serde_json::to_vec(update).unwrap();
+            fs::write(origin.join("update.json"), head).unwrap();
+            let candidate = (&manifest, &b"required"[..]);
+            mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS, roots)
         };
-        let (compared, sequence) = check((&prior, b"required")).unwrap();
+        let (compared, sequence) = check(&update, &roots).unwrap();
         assert_eq!(compared, "shipped build and newest release");
         assert_eq!(sequence, Some(7));
 
+        // Without the list nothing vouches for that release.
+        let error = check(&update, &only(&boot)).unwrap_err().to_string();
+        assert!(error.contains("newest roots.json"), "{error}");
+        let mut forged: host::SignedUpdateMetadata =
+            serde_json::from_slice(&signed(&f, 7, &manifest)).unwrap();
+        forged.root_chain.clone_from(&update.root_chain);
+        forged.targets = forged.targets.replace("sequence 7", "sequence 8");
+        assert_ne!(forged.targets, update.targets);
+        let error = check(&forged, &roots).unwrap_err().to_string();
+        assert!(error.contains("no known root"), "{error}");
         // The files of that release still have to be the ones it names.
-        let text = update.manifest.replace("\"schema\"", " \"schema\"");
-        assert_ne!(text, update.manifest);
-        update.manifest = text;
-        fs::write(&head, serde_json::to_vec(&update).unwrap()).unwrap();
-        assert!(check((&candidate, b"short")).is_err());
+        update.manifest = update.manifest.replace("\"schema\"", " \"schema\"");
+        assert!(check(&update, &roots).is_err());
+    }
+}
+
+#[test]
+fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
+    let (f, shipped) = setup();
+    let resources = f.dir.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    let mut roots = only(&shipped);
+    for version in 2..=20 {
+        roots.push(later(&f, version, false)).unwrap();
+    }
+    let mut boot = shipped;
+    boot.root_version = 20;
+    boot.root_text.clone_from(&roots.newest().0);
+    // The chain names roots 5 to 20, so it serves an app with root 4 but none before.
+    for (before, reason) in [(4, None), (3, Some("Ship a new binary"))] {
+        let origin = f.dir.path().join(format!("origin-{before}"));
+        fs::create_dir(&origin).unwrap();
+        let mut prior: host::SignedUpdateMetadata =
+            serde_json::from_slice(&signed(&f, 1, &manifest)).unwrap();
+        prior.root_chain = vec![roots.roots()[before - 1].0.clone()];
+        fs::create_dir(origin.join("blobs")).unwrap();
+        for (name, bytes) in assets {
+            let hash = encode_hex(manifest.assets[name].sha256);
+            fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+        }
+        let head = serde_json::to_vec(&prior).unwrap();
+        fs::write(origin.join("update.json"), head).unwrap();
+        let signatures = std::cell::Cell::new(0);
+        let result = publish_mac(
+            &origin,
+            &resources,
+            &boot,
+            b"shipped",
+            2,
+            &manifest,
+            NEEDS,
+            &roots,
+            || {
+                signatures.set(1);
+                Ok(signed(&f, 2, &manifest))
+            },
+        );
+        match reason {
+            None => assert_eq!(result.unwrap(), "shipped build and newest release"),
+            Some(reason) => {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(reason), "{error}");
+                assert_eq!(signatures.get(), 0, "a refusal must not use up a sequence");
+            }
+        }
     }
 }

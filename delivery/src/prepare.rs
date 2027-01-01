@@ -14,6 +14,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod roots;
+pub use roots::RootList;
+
 mod macos;
 pub use macos::{
     mac_build, mac_embedded_plan, mac_manifest, mac_saved_states, publish_mac, MAC_TARGET,
@@ -35,7 +38,7 @@ pub struct Comparison {
     pub files: Vec<(PathBuf, Blob)>,
     pub saved_states: bool,
     /// The newest root in the releases compared.
-    pub root: RootMetadata,
+    pub root: String,
 }
 
 /// The record digest binds the operator's approval to the build whose
@@ -202,21 +205,27 @@ fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
     &chain[held.map_or(0, |at| at + 1)..]
 }
 
-/// An app can hold the newest root of the release before. A release without that root would
-/// leave it behind.
+/// An app can hold the newest root of the release before. A release that neither names that root
+/// nor starts at the one after it would leave the app behind. The signatures between the two are
+/// checked when the candidate is verified from the trust that the earlier release left.
 fn check_history(prior: &[String], next: &[String]) -> Result<()> {
     let version = |root: &String| Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version);
-    let missing = prior.last().is_some_and(|root| {
-        // A long chain drops its first roots. Its signatures then show whether it follows.
-        let later = next.first().and_then(version) > version(root);
-        !later && !next.contains(root)
-    });
-    if missing {
-        return Err(Error::Envelope(
-            "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
-        ));
+    let Some(held) = prior.last() else {
+        return Ok(());
+    };
+    if next.contains(held) {
+        return Ok(());
     }
-    Ok(())
+    let after = version(held).and_then(|held| held.checked_add(1));
+    match next.first().and_then(version) {
+        Some(first) if Some(first) == after => Ok(()),
+        Some(first) if Some(first) > after => Err(Error::Envelope(format!(
+            "the candidate's roots start at root {first}, too late for apps that hold the newest root of the release before it. Ship a new binary with an origin of its own"
+        ))),
+        _ => Err(Error::Envelope(
+            "the candidate lacks the newest root of the release before it; sign with the newest roots.json".into(),
+        )),
+    }
 }
 
 fn authenticate(
@@ -235,6 +244,11 @@ fn authenticate(
         Default::default(),
     )
     .map_err(|e| Error::Trust(e.error))
+}
+
+/// The root that an app holds after it takes this release.
+fn held_root(verified: &exact_trust::VerifiedOutcome) -> Result<String> {
+    String::from_utf8(verified.next_state.root_bytes.clone()).map_err(|e| invalid(e.to_string()))
 }
 
 // A recovery snapshot can outlive its short-lived timestamp. Authenticate it only
@@ -411,12 +425,12 @@ pub fn compare_with(
     let manifest_bytes = signed
         .as_ref()
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
-    let mut root = verified.root.clone();
+    let mut root = held_root(&verified)?;
     let (release, new) = if let Some(metadata) = &signed {
         let current = authenticate(&state, metadata, now)?;
         let (release, manifest) = verify_head(&current, manifest_bytes, &config.envelope)?;
         check_advance(id, &prior, &verified, release, metadata, now)?;
-        root = current.root;
+        root = held_root(&current)?;
         (Some(release), manifest)
     } else {
         let m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
@@ -573,8 +587,8 @@ mod tests {
         for (prior, next) in [(&[][..], &[][..]), (&[2], &[2, 3]), (&[2], &[3, 4])] {
             follows(prior, next).unwrap();
         }
-        for next in [&[][..], &[2]] {
-            assert!(follows(&[2, 3], next).is_err());
+        for next in [&[][..], &[2], &[5], &[4, 5]] {
+            assert_eq!(follows(&[2, 3], next).is_ok(), next == [4, 5], "{next:?}");
         }
     }
 }

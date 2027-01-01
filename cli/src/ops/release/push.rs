@@ -312,7 +312,7 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
                     .collect(),
                 findings: crate::ops::signing::root_warning(
                     &request.cwd,
-                    &receipt.root,
+                    &[receipt.root],
                     receipt.release.is_some(),
                 )
                 .into_iter()

@@ -58,17 +58,16 @@ pub fn renew(request: &Request) -> Outcome {
             now,
         )?;
         let version = done.version;
-        let shown = |path: &Path| {
-            let path = path.strip_prefix(request.cwd.join(dir)).unwrap_or(path);
-            dir.join(path).display().to_string()
-        };
-        let files: Vec<_> = done.release_files.iter().map(|path| shown(path)).collect();
+        let files: Vec<_> = done
+            .release_files
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
         let path = dir.join("delivery.json");
         let mut text = format!(
-            "Root {version} is valid for 90 days. Copy {} into the app. Copy {} to the release keys folder that signs updates, and leave its sequence file alone. Then publish a release, which takes installed apps to this root. Back up {}.",
+            "Root {version} is valid for 90 days. Copy {} into the app. Copy these files from the keys folder to the release keys folder that signs updates, and leave its sequence file alone: {}. Then publish a release, which takes installed apps to this root. Back up roots.json.",
             path.display(),
-            files.join(", "),
-            dir.join("roots.json").display()
+            files.join(", ")
         );
         if request.flag("new-root-key") {
             text.push_str(&format!(
@@ -80,6 +79,11 @@ pub fn renew(request: &Request) -> Outcome {
                 " Apps with a root before {oldest} can no longer follow. Give them a new binary."
             ));
         }
+        if let Some(last) = done.forgotten {
+            text.push_str(&format!(
+                " roots.json reached its size limit and no longer lists root {last} or any before it. They have run out, and no release leads on from them."
+            ));
+        }
         Ok(Outcome {
             result: json!({"bootstrap": path, "root_version": version, "release_files": files}),
             text,
@@ -88,33 +92,42 @@ pub fn renew(request: &Request) -> Outcome {
     })
 }
 
-/// The warning of a check, which knows only the roots it read. After a renewal the app's own
-/// delivery.json can hold a later one. A release that is not `signed` yet will use that root.
-pub(super) fn root_warning(
-    app: &Path,
-    root: &exact_trust::RootMetadata,
-    signed: bool,
-) -> Option<Diagnostic> {
-    let source = app_root(app).filter(|other| {
-        (&other.domain, &other.channel) == (&root.domain, &root.channel)
-            && other.version > root.version
-    });
-    let Some(source) = source else {
-        return expiry_warning(root);
+/// Warns about the newest roots of the releases just handled. After a renewal the delivery.json in
+/// the app's source can hold a later one. A release that is not `signed` yet will use that root.
+pub(super) fn root_warning(app: &Path, roots: &[String], signed: bool) -> Option<Diagnostic> {
+    let parse = |text: &String| Some(exact_trust::parse_root(text.as_bytes()).ok()?.1);
+    let source = app_root(app);
+    let later = |root: &exact_trust::RootMetadata| {
+        source.as_ref().filter(|(_, other)| {
+            (&other.domain, &other.channel) == (&root.domain, &root.channel)
+                && other.version > root.version
+        })
     };
-    if !signed {
-        return expiry_warning(&source);
+    if signed {
+        for root in roots.iter().filter_map(parse) {
+            if let Some((_, source)) = later(&root) {
+                return Some(
+                    Diagnostic::new(
+                        ids::CHECK_WARNING,
+                        format!("This release is signed under root {}, and the app's delivery.json has root {}. Sign the release again with the newest roots.json.", root.version, source.version),
+                    )
+                    .actual("delivery.json")
+                    .fix(super::help::step("sign", "Review the signing inputs")),
+                );
+            }
+        }
     }
-    let mut warning = expiry_warning(root)?;
-    warning.message = format!(
-        "This release is signed under root {}, which has less than 30 days left. The app's delivery.json has root {}. Sign the release again with the newest roots.json.",
-        root.version, source.version
-    );
-    Some(warning)
+    let (text, root) = roots
+        .iter()
+        .filter_map(|text| Some((text, parse(text)?)))
+        .min_by_key(|(_, root)| root.expires_at)?;
+    // Only a root that follows this one can replace it.
+    let next = later(&root).filter(|(next, _)| signer::roots::Roots::follows(text, next));
+    expiry_warning(next.map_or(&root, |(_, next)| next))
 }
 
 /// Warns of a root that has run out or has less than 30 days left.
-fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+pub(super) fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let notice = signer::roots::notice(root, now)?;
     Some(
@@ -128,10 +141,10 @@ fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
 }
 
 /// The root in the delivery.json of the app's source.
-fn app_root(app: &Path) -> Option<exact_trust::RootMetadata> {
+fn app_root(app: &Path) -> Option<(String, exact_trust::RootMetadata)> {
     let bytes = std::fs::read(contract::delivery_file(app)).ok()?;
-    let (_, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&bytes).ok()?;
-    Some(root)
+    let (app, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&bytes).ok()?;
+    Some((app.root_text, root))
 }
 
 pub fn sign(request: &Request) -> Outcome {
@@ -150,7 +163,9 @@ pub fn sign(request: &Request) -> Outcome {
         Ok(Outcome {
             result: json!({"update": path, "sequence": sequence}),
             text: format!("Signed sequence {sequence} in {}.", path.display()),
-            findings: expiry_warning(&root).into_iter().collect(),
+            findings: root_warning(&request.cwd, &[root], true)
+                .into_iter()
+                .collect(),
             ..Outcome::default()
         })
     })

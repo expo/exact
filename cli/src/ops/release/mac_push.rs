@@ -1,6 +1,6 @@
 //! Build a disposable direct release and publish only its update files.
 use super::*;
-use crate::ops::signing::{root_warning, signer};
+use crate::ops::signing::{expiry_warning, signer};
 use exact_delivery::prepare::{mac_build, mac_manifest, publish_mac, MAC_TARGET};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,13 +42,13 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         request.string("commit"),
         request.string("out"),
     ) {
-        (true, None, None, None, _) if !request.flag("publish") => None,
-        (false, Some(keys), Some(seq), Some(commit), Some(out)) if !out.trim().is_empty() => {
-            Some((keys, seq as u64, commit, request.cwd.join(out)))
+        (true, _, None, None, _) if !request.flag("publish") => None,
+        (false, Some(_), Some(seq), Some(commit), Some(out)) if !out.trim().is_empty() => {
+            Some((seq as u64, commit, request.cwd.join(out)))
         }
         _ => {
             return Err(
-                "use --check alone or supply --keys, --sequence, --commit and --out to publish"
+                "use --check, with --keys if the root was renewed, or supply --keys, --sequence, --commit and --out to publish"
                     .into(),
             )
         }
@@ -62,7 +62,6 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     {
         return Err("build the Mac update from a source checkout with the original delivery.json in the app".into());
     }
-    let (_, shipped) = exact_delivery::DeliveryBootstrap::parse_for_launch(&fs::read(&against)?)?;
     contract::shipped_bootstrap(&request.cwd, &fs::read(&against)?).map_err(|e| {
         format!(
             "{} is from another build of the app. {e} Set EXACT_VARIANT to the variant of that release, or unset it for the app itself.",
@@ -75,7 +74,11 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         &installed.linked_capabilities,
     )
     .map_err(|e| e.to_string())?;
-    let manifest = mac_manifest(&installed, &resources)
+    // The source of the app can hold a later root than the shipped build.
+    let source = mac_build(&resources.join("delivery.json"))?;
+    let keys = request.string("keys").map(|keys| request.cwd.join(keys));
+    let roots = signer::roots::Roots::between(keys.as_deref(), &installed, &source)?;
+    let manifest = mac_manifest(&installed, &resources, roots.list())
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
     let embedded = exact_delivery::prepare::mac_embedded_plan(&against, &installed)?;
     let candidate = fs::read(resources.join("plan.bin"))?;
@@ -86,6 +89,7 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         &embedded,
         (&manifest, &candidate),
         super::push::PLAN_NEEDS,
+        roots.list(),
     )?;
     let json = serde_json::to_string(&manifest)?;
     let length = json.len();
@@ -93,19 +97,16 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     if request.string("expect").is_some_and(|hash| hash != digest) {
         return Err("the manifest changed since --check. Review the new manifest digest".into());
     }
-    let mut signed_root = shipped;
-    let sequence = if let Some((keys, seq, revision, out)) = publish {
+    let sequence = if let (Some((seq, revision, out)), Some(keys)) = (publish, keys) {
         fs::create_dir_all(&out)?;
         let origin = out.canonicalize()?;
-        let keys = request.cwd.join(keys).canonicalize()?;
+        let keys = keys.canonicalize()?;
         if origin.starts_with(&keys) || keys.starts_with(&origin) {
             return Err("keep the release keys separate from the published directory".into());
         }
-        // The source of the app can hold a later root than the shipped build.
-        signer::roots::Roots::of(&keys, &mac_build(&resources.join("delivery.json"))?)?;
-        let (root_chain, _) = signer::roots::Roots::of(&keys, &installed)?.chain(&installed)?;
         let bytes = serde_json::to_vec(&installed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        signer::roots::check_current(&roots, now)?;
         saved_states = publish_mac(
             &origin,
             &resources,
@@ -114,13 +115,10 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             seq,
             &manifest,
             super::push::PLAN_NEEDS,
-            &root_chain,
+            roots.list(),
             || {
                 signer::sign_manifest(&keys, &bytes, json, seq, revision, now)
-                    .map(|(update, root)| {
-                        signed_root = root;
-                        update
-                    })
+                    .map(|(update, _)| update)
                     .map_err(|e| std::io::Error::other(e.to_string()).into())
             },
         )?;
@@ -143,7 +141,6 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             "{state} Mac update {digest}. Plan decoding pending. Saved states compared: {saved}."
         ),
     );
-    out.findings
-        .extend(root_warning(&request.cwd, &signed_root, sequence.is_some()));
+    out.findings.extend(expiry_warning(roots.newest()));
     Ok(out)
 }

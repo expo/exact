@@ -422,14 +422,7 @@ pub fn verify_head(
     bytes: &[u8],
     envelope: &BinaryEnvelope,
 ) -> Result<(ReleaseId, BundleManifest)> {
-    check_head(&verified.targets, bytes, envelope)
-}
-
-fn check_head(
-    targets: &exact_trust::TargetsMetadata,
-    bytes: &[u8],
-    envelope: &BinaryEnvelope,
-) -> Result<(ReleaseId, BundleManifest)> {
+    let targets = &verified.targets;
     if u64::try_from(bytes.len()) != Ok(targets.manifest_bytes) {
         return Err(Error::ManifestLength);
     }

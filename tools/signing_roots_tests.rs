@@ -108,10 +108,16 @@ fn change(text: &str) -> Change {
     }
 }
 
+/// The text of a refusal, which a log can keep, so it must not say where the keys are.
 fn why<T>(result: Result<T>) -> String {
     match result {
         Ok(_) => panic!("expected a refusal"),
-        Err(error) => error.to_string(),
+        Err(error) => {
+            let error = error.to_string();
+            let temp = std::env::temp_dir();
+            assert!(!error.contains(temp.to_str().unwrap()), "{error}");
+            error
+        }
     }
 }
 
@@ -322,11 +328,11 @@ fn keys_without_a_record_renew_their_first_root() {
     );
     let signer = stream.temp.path().join("signer");
     for file in &renewal.release_files {
-        fs::copy(file, signer.join(names(file))).unwrap();
+        fs::copy(stream.dir().join(file), signer.join(names(file))).unwrap();
     }
     let build = &stream.builds[0];
     let (bytes, root) = sign_manifest(&signer, build, MANIFEST.into(), 1, "r", NOW + 90).unwrap();
-    assert_eq!(root.version, 2);
+    assert_eq!(parse_root(root.as_bytes()).unwrap().1.version, 2);
     let update = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(stream.install(0).take(&update, NOW + 90), Ok(1));
 }
@@ -366,4 +372,300 @@ fn a_root_with_less_than_30_days_left_is_named() {
             "{notice}"
         );
     }
+}
+
+/// The delivery.json of the newest root, changed as `edit` says.
+fn edited(stream: &Stream, edit: impl FnOnce(&mut DeliveryBootstrap)) -> Vec<u8> {
+    let bytes = stream.builds.last().unwrap();
+    let (mut app, _) = DeliveryBootstrap::parse_for_launch(bytes).unwrap();
+    edit(&mut app);
+    serde_json::to_vec(&app).unwrap()
+}
+
+#[test]
+fn the_file_of_a_built_app_renews_to_one_that_builds_again() {
+    let built = |target: &str, names: &[&str]| {
+        let mut stream = Stream::new(true);
+        let file = edited(&stream, |app| {
+            app.target = target.into();
+            app.grants.insert("camera".into());
+            app.linked_capabilities = names.iter().map(|name| name.to_string()).collect();
+            app.embedded_bundle_id = Some("id".into());
+        });
+        stream.builds.push(file);
+        let renewed = stream.try_renew(1, Change::default(), NOW + 60);
+        stream.keep();
+        let (app, _) = DeliveryBootstrap::parse_for_launch(&stream.builds[2]).unwrap();
+        (renewed, app)
+    };
+    for (target, host, id) in [
+        ("ios-arm64", "host.ios.v1.vectors", Some("id")),
+        ("macos-arm64", "host.macos.v1", Some("id")),
+        // Only an Android build writes the identity, and it writes a new one each time.
+        ("android-arm64", "host.android.v1", None),
+    ] {
+        let (renewed, app) = built(target, &["scanner", host, "exact.module.v1.ab"]);
+        assert_eq!(renewed.unwrap().version, 2);
+        assert_eq!(Vec::from_iter(&app.linked_capabilities), ["scanner"]);
+        assert_eq!(Vec::from_iter(&app.grants), ["camera"]);
+        assert_eq!(app.embedded_bundle_id.as_deref(), id);
+    }
+    let (refused, app) = built("linux-x86_64/plain", &[]);
+    let error = why(refused);
+    assert!(error.contains("Use the one in the app's source"), "{error}");
+    assert_eq!(app.root_version, 1, "a refusal writes nothing");
+}
+
+#[test]
+fn only_the_key_files_of_a_role_are_read() {
+    let mut stream = Stream::new(true);
+    let release = stream.dir().join("release");
+    for name in ["old", "1.bak", "+1", "01", ""] {
+        fs::write(release.join(format!("targets.{name}.pk8")), "not a key").unwrap();
+        fs::create_dir(stream.dir().join(format!("root.{name}.pk8"))).unwrap();
+    }
+    fs::create_dir(release.join("targets.7.pk8")).unwrap();
+    // A damaged key that no root names any more does no harm.
+    fs::write(release.join("targets.9.pk8"), "not a key").unwrap();
+    stream.sign(0, 1, NOW).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    fs::write(release.join("targets.pk8"), "not a key").unwrap();
+    let error = why(stream.sign(0, 2, NOW + 60));
+    assert!(
+        error.contains("lacks a targets key") && error.contains("targets.pk8 cannot be used"),
+        "{error}"
+    );
+}
+
+/// Replaces both records with one just under the size limit, its roots `apart` seconds apart.
+fn crowd(stream: &mut Stream, apart: u64) -> (Vec<String>, u64) {
+    let dir = stream.dir();
+    let key = decode_key(&fs::read(dir.join("root.pk8")).unwrap()).unwrap();
+    let signers = [key];
+    let mut roots = Roots::read(&dir).unwrap().unwrap();
+    let size = |roots: &Roots| roots.bytes().unwrap().len();
+    let one = size(&roots) + 16;
+    while size(&roots) + one <= METADATA_JSON_LIMIT {
+        let mut next = roots.newest().clone();
+        next.version += 1;
+        next.issued_at += apart;
+        next.expires_at += apart;
+        roots
+            .0
+            .push(envelope(&signers, &serialize_root(&next)))
+            .unwrap();
+    }
+    roots.write(&dir).unwrap();
+    roots.write(&dir.join("release")).unwrap();
+    let (text, newest) = roots.0.newest().clone();
+    let file = edited(stream, |app| {
+        app.root_version = newest.version;
+        app.root_text = text;
+    });
+    stream.builds.push(file);
+    (stream.record(), newest.issued_at)
+}
+
+#[test]
+fn a_full_record_forgets_only_roots_that_no_app_can_follow_from() {
+    let mut stream = Stream::new(true);
+    let (before, last) = crowd(&mut stream, DAY);
+    let count = before.len() as u64;
+    // New release keys make the next roots no longer, so the limit is met again and again.
+    let renewal = stream.renew(Change::default(), last + 60);
+    assert_eq!(renewal.version, count + 1);
+    let forgotten = renewal.forgotten.unwrap() as usize;
+    let after = stream.record();
+    assert_eq!(after[..after.len() - 1], before[forgotten..]);
+    let size = fs::read(stream.dir().join(RECORD)).unwrap().len();
+    assert!(size <= METADATA_JSON_LIMIT);
+
+    // An older copy on the signing machine still agrees, and both can be read again.
+    stream.hand_over(&before);
+    stream.renew(Change::default(), last + 120);
+    let update = stream.sign(1, 1, last + 180).unwrap();
+    assert_eq!(stream.install(1).take(&update, last + 180), Ok(1));
+    let error = why(stream.sign(0, 2, last + 180));
+    assert!(error.contains("Ship a new binary"), "{error}");
+}
+
+#[test]
+fn a_full_record_keeps_roots_that_have_not_run_out() {
+    let mut stream = Stream::new(true);
+    let (before, last) = crowd(&mut stream, 1);
+    let change = change("root release");
+    let error = why(stream.try_renew(1, change, last + 60));
+    assert!(error.contains("Renew again after root 1"), "{error}");
+    assert_eq!(stream.record(), before);
+    let made = format!("root.{}.pk8", before.len() + 1);
+    assert!(!stream.dir().join(made).exists());
+}
+
+/// Signs `root` with the keys that a thief copied from `dir`.
+fn forge(dir: &Path, root: &RootMetadata) -> String {
+    let key = decode_key(&fs::read(dir.join("root.pk8")).unwrap()).unwrap();
+    envelope(&[key], &serialize_root(root))
+}
+
+#[test]
+fn a_stolen_old_root_key_has_no_hold_on_an_app_past_the_renewal() {
+    let mut stream = Stream::new(true);
+    stream.renew(change("root"), NOW + 60);
+    let now = NOW + 120;
+    let good = stream.sign(0, 1, now).unwrap();
+    let mut app = stream.install(0);
+    app.take(&good, now).unwrap();
+    let parsed = |build: usize| {
+        DeliveryBootstrap::parse_for_launch(&stream.builds[build])
+            .unwrap()
+            .1
+    };
+    // Another root 2, and a root 3, both signed with the key that root 1 names.
+    let second = forge(&stream.dir(), &{
+        let mut root = parsed(0);
+        root.version = 2;
+        root
+    });
+    let third = forge(&stream.dir(), &{
+        let mut root = parsed(0);
+        root.version = 3;
+        root
+    });
+    let mut update = stream.sign(0, 2, now).unwrap();
+    update.root_chain = vec![second.clone(), third.clone()];
+    assert!(app.take(&update, now).unwrap_err().contains("VersionJump"));
+    update.root_chain = vec![good.root_chain[0].clone(), third];
+    let refusal = app.take(&update, now).unwrap_err();
+    assert!(refusal.contains("InsufficientSignatures"), "{refusal}");
+    // An app that has not taken the renewal still trusts that key. Nothing else tells it better.
+    update.root_chain = vec![second];
+    assert_eq!(stream.install(0).take(&update, now), Ok(2));
+    // The thief cannot continue the operator's record either.
+    fs::remove_file(stream.dir().join("root.2.pk8")).unwrap();
+    let error = why(stream.try_renew(1, Change::default(), now));
+    assert!(error.contains("lacks a root key"), "{error}");
+}
+
+#[test]
+fn a_stolen_release_key_signs_nothing_for_an_app_past_the_renewal() {
+    let mut stream = Stream::new(true);
+    let genuine = stream.sign(0, 1, NOW + 60).unwrap();
+    let stolen = fs::read(stream.dir().join("release/targets.pk8")).unwrap();
+    let forge = |sequence: u64, chain: &[String]| {
+        let (_, mut targets) = parse_targets(genuine.targets.as_bytes()).unwrap();
+        targets.sequence = sequence;
+        let mut update = genuine.clone();
+        let key = decode_key(&stolen).unwrap();
+        update.targets = envelope(&[key], &serialize_targets(&targets));
+        update.root_chain = chain.to_vec();
+        update
+    };
+    let now = NOW + 120;
+    let mut app = stream.install(0);
+    // Until the renewal reaches it, the app trusts the key.
+    assert_eq!(app.take(&forge(50, &[]), now), Ok(50));
+    stream.renew(change("release"), NOW + 60);
+    // The operator has to sign above the sequence that the thief used.
+    let low = stream.sign(0, 2, now).unwrap();
+    assert!(app.take(&low, now).unwrap_err().contains("Rollback"));
+    let high = stream.sign(0, 51, now).unwrap();
+    assert_eq!(app.take(&high, now), Ok(51));
+    for chain in [&[][..], &high.root_chain] {
+        let refusal = app.take(&forge(60, chain), now).unwrap_err();
+        assert!(refusal.contains("InsufficientSignatures"), "{refusal}");
+    }
+}
+
+#[test]
+fn a_mirror_cannot_take_an_app_back() {
+    let mut stream = Stream::new(true);
+    let first = stream.sign(0, 1, NOW).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    let second = stream.sign(0, 2, NOW + 60).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    let now = NOW + 120;
+    let third = stream.sign(0, 3, now).unwrap();
+    let mut app = stream.install(0);
+    app.take(&third, now).unwrap();
+    // The keys are the same, so the sequence refuses the first and the chain the second.
+    assert!(app.take(&first, now).unwrap_err().contains("Rollback"));
+    assert!(app.take(&second, now).unwrap_err().contains("VersionJump"));
+    assert_eq!(
+        app.take(&third, now),
+        Ok(3),
+        "the app still takes its release"
+    );
+}
+
+#[test]
+fn of_two_renewals_from_one_root_an_app_follows_the_one_it_took() {
+    let mut stream = Stream::new(true);
+    let aside = stream.temp.path().join("other");
+    fs::create_dir_all(aside.join("release")).unwrap();
+    for name in ["root.pk8", RECORD, "delivery.json", "release/targets.pk8"] {
+        fs::copy(stream.dir().join(name), aside.join(name)).unwrap();
+    }
+    fs::write(aside.join("release/sequence"), "1").unwrap();
+    let first = aside.join("first.json");
+    fs::write(&first, &stream.builds[0]).unwrap();
+    stream.renew(Change::default(), NOW + 60);
+    renew(&aside, &first, Change::default(), NOW + 61).unwrap();
+    let now = NOW + 120;
+    let here = stream.sign(0, 1, now).unwrap();
+    let mut app = stream.install(0);
+    app.take(&here, now).unwrap();
+    let there = sign_manifest(
+        &aside.join("release"),
+        &stream.builds[0],
+        MANIFEST.into(),
+        2,
+        "r",
+        now,
+    );
+    let there: SignedUpdateMetadata = serde_json::from_slice(&there.unwrap().0).unwrap();
+    assert!(app.take(&there, now).unwrap_err().contains("VersionJump"));
+    assert_eq!(stream.install(0).take(&there, now), Ok(2));
+    // The app goes on with the stream it took.
+    let next = stream.sign(0, 3, now).unwrap();
+    assert_eq!(app.take(&next, now), Ok(3));
+
+    // The command sees the fork as soon as the two records meet.
+    fs::copy(
+        aside.join(RECORD),
+        stream.dir().join("release").join(RECORD),
+    )
+    .unwrap();
+    let error = why(stream.try_renew(1, Change::default(), now));
+    assert!(error.contains("name different roots"), "{error}");
+    let error = why(stream.sign(1, 4, now));
+    assert!(error.contains("lacks root 2"), "{error}");
+}
+
+#[test]
+fn a_mac_check_counts_a_later_root_only_when_it_follows_the_shipped_one() {
+    let mut stream = Stream::new(true);
+    stream.renew(Change::default(), NOW + 60);
+    stream.renew(Change::default(), NOW + 60);
+    let mut other = Stream::new(true);
+    other.renew(Change::default(), NOW + 60);
+    let app = |stream: &Stream, build: usize| {
+        DeliveryBootstrap::parse_for_launch(&stream.builds[build])
+            .unwrap()
+            .0
+    };
+    let shipped = app(&stream, 0);
+    let release = stream.dir().join("release");
+    let ends = |keys: Option<&Path>, build: usize| {
+        Roots::between(keys, &shipped, &app(&stream, build)).map(|roots| roots.newest().version)
+    };
+    // The next root proves itself. One further on needs the list.
+    assert_eq!(ends(None, 0).unwrap(), 1);
+    assert_eq!(ends(None, 1).unwrap(), 2);
+    assert!(why(ends(None, 2)).contains("Name the folder with roots.json"));
+    assert_eq!(ends(Some(&release), 2).unwrap(), 3);
+    for keys in [None, Some(&*release)] {
+        why(Roots::between(keys, &shipped, &app(&other, 1)));
+    }
+    fs::remove_file(release.join(RECORD)).unwrap();
+    assert!(why(ends(Some(&release), 1)).contains("roots.json is missing"));
 }

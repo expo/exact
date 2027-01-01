@@ -242,7 +242,9 @@ exact keys renew ../my-app/delivery.json --keys ../private/notes
 ```
 
 It writes the next root, valid for 90 days from now, and signs it with the
-present root key. Then:
+present root key. Use the `delivery.json` in the app's source. The one from a
+built app works too, except on Linux: the command leaves out what the build
+wrote, so the result builds again. Then:
 
 1. Copy `../private/notes/delivery.json` into the app, for the next binary.
 2. Copy the files that the command lists from `../private/notes/release` to the
@@ -261,16 +263,21 @@ The same command changes what the root allows:
   Keep it offline. Renewals no longer need the old key.
 - `--new-release-keys` replaces the keys in the release directory, for example
   after one leaked. Releases under the new root need the new key files.
+  An app trusts the leaked key until it takes the renewal, so publish soon, with
+  a sequence above any that the other holder of the key used.
 - `--signed-head` changes to signing for up to 30 days, for a static origin.
 
 Back up `roots.json` with the root key. It lists every public root of the app,
 and a lost list cannot be made again. An app follows a new root only from the
 one it holds, so the command refuses to make a second root with the same
-version. `exact sign` and `exact push macos` refuse to sign when the list does
+version. It cannot see a renewal made on another machine: renew in one place, or
+copy `roots.json` there first. `exact sign` and `exact push macos` refuse to sign when the list does
 not lead from the shipped root to the newest.
 
 A release carries the last 16 roots, about four years of renewals. The command
-names the apps that have fallen behind and need a new binary.
+names the apps that have fallen behind and need a new binary. If `roots.json`
+reaches 256 KiB, the command drops the oldest roots that have run out and that
+no release can lead on from, and says which.
 
 ### Sign an update
 
@@ -382,6 +389,10 @@ exact push macos --against ../shipped/Acme.app --check
 exact push macos --against ../shipped/Acme.app \
   --keys ../private/acme/release --sequence 2 --commit "$revision" --out ../origin
 ```
+
+After [renewing the root](#renew-the-root), add `--keys ../private/acme/release`
+to the check. It then reads `roots.json` there, and no key, to verify that the
+later roots follow the one in the shipped build.
 
 The check builds a private unsigned release. It compares the candidate's
 `linked_capabilities` with the shipped build and verifies the plan, drawings

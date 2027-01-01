@@ -14,8 +14,8 @@ pub struct SetReceipt {
     pub excluded: usize,
     pub unchanged: bool,
     pub saved_states: bool,
-    /// Of the newest roots of the changed routes, the one that runs out first.
-    pub root: Option<RootMetadata>,
+    /// The newest root of each changed route.
+    pub roots: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -303,7 +303,7 @@ pub fn release_set(
     let mut inputs = Vec::with_capacity(plan.changes.len());
     let mut predecessors = Vec::with_capacity(plan.changes.len());
     let now = clock()?;
-    let mut soonest: Option<RootMetadata> = None;
+    let mut roots = Vec::new();
     let mut until = u64::MAX;
     let mut scopes = BTreeSet::new();
     let mut checked = false;
@@ -459,12 +459,7 @@ pub fn release_set(
             } else {
                 content(&src, &new, None)?;
             }
-            if soonest
-                .as_ref()
-                .is_none_or(|root| current.root.expires_at < root.expires_at)
-            {
-                soonest = Some(current.root.clone());
-            }
+            roots.push(held_root(&current)?);
             until = until
                 .min(current.root.expires_at)
                 .min(current.targets.expires_at);
@@ -538,7 +533,7 @@ pub fn release_set(
         excluded: plan.exclude.len(),
         unchanged: replay,
         saved_states: !replay && saved_states.get(),
-        root: soonest,
+        roots,
     })
 }
 

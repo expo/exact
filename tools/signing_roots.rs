@@ -1,10 +1,12 @@
 //! The public roots of one update stream, and their renewal (LLP 1193 D1).
 //!
 //! An installed app follows a new root only from the root it holds, so a second root with the
-//! same version would shut it out for good. The record therefore only grows, and a renewal
+//! same version would shut it out for good. The record therefore lists them, and a renewal
 //! refuses whenever a later root may exist that the record lacks.
+//!
+//! Messages here name files without the folder that holds the keys.
 use super::*;
-use exact_delivery::host::METADATA_JSON_LIMIT;
+use exact_delivery::{host::METADATA_JSON_LIMIT, prepare::RootList};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -12,53 +14,24 @@ const RECORD: &str = "roots.json";
 const DAY: u64 = 86_400;
 const WARN_SECS: u64 = 30 * DAY;
 
-/// Consecutive roots, each signed by the keys of the one before it.
-pub(crate) struct Roots(Vec<(String, RootMetadata)>);
+/// The roots of a stream as `roots.json` keeps them.
+pub(crate) struct Roots(RootList);
 
 impl Roots {
     pub(crate) fn first(root: String) -> Result<Self> {
-        let meta = verify_embedded_root(root.as_bytes(), &RingEd25519Verifier, Default::default())?;
-        Ok(Self(vec![(root, meta)]))
+        Ok(Self(RootList::first(root)?))
     }
 
-    fn push(&mut self, root: String) -> Result<()> {
-        let (held, last) = self.0.last().unwrap();
-        let (_, next) = parse_root(root.as_bytes())?;
-        let state = TrustState {
-            domain: last.domain.clone(),
-            channel: last.channel.clone(),
-            root_version: last.version,
-            root_bytes: held.clone().into_bytes(),
-            timestamp_seq_floor: 0,
-            timestamp_sha256: None,
-            timestamp_floor_keys: None,
-            targets_seq_floor: 0,
-            targets_sha256: [0; 32],
-            time_floor: 0,
-        };
-        // A root in the middle of the record can have run out. Only the newest must be valid now.
-        let step = verify_root_chain(
-            &state,
-            Some(next.issued_at),
-            &[root.as_bytes()],
-            &RingEd25519Verifier,
-            Default::default(),
-        );
-        step.map_err(|e| {
-            format!(
-                "root {} does not follow root {}: {e}",
-                next.version, last.version
-            )
-        })?;
-        self.0.push((root, next));
-        Ok(())
+    /// Whether `next` is the root right after `root`, signed by the keys of both.
+    #[allow(dead_code)] // The example signer does not use it.
+    pub(crate) fn follows(root: &str, next: &str) -> bool {
+        Self::first(root.into()).is_ok_and(|mut roots| roots.0.push(next.into()).is_ok())
     }
 
     fn read(dir: &Path) -> Result<Option<Self>> {
-        let path = dir.join(RECORD);
-        let file = match fs::File::open(&path) {
+        let file = match fs::File::open(dir.join(RECORD)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            file => file.map_err(|e| format!("{}: {e}", path.display()))?,
+            file => file.map_err(|e| format!("{RECORD}: {e}"))?,
         };
         let parse = || -> Result<Self> {
             let mut bytes = Vec::new();
@@ -68,57 +41,97 @@ impl Roots {
                 return Err("the file is too large".into());
             }
             let mut texts = serde_json::from_slice::<Vec<String>>(&bytes)?.into_iter();
-            let mut roots = Self::first(texts.next().ok_or("the list is empty")?)?;
+            let mut roots = RootList::first(texts.next().ok_or("the list is empty")?)?;
             texts.try_for_each(|root| roots.push(root))?;
-            Ok(roots)
+            Ok(Self(roots))
         };
         parse()
             .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display()).into())
+            .map_err(|e| format!("{RECORD}: {e}").into())
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>> {
+        let texts: Vec<_> = self.0.roots().iter().map(|(text, _)| text).collect();
+        Ok(serde_json::to_vec_pretty(&texts)?)
     }
 
     pub(crate) fn write(&self, dir: &Path) -> Result<()> {
-        let texts: Vec<_> = self.0.iter().map(|(text, _)| text).collect();
-        replace(&dir.join(RECORD), &serde_json::to_vec_pretty(&texts)?)
+        replace(&dir.join(RECORD), &self.bytes()?)
+    }
+
+    /// Makes the record small enough to be read again. Forgets only roots that have run out and
+    /// that no release can lead on from. Returns the version of the last one forgotten.
+    fn fit(&mut self, limit: usize, now: u64) -> Result<Option<u64>> {
+        let mut forgotten = None;
+        while self.bytes()?.len() > limit {
+            let (_, oldest) = &self.0.roots()[0];
+            if self.0.start() < 2 || now < oldest.expires_at {
+                return Err(format!("{RECORD} would grow over {limit} bytes, and installed apps can still hold every root in it. Renew again after root {} has run out", oldest.version).into());
+            }
+            forgotten = Some(oldest.version);
+            self.0.forget(1);
+        }
+        Ok(forgotten)
     }
 
     pub(crate) fn newest(&self) -> &RootMetadata {
-        &self.0.last().unwrap().1
+        &self.0.newest().1
+    }
+
+    pub(crate) fn list(&self) -> &RootList {
+        &self.0
     }
 
     /// The record in `dir`, which must hold the root of `app`. Keys made before the record
     /// existed have none, and then only a first root can be known to be the newest.
     pub(crate) fn of(dir: &Path, app: &DeliveryBootstrap) -> Result<Self> {
-        let version = app.root_version;
-        let path = dir.join(RECORD);
         match Self::read(dir)? {
-            None if version == 1 => Self::first(app.root_text.clone()),
-            None => Err(format!("{} is missing, and delivery.json has root {version}. Copy the file from the folder where the root was renewed", path.display()).into()),
-            Some(roots) if roots.position(app).is_some() => Ok(roots),
-            Some(roots) => Err(format!("{} lacks root {version} of this delivery.json. It ends at root {}. Use the keys of this app and the newest {RECORD}", path.display(), roots.newest().version).into()),
+            None if app.root_version == 1 => Self::first(app.root_text.clone()),
+            None => Err(format!("{RECORD} is missing from the keys folder, and delivery.json has root {}. Copy the file from the folder where the root was renewed", app.root_version).into()),
+            Some(roots) => roots.holding(app),
         }
     }
 
-    fn position(&self, app: &DeliveryBootstrap) -> Option<usize> {
-        self.0.iter().position(|(text, _)| *text == app.root_text)
+    fn holding(self, app: &DeliveryBootstrap) -> Result<Self> {
+        let version = app.root_version;
+        let newest = self.newest().version;
+        if self.0.position(&app.root_text).is_some() {
+            Ok(self)
+        } else if newest.saturating_sub(version) > MAX_ROOT_STEPS as u64 {
+            Err(format!("this delivery.json has root {version}, and {RECORD} ends at root {newest}. An installed app follows no more than {MAX_ROOT_STEPS} renewals. Ship a new binary with the newest delivery.json").into())
+        } else {
+            Err(format!("{RECORD} lacks root {version} of this delivery.json. It ends at root {newest}. Use the keys of this app and the newest {RECORD}").into())
+        }
     }
 
-    /// Where a published chain starts. It serves each app that holds one of its roots or the
-    /// root before its first, so it names as many as the host accepts (LLP 1172.014 E3).
-    fn start(&self) -> usize {
-        self.0.len().saturating_sub(MAX_ROOT_STEPS).max(1)
+    /// The roots that lead on from `shipped` to the delivery.json in the app's source. Without
+    /// the keys folder, only the root right after the shipped one shows by itself that it follows.
+    #[allow(dead_code)] // The example signer does not use it.
+    pub(crate) fn between(
+        keys: Option<&Path>,
+        shipped: &DeliveryBootstrap,
+        source: &DeliveryBootstrap,
+    ) -> Result<Self> {
+        if let Some(keys) = keys {
+            return Self::of(keys, source)?.holding(shipped);
+        }
+        let mut roots = Self::first(shipped.root_text.clone())?;
+        if source.root_version > shipped.root_version {
+            roots.0.push(source.root_text.clone()).map_err(|e| {
+                format!("the app's delivery.json has root {}, and nothing shows that it follows root {} of the shipped build: {e}. Name the folder with {RECORD} in --keys, or restore the delivery.json of this app", source.root_version, shipped.root_version)
+            })?;
+        }
+        Ok(roots)
     }
 
     /// The published chain, and the part of it that an app with the root of `app` still needs.
     pub(crate) fn chain(&self, app: &DeliveryBootstrap) -> Result<(Vec<String>, Vec<&[u8]>)> {
-        let (start, held) = (self.start(), self.position(app).ok_or("unknown root")?);
-        if held + 1 < start {
-            return Err(format!("root {} is more than {MAX_ROOT_STEPS} renewals behind root {}, and an installed app follows no more. Ship a new binary with the newest delivery.json", app.root_version, self.newest().version).into());
-        }
-        let texts = |from: usize| self.0[from..].iter().map(|(text, _)| text);
+        self.0.check_reaches(&app.root_text)?;
+        let held = self.0.position(&app.root_text).ok_or("unknown root")?;
+        let steps = self.0.roots()[held + 1..].iter();
         Ok((
-            texts(start).cloned().collect(),
-            texts(held + 1).map(|text| text.as_bytes()).collect(),
+            self.0.published().cloned().collect(),
+            steps.map(|(text, _)| text.as_bytes()).collect(),
         ))
     }
 }
@@ -137,8 +150,8 @@ pub(crate) fn notice(root: &RootMetadata, now: u64) -> Option<String> {
 }
 
 /// Refuses a root that an installed app would refuse now.
-pub(super) fn check_current(roots: &Roots, now: u64) -> Result<()> {
-    let (text, root) = roots.0.last().unwrap();
+pub(crate) fn check_current(roots: &Roots, now: u64) -> Result<()> {
+    let (text, root) = roots.0.newest();
     if now >= root.expires_at {
         return Err(notice(root, now).unwrap().into());
     }
@@ -155,26 +168,57 @@ pub(super) fn check_current(roots: &Roots, now: u64) -> Result<()> {
 /// names them, so a folder can hold the keys before and after a change.
 pub(super) fn role_keys(dir: &Path, stem: &str, role: &RoleKeys) -> Result<Vec<Ed25519KeyPair>> {
     let mut found = BTreeMap::new();
-    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let path = entry?.path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        let rest = name.and_then(|n| n.strip_prefix(stem)?.strip_suffix(".pk8"));
-        if !rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.')) {
+    let mut unread = String::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("the keys folder: {e}"))? {
+        let path = entry.map_err(|e| format!("the keys folder: {e}"))?.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let rest = name
+            .strip_prefix(stem)
+            .and_then(|rest| rest.strip_suffix(".pk8"));
+        let version = |rest: &str| {
+            let number = rest.strip_prefix('.')?.parse::<u64>().ok()?;
+            (rest == format!(".{number}")).then_some(())
+        };
+        if !rest.is_some_and(|rest| rest.is_empty() || version(rest).is_some()) || !path.is_file() {
             continue;
         }
-        let key = fs::read(&path)
+        match fs::read(&path)
             .map_err(Into::into)
             .and_then(|bytes| decode_key(&bytes))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let id = public(&key).key_id;
-        if role.keys.iter().any(|k| k.key_id == id) {
-            found.insert(id, key);
+        {
+            Ok(key) => {
+                let id = public(&key).key_id;
+                if role.keys.iter().any(|k| k.key_id == id) {
+                    found.insert(id, key);
+                }
+            }
+            // It can be a key that the newest root no longer names.
+            Err(e) => unread.push_str(&format!(" {name} cannot be used: {e}.")),
         }
     }
     if found.len() < usize::from(role.threshold) {
-        return Err(format!("{} lacks a {stem} key that the newest root names. Copy the {stem} key file made with that root there", dir.display()).into());
+        return Err(format!("the keys folder lacks a {stem} key that the newest root names. Copy the {stem} key file made with that root there.{unread}").into());
     }
     Ok(found.into_values().collect())
+}
+
+/// Removes what only a build writes, so that the app builds again with the result.
+fn as_source(app: &mut DeliveryBootstrap) -> Result<()> {
+    if app.target.starts_with("linux") {
+        // The build replaces `target` too, and the file no longer shows what the source had.
+        if app.embedded_bundle_id.is_some() {
+            return Err("this delivery.json was written by a Linux build. Use the one in the app's source, or the newest one beside the root key".into());
+        }
+        return Ok(());
+    }
+    app.linked_capabilities
+        .retain(|name| !name.starts_with("host.") && !name.starts_with("exact.module.v1."));
+    if app.target.starts_with("android") {
+        app.embedded_bundle_id = None;
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -186,52 +230,58 @@ pub(crate) struct Change {
 
 pub(crate) struct Renewal {
     pub version: u64,
-    /// What the signing machine needs, without its sequence file.
+    /// What the signing machine needs, without its sequence file. Relative to the keys folder.
     pub release_files: Vec<PathBuf>,
     /// The oldest root that a release can still lead to the newest one, when that is not the first.
     pub oldest: Option<u64>,
+    /// The record lost its roots up to this one, to stay within the size that can be read.
+    pub forgotten: Option<u64>,
 }
 
 /// Writes the next root of the stream that `bootstrap` belongs to. It needs files alone, so it
 /// runs on the machine that keeps the root key.
 pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> Result<Renewal> {
     let (mut app, _) = DeliveryBootstrap::parse_for_launch(&fs::read(bootstrap)?)?;
+    as_source(&mut app)?;
     let release = dir.join("release");
     if !dir.is_dir() {
-        return Err(format!(
-            "{} is not a folder. Name the one that holds the root key",
-            dir.display()
-        )
-        .into());
+        return Err("--keys does not name a folder. Name the one that holds the root key".into());
     }
     let _lock = lock(dir)?;
     let mut roots = match (Roots::read(dir)?, Roots::read(&release)?) {
         (Some(a), Some(b)) => {
-            let (long, short) = if a.0.len() < b.0.len() {
-                (b, a)
-            } else {
-                (a, b)
-            };
-            if !long.0.starts_with(&short.0) {
-                return Err(format!("the two {RECORD} files under {} name different roots. Restore the one that was published", dir.display()).into());
+            let rank = |list: &Roots| (list.newest().version, list.0.roots().len());
+            let (new, old) = if rank(&a) < rank(&b) { (b, a) } else { (a, b) };
+            // The newer copy can have forgotten roots that the older one still lists.
+            let first = new.0.roots()[0].1.version;
+            let mut shared = old
+                .0
+                .roots()
+                .iter()
+                .filter(|(_, root)| root.version >= first);
+            let mut listed = new.0.roots().iter();
+            if old.newest().version < first || !shared.all(|root| listed.next() == Some(root)) {
+                return Err(format!("the two {RECORD} files, beside the root key and in release, name different roots. Restore the one that was published").into());
             }
-            long
+            new
         }
         (Some(roots), None) | (None, Some(roots)) => roots,
         (None, None) => Roots::of(dir, &app)?,
     };
-    if roots.position(&app).is_none() {
-        return Err(format!("{} lacks root {} of this delivery.json. Use the keys of this app and the newest {RECORD}", dir.join(RECORD).display(), app.root_version).into());
-    }
+    roots = roots.holding(&app)?;
     let prior = roots.newest().clone();
     let version = prior.version + 1;
     let file = |stem: &str| format!("{stem}.{version}.pk8");
     let root_file = dir.join(file("root"));
     let targets_file = release.join(file("targets"));
     let timestamp_file = release.join(file("timestamp"));
-    for path in [&root_file, &targets_file, &timestamp_file] {
+    for (path, stem) in [
+        (&root_file, "root"),
+        (&targets_file, "targets"),
+        (&timestamp_file, "timestamp"),
+    ] {
         if path.try_exists()? {
-            return Err(format!("{} exists, but {RECORD} ends at root {}. Restore the newest {RECORD}. If that renewal never finished, move the key file away and try again", path.display(), prior.version).into());
+            return Err(format!("{} exists, but {RECORD} ends at root {}. Restore the newest {RECORD}. If that renewal never finished, move the key file away and try again", file(stem), prior.version).into());
         }
     }
     let output = dir.join("delivery.json");
@@ -239,8 +289,7 @@ pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> R
         let (last, _) = DeliveryBootstrap::parse_for_launch(&fs::read(&output)?)?;
         if last.root_version > prior.version {
             return Err(format!(
-                "{} has root {}, but {RECORD} ends at root {}. Restore the newest {RECORD}",
-                output.display(),
+                "the delivery.json beside the root key has root {}, but {RECORD} ends at root {}. Restore the newest {RECORD}",
                 last.root_version,
                 prior.version
             )
@@ -284,8 +333,9 @@ pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> R
         }
     }
     let text = envelope(&signers, &serialize_root(&next));
-    roots.push(text.clone())?;
+    roots.0.push(text.clone())?;
     check_current(&roots, now)?;
+    let forgotten = roots.fit(METADATA_JSON_LIMIT, now)?;
     app.root_text = text;
     app.root_version = version;
     let bytes = serde_json::to_vec_pretty(&app)?;
@@ -294,20 +344,23 @@ pub(crate) fn renew(dir: &Path, bootstrap: &Path, change: Change, now: u64) -> R
     if !release.is_dir() {
         private_dir(&release)?;
     }
-    let mut release_files = vec![release.join(RECORD)];
+    let mut release_files = vec![Path::new("release").join(RECORD)];
     for (path, key) in &made {
         save(path, key.as_ref())?;
-        release_files.extend(path.starts_with(&release).then(|| path.clone()));
+        if path.starts_with(&release) {
+            release_files.extend(path.strip_prefix(dir).map(Path::to_owned));
+        }
     }
     // This write decides the renewal. The two after it are copies that the next one repeats.
     roots.write(dir)?;
     roots.write(&release)?;
     replace(&output, &bytes)?;
-    let first = roots.start() - 1;
+    let first = roots.0.start() - 1;
     Ok(Renewal {
         version,
         release_files,
-        oldest: (first > 0).then(|| roots.0[first].1.version),
+        oldest: (first > 0).then(|| roots.0.roots()[first].1.version),
+        forgotten,
     })
 }
 
