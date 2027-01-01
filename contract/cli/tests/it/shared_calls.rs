@@ -283,3 +283,47 @@ fn a_view_with_calls_apart_keeps_what_lowering_made_of_it() {
     assert_eq!(count("lower-level-without-heading"), 0, "{found:?}");
     assert_eq!(count("lower-text-px-width"), 1, "{found:?}");
 }
+
+/// The warning for the `var()` fallbacks that a design does not read counts one at each call.
+#[test]
+fn a_fallback_at_an_argument_counts_at_each_call() {
+    let parts = "component Line(edge: string)
+  view
+    row
+      column border=edge
+component Word(word: string)
+  view
+    row
+      column
+        text word
+component Cell(name: string)
+  view
+    row
+      column
+        text name
+theme
+  ink=\"#123456\"
+";
+    let line = |edge: &str| format!("      Line(edge=\"{edge} solid var(--ink, #000)\")\n");
+    let shared = line("1px").repeat(3);
+    let alone = line("2px");
+    let words = "      Word(word=\"1px solid var(--ink, #000)\")\n".repeat(2);
+    // The compiler shares the body of so many cells, and then the warnings read the checked view.
+    // Otherwise they read the view that lowering expanded for itself.
+    let cells = "      Cell(name=\"Mon\")\n".repeat(30);
+    for (calls, others) in [
+        (shared.clone(), "; 2 other `var()`s"),
+        (shared.clone() + &cells, "; 2 other `var()`s"),
+        (alone.clone() + &shared, "; 3 other `var()`s"),
+        (alone.clone() + &shared + &cells, "; 3 other `var()`s"),
+        // A text keeps its `var()`.
+        (shared + &words + &cells, "; 2 other `var()`s"),
+    ] {
+        let found = found(&calls, parts);
+        let fallbacks: Vec<_> = (found.iter())
+            .filter(|w| w.0 == "forma-var-fallback")
+            .collect();
+        assert_eq!(fallbacks.len(), 1, "{found:?}");
+        assert!(fallbacks[0].1.contains(others), "{}", fallbacks[0].1);
+    }
+}

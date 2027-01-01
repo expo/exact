@@ -44,16 +44,22 @@ pub(crate) struct Reading<'l> {
     pub(crate) cx: &'l LowerCx,
     pub(crate) result: &'l Result<(Plan, Option<Sites>), Vec<LowerError>>,
     pub(crate) text_styles: &'l TextStyles,
-    /// The `var()` fallbacks that are not read, if the caller takes warnings.
-    pub(crate) warns: Option<&'l [(Span, String)]>,
+    /// Whether the caller takes warnings.
+    pub(crate) warns: bool,
     /// The app's files, if they are checked.
     pub(crate) assets: Option<(&'l Path, bool)>,
     pub(crate) callers: bool,
 }
 
 impl Reading<'_> {
-    /// The findings in the view of `checked`, where `assets` are those of its files.
-    pub(crate) fn of(&self, checked: &Checked<'_>, (assets, mut extra): Assets) -> Findings {
+    /// The findings in the view of `checked`, where `assets` are those of its files and
+    /// `fallbacks` the `var()` fallbacks in it that are not read.
+    pub(crate) fn of(
+        &self,
+        checked: &Checked<'_>,
+        (assets, mut extra): Assets,
+        fallbacks: &[(Span, String)],
+    ) -> Findings {
         let Self { cx, result, .. } = self;
         let (mut view, found) = warnings::refusals_view(checked.file, &checked.expanded, cx);
         let found = found.into_iter().filter(|(error, _)| {
@@ -69,8 +75,9 @@ impl Reading<'_> {
             extra.extend(described);
         }
         let mut warnings = Vec::new();
-        if let Some(fallbacks) = self.warns {
-            extra.extend(crate::var_tokens::fallback_warning(fallbacks));
+        if self.warns {
+            let shared = checked.expanded.shared_calls();
+            extra.extend(crate::var_tokens::fallback_warnings(fallbacks, shared));
             warnings = warnings::with_text_styles(cx, checked, self.text_styles, extra);
             crate::termination::append_warnings(result, checked, &mut warnings);
         }
@@ -97,20 +104,25 @@ impl Reading<'_> {
                 break;
             }
             apart.extend(shared.alike(at));
-            let Some(view) = self.view_apart(checked, &apart) else {
+            let Some((view, fallbacks)) = self.view_apart(checked, &apart) else {
                 break;
             };
             let assets = self.assets.map(|(root, native)| {
                 bundled::check(crate::repeats::held(&view.expanded), root, native, None)
             });
-            found = self.of(&view, assets.unwrap_or_default());
+            found = self.of(&view, assets.unwrap_or_default(), &fallbacks);
             shared = view.expanded.shared_calls().clone();
         }
         (found, shared)
     }
 
-    /// `checked` with the calls apart that differ at the spans `at`.
-    fn view_apart<'a>(&self, checked: &Checked<'a>, at: &BTreeSet<Span>) -> Option<Checked<'a>> {
+    /// `checked` with the calls apart that differ at the spans `at`, and the `var()` fallbacks in
+    /// it that are not read.
+    fn view_apart<'a>(
+        &self,
+        checked: &Checked<'a>,
+        at: &BTreeSet<Span>,
+    ) -> Option<(Checked<'a>, Vec<(Span, String)>)> {
         let phase = progress::phase("apart", || [("spans", at.len())]);
         let full = &checked.expanded;
         let mut file = checked.file.clone();
@@ -133,7 +145,7 @@ impl Reading<'_> {
             types: types.into_owned(),
             expanded,
         };
-        crate::entry::rewrite(&mut view).ok()?;
-        Some(view)
+        let fallbacks = crate::entry::rewrite(&mut view).ok()?;
+        Some((view, fallbacks))
     }
 }

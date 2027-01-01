@@ -577,9 +577,11 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
 }
 
 /// Make the rewrites that lowering and the warnings read in an expansion of a program that had
-/// them.
-pub(crate) fn rewrite(checked: &mut Checked<'_>) -> Result<(), Vec<LowerError>> {
-    rewritten(Program::Spent(checked)).map(drop)
+/// them. Returns the `var()` fallbacks that are not read.
+pub(crate) fn rewrite(
+    checked: &mut Checked<'_>,
+) -> Result<Vec<(contract_syntax::Span, String)>, Vec<LowerError>> {
+    rewritten(Program::Spent(checked)).map(|rewritten| rewritten.fallbacks)
 }
 
 /// Lower with every component in `apart` expanded.
@@ -678,7 +680,12 @@ fn lower_expanded<'a>(
         let inline = fallback.insert(inline);
         let view = &mut inline.expanded.root.view;
         if !var_tokens.carried_rows().is_empty() {
-            crate::var_tokens::carry_view(view, var_tokens);
+            let fallbacks = crate::var_tokens::carry_view(view, var_tokens);
+            // The warnings read this view, where no call stands for others.
+            let shared = full_ex.shared_calls();
+            if carried_fallbacks.iter().any(|(at, _)| shared.stands(*at)) {
+                *carried_fallbacks = fallbacks;
+            }
         }
         if needs_chrome {
             crate::chrome::lower_chrome(view, checked.file)?;
@@ -869,11 +876,11 @@ fn lower_expanded<'a>(
         cx: &cx,
         result: &result,
         text_styles: &text_styles,
-        warns: warned.as_ref().map(|_| carried_fallbacks.as_slice()),
+        warns: warned.is_some(),
         assets,
         callers: capture != CaptureSites::Verification,
     };
-    let mut found = reading.of(checked, in_files.unwrap_or_default());
+    let mut found = reading.of(checked, in_files.unwrap_or_default(), carried_fallbacks);
     let mut shared = full_ex.shared_calls().clone();
     // If lowering refuses the page, the caller compiles it with these calls apart.
     if result.is_ok() && !found.standing(&shared).is_empty() {
