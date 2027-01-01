@@ -75,7 +75,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private(set) var controllerIDs: [ObjectIdentifier: UInt32] = [:]
   private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: Presentation)] = [:]
-  private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
+  private var pendingPostedCloses: [UInt64: [Presentation]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
   var hasPendingShow: Bool { !pendingShows.isEmpty }
   private var drainingPendingShows = false
@@ -1128,13 +1128,17 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private func reopened(_ target: NativeTarget) -> Bool {
     presented[target.target.node]?.shown.target.generation == target.target.generation
   }
+  /// A popover that reopens as a modal has closed as a popover.
+  private func reopened(_ item: Presentation) -> Bool {
+    reopened(item.shown)
+      && (!item.popover || presented[item.shown.target.node]?.popover == true)
+  }
   private func postClosedTargets(
     _ targets: [Presentation], timing: AlertClose, barrierSeq: UInt64 = 0
   ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
-      let dialogs = targets.map(\.shown).filter { !reopened($0) }
-      let popovers = targets.filter(\.popover).map { $0.shown.target.node }
+      let dialogs = targets.filter { !reopened($0) }
       guard !dialogs.isEmpty else { return }
       pendingPostedCloses[barrierSeq] = dialogs
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
@@ -1146,17 +1150,18 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
         guard let host = self.host else { return }
         for held in self.pendingPostedCloses[barrierSeq] ?? [] {
-          if popovers.contains(held.target.node) {
-            reportPopover(self, held, open: false)
+          if held.popover {
+            reportPopover(self, held.shown, open: false)
             continue
           }
-          guard let target = dialogTarget(held, in: host) else { continue }
+          guard let target = dialogTarget(held.shown, in: host) else { continue }
           host.nativeInput(target, .close)
         }
       }
     } else {
       let barrier = closeBarrierSeq()
-      for (seq, target, popover) in targets where !reopened(target) {
+      for item in targets where !reopened(item) {
+        let (seq, target, popover) = item
         if popover {
           reportPopover(self, target, open: false)
         } else if barrier > seq {
@@ -1215,9 +1220,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
   }
   private func retire(_ item: Presentation?) {
-    guard let (seq, target, popover) = item else { return }
+    guard let item else { return }
+    let (seq, target, popover) = item
     if popover {
-      if !reopened(target) { reportPopover(self, target, open: false) }
+      if !reopened(item) { reportPopover(self, target, open: false) }
       return
     }
     let barrier = closeBarrierSeq()

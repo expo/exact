@@ -16,6 +16,21 @@ final class Observe: XCTestCase {
       XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
       XCTAssertTrue(app.staticTexts["Toggles closed>open open>closed"].waitForExistence(timeout: 5))
     }
+    for (opener, commands) in [
+      // The close of the popover arrives while the same dialog is open as a modal.
+      ("Switch", ["To modal", "Done"]),
+      // UIKit dismisses the upper panel with the removed dialog below it.
+      ("Lower", ["Upper", "Remove lower"]),
+    ] {
+      for name in [opener] + commands {
+        let button = app.buttons[name]
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "\(name) \(app.debugDescription)")
+        button.tap()
+      }
+      XCTAssertTrue(
+        app.staticTexts["Toggles closed>open open>closed"].waitForExistence(timeout: 5),
+        "\(opener) \(app.debugDescription)")
+    }
     let modal = ["Close", "Request", "Script"]
     let popover = ["Hide", "Target", "Toggle", "Hide action", "Toggle action"]
     for opener in ["Popover", "Modal"] {

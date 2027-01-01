@@ -648,7 +648,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         (
             "close",
             "host.nativeInput(target, .close)",
-            "host.nativeInput(held, .close)",
+            "host.nativeInput(held.shown, .close)",
             "a deferred close must use the presentation at delivery",
         ),
         (

@@ -1467,6 +1467,14 @@ fn popover_toggle_links_for_listeners_and_resident_hosts() {
         };
         hooks.configure_window_hosts(&plan, false, false, false, false, false);
         assert_eq!(emits(hooks), !listener.is_empty());
+        let host = crate::build::native_session::Host::default();
+        let host = host.alerts().scene_content().accessibility();
+        let host = host.appearance().native_hints().heading().button();
+        let embedded = host.emit(&plan).unwrap();
+        assert_eq!(
+            embedded.swift.contains("func reportPopover("),
+            !listener.is_empty()
+        );
     }
     for resident in [false, true] {
         assert_eq!(
