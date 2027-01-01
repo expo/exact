@@ -473,3 +473,53 @@ fn emitted_type_references_reserve_their_host_names() {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_reconfigures_a_row_once_when_a_nested_run_changes_spelling() {
+    let schema = meter_schema(
+        "type Run = { text: string? }
+type Line = { id: number, runs: Run[] }
+module:
+  async read() -> Line
+",
+    );
+    let source = codegen::generate_swift6(&schema, "core", "Foundation")
+        .unwrap()
+        .content
+        + r#"
+public protocol ExactModuleSlice {}
+public struct CallContext {}
+func line(_ text: String?) -> Line {
+    Line(id: 7, runs: [Run(text: nil), Run(text: text)])
+}
+var displayed = line("\u{00E9}x")
+let next = line("e\u{0301}x")
+precondition(displayed == next)
+print(displayed.runs[1].text!.utf16.count, next.runs[1].text!.utf16.count)
+precondition(!next.hasSameContent(as: line(nil)))
+precondition(!next.hasSameContent(as: Line(id: 7, runs: [])))
+precondition(!next.hasSameContent(as: Line(id: 8, runs: next.runs)))
+var updates: [Double] = []
+for row in [next, next] {
+    if !displayed.hasSameContent(as: row) {
+        updates.append(row.id)
+        displayed = row
+    }
+}
+print(updates)
+"#;
+    let app = App::new();
+    let path = app.0.join("main.swift");
+    fs::write(&path, source).unwrap();
+    let run = std::process::Command::new("swift")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8(run.stdout).unwrap(), "2 3\n[7.0]\n");
+}
