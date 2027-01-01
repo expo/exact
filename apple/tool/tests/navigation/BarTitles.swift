@@ -1408,3 +1408,11 @@ extension Snapshot {
     return only && kids.count != 1 ? nil : kids.first
   }
 }
+
+extension SessionView {
+  func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
+    guard !key.isEmpty else { return nil }
+    symbolPoints = points
+    return UIImage(systemName: key)
+  }
+}
