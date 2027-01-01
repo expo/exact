@@ -462,7 +462,12 @@ export const other = () => import("./other");
         app.path(),
         &[
             ("app.ts", source),
-            ("size.ts", "export const size = [...'SIZE'].length;\n"),
+            // The bundlers remove `unused`, and list its import().
+            (
+                "size.ts",
+                "export const size = [...'SIZE'].length;\nexport const unused = () => import(\"./gone\");\n",
+            ),
+            ("gone.ts", "export const gone = 'GONE';\n"),
             (
                 "parts/panel.ts",
                 "import { size } from \"../size\";\nimport { word } from \"./word\";\nexport const panel = () => size + word.length;\nexport const more = () => import(\"./more\");\nObject.assign(globalThis, { more });\n",
@@ -479,9 +484,11 @@ export const other = () => import("./other");
         ],
     );
     let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
+    // A development session keeps its last bundle.
+    let mut cache = exact_js_ts_build::AppBundleCache::default();
     super::with_source(app.path(), source, |req| {
         for tools in [&tools, &bun] {
-            let bundle = |preload: &[&str], factory| {
+            let mut bundle = |preload: &[&str], factory| {
                 exact_js_ts_build::bundle_app_sources(
                     tools,
                     app.path(),
@@ -498,14 +505,14 @@ export const other = () => import("./other");
                     false,
                     factory,
                     None,
-                    None,
+                    Some(&mut cache),
                     |_| {},
                 )
                 .map_err(|error| error.to_string())
             };
             let plain = bundle(&[], None).unwrap();
             // The text of the files that the end of the entry asks for.
-            let asked = |import: &str| {
+            let mut asked = |import: &str| {
                 let mut files = bundle(&[import], None).unwrap();
                 let entry = files.remove("index.mjs").unwrap();
                 let end = entry.strip_prefix(&*plain["index.mjs"]).unwrap();
@@ -529,12 +536,13 @@ export const other = () => import("./other");
             has(&asked("./parts/panel.ts"), [false, true, false, false]);
             has(&asked("./parts/more"), [false, true, true, false]);
 
-            let error = bundle(&["./panel"], None).unwrap_err();
-            for part in [
-                "\"./panel\"",
-                "\"./other\", \"./parts/more\", \"./parts/panel\"",
-            ] {
-                assert!(error.contains(part), "{error}");
+            for name in ["./panel", "./gone"] {
+                let error = bundle(&[name], None).unwrap_err();
+                let lazy = "are \"./other\", \"./parts/more\", \"./parts/panel\"";
+                assert!(
+                    error.contains(&format!("{name:?}")) && error.contains(lazy),
+                    "{error}"
+                );
             }
             let error = bundle(&["./other"], Some(Factory::Client)).unwrap_err();
             assert!(error.contains("`dataActor`"), "{error}");

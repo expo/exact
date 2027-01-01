@@ -207,7 +207,7 @@ pub fn bundle_app_sources(
 ) -> Result<Files, BuildError> {
     let wrapped = factory.or(temporary.then_some(Factory::Page));
     if wrapped.is_some() && !preload.is_empty() {
-        return Err(bundle_error("web_module_preload in app.json needs lazy imports in files of their own. A page with account operations, `dataActor` or `cropImage` keeps all of app.ts in one file, so remove web_module_preload"));
+        return Err(bundle_error("web_module_preload in app.json needs lazy imports in files of their own. A page with account operations, `dataActor` or `@exact/vision` keeps all of app.ts in one file, so remove web_module_preload"));
     }
     let mut types = contract_dts.to_owned();
     crate::define::declare_settings(&mut types, settings);

@@ -191,8 +191,9 @@ for (const [kind, config] of [
   }, 30000);
 }
 
-for (const saves of [false, true]) {
-  test(`a page ${saves ? 'that saves data leaves' : 'downloads'} a lazy import of app.ts before its first use`, async () => {
+for (const kind of ['', ' without idle callbacks', ' that saves data']) {
+  const saves = kind === ' that saves data', timed = kind === ' without idle callbacks';
+  test(`a page${kind} ${saves ? 'leaves' : 'downloads'} a lazy import of app.ts before its first use`, async () => {
     await withBrowserApp('lazy-preload', async (app, browser) => {
       writeFileSync(join(app, 'app.json'), JSON.stringify({
         app: { id: 'org.exact.fixture.lazy', name: 'Lazy' },
@@ -222,7 +223,8 @@ export async function run(other: boolean) {
       button "More" press=more
 `);
       const page = await publishedPage(app, join(app, 'site'), browser, {
-        init: `Object.defineProperty(navigator, 'connection', {value: {saveData: ${saves}}})`,
+        init: `Object.defineProperty(navigator, 'connection', {value: {saveData: ${saves}}});
+if (${timed}) delete window.requestIdleCallback;`,
       });
       const chunks = () => page.evaluate(() => performance.getEntriesByType('resource')
         .filter(entry => entry.name.includes('/chunk-')).length);
@@ -234,9 +236,17 @@ export async function run(other: boolean) {
         const links = page.locator('link[rel=modulepreload][href*="/chunk-"]');
         await links.first().waitFor({ state: 'attached' });
         const asked = await links.count();
+        expect(await links.evaluateAll(all => all.every(link => link.fetchPriority === 'low'))).toBe(true);
         await page.waitForFunction(count => performance.getEntriesByType('resource')
           .filter(entry => entry.name.includes('/chunk-')).length === count, asked);
         expect(await page.evaluate(() => 'ran' in globalThis)).toBe(false);
+        // Without idle callbacks, the page cannot tell when it is idle, so it waits for the bound.
+        const wait = await page.evaluate(() => {
+          const entries = type => performance.getEntriesByType(type);
+          const chunk = entries('resource').find(entry => entry.name.includes('/chunk-'));
+          return chunk.startTime - entries('navigation')[0].loadEventStart;
+        });
+        if (timed) expect(wait).toBeGreaterThanOrEqual(2000);
       }
       const before = await chunks();
       await page.getByRole('button', { name: 'Act' }).click();

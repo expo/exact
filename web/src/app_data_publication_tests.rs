@@ -762,7 +762,7 @@ fn a_preload_needs_an_app_ts_that_the_page_bundles() {
     fs::write(&entry, "export const countLetters = () => 3").unwrap();
     refused(trusted);
 
-    fs::remove_file(entry).unwrap();
+    fs::remove_dir_all(app.join("modules")).unwrap();
     fs::write(app.join("letter.ts"), "export const letter = 'a'").unwrap();
     let source = "export async function countLetters(text: string) { return text.split((await import('./letter')).letter).length }";
     fs::write(app.join("app.ts"), source).unwrap();
