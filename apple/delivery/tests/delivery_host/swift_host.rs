@@ -223,6 +223,12 @@ fn seeded_swift_host_mutations_are_refused() {
     let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
     for (name, from, to, refused) in [
         (
+            "keeps_reading_demoted_pictures",
+            "guard let h = raw, exact_delivery_launch_sequence(h) == planFiles.sequence else {",
+            "guard let h = raw else {",
+            Some(-95),
+        ),
+        (
             "keeps_polling_when_blocked",
             "timer.schedule(deadline: .distantFuture)",
             "",
@@ -499,9 +505,12 @@ public func exactSwiftVerifyDelivery(
     (try? started.markFirstPixel(nowMs: 100)) != nil, (try? started.markCleanExit()) != nil
   else { return -10 }
   let loader = mounted.imageLoader
-  guard let read = releasePictureReader(loader, "./assets/./mark.png"),
+  guard let read = releasePictureReader(loader, "./assets/mark.png"),
     (try? read()?.0) == Data("swift-v2".utf8) else { return -90 }
-  guard let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
+  guard releasePictureReader(loader, "assets/../app.plan") == nil,
+    let relative = try? releasePictureReader(loader, "assets/./mark.png")?(),
+    relative.0 == Data("swift-v2".utf8),
+    let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
     big.0 == Data("three".utf8), big.1 == 3,
     let small = try? releasePictureReader(loader, "assets/moon.svg")?(),
     small.0 == Data("one".utf8), small.1 == 1 else { return -91 }

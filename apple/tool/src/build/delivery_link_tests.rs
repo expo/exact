@@ -335,8 +335,9 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
         r#"component App:
   view:
     column:
-      image "assets/./mark.png" alt=""
-      image "assets//icon.svg" alt=""
+      image "./assets/mark.png" alt=""
+      image "./assets//icon.svg" alt=""
+      image "assets/./cover" alt=""
       svg width=24 height=24 viewBox="0 0 24 24":
         path d="M5 12h14"
 "#,
@@ -345,18 +346,19 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     let mut old = update.linked_capabilities.clone();
     assert!(old.remove(capability));
     assert!(stage(&old, &plan, update.linked_capabilities.clone()).contains(capability));
-    update.linked_capabilities = old;
-    update
-        .assets
-        .insert("assets/greeting.txt".into(), blob(b"Hi"));
-    check_ios_update(Some(&plan), &plan, &update).unwrap();
-    update.linked_capabilities.insert(capability.into());
-    for path in ["assets/mark.png", "ExactImages/assets/icon.svg.3x.png"] {
+    for path in [
+        "assets/mark.png",
+        "assets/cover",
+        "ExactImages/assets/icon.svg.3x.png",
+    ] {
         update.assets.insert(path.into(), blob(b"image"));
         check_ios_update(None, &plan, &update).unwrap();
         update.linked_capabilities.remove(capability);
         let error = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
-        assert!(error.contains(capability), "{error}");
+        assert!(
+            error.contains(capability) && error.contains(path),
+            "{error}"
+        );
         update.linked_capabilities.insert(capability.into());
         update.assets.remove(path);
     }
@@ -364,33 +366,6 @@ fn signed_pictures_need_a_reader_and_keep_their_vectors() {
     assert!(check_ios_update(None, &plan, &update)
         .unwrap_err()
         .contains("vectors.bin"));
-}
-
-#[test]
-fn signed_pictures_accept_unrelated_rasters() {
-    for source in ["symbol:star", "assets/mark.png"] {
-        let (plan, mut update) = drawing(&format!(
-            "component App:\n  view:\n    image \"{source}\" alt=\"\"\n"
-        ));
-        update.linked_capabilities.remove(PICTURES);
-        for name in ["assets/icon.png", "ExactImages/assets/icon.svg.3x.png"] {
-            update.assets.insert(name.into(), blob(b"image"));
-            check_ios_update(Some(&plan), &plan, &update).unwrap();
-        }
-    }
-}
-
-#[test]
-fn signed_pictures_match_extensionless_literals() {
-    let (plan, mut update) =
-        drawing("component App:\n  view:\n    image \"assets/cover\" alt=\"\"\n");
-    update.linked_capabilities.remove(PICTURES);
-    update.assets.insert("assets/cover".into(), blob(b"image"));
-    let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
-    assert!(
-        why.contains("assets/cover") && why.contains(PICTURES),
-        "{why}"
-    );
 }
 
 #[test]
@@ -439,6 +414,20 @@ fn signed_pictures_ignore_unrelated_files() {
 }
 
 #[test]
+fn signed_pictures_need_no_reader_without_a_delivered_picture() {
+    for name in [
+        "symbol:star",
+        "https://example.com/mark.png",
+        "assets/mark.png",
+    ] {
+        let (plan, mut update) =
+            drawing(&format!("component App:\n  view:\n    image \"{name}\"\n"));
+        update.linked_capabilities.remove(PICTURES);
+        check_ios_update(None, &plan, &update).unwrap();
+    }
+}
+
+#[test]
 fn signed_pictures_select_only_page_assets() {
     for (node, needed) in [
         (r#"image "symbol:star""#, false),
@@ -450,8 +439,14 @@ fn signed_pictures_select_only_page_assets() {
     ] {
         let (plan, mut update) = drawing(&format!("component App:\n  view:\n    {node}\n"));
         let selected = update.linked_capabilities.remove(PICTURES);
-        check_ios_update(None, &plan, &update).unwrap();
         assert_eq!(selected, needed, "{node}");
+        update
+            .assets
+            .insert("assets/other.png".into(), blob(b"icon"));
+        update
+            .assets
+            .insert("ExactImages/assets/other.svg.png".into(), blob(b"icon"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
         for delivery in [
             swift_hooks::DeliveryHooks::View,
             swift_hooks::DeliveryHooks::None,
