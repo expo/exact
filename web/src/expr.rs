@@ -257,6 +257,11 @@ impl Entry {
         self.condition_key.as_deref().unwrap_or(&self.js)
     }
 
+    /// The bytes of its script or of its key, which can grow without the script.
+    fn longest(&self) -> usize {
+        self.js.len().max(self.condition_identity().len())
+    }
+
     fn condition(&self) -> Condition {
         Condition {
             js: self.js.clone(),

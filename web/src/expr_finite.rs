@@ -271,6 +271,9 @@ impl Template {
         value
     }
 
+    /// No length has more slots than this. A chain of derives can double them at each link.
+    const SLOTS: usize = 1024;
+
     pub(super) fn join(left: &Entry, right: &Entry) -> Option<Box<Self>> {
         let part = |e: &Entry| {
             if let Some(template) = &e.template {
@@ -290,7 +293,7 @@ impl Template {
         result.shape.push_str(&next.shape);
         result.slots.extend(next.slots);
         result.untyped |= next.untyped;
-        Some(result)
+        (result.slots.len() <= Self::SLOTS).then_some(result)
     }
 
     fn percent_share(&self) -> Option<(u32, &str)> {

@@ -11,14 +11,29 @@ impl Scope {
         self
     }
 
-    /// Without this, a derive or local that reads the one before it twice doubles the text at
-    /// each link. Equal texts get equal names, as conditions are compared by their text.
+    /// Whether [`Scope::shorten`] changes this value.
+    pub(super) fn shortens(&self, value: &Entry) -> bool {
+        (self.unprinted || self.validate_only)
+            && self.budget.is_some()
+            && value.longest() > NAMED
+            && !value.pure_known()
+    }
+
+    /// Without this, a derive or local that reads the one before it twice doubles its text and
+    /// its key at each link. Every long value of a probe passes here, so that a condition gets
+    /// the same name in a derive and written out.
     pub(super) fn shorten(&self, value: &mut Entry) {
-        let dropped = self.unprinted || self.validate_only;
-        if dropped && self.budget.is_some() && value.js.len() > NAMED {
-            value.js = format!("${}", crate::chunk_api::digest(value.js.as_bytes()));
-            value.const_literal = false;
+        if !self.shortens(value) {
+            return;
         }
+        let name = |text: &mut String| {
+            if text.len() > NAMED {
+                *text = format!("${}", crate::chunk_api::digest(text.as_bytes()));
+            }
+        };
+        name(&mut value.js);
+        value.condition_key.as_mut().map(name);
+        value.const_literal = false;
     }
 
     /// The scope of an action that this one names. It has neither this action's event nor its arguments.

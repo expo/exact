@@ -181,14 +181,27 @@ fn conditions(routed: bool, links: usize) -> String {
     let twice = |before| format!("{before} + {before}");
     let changing = chain(links, "cur == \"shop\" ? 1 : 0", twice);
     let constant = chain_of("c", links, "1", twice);
+    // Both keep their first value. A debug build has no stack for 200 optional values.
+    let compared = chain_of("e", links, "cur == \"shop\"", |before| {
+        format!("({before} == {before}) == {before}")
+    });
+    let optional = links.min(30);
+    let options = chain_of(
+        "o",
+        optional,
+        "cur == \"shop\" ? some(120) : none",
+        |before| format!("({before} ?? 0) > ({before} ?? 1) ? none : {before}"),
+    );
     format!(
         r##"{routes}component App:
-{state}{changing}{constant}  derive yes = d{links} > 0 && c{links} > 1
+{state}{changing}{constant}{compared}{options}  derive yes = d{links} > 0 && c{links} > 1
   view:
     column align-items="start":
       {go}
       view width=(d{links} > 0 ? 120 : 80) height=10 testId="width"
       view width=(cur == "shop" && c{links} > 1 ? 120 : 80) height=10 testId="fixed"
+      view width=(e{links} ? 120 : 80) height=10 testId="compared"
+      view width=(o{optional} ?? 80) height=10 testId="optional"
       text (d{links} > 0 ? "yes" : "no") color=(yes ? "#ff0000" : "#0000ff") testId="text"
       if d{links} > 0:
         text "open" testId="branch"

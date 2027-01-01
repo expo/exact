@@ -118,8 +118,9 @@ for (const kind of ['routed', 'local']) {
           const visible = id => page.locator(`[data-testid="${id}"]:not([inert] *,[hidden] *)`);
           const widths = id => visible(id).evaluateAll(
             all => all.map(one => one.getBoundingClientRect().width));
-          expect(await widths('width')).toEqual([width]);
-          expect(await widths('fixed')).toEqual([width]);
+          for (const id of ['width', 'fixed', 'compared', 'optional']) {
+            expect(await widths(id), id).toEqual([width]);
+          }
           expect(await widths('row')).toEqual(rows);
           expect(await visible('branch').count()).toBe(width === 120 ? 1 : 0);
           expect(await visible('text').evaluate(one => getComputedStyle(one).color)).toBe(color);

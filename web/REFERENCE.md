@@ -1804,6 +1804,10 @@ component App:
       view width=(total > 0 ? 120 : 80) height=10
 ```
 
+A component that the page shares between its calls is an exception: its script
+repeats the whole chain at each read. Work out a long chain in the parent and
+pass the result as a prop.
+
 What counts is how many different results the tests can combine to. If a
 style has too many, `web.static-required` names the derived value that holds
 them: `` `label` has more combinations of alternatives than the build can
