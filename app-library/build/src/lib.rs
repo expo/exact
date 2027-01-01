@@ -1089,6 +1089,7 @@ impl Package<'_> {
         for ((lang, source), symbol) in langs.into_iter().zip(symbols) {
             let entry = match self.crate_type {
                 CrateType::StaticLib => symbol.as_str(),
+                CrateType::Cdylib if lang == Language::Swift => symbol.as_str(),
                 CrateType::Cdylib => lang.entry_symbol(),
             };
             let built = self.for_source(&source, |pkg| match (lang, compiler.as_deref_mut()) {

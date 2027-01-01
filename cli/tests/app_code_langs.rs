@@ -1117,18 +1117,76 @@ pub fn deal(mut app: App, call: exact.Call) needs { exact.Host } {
 #[test]
 #[ignore = "compiles two Swift modules"]
 fn equal_names_swift() {
-    equal_names(
-        exact_library_build::Language::Swift,
-        r#"import ExactApp
-
-func cards() -> String { "CARD" }
-
-final class Hand {
-  func deal() -> String { cards() }
-}
-
-let exactApp = exactExport(Hand.self, "deal")
+    if !exact_library_build::test_compiler(exact_library_build::Language::Swift) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.cards","name":"Cards"},"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use Card as DeckCard, draw as one from "local/deck"
+use Card as HandCard, draw as two from "local/hand"
+component App:
+  resource a = one() as shape DeckCard
+  resource b = two() as shape HandCard
+  view:
+    text `${a.rank} ${b.suit}` testId="n"
 "#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "both":
+  expect text "n" == "Deck Hand"
+"#,
+    )
+    .unwrap();
+    for (module, field, value) in [("deck", "rank", "Deck"), ("hand", "suit", "Hand")] {
+        let dir = app.join("modules").join(module);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("module.contract"),
+            format!("type Card = {{ {field}: string }}\nmodule:\n  read draw() -> Card\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("app.swift"),
+            format!(
+                r#"import ExactApp
+import ExactTypes
+
+func cards() -> Any {{ Card({field}: "{value}") }}
+
+final class Game {{
+  func draw() -> Card {{ cards() as! Card }}
+}}
+
+let exactApp = exactExport(Game.self, "draw")
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app)
+        .arg("test")
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success()
+            && log.contains("1 tests, 0 failed")
+            && !log.contains("implemented in both"),
+        "{log}"
     );
 }
 

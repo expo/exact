@@ -38,7 +38,7 @@ pub fn build_host_libraries(
         return Err(format!("no compiled app code file in {}", app.display()));
     }
     let work = check_work_dir(app);
-    let lock = lock_work(&work)?;
+    let _lock = lock_work(&work)?;
     let target = host_target();
 
     let ext = Path::new(CrateType::Cdylib.artifact(&target))
@@ -47,7 +47,13 @@ pub fn build_host_libraries(
         .unwrap_or("so");
 
     let mut results = Vec::with_capacity(langs.len());
-    for (lang, source) in langs {
+    let symbols = crate::entry_symbols(&langs.iter().map(|(lang, _)| *lang).collect::<Vec<_>>());
+    for ((lang, source), symbol) in langs.into_iter().zip(symbols) {
+        let entry = if lang == Language::Swift {
+            &symbol
+        } else {
+            lang.entry_symbol()
+        };
         let cache_dir = work
             .join("host-test")
             .join(source.strip_prefix(app).unwrap());
@@ -102,7 +108,10 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
                 })?;
-                Some(swift::swift_types_source(&app_canon, plans)?)
+                Some(format!(
+                    "{entry}\n{}",
+                    swift::swift_types_source(&app_canon, plans)?
+                ))
             }
             Language::Kotlin => {
                 let plans = plans.ok_or_else(|| {
@@ -149,7 +158,11 @@ pub fn build_host_libraries(
             env: &[],
             plans,
         }
-        .for_source(&source, |pkg| pkg.build_lang_with_lock(lang, false, &lock))?;
+        .for_source(&source, |pkg| {
+            let built = pkg.build_entry(lang, &source, false, entry)?;
+            crate::delivery::check(pkg, &source, lang, &built.files)?;
+            Ok::<_, String>(built)
+        })?;
 
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
         let mut deps: Vec<PathBuf> = built

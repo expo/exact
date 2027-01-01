@@ -29,6 +29,43 @@ pub(super) fn module_name(app: &Path) -> String {
     format!("ExactModule_{name}")
 }
 
+/// Swift records the actual module name in runtime type metadata. All
+/// compilations for one library must resolve the same three imports.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Kit<'a>(Option<&'a str>);
+
+impl<'a> Kit<'a> {
+    pub(super) fn new(symbol: &'a str) -> Self {
+        Self((symbol != Language::Swift.entry_symbol()).then_some(symbol))
+    }
+
+    pub(super) fn name(self, base: &str) -> String {
+        match self.0 {
+            Some(symbol) => format!("{base}_{symbol}"),
+            None => base.to_owned(),
+        }
+    }
+
+    pub(super) fn entry(self, source: &str, kind: crate::CrateType) -> String {
+        // Each dynamic library is opened by its own handle at the SDK symbol.
+        match (kind, self.0) {
+            (crate::CrateType::StaticLib, Some(symbol)) => {
+                source.replace(Language::Swift.entry_symbol(), symbol)
+            }
+            _ => source.to_owned(),
+        }
+    }
+
+    pub(super) fn apply(self, cmd: &mut Command) {
+        if self.0.is_some() {
+            for base in ["ExactApp", "ExactTypes", "ExactPackages"] {
+                cmd.arg("-module-alias")
+                    .arg(format!("{base}={}", self.name(base)));
+            }
+        }
+    }
+}
+
 fn swiftc_base(
     sdk_path: &Path,
     swift_target: &str,
@@ -200,6 +237,7 @@ impl Package<'_> {
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
         let _ = ensure_exact_app_sdk(
+            Kit::default(),
             &sdk_out,
             &sdk_path,
             &swift_target,
@@ -212,6 +250,7 @@ impl Package<'_> {
 
         let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
         let _ = ensure_exact_types_module(
+            Kit::default(),
             &types_out,
             &sdk_out,
             &sdk_path,
@@ -226,6 +265,7 @@ impl Package<'_> {
             fs::create_dir_all(&packages_out)
                 .map_err(|e| format!("{}: {e}", packages_out.display()))?;
             let _ = ensure_exact_packages_module(
+                Kit::default(),
                 &packages_out,
                 &sdk_out,
                 &sdk_path,
@@ -307,7 +347,9 @@ impl Package<'_> {
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
+        let kit = Kit::new(symbol);
         let sdk_lib = ensure_exact_app_sdk(
+            kit,
             &sdk_out,
             &sdk_path,
             &swift_target,
@@ -320,6 +362,7 @@ impl Package<'_> {
 
         let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
         let types_lib = ensure_exact_types_module(
+            kit,
             &types_out,
             &sdk_out,
             &sdk_path,
@@ -334,6 +377,7 @@ impl Package<'_> {
             fs::create_dir_all(&packages_out)
                 .map_err(|e| format!("{}: {e}", packages_out.display()))?;
             Some(ensure_exact_packages_module(
+                kit,
                 &packages_out,
                 &sdk_out,
                 &sdk_path,
@@ -349,13 +393,11 @@ impl Package<'_> {
 
         let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(
-            &entry_swift,
-            &entry_src.replace(crate::Language::Swift.entry_symbol(), symbol),
-        )?;
+        write_changed(&entry_swift, &kit.entry(&entry_src, self.crate_type))?;
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
+        kit.apply(&mut cmd);
         let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
@@ -514,6 +556,7 @@ fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_app_sdk(
+    kit: Kit<'_>,
     sdk_out: &Path,
     sdk_path: &Path,
     swift_target: &str,
@@ -523,7 +566,8 @@ fn ensure_exact_app_sdk(
     sdk_sources: &[PathBuf],
     release: bool,
 ) -> Result<PathBuf, String> {
-    let module_path = sdk_out.join("ExactApp.swiftmodule");
+    let name = kit.name("ExactApp");
+    let module_path = sdk_out.join(format!("{name}.swiftmodule"));
     let archive_path = sdk_out.join("libExactApp.a");
     let mut inputs = vec![
         abi_header.to_path_buf(),
@@ -543,20 +587,21 @@ fn ensure_exact_app_sdk(
     let meta_refs: Vec<&Path> = meta_owned.iter().map(PathBuf::as_path).collect();
     let sdk_str = sdk_path.to_string_lossy();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
+    let stamp = fingerprint(&[&name, swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
     cached(
         &sdk_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-warnings-as-errors",
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactApp",
+                &name,
                 "-emit-module-path",
             ])
             .arg(&module_path)
@@ -571,6 +616,7 @@ fn ensure_exact_app_sdk(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_types_module(
+    kit: Kit<'_>,
     types_out: &Path,
     sdk_out: &Path,
     sdk_path: &Path,
@@ -581,25 +627,31 @@ fn ensure_exact_types_module(
     release: bool,
 ) -> Result<PathBuf, String> {
     let types_swift = types_out.join("ExactTypes.swift");
-    let module_path = types_out.join("ExactTypes.swiftmodule");
+    let name = kit.name("ExactTypes");
+    let module_path = types_out.join(format!("{name}.swiftmodule"));
     let archive_path = types_out.join("libExactTypes.a");
     write_changed(&types_swift, types_src)?;
 
     let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, types_src], &[], &[])?;
+    let stamp = fingerprint(
+        &[&name, swift_target, mode, &sdk_stamp, types_src],
+        &[],
+        &[],
+    )?;
     cached(
         &types_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactTypes",
+                &name,
                 "-I",
             ])
             .arg(sdk_out)
@@ -616,6 +668,7 @@ fn ensure_exact_types_module(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_packages_module(
+    kit: Kit<'_>,
     packages_out: &Path,
     sdk_out: &Path,
     sdk_path: &Path,
@@ -626,25 +679,31 @@ fn ensure_exact_packages_module(
     release: bool,
 ) -> Result<PathBuf, String> {
     let pkg_swift = packages_out.join("ExactPackages.swift");
-    let module_path = packages_out.join("ExactPackages.swiftmodule");
+    let name = kit.name("ExactPackages");
+    let module_path = packages_out.join(format!("{name}.swiftmodule"));
     let archive_path = packages_out.join("libExactPackages.a");
     write_changed(&pkg_swift, packages_src)?;
 
     let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, packages_src], &[], &[])?;
+    let stamp = fingerprint(
+        &[&name, swift_target, mode, &sdk_stamp, packages_src],
+        &[],
+        &[],
+    )?;
     cached(
         &packages_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactPackages",
+                &name,
                 "-I",
             ])
             .arg(sdk_out)
