@@ -265,6 +265,8 @@ pub(in crate::desktop) enum Action {
         Vec<exact_core_engine::Stop>,
         exact_core_engine::Reach,
     ),
+    /// Tab, or Shift+Tab, enters this listbox or tree, whose mounted rows have no item for it.
+    Enter(Target, bool),
     /// Assistive technology asks for this value of the app's own spinbutton.
     Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),

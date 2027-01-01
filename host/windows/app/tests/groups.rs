@@ -201,6 +201,17 @@ fn keys_reach_the_rows_that_are_not_mounted() {
     );
 }
 
+/// The keys pass over an item with `aria-disabled` or `visibility: hidden`, and Tab enters a list
+/// whose mounted rows are all disabled.
+#[test]
+fn keys_pass_over_the_items_that_are_off() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/items.contract"),
+        include_str!("../../../linux/tests/desktop/items.json"),
+        |_, _, _| {},
+    );
+}
+
 #[test]
 fn an_app_hears_or_supplies_the_keys_of_a_group() {
     let mut display = open(

@@ -863,6 +863,8 @@ fn install(script: Script, fragment: bool) -> String {
         // An opening that the app cancels puts back what it replaced.
         // Firefox leaves a focused option that is partly in view where it is, so `navigate` also
         // scrolls to it. Enter and Space press an item, so they end the label that a person types.
+        // A virtualized list with no usable mounted option is a Tab stop itself, and gives a focus
+        // from the keyboard to its first usable option. A click leaves the list where it is.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),

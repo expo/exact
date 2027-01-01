@@ -1208,6 +1208,12 @@ impl Display {
                 self.aim.extend(aims.into_iter().flatten());
                 return Ok(());
             }
+            Action::Enter(owner, back) => {
+                let aims = reveal::entry_aims(engine.engine_mut(), owner.node, back);
+                self.aim.extend(aims);
+                self.dirty = true;
+                return Ok(());
+            }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => {
                 let placed = self.placed.as_mut();

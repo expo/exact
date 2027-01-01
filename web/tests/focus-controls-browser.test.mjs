@@ -1307,6 +1307,23 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, [], {'app.ts': formats}, engine);
 }
 
+// The page and the keys of the Linux and Windows hosts.
+const desktop = name => readFileSync(join(import.meta.dir, '../../host/linux/tests/desktop', name), 'utf8');
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} group keys pass over the items that are off`, 'items-' + engine, desktop('items.contract'), '/', async page => {
+    await page.getByRole('button', {name: 'Before'}).focus();
+    for (const [keys, label, text] of JSON.parse(desktop('items.json'))) {
+      const press = () => page.keyboard.press(keys.replace('shift', 'Shift'));
+      await press();
+      // A virtualized list whose options are all off keeps the focus itself.
+      if (await page.getByRole('listbox', {name: 'Closed'}).evaluate(list => list === document.activeElement)) await press();
+      await page.waitForFunction(label => document.activeElement.textContent === label, label, {timeout: 5000})
+        .catch(async () => { throw Error(`${keys}: not ${label} but ${await page.locator(':focus').textContent()}`); });
+      if (text) await page.getByText(text, {exact: true}).waitFor();
+    }
+  }, [], {}, engine);
+}
+
 const heldChoices = `component App:
   state heard = 0
   state opened = false

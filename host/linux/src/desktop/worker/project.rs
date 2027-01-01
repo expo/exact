@@ -451,7 +451,7 @@ pub(super) fn project<const MOTION: bool>(
             {
                 in_port = true;
                 if meta.sticky {
-                    if let Some(&(owner, _, _, _)) = groups.get(&id) {
+                    if let Some(&(owner, _, _, _, _)) = groups.get(&id) {
                         let parent = scene.parent(node).and_then(|p| scene.item(p)).unwrap();
                         let travel = (parent.node.height - item.node.y - item.node.height).max(0.);
                         sticky = Some(scroll::Sticky { owner, top, travel });
@@ -667,7 +667,7 @@ pub(super) fn project<const MOTION: bool>(
                     &mut parts,
                     motion.is_some(),
                 );
-                if scene.row::<exact_scene::Label>(node).is_none() {
+                if scene.label(node).is_none() {
                     name = if parts.spaces.is_empty() {
                         scene
                             .row::<Text>(node)
@@ -904,6 +904,12 @@ pub(super) fn project<const MOTION: bool>(
         let mut parent = None;
         let mut inside = Within::Page;
         let mut hidden = authored.state & state::HIDDEN != 0;
+        // `aria-disabled` holds for the controls in the element too.
+        let mut off = authored.state & state::ARIADISABLED;
+        let states = |id| {
+            let row = scene.row::<Authored>(id);
+            row.map_or(0, |(row, _)| row.state)
+        };
         if let Some(icon) = &graphic {
             if name.is_empty() {
                 name = icon.label().to_owned();
@@ -919,19 +925,18 @@ pub(super) fn project<const MOTION: bool>(
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
         if lifted {
             // What hides its authored parent hides it too.
-            let mut around = std::iter::successors(ancestor, |&id| scene.parent(id));
-            hidden |= around.any(|id| {
-                scene
-                    .row::<Authored>(id)
-                    .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
-            });
+            let around = std::iter::successors(ancestor, |&id| scene.parent(id));
+            let around = around.fold(0, |all, id| all | states(id));
+            hidden |= around & state::HIDDEN != 0;
+            off |= around & state::ARIADISABLED;
             ancestor = above(node).filter(|_| !pane_root);
         }
         let mut above_card = false;
         while let Some(id) = ancestor {
             above_card |= Some(id) == card;
-            if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
+            if let Some(&(owner, origin, concealed, disabled, within)) = groups.get(&id) {
                 hidden |= concealed;
+                off |= disabled;
                 if !above_card {
                     inside = within;
                     parent = Some(owner);
@@ -939,9 +944,8 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 break;
             }
-            hidden |= scene
-                .row::<Authored>(id)
-                .is_some_and(|(row, _)| row.state & state::HIDDEN != 0);
+            hidden |= states(id) & state::HIDDEN != 0;
+            off |= states(id) & state::ARIADISABLED;
             if Some(id) == pane {
                 break;
             }
@@ -953,7 +957,7 @@ pub(super) fn project<const MOTION: bool>(
                 Kind::Box if meta.has_press && inside == Within::Page => Within::Box,
                 _ => inside,
             };
-            groups.insert(node, (target, rect, hidden, within));
+            groups.insert(node, (target, rect, hidden, off, within));
             if kind == Kind::Pressable {
                 buttons.insert(node, rect);
             }
@@ -1138,7 +1142,7 @@ pub(super) fn project<const MOTION: bool>(
                 && matches!(kind, Kind::Button | Kind::Pressable)
                 && companion.names_actions(host.engine, node),
             multiline,
-            state: authored.state,
+            state: authored.state | off,
             value: authored.value,
             enabled,
             group,

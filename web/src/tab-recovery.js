@@ -145,7 +145,6 @@ function update(p){
     }/*}else{*//*}popups*/
     if(!p?.isConnected||/*choices{*/choice(p)&&!supplied(p)||/*}else{*//*}choices*/!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
-    /*choices{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}else{*//*}choices*/
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.all:/*}else{*//*}grid*/members(p)/*}panels*/;
     const active=doc.activeElement;
@@ -196,6 +195,18 @@ function update(p){
     }
     if(lost)focused=null;
     if(take)stop?.focus();
+    /*choices{*/if(choice(p)){
+        const rows=!stop&&p._options,index=rows?0:-1;
+        if(p.getAttribute('tabindex')!=index)p.tabIndex=index;
+        if(rows&&active===p&&p.matches(':focus-visible'))for(let i=0;i<rows.length;i++){
+            const item=rows.item(i);
+            if(!item||!eligible(item))continue;
+            item.tabIndex=-1;
+            item.focus();
+            item.scrollIntoView({block:'nearest'});
+            break;
+        }
+    }/*}else{*//*}choices*/
     /*menus{*/if(p===opened){
         const enter=p.matches(':popover-open')&&!p.contains(active)&&
             (document.activeElement===document.body||opens(active)===p);

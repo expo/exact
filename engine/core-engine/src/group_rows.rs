@@ -132,7 +132,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The item that a key reaches, and its list. The row is mounted then. `stops` are in
-    /// reading order. None keeps the focus.
+    /// reading order. `focused` is no stop when Tab enters the group. None keeps the focus.
     pub fn reach_item(
         &mut self,
         group: u32,
@@ -155,7 +155,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (_, group) = self.mounted_node(group)?;
         let tree = reader.get(group)?.properties.has_role_token("tree");
         let role = if tree { "treeitem" } else { "option" };
-        let from = stops.iter().position(|stop| stop.node == focused)?;
+        let from = stops.iter().position(|stop| stop.node == focused);
         let first = stops
             .iter()
             .take_while(|stop| stop.place == RowPlace::Before)
@@ -172,7 +172,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             if start < next && stops[start..next].iter().all(|stop| mounted(stop, row)) {
                 order.extend((start..next).map(Spot::Stop));
-            } else if (start..next).contains(&from) {
+            } else if from.is_some_and(|from| (start..next).contains(&from)) {
                 let items = session.row_items(list, row, role)?;
                 order.extend((0..items.len()).map(|item| Spot::Item(row, item)));
             } else {
@@ -180,14 +180,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         order.extend((next..stops.len()).map(Spot::Stop));
-        let before = stops[..from].iter().rev();
-        let nth = before
-            .take_while(|stop| stop.place == stops[from].place)
-            .count();
-        let at = order.iter().position(|spot| match *spot {
-            Spot::Stop(i) => i == from,
-            Spot::Row(_) => false,
-            Spot::Item(_, item) => item == nth,
+        let at = from.and_then(|from| {
+            let before = stops[..from].iter().rev();
+            let nth = before
+                .take_while(|stop| stop.place == stops[from].place)
+                .count();
+            order.iter().position(|spot| match *spot {
+                Spot::Stop(i) => i == from,
+                Spot::Row(_) => false,
+                Spot::Item(_, item) => item == nth,
+            })
         });
         let (backward, typed) = match reach {
             Reach::First => (false, ""),

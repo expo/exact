@@ -143,6 +143,56 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
 }
 
 #[test]
+fn keys_pass_over_the_items_that_are_off_on_wayland() {
+    use crate::desktop::groups::choices;
+    // This presenter leaves `visibility` to GTK.
+    let source = choices::ITEMS.replace(r#"visibility="hidden""#, "aria-disabled=true");
+    let mut window = Window::open(&source, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    for step in &choices::item_steps() {
+        for key in choices::keys(step) {
+            window.key(key);
+        }
+        let shows = |window: &Window, text: &str| {
+            let mut controls = window.host.frame.controls.iter();
+            controls.any(|c| c.title == text)
+        };
+        let waits = |window: &Window| {
+            let found = window.find(&step[1]);
+            found.is_none() || window.host.focused != found
+        };
+        while step.get(2).is_some_and(|text| !shows(&window, text)) || waits(&window) {
+            window.next();
+        }
+    }
+}
+
+#[test]
+fn aria_disabled_reaches_a_reader_and_does_not_stop_a_press_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::OFF, 1);
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let off = |name| {
+        let mut nodes = update.nodes.iter();
+        let node = nodes.find(|(_, n)| n.label() == Some(name)).unwrap();
+        node.1.is_disabled()
+    };
+    assert_eq!(["Pear", "Plum", "Fig"].map(off), [true, true, false]);
+    for name in ["Pear", "Plum"] {
+        let Some(Hit::Control(target)) = window.find(name) else {
+            panic!("{name}")
+        };
+        let rect = window.host.placement(target).unwrap().rect;
+        window.click((rect.x + 5) as f32, (rect.y + 5) as f32);
+        let took = format!("Took {name}");
+        while !window.host.frame.controls.iter().any(|c| c.title == took) {
+            window.next();
+        }
+    }
+}
+
+#[test]
 fn a_toolbar_that_turns_has_the_other_arrows_on_wayland() {
     let mut window = Window::open(crate::desktop::groups::TURNS, 1);
     window.host.window_focus(true);

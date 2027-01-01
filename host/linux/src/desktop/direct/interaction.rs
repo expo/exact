@@ -284,7 +284,7 @@ impl Model {
                         .iter()
                         .find(|c| c.target.node == *opener && c.enabled)
                 });
-                let recover = survivor.is_none_or(|c| c.hidden)
+                let recover = survivor.is_none_or(recovery::passed)
                     && recovery::allowed(self.window_active, &self.frame.aim, controls);
                 recover
                     .then(|| recovery::direct(&old.controls, t, controls))
@@ -466,6 +466,11 @@ impl Model {
             }
             if let Aimed::Reveal(align) = aim {
                 self.show(target, None, Some(align.block));
+                continue;
+            }
+            if let Aimed::TabOn(back) = aim {
+                self.empty.push(target);
+                self.step_in_page(back);
                 continue;
             }
             if takes_focus && matches!(aim, Aimed::Focus) {
@@ -771,6 +776,7 @@ impl Model {
         if self.focused == hit {
             return;
         }
+        self.empty.clear();
         if let Some(mut e) = self.editor.take() {
             let _ = self
                 .input

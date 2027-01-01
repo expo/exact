@@ -211,43 +211,37 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     if !stroke.repeat {
                         replayed.remove(&code);
                     }
-                    // An action around a toolbar or a grid hears its keys after the focus has moved.
                     let repeat = stroke.repeat;
-                    let moves = |presses| {
-                        let key = event.downcast_ref::<gdk::KeyEvent>()?;
-                        let window = weak.upgrade()?;
-                        let same = target().is_some_and(|(visit, ..)| visit == owner.0);
-                        Some(
-                            same && inside.press(
-                                &window,
-                                key.keyval(),
-                                event.modifier_state(),
-                                groups::By { presses, repeat },
-                            ),
-                        )
-                    };
-                    let moved = moves(false) == Some(true);
-                    let reach = inside.reach.take();
-                    let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
+                    let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
                         continue;
                     };
+                    // A group has the focus when the turn of its key comes, which can be after an
+                    // earlier key moved it.
+                    let takes = |visit| {
+                        let window = weak.upgrade()?;
+                        let takes = inside.takes(&window, key.keyval());
+                        target().filter(|at| takes && at.0 == visit)
+                    };
+                    let Some(at) = takes(owner.0).or_else(|| target().filter(|at| *at == owner))
+                    else {
+                        continue;
+                    };
+                    let reaching = inside.reaching.get();
                     let (answer, prevented) = oneshot::channel();
-                    if input
-                        .send(Action::Key(visit, node, stroke, answer))
-                        .is_err()
-                    {
+                    if input.send(Action::Key(at.0, at.1, stroke, answer)).is_err() {
                         break;
-                    }
-                    if let Some(reach) = reach {
-                        let _ = input.send(reach);
                     }
                     // The worker drops a press that no element can hear any more.
                     let Ok(prevented) = prevented.await else {
                         continue;
                     };
-                    // A radio move presses a button, and an arrow can press a branch of a tree.
-                    // Give the app a chance to cancel it.
-                    if moved || prevented || target() != Some(owner) || moves(true) == Some(true) {
+                    // The item that an earlier key asked for can get the focus meanwhile. Another
+                    // move is the app's.
+                    let stays = target() == Some(at) || reaching && takes(at.0).is_some();
+                    let Some(window) = weak.upgrade().filter(|_| stays && !prevented) else {
+                        continue;
+                    };
+                    if inside.press(&window, key.keyval(), event.modifier_state(), repeat) {
                         continue;
                     }
                     (code, event)

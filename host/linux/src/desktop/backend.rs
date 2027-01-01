@@ -504,6 +504,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             Action::Reach(owner, focused, stops, reach) => {
                 self.reach_native(owner.node, focused, &stops, &reach)
             }
+            Action::Enter(owner, back) => self.enter_native(owner.node, back),
             Action::Hint(opener) => {
                 self.show_hint(opener.map(|t| t.node));
                 Ok(())

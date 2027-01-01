@@ -548,9 +548,9 @@ fn build<C: Sources>(
         .roots()
         .iter()
         .rev()
-        .map(|&n| (n, None, None))
+        .map(|&n| (n, None, None, false))
         .collect();
-    while let Some((node, parent, mut part)) = stack.pop() {
+    while let Some((node, parent, mut part, mut off)) = stack.pop() {
         let Some(item) = scene.item(node) else {
             continue;
         };
@@ -565,6 +565,8 @@ fn build<C: Sources>(
         if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }
+        // `aria-disabled` holds for the controls in the element too.
+        off |= states & state::ARIADISABLED != 0;
         let mut inside = parent;
         // A heading or control speaks for its contents, but a tree item does not speak for the
         // items in it. A part with its own tabindex still needs an element for the reader to follow.
@@ -651,7 +653,7 @@ fn build<C: Sources>(
                 }),
                 bounds,
                 state: states,
-                enabled: usable,
+                enabled: usable && !off,
                 description,
                 keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
                 multiline: flags & flag::FIELDMULTILINE != 0,
@@ -686,7 +688,7 @@ fn build<C: Sources>(
             item.children
                 .iter()
                 .rev()
-                .map(|&child| (child, inside, part)),
+                .map(|&child| (child, inside, part, off)),
         );
     }
     let named = match names.actions {
