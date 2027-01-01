@@ -23,6 +23,30 @@ const place = (page, row) => page.evaluate(row => {
   return box(`row-${row}`) - box('rows');
 }, row);
 
+published('a fragment checks arrival against the host scroll padding', 'fragment-padding',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column:
+      button "Jump" press=jump
+      text result testId="result"
+      view height=400 flex-shrink=0
+      view id="mark" testId="mark" height=300 flex-shrink=0
+`, null, async (page, mode, html) => {
+    await page.setContent(`<!doctype html><section style="height:300px;overflow:auto;scroll-padding-top:10%">
+      <div id="mount">${html}</div></section>`);
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    const top = await page.getByTestId('mark').evaluate(mark =>
+      mark.getBoundingClientRect().top - mark.closest('section').getBoundingClientRect().top);
+    expect(top).toBe(30);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  }, ['--fragment', 'mount']);
+
 published('a reveal resolves percentage padding against the current scrollport', 'percent-padding',
   `component App:
   state height = 200
@@ -62,6 +86,13 @@ published('a reveal resolves percentage padding against the current scrollport',
     expect(await place(page, 700)).toBe(34);
     await reveal('Mark');
     expect(await page.getByTestId('box').evaluate(box => box.scrollTop)).toBe(372);
+    // WebKit can keep NaN in computed CSS. Compare with the browser's own jump.
+    await page.addStyleTag({content: '[data-testid=rows]{scroll-padding-top:calc(10% + 0px / 0)!important}'});
+    await reveal('Jump');
+    const top = await place(page, 700);
+    expect(top).toBeGreaterThanOrEqual(0);
+    await page.getByTestId('row-700').evaluate(row => row.scrollIntoView({block: 'start'}));
+    expect(top).toBe(await place(page, 700));
   });
 
 for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 'instant'],

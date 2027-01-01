@@ -1007,14 +1007,24 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
 
 /// Whether a reveal can meet percentage scroll padding, alone or in a calculation.
 fn reveal_padding(plan: &Plan) -> (bool, bool) {
-    use exact_kernel_style::StyleId::*;
+    use exact_kernel_style::{NodeType, PropId, StyleId::*};
+    use std::cell::LazyCell;
     // An embedding page can supply scroll padding on an ancestor of the app.
-    if plan.facts.route_options.embedded {
+    if plan.facts.route_options.hosted {
         return (true, true);
     }
+    let selection = selected(plan);
+    let named = |site| props::has_prop(plan, site, PropId::Id);
+    let ancestors = LazyCell::new(|| {
+        plan.ancestors_of(
+            plan.view_nodes()
+                .filter_map(|(site, node)| named(site).then_some((node.parent, node.arm))),
+        )
+    });
+    let probe = LazyCell::new(|| plan.unselected());
     let mut percent = false;
     let mut math = false;
-    for (_, node) in plan.view_nodes() {
+    for (site, node) in plan.view_nodes() {
         for b in
             crate::plan::bindings(plan, &node).filter(|b| b.kind == exact_plan::BindingKind::Style)
         {
@@ -1027,12 +1037,19 @@ fn reveal_padding(plan: &Plan) -> (bool, bool) {
             ) {
                 continue;
             }
-            // Ask the style printer for its possible values, including the units of templates.
-            let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+            // A keyed jump measures the list itself. Only a completion checks outer scrollers.
+            let list = selection.seek && node.node_type == NodeType::List as u8 && named(site);
+            if !list
+                && !(selection.reveal_end && ancestors.contains(&exact_plan::NodesId(site as u32)))
+            {
+                break;
+            }
+            // Probe the printer's alternatives without adding its helpers to the page.
+            let mut scope = crate::expr::Scope::at_arm(&probe, node.arm);
             scope.numeric_style = id;
             scope.optional_style = true;
             scope.string_choices = true;
-            let choices = crate::expr::finite(plan, b.expr, &scope, &mut |value| {
+            let choices = crate::expr::finite(&probe, b.expr, &scope, &mut |value| {
                 if let Some(text) = value.as_str().filter(|s| s.contains('%')) {
                     percent = true;
                     math |= text.contains('(');

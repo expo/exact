@@ -6,12 +6,18 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
         ("", false, false),
         ("scroll-padding-top=20", false, false),
         ("scroll-padding-top=(size / 5)", false, false),
+        ("scroll-padding-top=`calc(100% / ${size})`", true, false),
         (
             r#"scroll-padding-top=(size > 0 ? "10%" : "20%")"#,
             true,
             false,
         ),
         (r#"scroll-padding-top="10%""#, true, false),
+        (
+            r#"scroll-padding-top=(size > 0 ? some("10%") : none)"#,
+            true,
+            false,
+        ),
         (r#"scroll-padding-top="calc(10% + 2px)""#, true, true),
     ] {
         let source = format!(
@@ -27,6 +33,8 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
     column:
       button "Jump" press=jump
       text result
+      scroll height=100 scroll-padding-top="calc(10% + 5px)":
+        view height=300
       list id="rows" virtualized=true height=200 {padding}:
         for i in range(100) key=i:
           text i.toString() height=40
@@ -37,6 +45,28 @@ fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
         assert_eq!(code.contains("revealPercent"), percent, "{padding}");
         assert_eq!(code.contains("revealStyle"), math, "{padding}");
     }
+}
+
+#[test]
+fn probing_scroll_padding_selects_no_expression_helpers() {
+    let compiled = contract::compile(
+        r#"component App:
+  state size = 10
+  action change:
+    size = 5
+    scrollIntoView("mark", then=done)
+  action done(status: string):
+    size = 2
+  view:
+    scroll height=300 scroll-padding-top=(range(min(size, 20)).length > 5 ? "10%" : "20%"):
+      button "Change" press=change
+      view id="mark" height=300
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert_eq!(reveal_padding(&plan), (true, false));
+    assert!(!crate::expr::Helper::Range.needed(&plan));
 }
 
 #[test]
