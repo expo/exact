@@ -32,6 +32,8 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
+A session actor can coexist with prerendered routes. For each `render=build` route the compiler checks the app root, the selected screen and its ancestors, layout components and their transitive uses. Provider requests, fallback sources and page enumeration count. Any reachable app source may run the shared TypeScript module, so an uncertain call fails admission with the route and source. A static landing page loads no actor code (`bun test web/tests/app-client-browser.test.mjs -t "prerendered landing"`).
+
 #### Android session driver
 
 The Android Rust driver can supply the names of the retained sources and
@@ -94,8 +96,13 @@ session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
 generation. In a macOS account app or an iOS account development build, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
-window’s actor. Check with `account_readers_follow_their_window_and_login`. When the door queues a call, the engine’s
-ticket boundary identifies calls from before the last reset. Calls from the
+window’s actor. Check with `account_readers_follow_their_window_and_login`.
+A window records each mutation when the action sends it. Its send number
+identifies the login even if the mutation waits in a queue and receives a
+ticket after the reset. Reads use their ticket number. A guarded reset
+ends old sends in every window, and an unguarded reset ends them only in
+the window that reset. The engine issues each failure under the current
+reply authority, including for calls already dispatched. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
