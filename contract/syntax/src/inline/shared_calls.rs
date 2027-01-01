@@ -75,19 +75,28 @@ struct Values {
 }
 
 impl Values {
-    /// The expressions without their spans, and the spans in order.
-    fn apart(&self) -> (Vec<Expr>, Vec<Span>) {
-        let (mut exprs, mut spans) = (self.exprs.clone(), self.args.clone());
-        exprs.visit_spans(&mut |span| spans.push(std::mem::take(span)));
-        (exprs, spans)
+    /// Each two expressions that are not the same with their spans.
+    fn others<'e>(&'e self, other: &'e Self) -> impl Iterator<Item = (&'e Expr, &'e Expr)> {
+        self.exprs.iter().zip(&other.exprs).filter(|(a, b)| a != b)
     }
 }
 
 impl PartialEq for Values {
     fn eq(&self, other: &Self) -> bool {
-        let ((exprs, spans), (others, their)) = (self.apart(), other.apart());
-        exprs == others && spans.len() == their.len()
+        let same = |(a, b)| {
+            let ((a, spans), (b, others)) = (apart(a), apart(b));
+            a == b && spans.len() == others.len()
+        };
+        let counts = |v: &Self| (v.exprs.len(), v.args.len());
+        counts(self) == counts(other) && self.others(other).all(same)
     }
+}
+
+/// `expr` without its spans, and these in order.
+fn apart(expr: &Expr) -> (Expr, Vec<Span>) {
+    let (mut expr, mut spans) = (expr.clone(), Vec::new());
+    expr.visit_spans(&mut |span| spans.push(std::mem::take(span)));
+    (expr, spans)
 }
 
 /// All that an expansion of a call reads from outside.
@@ -113,8 +122,10 @@ pub struct Shared {
 
 impl Shared {
     fn stand_in(&mut self, first: &Values, other: &Values) {
-        let spans = first.apart().1.into_iter().zip(other.apart().1);
-        let differ = spans.filter(|(a, b)| a != b);
+        let args = first.args.iter().copied().zip(other.args.iter().copied());
+        let inside =
+            (first.others(other)).flat_map(|(a, b)| apart(a).1.into_iter().zip(apart(b).1));
+        let differ = args.chain(inside).filter(|(a, b)| a != b);
         self.spans.extend(differ.map(|(first, _)| first));
     }
 
