@@ -322,3 +322,33 @@ impl Graph {
 
 #[cfg(test)]
 mod tests;
+
+/// The provider and final link search the same simulator frameworks. Their
+/// headers, module interfaces and resources can change independently of the binary.
+pub(in crate::build::native_views) fn stage_frameworks(
+    provider: &Path,
+    stage: &mut impl FnMut(&Path) -> crate::Result<()>,
+) -> crate::Result<()> {
+    let mut graph = Graph::default();
+    graph.frameworks(provider, "iphonesimulator")?;
+    for framework in graph.frameworks.values() {
+        let binary = framework.join(framework.file_stem().unwrap());
+        reject_if!(!binary.is_file() => "missing framework binary {}", binary.display());
+        let mut dirs = vec![framework.clone()];
+        while let Some(dir) = dirs.pop() {
+            let mut paths = fs::read_dir(&dir)?
+                .map(|entry| entry.map(|e| e.path()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            paths.sort();
+            for path in paths {
+                reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    stage(&path)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}

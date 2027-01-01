@@ -256,6 +256,7 @@ fn run_with(
                 .min(Duration::from_millis(200))
         };
         let (input, now) = tick(&wait, delay);
+        ios.report_live();
         let due = input.scan_due(last_poll, interval);
         if input == Input::Timeout && !due {
             continue;
@@ -1057,7 +1058,13 @@ impl IosRunner {
             (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-            let url = restart_url.unwrap_or(default_url);
+            let url = restart_url
+                .or_else(|| {
+                    self.listener
+                        .as_ref()
+                        .and_then(|dir| ios::saved_url(dir.path()))
+                })
+                .unwrap_or(default_url);
             let pid =
                 interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
