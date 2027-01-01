@@ -524,11 +524,6 @@ impl Delivery {
         Ok(id)
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn mac_plan_name(&self) -> &'static str {
-        crate::mac_plan_name(&self.envelope.linked_capabilities)
-    }
-
     /// Read verified bytes for host-specific admission before selecting a release.
     pub fn staged_asset(&self, id: ReleaseId, name: &str) -> Result<crate::Asset> {
         let (stage, _, _, _) = self.blob_checkpoint(id)?;

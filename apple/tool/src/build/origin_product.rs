@@ -19,6 +19,14 @@ impl OriginArchive {
         .collect()
     }
 
+    pub(super) fn for_target(envelope: &[u8], plan: &CoreArchivePlan) -> Result<Self> {
+        let mut archive = Self::for_envelope(envelope)?.with_updates(plan.mac_updates);
+        if plan.any_expression {
+            archive.code = archive.code.with_any_expression();
+        }
+        Ok(archive)
+    }
+
     pub(crate) fn with_updates(mut self, updates: bool) -> Self {
         self.code.paged |= updates;
         self.code.rereads |= updates;
@@ -105,7 +113,11 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
-        (plan.restoration_state, "exact_restoration_state"),
+        (
+            // A relaunch hands each window's page and saved state to the next process.
+            plan.restoration_state || plan.mac_updates && plan.mac_relaunch,
+            "exact_restoration_state",
+        ),
         (plan.kept_mutations, "exact_kept_mutations"),
         (
             plan.kept_mutations && !plan.development,
@@ -127,6 +139,7 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         // An account app keeps secrets too, and its door owns the carrier.
         (plan.app_secrets, "exact_app_secrets"),
         (plan.mac_updates, "exact_origin_updates"),
+        (plan.mac_updates && plan.ibex_carrier, "exact_update_script"),
     ]));
     flags
 }
@@ -184,7 +197,7 @@ pub(super) fn target_directory(
             plan.account_windows,
             plan.uniform,
         ];
-        let set = format!("{flags:?}{choices:?}");
+        let set = format!("{flags:?}{choices:?}{}", selected.code);
         let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
         directory
             .as_mut_os_string()
@@ -205,7 +218,7 @@ pub fn build_target_origin_archive_with_options(
     timer: bool,
     plan: &CoreArchivePlan,
 ) -> Result<(PathBuf, String, String)> {
-    let selected = OriginArchive::for_envelope(envelope)?.with_updates(plan.mac_updates);
+    let selected = OriginArchive::for_target(envelope, plan)?;
     let mut flags = target_flags(plan);
     let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory

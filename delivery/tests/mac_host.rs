@@ -389,6 +389,7 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
     assert!(grant.contains("grant clipboard.write"), "{grant}");
 }
 
+#[cfg(feature = "mac-collection")]
 #[test]
 fn mac_collection_launch_and_rollback_keep_the_envelope_and_script_together() {
     let mut fixture = Fixture::new();
@@ -465,4 +466,13 @@ fn mac_collection_launch_and_rollback_keep_the_envelope_and_script_together() {
         store.begin_launch(SCHEMA).unwrap().active,
         ActiveRelease::Embedded
     );
+}
+
+#[cfg(not(feature = "mac-collection"))]
+#[test]
+fn ordinary_hosts_skip_mac_collection_checks() {
+    let host = &FEATURE_HOSTS[0];
+    assert!(!host.files.iter().any(|file| file.feature == MAC_ORIGIN));
+    let caps = linked(host, &["collection#rooms"]).collect();
+    assert!(missing_capabilities(&Default::default(), &caps).is_ok());
 }

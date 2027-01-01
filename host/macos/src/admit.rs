@@ -251,7 +251,7 @@ pub(super) fn plan_refusals(
 
     let mut refusals = std::collections::BTreeMap::new();
     if let Some((key, message)) =
-        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
+        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !account)
     {
         refusals.insert(key.to_owned(), keyed(key, message));
     }

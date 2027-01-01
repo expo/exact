@@ -175,6 +175,31 @@ pub(super) fn emit_workspace_check(
         return;
     }
     if selected.origin {
+        if selected.archive_plan.ibex_carrier {
+            header.push_str(
+                "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n\
+                 bool exact_delivery_check_script(void *, uint64_t, const uint8_t *, size_t, bool (*)(const uint8_t *, size_t));\n",
+            );
+            swift.push_str(include_str!(
+                "../../../apple/delivery/swift/ScriptCheck.swift"
+            ));
+            swift.push_str(
+                r#"
+func deliveryAdmitsScript(
+  _ host: UnsafeMutableRawPointer, _ sequence: UInt64, _ digest: UnsafeBufferPointer<UInt8>
+) -> Bool {
+  exact_delivery_check_script(host, sequence, digest.baseAddress, digest.count) { bytes, count in
+    guard let bytes else { return false }
+    let script = Data(
+      bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count, deallocator: .none)
+    guard let reason = deliveryScriptRefusal(Data(), { script }) else { return true }
+    NSLog("ExactDelivery: %@", reason)
+    return false
+  }
+}
+"#,
+            );
+        }
         header.push_str(
             "bool exact_origin_check_update(const uint8_t *, size_t, const uint8_t *, size_t);\n",
         );
@@ -289,15 +314,16 @@ pub(super) fn emit_checks(
   (host.window?.delegate as? MacWindowRegistry)?.settingsRoot(host.sessionId)
 }
 @MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) -> ExactWindow? {
-  guard let handle = app.appHandle else { return nil }
-  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+"#, if selected.origin { "" } else { "  guard let handle = app.appHandle else { return nil }\n" },
+            r#"  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
-  registry.appHandle = handle
+  registry.appHandle = app.appHandle
   return registry.openAuxiliaryWindow(
     planData: app.planData, url: saved.settingsRoot ?? app.defaultStartURL,
     title: macAppName, size: saved.frame.size,
     targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
-    reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
+    reuse: false, epoch: "#, if selected.origin { "0" } else { "exact_app_auth_epoch(handle)" },
+            r#", present: false, prepare: saved.prepare)
 }
 "#] else r#"
 private func relaunchSettingsRoot(_: SessionView) -> String? { nil }
@@ -321,7 +347,7 @@ let macRestoringUpdate = false
     {
         selected
             .archive_plan
-            .link_checks(selected.session_prefix(), header, swift);
+            .link_checks(selected.view_prefix(), header, swift);
         swift.push_str(
             r#"
 extension SessionView {
@@ -1031,4 +1057,43 @@ fn a_delivery_path_that_cannot_supply_a_file_is_never_an_opt_out() {
     std::fs::remove_dir(&file).unwrap();
     std::os::unix::fs::symlink("missing", &file).unwrap();
     refuse();
+}
+
+#[test]
+fn a_collection_checks_the_bootstrap_even_without_manual_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("delivery.json");
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    assert!(delivery::check_mac(&plan, root.path(), false).is_none());
+    for invalid in ["", "{", "{}"] {
+        std::fs::write(&file, invalid).unwrap();
+        let (key, reason) = delivery::check_mac(&plan, root.path(), false).unwrap();
+        assert_eq!(key, "delivery.json");
+        assert!(reason.contains("delivery.json"), "{reason}");
+    }
+}
+
+#[test]
+fn a_mac_collection_links_only_its_own_update_checks() {
+    let plan = contract::compile("type Update = { staged: bool }\ncomponent App:\n  resource release = exactDelivery() as shape Update\n  view:\n    text \"Rooms\"\n").unwrap();
+    let config = crate::MacosAppConfig::defaults_for("Rooms");
+    let mut selected =
+        crate::select::select_host(&plan, &config, true, crate::select::Session::Origin);
+    selected.origin = true;
+    selected.captured = None;
+    for (updates, script) in [(false, true), (true, false), (true, true)] {
+        selected.archive_plan.ibex_carrier = script;
+        let (header, swift) = super::emit_with_updates(&selected, updates, script, false);
+        assert_eq!(
+            header.contains("exact_origin_view_delivery_checked("),
+            updates
+        );
+        assert_eq!(
+            header.contains("exact_origin_view_take_delivery_check("),
+            updates
+        );
+        for code in [header, swift] {
+            assert_eq!(code.contains("exact_ibex_update_loads("), updates && script);
+        }
+    }
 }

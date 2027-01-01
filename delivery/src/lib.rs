@@ -454,7 +454,7 @@ fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
 /// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
     check_needs(manifest, envelope)?;
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    #[cfg(feature = "mac-collection")]
     if envelope.linked_capabilities.contains(MAC_ORIGIN) {
         check_mac_files(&envelope.linked_capabilities, manifest).map_err(Error::Envelope)?;
     }
@@ -536,7 +536,7 @@ pub fn missing_capabilities<'a>(
             .clone()
             .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
     };
-    if let Some((what, _)) = FIXED_TABLES.into_iter().find_map(named) {
+    if let Some((what, _)) = FIXED_TABLES.iter().copied().find_map(named) {
         return Err(what.to_owned());
     }
     let kinds = [("widget", IOS_WIDGET), ("live activity", IOS_ACTIVITY)];
@@ -661,10 +661,11 @@ impl FeatureHost {
     /// of the plan, and the name and digest of each other file. They are never a need.
     pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
         let names = self.files.iter().map(|file| file.asset);
-        let script = self.name == MAC_HOST && assets.contains_key("origin.plan");
+        let collection = self.name == MAC_HOST && assets.contains_key("origin.plan");
         names
             .chain([self.asset])
-            .chain(script.then_some("app.ibc"))
+            .chain(collection.then_some("origin.plan"))
+            .chain(collection.then_some("app.ibc"))
             .filter_map(|name| Some(self.binding(name, assets.get(name)?.sha256)))
             .collect()
     }
@@ -720,7 +721,8 @@ pub const ANDROID_APP_CODE: &str = "host.android.v1.app-code#";
 /// The same for a Linux build.
 pub const LINUX_APP_CODE: &str = "host.linux.v1.app-code#";
 /// Bindings and tables compiled into the binary, and what a refusal calls them.
-const FIXED_TABLES: [(&str, &str); 10] = [
+const FIXED_TABLES: &[(&str, &str)] = &[
+    #[cfg(feature = "mac-collection")]
     ("Mac collection layout", "host.macos.v1.collection#"),
     ("route settings", IOS_ROUTES),
     ("route settings", MAC_ROUTES),
@@ -752,7 +754,12 @@ pub fn mac_plan_name(capabilities: &BTreeSet<String>) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(any(
+    feature = "mac-collection",
+    target_os = "macos",
+    target_os = "linux",
+    windows
+))]
 fn check_mac_files(
     installed: &BTreeSet<String>,
     manifest: &BundleManifest,
@@ -800,18 +807,11 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
-        files: &[
-            HostFile {
-                feature: MAC_VECTORS,
-                asset: VECTORS,
-                kept: true,
-            },
-            HostFile {
-                feature: MAC_ORIGIN,
-                asset: "origin.plan",
-                kept: true,
-            },
-        ],
+        files: &[HostFile {
+            feature: MAC_VECTORS,
+            asset: VECTORS,
+            kept: true,
+        }],
         starts_embedded: false,
     },
     FeatureHost {

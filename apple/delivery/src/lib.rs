@@ -642,6 +642,47 @@ pub unsafe extern "C" fn exact_delivery_check_plan(
     manifest_len: usize,
     accepts: extern "C" fn(*const u8, usize) -> bool,
 ) -> bool {
+    let name = if cfg!(feature = "mac-collection") {
+        "origin.plan"
+    } else if cfg!(target_os = "macos") {
+        "plan.bin"
+    } else {
+        "hello.plan"
+    };
+    check_stage_asset(raw, sequence, manifest_hex, manifest_len, name, accepts)
+}
+
+/// Check the bytecode from the same verified stage as the collection envelope.
+///
+/// # Safety
+/// The same borrowing rules as `exact_delivery_check_plan` apply.
+#[cfg(feature = "mac-collection")]
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_check_script(
+    raw: *mut c_void,
+    sequence: u64,
+    manifest_hex: *const u8,
+    manifest_len: usize,
+    accepts: extern "C" fn(*const u8, usize) -> bool,
+) -> bool {
+    check_stage_asset(
+        raw,
+        sequence,
+        manifest_hex,
+        manifest_len,
+        "app.ibc",
+        accepts,
+    )
+}
+
+unsafe fn check_stage_asset(
+    raw: *mut c_void,
+    sequence: u64,
+    manifest_hex: *const u8,
+    manifest_len: usize,
+    name: &str,
+    accepts: extern "C" fn(*const u8, usize) -> bool,
+) -> bool {
     let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
         return false;
     };
@@ -653,10 +694,6 @@ pub unsafe extern "C" fn exact_delivery_check_plan(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            #[cfg(target_os = "macos")]
-            let name = store.mac_plan_name();
-            #[cfg(not(target_os = "macos"))]
-            let name = "hello.plan";
             let result = store.staged_asset(id, name).and_then(|plan| {
                 let bytes = plan.as_ref();
                 if accepts(bytes.as_ptr(), bytes.len()) {

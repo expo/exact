@@ -7,6 +7,7 @@ publish = false
 description = "Opt-in signed OTA delivery link unit for Apple hosts, linked beside the app's archive (LLP 1172.014)"
 
 [features]
+mac-collection = ["exact-delivery/mac-collection"]
 refusals = ["exact-delivery/refusals"]
 
 [dependencies]

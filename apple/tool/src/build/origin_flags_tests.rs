@@ -124,3 +124,25 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         );
     }
 }
+
+#[test]
+fn mac_collection_update_readers_follow_the_declared_evaluator() {
+    use crate::selection::OriginArchive;
+    let source = root().join("apple/tool/tests/origin/default-order/app.contract");
+    let app = contract::compile_path_collection_mapped(&source).unwrap();
+    let mut plan = collection_plan("origin", true);
+    plan.mac_updates = true;
+    plan.ibex_carrier = true;
+    let fixed = OriginArchive::for_target(&app.envelope, &plan).unwrap();
+    plan.any_expression = true;
+    let any = OriginArchive::for_target(&app.envelope, &plan).unwrap();
+    assert_eq!(any.code, fixed.code.with_any_expression());
+    let flags = origin_product::target_flags(&plan);
+    let directory = |archive| {
+        origin_product::target_directory(Path::new("work"), archive, false, &plan, &flags)
+    };
+    assert_ne!(directory(fixed), directory(any));
+    assert!(flags.contains(&"exact_update_script"));
+    plan.mac_updates = false;
+    assert!(!origin_product::target_flags(&plan).contains(&"exact_update_script"));
+}

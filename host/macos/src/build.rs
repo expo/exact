@@ -639,6 +639,8 @@ fn select_session(
 
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
     selected.archive_plan.mac_updates = updates;
+    // An update can start reading the version or build number of the installed app.
+    selected.archive_plan.bundle_version |= updates && selected.origin;
     selected.worlds = worlds;
     selected.archive_plan.worlds = worlds;
     selected.no_std = selected.archive_plan.uses_no_std();

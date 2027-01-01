@@ -15,7 +15,12 @@ impl Drop for Running {
     }
 }
 
-fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt: bool) {
+/// Answers one waiting request and returns its path.
+fn serve_one(
+    listener: &TcpListener,
+    files: &BTreeMap<String, Vec<u8>>,
+    corrupt: bool,
+) -> Option<String> {
     if let Ok((mut stream, _)) = listener.accept() {
         stream.set_nonblocking(false).unwrap();
         stream
@@ -23,7 +28,8 @@ fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt:
             .unwrap();
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).unwrap();
-        let data = &files[line.split_whitespace().nth(1).unwrap()];
+        let path = line.split_whitespace().nth(1).unwrap();
+        let data = &files[path];
         let mut bytes = data.clone();
         if corrupt && line.contains("/blobs/") && !bytes.is_empty() {
             bytes[0] ^= 1;
@@ -35,9 +41,10 @@ fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt:
         )
         .unwrap();
         stream.write_all(&bytes).unwrap();
-    } else {
-        std::thread::sleep(Duration::from_millis(50));
+        return Some(path.to_owned());
     }
+    std::thread::sleep(Duration::from_millis(50));
+    None
 }
 
 #[test]
@@ -348,20 +355,29 @@ fn relaunch_needs_signed_mac_updates() {
 #[test]
 #[ignore = "stages a signed release and cancels a restart in AppKit"]
 fn relaunch_after_cancel() {
-    restart(true);
+    restart("stayed");
 }
 
 #[test]
 #[ignore = "reopens two AppKit windows from an installed release"]
 fn relaunch_windows() {
-    restart(false);
+    restart("two windows");
 }
 
-fn restart(cancel: bool) {
-    let app = Scratch::new(&[(
-        "modules/check/apple/launch/Check.swift",
-        include_bytes!("Relaunch.swift"),
-    )]);
+#[test]
+#[ignore = "checks for an update and reopens two AppKit windows that share a collection"]
+fn relaunch_collection() {
+    restart("two rooms");
+}
+
+fn restart(expected: &str) {
+    let (cancel, rooms) = (expected == "stayed", expected == "two rooms");
+    let driver: &[u8] = if rooms {
+        include_bytes!("RelaunchRooms.swift")
+    } else {
+        include_bytes!("Relaunch.swift")
+    };
+    let app = Scratch::new(&[("modules/check/apple/launch/Check.swift", driver)]);
     let dir = &app.0;
     let origin = TcpListener::bind("127.0.0.1:0").unwrap();
     let id = format!(
@@ -395,7 +411,26 @@ fn restart(cancel: bool) {
     run("keys config.json --out private --signed-head");
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
     let source = include_str!("relaunch.contract");
-    let source = if cancel {
+    let source = if rooms {
+        source
+            .replace(
+                "component App:",
+                "type Room = { id: string, title: string }\ncollection rooms: Room key id origin:\n  order (id)\ncomponent App:",
+            )
+            .replace(
+                "  view:",
+                "  action another:\n    openWindow(\"/\", reuse=false)\n  action add:\n    write rooms.add(Room(title=\"General\"))\n  action check:\n    deliveryCheck()\n  view:",
+            )
+            + r#"      button "Another" press=another testId="another"
+      button "Add" press=add testId="add"
+      button "Check" press=check testId="check"
+      text release.checkStatus testId="status"
+      list virtualized=true height=200 estimated-item-height=48:
+        for room in rooms:
+          row height=48:
+            text room.title testId="room"
+"#
+    } else if cancel {
         source
             .replace("    column:", "    column beforeunload=review:")
             .replace(
@@ -462,10 +497,7 @@ fn restart(cancel: bool) {
         }
     }
     assert!(child.0.wait().unwrap().success());
-    assert_eq!(
-        fs::read_to_string(dir.join("done")).unwrap(),
-        if cancel { "stayed" } else { "two windows" }
-    );
+    assert_eq!(fs::read_to_string(dir.join("done")).unwrap(), expected);
 }
 
 #[test]
@@ -484,7 +516,7 @@ fn mac_collection_update_keeps_records_through_recovery() {
     let manifest = json!({"app":{"id":id, "name":"Rooms"},
         "host":{"macos":{"updates":{"expressions":"any"}}}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let edit = |view: &str, script: &str, room: &str| {
+    let edit = |view: &str, script: &str, room: &str, field: &str, detail: &str| {
         fs::write(
             dir.join("app.ts"),
             format!("export function heading(): string {{ return \"{script}\" }}"),
@@ -494,15 +526,25 @@ fn mac_collection_update_keeps_records_through_recovery() {
             dir.join("app.contract"),
             format!(
                 r#"type Room = {{ id: string, title: string }}
+type Release = {{ staged: bool, seq: number, refusedReason: string{field} }}
 collection rooms: Room key id origin:
   order (id)
 component Rooms:
+  resource release = exactDelivery() as shape Release
   resource title = heading() as shape string
+  action check:
+    deliveryCheck()
   action add:
     write rooms.add(Room(title="{room}"))
   view:
     column:
       text "{view}"
+      text {detail}
+      if release.refusedReason == "incompatible":
+        text "Refused" testId="refused"
+      if release.staged:
+        text "Ready" testId="ready"
+      button "Check" press=check testId="check"
       if current(title):
         text title testId="title"
       button "Add room" press=add testId="add"
@@ -525,7 +567,7 @@ component Rooms:
     };
     run("keys config.json --out private");
     fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
-    edit("Before", "One", "General");
+    edit("Before", "One", "General", "", "release.refusedReason");
     run("build macos --release --out installed");
     let launch = |probe: &str| {
         let mut cmd = Command::new(dir.join("installed/Rooms.app/Contents/MacOS/Rooms"));
@@ -545,13 +587,67 @@ component Rooms:
             );
         }
     };
-    edit("After", "Two", "Random");
-    run("push macos --against installed/Rooms.app --keys private/release --commit second --sequence 2 --out origin");
+    // Sign a release whose bytecode cannot load. Its plan is the shipped one.
+    let resources = dir.join("installed/Rooms.app/Contents/Resources");
+    let read = |name: &str| fs::read(resources.join(name)).unwrap();
+    let shipped: Value = serde_json::from_slice(&read("delivery.json")).unwrap();
+    let mut assets: BTreeMap<String, exact_delivery::Blob> =
+        serde_json::from_slice(&read("delivery-assets.json")).unwrap();
+    let script = b"invalid bytecode";
+    let binding = |bytes: &[u8]| exact_delivery::mac_plan_binding("app.ibc", bytes);
+    let (old, new) = (binding(&read("app.ibc")), binding(script));
+    let hash = new.rsplit('#').next().unwrap().to_owned();
+    assets.insert(
+        "app.ibc".into(),
+        exact_delivery::Blob {
+            sha256: exact_delivery::sha256_bytes(script),
+            bytes: script.len() as u64,
+        },
+    );
+    let mut caps: Vec<_> = shipped["linked_capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap().replace(&old, &new))
+        .collect();
+    caps.sort();
+    let manifest = json!({
+        "target": shipped["target"], "plan_format": shipped["plan_format"],
+        "runtime_abi": shipped["runtime_abi"], "grants": shipped["grants"],
+        "schema": {"min_read":1, "max_read":1, "writes":1},
+        "assets": assets, "linked_capabilities": caps,
+    })
+    .to_string();
+    let blobs = dir.join("broken/blobs");
+    fs::create_dir_all(&blobs).unwrap();
+    for (name, blob) in &assets {
+        let data = if name == "app.ibc" {
+            script.to_vec()
+        } else {
+            read(name)
+        };
+        fs::write(blobs.join(exact_delivery::encode_hex(blob.sha256)), data).unwrap();
+    }
+    fs::write(dir.join("broken/manifest.json"), &manifest).unwrap();
+    let digest = exact_delivery::encode_hex(exact_delivery::sha256_bytes(manifest.as_bytes()));
+    run(&format!("sign broken/manifest.json --keys private/release --bootstrap installed/Rooms.app/Contents/Resources/delivery.json --sha256 {digest} --sequence 2 --commit broken"));
+    // The next one reads a size and the app's version, which the shipped plan does not.
+    edit(
+        "After",
+        "Two",
+        "Random",
+        ", version: string",
+        r#"(release.version != "" ? formatNumber(release.seq * 2000, "file") : "No version")"#,
+    );
+    run("push macos --against installed/Rooms.app --keys private/release --commit third --sequence 3 --out origin");
     let mut files = BTreeMap::from([(
         "/update.json".into(),
-        fs::read(dir.join("origin/update.json")).unwrap(),
+        fs::read(dir.join("broken/update.json")).unwrap(),
     )]);
-    for blob in fs::read_dir(dir.join("origin/blobs")).unwrap() {
+    for blob in ["broken/blobs", "origin/blobs"]
+        .into_iter()
+        .flat_map(|folder| fs::read_dir(dir.join(folder)).unwrap())
+    {
         let file = blob.unwrap();
         files.insert(
             format!("/blobs/{}", file.file_name().to_str().unwrap()),
@@ -566,29 +662,26 @@ component Rooms:
         launch("installed.json")
             .args([
                 "--exact-script",
-                "wait-for:title:10000;press:add;wait-for:General:10000",
+                "wait-for:title:10000;press:add;wait-for:General:10000;wait-for:refused:20000;press:check;wait-for:ready:20000",
             ])
             .spawn()
             .unwrap(),
     );
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let broken = format!("/blobs/{hash}");
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !dir.join("installed.json").is_file() {
         assert!(running.0.try_wait().unwrap().is_none() && Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    check("installed.json", &["Before", "One", "General"]);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let boot: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-        if boot["a"]["i"] == 2 {
-            break;
+        if serve_one(&listener, &files, false).as_ref() == Some(&broken) {
+            let next = fs::read(dir.join("origin/update.json")).unwrap();
+            files.insert("/update.json".into(), next);
         }
-        assert!(
-            running.0.try_wait().unwrap().is_none() && Instant::now() < deadline,
-            "{boot}"
-        );
-        serve_one(&listener, &files, false);
     }
+    check(
+        "installed.json",
+        &["Before", "One", "General", "Refused", "Ready"],
+    );
+    let boot: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert_eq!(boot["a"]["i"], 3, "{boot}");
     drop(running);
     drop(listener);
     let probe = |name: &str, steps: &str, expected: &[&str]| {
@@ -602,7 +695,7 @@ component Rooms:
     probe(
         "updated.json",
         "wait-for:title:10000;press:add;wait-for:Random:10000",
-        &["After", "Two", "General", "Random"],
+        &["After", "6 KB", "Two", "General", "Random"],
     );
     for _ in 0..2 {
         let refused = launch("refused.json")

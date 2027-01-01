@@ -772,20 +772,17 @@ pub fn check_mac(
     app_dir: &Path,
     standalone: bool,
 ) -> Option<(&'static str, String)> {
-    if let Err(error) = has_delivery_file(&contract::delivery_file(app_dir)) {
-        return Some(("delivery.json", error.to_string()));
-    }
     let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
         ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    } else if let Some(key) = exact_core_plan::delivery_check_key(plan) {
+        (key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
     } else {
-        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+        return configured(app_dir)
+            .err()
+            .map(|error| ("delivery.json", error.to_string()));
     };
     check_request(plan, key, missing, || {
-        if standalone {
-            configured(app_dir)
-        } else {
-            Ok(false)
-        }
+        configured(app_dir).map(|enabled| standalone && enabled)
     })
 }
 
@@ -960,6 +957,7 @@ pub(super) fn link(
             None,
             false,
             refusals,
+            false,
         )?;
         let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
@@ -975,6 +973,7 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
         None,
         plan.development,
         plan.update_refusals,
+        plan.piece == "origin",
     )?;
     core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
@@ -1050,7 +1049,7 @@ pub(super) fn archive_command(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    archive_variant(target, unit, account, development, false)
+    archive_variant(target, unit, account, development, false, false)
 }
 
 fn archive_variant(
@@ -1059,12 +1058,14 @@ fn archive_variant(
     account: Option<AccountArchive<'_>>,
     development: bool,
     refusals: bool,
+    mac_collection: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
     let suffix: String = selected([
         (development, "-development"),
+        (mac_collection, "-collection"),
         (kept, "-kept"),
         (
             refusals || account.is_some_and(|a| a.archive.update_refusals),
@@ -1248,6 +1249,9 @@ fn archive_variant(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
+    if mac_collection {
+        args.extend(strings(&["--features", "mac-collection"]));
+    }
     if refusals {
         args.extend(strings(&["--features", "refusals"]));
     }

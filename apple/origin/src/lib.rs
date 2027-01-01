@@ -303,7 +303,8 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     use exact_engine_origin::installation_layout;
     let read = |bytes| (product.read)(bytes, Admission::Open).map_err(|e| e.to_string());
     let plan = read(candidate)?;
-    if installation_layout(&plan)? != installation_layout(&read(installed)?)? {
+    let installed = read(installed)?;
+    if installation_layout(&plan)? != installation_layout(&installed)? {
         return Err("Changed the installed collection layout".into());
     }
     if product.clock != ClockEntries::for_plan(&plan) || product.clock.wake != product.wakes {
@@ -312,6 +313,7 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     product
         .links
         .check_origin_plan(plan.plan(), || plan.needs_account_classification())?;
+    exact_apple_session::links::check_mac_origin_update(installed.plan(), plan.plan())?;
     product.product_links.collection.select(plan).map(|_| ())
 }
 

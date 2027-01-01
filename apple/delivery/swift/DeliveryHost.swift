@@ -521,7 +521,7 @@ public final class DeliveryHost: @unchecked Sendable {
     let names = withScript ? [name, "app.ibc"] : [name]
     guard let host = attached(to: owner), host.runsStaged,
       let files = launchAssets(owner, plan: name, names: names),
-      let plan = files[name]
+      host.runsStaged, let plan = files[name]
     else { return nil }
     do {
       let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
