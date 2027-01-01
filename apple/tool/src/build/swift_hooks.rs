@@ -672,6 +672,7 @@ pub(super) struct SwiftHooks {
     pub hover: bool,
     pub hover_pointer: bool,
     pub pointer_events: bool,
+    pub down_capture: bool,
     pub pointer_samples: bool,
     pub touch_facts: bool,
     pub context_events: bool,
@@ -721,6 +722,7 @@ pub(super) struct SwiftHooks {
     pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_models: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
@@ -961,6 +963,10 @@ impl SwiftHooks {
 
     pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
         out.when(
+            self.down_capture,
+            "@inline(__always) func capturesDown(_: UIView) -> Bool { true }\n",
+        );
+        out.when(
             self.pointer_events && !self.touch_facts,
             r#"
 @MainActor struct TouchFacts {
@@ -999,6 +1005,9 @@ impl SwiftHooks {
 
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
+        if self.world_models {
+            let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
+        }
         self.emit_scroll_links(out);
         if self.scroll
             && !self.canvas
