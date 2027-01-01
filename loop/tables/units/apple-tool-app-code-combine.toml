@@ -1,4 +1,5 @@
 check = "cargo test -p exact-apple-tool --test app_code_combine -- --ignored --nocapture"
+hourly_seconds = 2840.0
 
 builds = "Build release apps for a fresh iOS simulator."
 exclusive = ["simulator", "cache:apple-session"]

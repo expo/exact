@@ -1,4 +1,5 @@
 check = "cargo test -p exact-macos --test app_code_combine -- --ignored --test-threads=1"
+hourly_seconds = 2520.0
 
 builds = "Build and launch release apps in the console session."
 exclusive = ["build-directory"]

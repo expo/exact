@@ -18,7 +18,6 @@ struct PkgCase<'a> {
     coroutines: bool,
     contract: &'a str,
     app_kt: &'a str,
-    extra_path: Option<PathBuf>,
 }
 
 fn build_release_apk(
@@ -156,7 +155,7 @@ fn five_real_android_packages_and_exact_overlap_run_in_release_apks_on_emulator(
 
     let gradle_bin = find_cached_gradle_bin();
 
-    let mut cases = vec![
+    let cases = [
         PkgCase {
             name: "okhttp",
             pkg_id: "dev.exact.pkg.okhttp",
@@ -191,7 +190,6 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: None,
         },
         PkgCase {
             name: "room",
@@ -250,7 +248,6 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: None,
         },
         PkgCase {
             name: "camera2",
@@ -289,7 +286,6 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: None,
         },
         PkgCase {
             name: "mlkit",
@@ -335,7 +331,6 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: None,
         },
         PkgCase {
             name: "firebase",
@@ -388,12 +383,8 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: None,
         },
-    ];
-
-    if let Some(gbin) = gradle_bin {
-        cases.push(PkgCase {
+        PkgCase {
             name: "overlap",
             pkg_id: "dev.exact.pkg.overlap",
             dependencies: &["androidx.webkit:webkit:1.12.1"],
@@ -408,7 +399,6 @@ class PkgApp {
         // Exact's own Android host links androidx.webkit:webkit:1.16.0 for partitioned iframes,
         // while app.kt declares 1.12.1. One version (1.16.0) must win with zero duplicate classes.
         val supported = WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
-        // ProfileStore API exists in webkit 1.16.0 (added in 1.11+), verifying runtime linkage.
         val cls = androidx.webkit.WebViewCompat::class.java.simpleName
         val msg = "PKG overlap OK: postWebMessage=$supported class=$cls"
         Log.i("EXACT_PKG", msg)
@@ -418,9 +408,8 @@ class PkgApp {
 
 val exactApp = exactExport(::PkgApp, "checkPkg")
 "#,
-            extra_path: Some(gbin),
-        });
-    }
+        },
+    ];
 
     // Build all release APKs first (sharing Maven cache, extracted AARs, and compiled SDK).
     let tmp = tempfile::tempdir().unwrap();
@@ -470,7 +459,7 @@ val exactApp = exactExport(::PkgApp, "checkPkg")
             &app_dir,
             &work_dir,
             &apk_path,
-            case.extra_path.as_deref(),
+            gradle_bin.as_deref(),
         );
         built_apks.push((case.name, case.pkg_id, apk_path));
     }

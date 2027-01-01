@@ -1,6 +1,7 @@
 check = "cargo test -p exact-android --test kotlin_packages_emulator -- --ignored --nocapture"
+hourly_seconds = 2966.0
 
-builds = "Build the release APK for a fresh Android emulator."
+builds = "Build six release APKs for a fresh Android emulator."
 exclusive = ["android-emulator", "build-directory", "build:android-tool-apk"]
 
 gate = false
@@ -8,6 +9,9 @@ daily = true
 platform = "macos"
 package = "exact-android"
 paths = ["android/hybrid", "android/tool", "app-library", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
-requires = ["command -v adb", "command -v java", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"']
+requires = [
+    'command -v gradle || ls "$HOME"/.gradle/wrapper/dists/*/*/*/bin/gradle >/dev/null',
+    "command -v adb", "command -v java", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"',
+]
 
 reason = "Run six release APKs with Android packages and overlapping services."
