@@ -88,13 +88,20 @@ template <class App> struct Library {
 };
 
 struct App;
-static exact::Task<std::string> start(App *app, const std::string &source);
+static exact::Task<std::string> start(App *app, std::string source);
 static bool dispatch(void *raw, exact_call *call, exact_str source, exact_val_r *, const exact_view *, size_t) {
     auto *app = static_cast<App *>(static_cast<exact::detail::CppRtState *>(raw)->user_app);
     exact::detail::run_call_task<std::string>(call, start(app, std::string(source.data, source.len)));
     return true;
 }
 "#;
+
+/// Apple's compiler has no leak detector.
+const ASAN_OPTIONS: &str = if cfg!(target_os = "linux") {
+    "detect_leaks=1:abort_on_error=1"
+} else {
+    "detect_leaks=0:abort_on_error=1"
+};
 
 fn run(compiler: &str, name: &str, source: &str) {
     let kits = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -117,7 +124,7 @@ fn run(compiler: &str, name: &str, source: &str) {
         String::from_utf8_lossy(&out.stderr)
     );
     let out = Command::new(&bin)
-        .env("ASAN_OPTIONS", "detect_leaks=0:abort_on_error=1")
+        .env("ASAN_OPTIONS", ASAN_OPTIONS)
         .output()
         .unwrap();
     assert!(
@@ -144,7 +151,7 @@ fn a_dropped_call_runs_no_further_in_cpp() {
 static int went_on, ended;
 struct End { ~End() { ended++; } };
 struct App {};
-static exact::Task<std::string> start(App *, const std::string &source) {
+static exact::Task<std::string> start(App *, std::string source) {
     End end;
     if (source == "save") {
         (void)co_await exact::http::get("https://a.test/x").save_to_file("/tmp/x.bin");
@@ -187,7 +194,7 @@ fn what_arrives_after_a_wait_ended_is_given_back() {
         "late.cpp",
         r#"
 struct App {};
-static exact::Task<std::string> start(App *, const std::string &source) {
+static exact::Task<std::string> start(App *, std::string source) {
     if (source == "task") (void)co_await exact::timeout(1000, exact::life::begin_background_task("sync"));
     if (source == "watch") (void)co_await exact::timeout(1000, exact::files::watch("/tmp/x"));
     if (source == "pick") (void)co_await exact::timeout(1000, exact::files::open_picked("tok", false));
@@ -247,7 +254,7 @@ static Task<std::string> close_it(socket::Socket *s) {
     co_return std::to_string(info.code);
 }
 static App *app_;
-static Task<std::string> start(App *app, const std::string &source) {
+static Task<std::string> start(App *app, std::string source) {
     app_ = app;
     if (source == "open") {
         app->s = co_await socket::connect("wss://a.test/live");

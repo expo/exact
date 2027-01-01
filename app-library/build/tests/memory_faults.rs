@@ -8,6 +8,13 @@ use std::{
     process::Command,
 };
 
+/// Apple's compiler has no leak detector.
+const ASAN_OPTIONS: &str = if cfg!(target_os = "linux") {
+    "detect_leaks=1:abort_on_error=1"
+} else {
+    "detect_leaks=0:abort_on_error=1"
+};
+
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -43,7 +50,7 @@ fn compile_and_run(
     );
 
     let out = Command::new(&bin_path)
-        .env("ASAN_OPTIONS", "detect_leaks=0:abort_on_error=1")
+        .env("ASAN_OPTIONS", ASAN_OPTIONS)
         .env("TSAN_OPTIONS", "halt_on_error=1")
         .output()
         .unwrap();
@@ -1215,5 +1222,72 @@ int main(void) {
         "c6_wasm_seq.c",
         src,
         "C6 exact_net_refuse_wasm_ reports item seq",
+    );
+}
+
+#[test]
+fn c_byte_samples_are_freed_once_read() {
+    let root = repo_root();
+    let src = r#"
+#include "exact_app.h"
+
+static void noop_wake(void *c, uint64_t o) { (void)c; (void)o; }
+static void no_app(void *app, exact_runtime *rt) { (void)app; (void)rt; }
+static void no_close(void *app) { (void)app; }
+
+static bool dispatch(void *app, exact_call *call, exact_str name, exact_val_r *args,
+                     const exact_view *views, size_t count) {
+    (void)app; (void)name; (void)args; (void)views; (void)count;
+    exact_stream_emit_bytes(call, (const uint8_t *)"sample", 6u);
+    exact_stream_emit_bytes(call, NULL, 0u);
+    exact_stream_emit_bytes(call, (const uint8_t *)"last", 4u);
+    return true;
+}
+
+int main(void) {
+    exact_host host = { 1u, NULL, noop_wake };
+    exact_hooks_ hooks = { 1u, no_app, no_close, dispatch, NULL };
+    void *rt = exact_rt_open_(&host, hooks);
+    exact_buf b;
+    exact_buf_init(&b);
+    exact_val_w_list(&b, 2u);
+    exact_val_w_list(&b, 2u);
+    exact_val_w_f64(&b, (double)EXACT_OPENED);
+    exact_val_w_bool(&b, false);
+    exact_val_w_list(&b, 5u);
+    exact_val_w_f64(&b, (double)EXACT_CALL);
+    exact_val_w_f64(&b, 7.0);
+    exact_val_w_cstr(&b, "samples");
+    exact_val_w_list(&b, 0u);
+    exact_val_w_list(&b, 0u);
+    exact_batch in = { { b.data, b.len }, NULL, 0u };
+    exact_batch out = { { NULL, 0u }, NULL, 0u };
+    if (exact_rt_turn_(rt, &in, &out) != 0) return 1;
+    if (out.view_count != 3u) return 2;
+    if (out.views[0].bytes.length != 6u || memcmp(out.views[0].bytes.data, "sample", 6u) != 0) return 3;
+    uint64_t handles[3];
+    for (size_t i = 0; i < 3u; i++) handles[i] = out.views[i].handle;
+    exact_rt_release_(rt);
+    for (size_t i = 0; i < 3u; i++) exact_drop_view_impl_(handles[i]);
+    exact_buf_free(&b);
+    exact_rt_close_(rt);
+    return 0;
+}
+"#;
+    compile_and_run(
+        "clang",
+        &[
+            "-std=c11",
+            "-fsanitize=address",
+            "-g",
+            "-Wno-unused-function",
+        ],
+        &[
+            root.join("app-library/abi/include"),
+            root.join("app-library/c"),
+        ],
+        "samples.c",
+        src,
+        "C byte samples",
     );
 }

@@ -194,7 +194,7 @@ extern fn exact_zig_answer_encoded(*Call, ?[*]const u8, usize) callconv(.c) void
 extern fn exact_zig_answer_table(*Call, TableRef) callconv(.c) void;
 extern fn exact_zig_fail(*Call, ?[*]const u8, usize, ?[*]const u8, usize) callconv(.c) void;
 extern fn exact_zig_table_from_view(*Runtime, View) callconv(.c) TableRef;
-extern fn exact_zig_table_from_bytes(?[*]const u8, usize, u64, usize, bool) callconv(.c) TableRef;
+extern fn exact_zig_table_alloc(usize, *const slab.SlabHeader, *[*]u8) callconv(.c) TableRef;
 extern fn exact_zig_table_from_direct(*const View, u64, usize, bool) callconv(.c) TableRef;
 extern fn exact_zig_table_into_direct_view(*TableRef, u64, usize, bool, *View) callconv(.c) bool;
 extern fn exact_zig_str_into_direct_view(?[*]const u8, usize, *View) callconv(.c) bool;
@@ -689,17 +689,12 @@ pub fn TableBuilder(comptime T: type) type {
         }
 
         pub fn finish(self: *Self) !Table(T) {
-            const meta = T.exact_table_meta;
-            const buf = try self.inner.finishBuf(allocator);
-            defer buf.release();
-            const r = exact_zig_table_from_bytes(
-                if (buf.bytes.len > 0) buf.bytes.ptr else null,
-                buf.bytes.len,
-                meta.schema_id,
-                meta.stride,
-                meta.has_null_mask,
-            );
-            if (r.owned == null and r.held == null) return error.InvalidTable;
+            defer self.inner.deinit();
+            const plan = try self.inner.layout();
+            var bytes: [*]u8 = undefined;
+            const r = exact_zig_table_alloc(plan.total, &plan.header, &bytes);
+            if (r.owned == null) return error.OutOfMemory;
+            self.inner.writeInto(plan.header, bytes[0..plan.total]);
             return .{ .ref = r };
         }
     };
