@@ -623,6 +623,7 @@ async fn use_links() {
     click("New", &["click", "1"]).await;
     Hand::opened("Note 2").await;
     click("Reuse", &["click", "1"]).await;
+    first.eventually(|window| window.is_active()).await;
     // A middle click that ends beside its link opens nothing.
     click("Plain", &["mousedown", "2"]).await;
     click("Both", &["mouseup", "2"]).await;
