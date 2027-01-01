@@ -25,7 +25,11 @@ internal object DataActorNative {
 }
 
 internal fun installDataActor(handle: Long, context: Context, waker: AuthFenceWaker, nowMs: Long) {
-    var http = if (APP_UPLOAD) appUploadClient(context) else AppHttpClient { context.flushSettings() }
+    var http = when {
+        APP_UPLOAD -> appUploadClient(context)
+        ROOT_SETTINGS -> AppHttpClient { context.flushSettings() }
+        else -> AppHttpClient()
+    }
     if (APP_DOWNLOAD) http = appDownloadClient(context, http)
     DataActorNative.install(handle, http, ActorSockets(), waker, nowMs)
 }

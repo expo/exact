@@ -513,7 +513,7 @@ A new price can arrive while a row is saved, and the saved rows stay after a res
 
 ### Keep a client on Android
 
-The [app for Linux](#keep-a-client-on-linux) runs unchanged in a development APK. Connect a device or start an emulator, and run `exact dev android` in the app's folder. The token stays in the app's private files under a key of the Android Keystore, so after a restart the app connects again without a new sign-in.
+The [price example for Linux](#keep-a-client-on-linux) without the collection runs unchanged in a development APK. Connect a device or start an emulator, and run `exact dev android` in the app's folder. The token stays in the app's private files under a key of the Android Keystore, so after a restart the app connects again without a new sign-in.
 
 To use a server on your computer, grant its loopback address, as in `net.fetch http://127.0.0.1:8787` and `net.websocket ws://127.0.0.1:8787`, and forward the port to the device:
 
@@ -525,7 +525,7 @@ adb reverse tcp:8787 tcp:8787
 - Android can cut the network of an app in the background, for example in [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby). The host sends a ping on a socket after 60 seconds of silence. Without a sign of life in the next 60 seconds, the socket fires `error` and `close` with code 1006. Connect again in `onclose`, as the example does. The server may not hear that the old connection ended, so let it drop connections that stay silent.
 - A `WebSocket` uses no proxy.
 - A source that `dataActor` names cannot call an operation of an app-owned `local/<slug>` module. The call fails and names the operation. Call it from Contract or from a function that `dataActor` does not name.
-- `exact check android` refuses `dataActor` with `--release` and beside `auth`, `delivery.json`, a collection, compiled code such as `app.rs`, or `rust.module`. The message names the one to remove.
+- `exact check android` refuses `dataActor` with `--release` and alongside `auth`, a collection, compiled code such as `app.rs`, `rust.module` or signed updates. For a variant such as `dev`, the check looks for `delivery.dev.json`. For the default build it looks for `delivery.json`.
 
 ### Keep a client on the web
 

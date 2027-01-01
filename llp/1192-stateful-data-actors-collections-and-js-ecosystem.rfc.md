@@ -36,28 +36,34 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 A development APK is compiled with the names of the retained sources. Calls
 wait until the launcher has given the session its HTTP client, its WebSocket
-client and a wake callback. One worker then runs calls, timers, iterator pulls,
-replies and socket events, one turn at a time.
+client and a wake callback. If the worker cannot start, the owner wakes and
+fails the calls already waiting. One worker runs calls, iterator pulls, replies
+and socket events. Between jobs it checks silent sockets and gives one due
+timer a turn, so a busy queue cannot starve either.
 The owner changes the reply queue on every navigation reset, before asking
 the engine to retry outstanding reads. A value already in the old queue
 cannot reach the next user. The worker retires the old realm before
 starting the next call. A reset or the end of the session cancels the requests from
 the owner's thread and closes the sockets with code 1000.
 
-Requests use the client of `exact:http`. Sockets use the WebSocket client of
+Each of up to eight HTTP requests uses a thread and the client of `exact:http`.
+A reset revokes the request immediately. A thread inside a system name lookup
+can exit only once the lookup returns. Sockets use the WebSocket client of
 compiled libraries, which asks Rust for the addresses to dial. Rust resolves the
 name and applies the address check of `exact:http` with the `net.websocket`
 grants, so the connection cannot follow a second lookup or a proxy elsewhere.
 At most one message of a socket waits for the worker. A socket that is silent
 for 60 seconds gets a ping, and ends when 60 more bring nothing. `exact:secrets`
-uses the Keystore store. Activity recreation for rotation is off, so the session
-and its actor outlive a rotation. An operation of an app-owned module fails with
-its name. The build refuses release APKs, installed hosts, `auth`, compiled app
-code and `rust.module` beside `dataActor`.
+encrypts each saved secret with a key from Android Keystore. Rotation keeps
+the activity, so the session and its actor survive. If an actor calls an
+app-owned module, the failure names the operation. Release APKs and installed
+hosts refuse `dataActor`. Development builds refuse it alongside `auth`,
+collections, compiled app code, `rust.module` and signed updates for the
+selected variant.
 
 Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
 through the Android session and inspect the deltas sent to the view with
-`RUSTFLAGS="--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library" cargo test -p exact-android --features data-actor --test all data_actor`.
+`RUSTFLAGS="--cfg exact_native --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_library" cargo test -p exact-android --features data-actor --lib --test all data_actor::`.
 
 #### One Apple actor per session between navigation resets
 
