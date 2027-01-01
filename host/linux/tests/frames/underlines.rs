@@ -158,3 +158,31 @@ fn seeded_a_caption_has_the_underline_of_its_button_and_of_the_boxes_around_it()
     );
     assert_eq!(found, []);
 }
+
+#[test]
+fn a_line_that_changes_on_a_box_changes_under_the_text_inside_it() {
+    let blue = underline("#0000ff", "9px");
+    for state in [
+        "text-decoration=(on ? \"underline #00ffff\" : \"underline #00ff00\") text-underline-offset=\"4px\"",
+        "text-decoration=\"underline #00ff00\" text-underline-offset=(on ? \"2px\" : \"4px\")",
+        "text-decoration=(on ? \"none\" : \"underline #00ff00\") text-underline-offset=\"4px\"",
+    ] {
+        let source = |on: bool| {
+            format!(
+                "component App\n  state on = {on}\n  action flip\n    on = true\n  view\n    column width=240 height=100 background-color=\"#ffffff\" color=\"#ff0000\" font-size=20 line-height=\"40px\"\n      column {state}\n        text \"HHH\" {blue}\n      button press=flip aria-label=\"Flip\" appearance=\"none\" width=40 height=20\n"
+            )
+        };
+        let open = |on| {
+            let mut frames = sized(&source(on), 240, 100, 1.).unwrap();
+            frames.advance(STEP).unwrap();
+            frames
+        };
+        let mut pressed = open(false);
+        let before = pressed.frame().pixels.to_vec();
+        pressed.press(5, 50).unwrap();
+        pressed.advance(STEP).unwrap();
+        let wanted = open(true).frame().pixels.to_vec();
+        assert_ne!(before, wanted, "{state}");
+        assert!(pressed.frame().pixels == wanted, "{state}");
+    }
+}
