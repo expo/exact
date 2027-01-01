@@ -1658,6 +1658,7 @@ dependencies = [
  "exact-delivery",
  "exact-engine-carrier",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",
@@ -1735,6 +1736,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
@@ -3619,6 +3621,7 @@ name = "exact-linux-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-auth-oauth",
  "exact-core-link",
  "exact-core-plan",
