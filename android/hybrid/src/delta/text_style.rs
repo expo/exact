@@ -147,8 +147,8 @@ impl Session {
             text_align |= 0x20;
         }
         let line_inks = sparse::line_inks(&self.snapshot, id, dark, &mut text_flags);
-        if let Some((.., again)) = line_inks {
-            text_align |= 0x10 | u8::from(again) << 3;
+        if let Some((.., start)) = line_inks {
+            text_align |= 0x10 | start;
         }
         push_u32(&mut buf, text_color_opt.unwrap_or(0));
         push_f32(&mut buf, font_size);
@@ -157,7 +157,7 @@ impl Session {
         // The alignment byte also has the place of the ellipsis, and announces an optional
         // spacing after the line limit. Bit 5 announces a language after the spacing, and bit 4
         // the look of the lines after the language. Bit 3 says that the text underlines again what
-        // a text around it underlines.
+        // a box around it underlines, and bit 2 that it is out of the flow of such a box.
         buf.push(text_align | (u8::from(spacing != 0.) << 7));
         // Bits 2 and 3 carry underline and line-through.
         buf.push(text_flags | (has_text_color << 4));

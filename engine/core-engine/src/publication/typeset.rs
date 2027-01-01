@@ -234,7 +234,7 @@ fn line_ink(
     let lines = u32::from(underline.is_some())
         | u32::from(through.is_some()) << 1
         | u32::from(offset.is_some()) << 2
-        | u32::from(style.underlines_again()) << 3;
+        | u32::from(style.underline_start()) << 3;
     if lines == 0 {
         return;
     }

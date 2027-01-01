@@ -18,10 +18,11 @@ internal const val LINE_INKS = true
  * The colours of the lines of a text, and how far the top of the underline is below the baseline, in dp. Zero is a line
  * in the colour of the letters. Their paint draws it, unless [offset] is a number: the paint has no place for one.
  * [again] is set where a text around this one has an underline too, and [around] has those underlines, outermost first.
+ * [apart] is set where this text is out of the flow of an underlined one, and shows only its own.
  */
 internal data class LineInks(
     val underline: Int, val through: Int, val offset: Float = Float.NaN, val again: Boolean = false,
-    val around: List<OuterLine> = emptyList(),
+    val around: List<OuterLine> = emptyList(), val apart: Boolean = false,
 ) {
     fun underlineInk(letters: Int) = if (underline == 0 && !offset.isNaN()) letters else underline
 }
@@ -41,10 +42,12 @@ internal val LineInks?.plain: Int
 internal fun LineInks?.underlineAt(font: Float, density: Float): Float =
     this?.offset?.takeIf { !it.isNaN() }?.let { it * density } ?: font
 
-/** Read what follows the language of a text. Bit 4 of the alignment announces it, and bit 3 is [LineInks.again]. */
+/** Read what follows the language of a text. Bit 4 of the alignment announces it, bit 3 is [LineInks.again] and bit 2 [LineInks.apart]. */
 internal fun SceneNode.readLineInks(buf: ByteBuffer) {
-    lineInks = if (textAlign and 0x10 != 0) LineInks(buf.int, buf.int, buf.float, textAlign and 8 != 0) else null
-    textAlign = textAlign and 7
+    lineInks = if (textAlign and 0x10 != 0) {
+        LineInks(buf.int, buf.int, buf.float, again = textAlign and 8 != 0, apart = textAlign and 4 != 0)
+    } else null
+    textAlign = textAlign and 3
 }
 
 private val SceneNode.underlined get() = textFlags and 4 != 0 || lineInks?.underlineInk(1).let { it != null && it != 0 }
@@ -75,7 +78,7 @@ private fun SceneState.underlinedAround(text: SceneNode): SceneNode? =
 /** The text whose underline [text] shows as its own. */
 internal fun SceneState.lineOwner(text: SceneNode): SceneNode {
     var owner = text
-    while (owner.lineInks?.again != true) owner = underlinedAround(owner) ?: break
+    while (owner.lineInks?.let { it.again || it.apart } != true) owner = underlinedAround(owner) ?: break
     return owner
 }
 

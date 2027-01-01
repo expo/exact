@@ -134,6 +134,9 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
 
 #[cfg(any(exact_typography, exact_decoration_ink))]
 const ANCESTOR_DECORATION: P = P(0x7ffc);
+/// In `ANCESTOR_DECORATION`: a box around this one underlines text, but not the text in this one.
+#[cfg(any(exact_typography, exact_decoration_ink))]
+const OUT_OF_UNDERLINE: u8 = 4;
 /// The colours of the underline and the line through a text, each from the box that draws the line.
 #[cfg(exact_decoration_ink)]
 pub(super) const LINE_INKS: [P; 2] = [P(0x7ffa), P(0x7ffb)];
@@ -316,7 +319,7 @@ impl ComputedStyle {
     /// The lines of this box and of those around it.
     pub fn effective_decoration(&self) -> u8 {
         #[cfg(any(exact_typography, exact_decoration_ink))]
-        return self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION);
+        return self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION) & 3;
         #[cfg(not(any(exact_typography, exact_decoration_ink)))]
         self.text_decoration_line()
     }
@@ -328,15 +331,18 @@ impl ComputedStyle {
             .into_iter()
             .chain([LINE_OFFSET])
             .any(|key| self.extension(key) != old.extension(key))
-            || self.underlines_again() != old.underlines_again()
+            || self.underline_start() != old.underline_start()
     }
 
-    /// Whether the box underlines text that a box around it underlines too.
-    pub fn underlines_again(&self) -> bool {
+    /// What the underline of this box does in a box that underlines text too: 1 if it lies over that
+    /// underline, and 2 if this box is out of the flow and shows its own alone.
+    pub fn underline_start(&self) -> u8 {
         #[cfg(exact_decoration_ink)]
-        return self.text_decoration_line() & self.text_keyword(ANCESTOR_DECORATION) & 1 != 0;
-        #[cfg(not(exact_decoration_ink))]
-        false
+        if self.text_decoration_line() & 1 != 0 {
+            let around = self.text_keyword(ANCESTOR_DECORATION);
+            return around & 1 | (around & OUT_OF_UNDERLINE) >> 1;
+        }
+        0
     }
 
     /// The box whose lines this one continues. A box out of the flow continues none (CSS Text
@@ -449,7 +455,7 @@ impl ComputedStyle {
         }
         #[cfg(any(exact_typography, exact_decoration_ink))]
         if self.effective_decoration() != other.effective_decoration()
-            || self.underlines_again() != other.underlines_again()
+            || self.underline_start() != other.underline_start()
         {
             return true;
         }
@@ -581,8 +587,14 @@ impl ComputedStyle {
             }
         }
         #[cfg(any(exact_typography, exact_decoration_ink))]
-        if parent_dec != 0 && self.decorating(Some(parent)).is_some() {
-            self.set_extension(ANCESTOR_DECORATION, V::Keyword(parent_dec.into()))?;
+        {
+            parent_dec &= 3;
+            if self.decorating(Some(parent)).is_none() {
+                parent_dec = (parent_dec & 1) * OUT_OF_UNDERLINE;
+            }
+            if parent_dec != 0 {
+                self.set_extension(ANCESTOR_DECORATION, V::Keyword(parent_dec.into()))?;
+            }
         }
         Ok(())
     }

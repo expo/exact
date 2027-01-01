@@ -138,20 +138,23 @@ pub(super) fn paragraph<'a>(
         paragraph.trim();
     }
     #[cfg(feature = "line-looks")]
-    if (paragraph.runs.iter())
-        .filter_map(|run| run.line_look.as_deref())
-        .any(|look| !look.underlines.is_empty())
-    {
-        for run in paragraph
-            .runs
-            .iter_mut()
-            .filter(|run| run.decoration & 1 != 0)
-        {
-            let look = run.line_look.get_or_insert_default();
-            look.take_underline(&mut run.decoration);
-        }
-    }
+    take_underlines(&mut paragraph.runs);
     Some(paragraph)
+}
+
+/// Where a host places an underline in one run, it places those of all.
+#[cfg(feature = "line-looks")]
+fn take_underlines(runs: &mut [Run]) {
+    let placed = (runs.iter())
+        .filter_map(|run| run.line_look.as_deref())
+        .any(|look| !look.underlines.is_empty());
+    for run in runs
+        .iter_mut()
+        .filter(|run| placed && run.decoration & 1 != 0)
+    {
+        let look = run.line_look.get_or_insert_default();
+        look.take_underline(&mut run.decoration);
+    }
 }
 
 /// The text of `id` as one run, when one of its lines has not the colour or the place that its
@@ -197,7 +200,7 @@ pub(super) fn captions(
         ink: Some(ink),
     };
     let mut start = 0;
-    let runs: Vec<_> = words::words(view.snapshot, id)
+    let mut runs: Vec<_> = words::words(view.snapshot, id)
         .map(|(node, part)| {
             // A space joins it to the next one.
             let bytes = start..(start + part.len() + 1).min(text.len());
@@ -216,6 +219,7 @@ pub(super) fn captions(
         })
         .filter(|run| !run.bytes.is_empty())
         .collect();
+    take_underlines(&mut runs);
     match runs.iter().any(|run| run.line_look.is_some()) {
         true => runs,
         false => Vec::new(),

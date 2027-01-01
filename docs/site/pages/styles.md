@@ -1131,7 +1131,9 @@ component Reply:
         text " again."
 ```
 
-iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box.
+iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+
+A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 

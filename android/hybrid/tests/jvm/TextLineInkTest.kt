@@ -76,6 +76,8 @@ object TextLineInkTest {
         same(LineInks(0, 0, 4f) to 2, apart to apart.plain, "a distance alone takes the underline from the letters")
         val again = read(0x1a, GREEN, 0)
         same(LineInks(GREEN, 0, again = true) to 2, again.lineInks to again.textAlign, "an underline over another")
+        val alone = read(0x16, GREEN, 0)
+        same(LineInks(GREEN, 0, apart = true) to 2, alone.lineInks to alone.textAlign, "an underline without the others")
         same(null, read(2).lineInks, "the colours leave with their declaration")
         same(listOf(3, 0, 2, 1), listOf(null, LineInks(1, 1), LineInks(1, 0), LineInks(0, 1)).map { it.plain }, "other lines")
     }
@@ -123,6 +125,9 @@ object TextLineInkTest {
         )
         val order = shown().filter { "70..90" in it }.map { it.substringBefore(' ') }
         same(listOf("green", "blue", "red"), order, "the outermost is the lowest")
+        val apart = text(36, "off", 4, LineInks(0, 0, apart = true))
+        apart.parentId = 32
+        same(36 to null, scene.lineOwner(apart).id to scene.outerLineOf(apart), "a text out of the flow starts again")
         // Without a colour, an outer line has that of the letters of its own text.
         paragraph.textColor = RED
         paragraph.textFlags = 20

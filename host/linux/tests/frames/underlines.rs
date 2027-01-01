@@ -248,3 +248,54 @@ fn seeded_a_button_with_the_look_of_the_host_shows_the_underline_around_it() {
         assert!(lowest(&lines(&view, 1.)[0]) > 30, "{view}");
     }
 }
+
+#[test]
+fn seeded_a_box_out_of_the_flow_shows_its_own_underline_alone() {
+    let green = underline("#00ff00", "4px");
+    let blue = underline("#0000ff", "9px");
+    for apart in [
+        format!("text \"HHHHH\" position=\"absolute\" {blue}\n"),
+        format!("column position=\"absolute\" {blue}:\n          text \"HHHHH\"\n"),
+    ] {
+        let inside = |line: &str| {
+            let column = format!("      column position=\"relative\" {line}:\n        {apart}");
+            lines(&column, 1.)
+        };
+        let [none, wanted] = inside("");
+        assert!(none.is_empty() && wanted.len() > 30, "{apart}");
+        assert_eq!(inside(&green), [none, wanted], "{apart}");
+    }
+}
+
+/// A line in the colour of the letters is as opaque as those of the box that draws it.
+#[test]
+fn seeded_the_line_of_a_box_has_the_opacity_of_the_letters_of_the_box() {
+    let shades = |ink: &str, own: &str| {
+        let text = format!("      text color=\"{ink}\" text-decoration=\"underline\" line-height=\"40px\":\n        text \"HHHHH\" color=\"#ff0000\" {own}\n");
+        let source = format!("component App\n  view\n    column width=240 height=100 background-color=\"#ffffff\" font-size=20\n{text}");
+        let mut frames = sized(&source, 240, 100, 1.).unwrap();
+        frames.advance(STEP).unwrap();
+        let frame = frames.frame();
+        // Red letters leave the red of a white ground as it is.
+        let red = (0..100).flat_map(|y| (0..240).map(move |x| (x, y)));
+        red.map(|(x, y)| pixel(&frame, x, y)[2]).min().unwrap()
+    };
+    for own in ["", "font-size=12"] {
+        assert_eq!(shades("transparent", own), 255, "{own}");
+        let half = shades("#00000080", own);
+        assert!((120..=135).contains(&half), "{half} {own}");
+    }
+}
+
+#[test]
+fn seeded_the_captions_of_one_button_stand_on_an_even_line() {
+    let rows = |size: u32| {
+        let button = format!("      column text-decoration=\"underline #00ff00\" font-size=20:\n        button appearance=\"auto\" width=200 height=44:\n          text \"HHH\"\n          text \"HHH\" font-size={size}\n");
+        let [green, _] = lines(&button, 1.25);
+        green
+            .iter()
+            .map(|at| at.1)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(rows(12).len(), 1, "{:?}", rows(12));
+}

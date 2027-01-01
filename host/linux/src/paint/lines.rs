@@ -116,10 +116,10 @@ impl Lined<'_> {
         let mut next = Some(id);
         let mut inside = true;
         while let Some(shown) = next {
-            // A row says that its box draws a line over another one. Without that, the line is the
-            // one of the parent, if that has any.
+            // A row says that its box draws a line over another one, or apart from it. Without that,
+            // the line is the one of the parent, if that has any.
             let mut owner = shown;
-            while self.row(owner).lines & 8 == 0 {
+            while self.row(owner).lines & (8 | 16) == 0 {
                 let Some(above) = parent(owner) else { break };
                 inside &= owner != self.node;
                 owner = above;
@@ -147,7 +147,8 @@ impl Lined<'_> {
             inside &= owner != self.node;
             next = parent(owner).filter(|_| self.row(owner).lines & 8 != 0);
         }
-        found.retain(|line| line.ink.is_none_or(|ink| ink & 255 != 0));
+        let letters = |line: &Underline| line.around.and_then(|around| around.letters);
+        found.retain(|line| line.ink.or(letters(line)).is_none_or(|ink| ink & 255 != 0));
         found
     }
 
@@ -173,9 +174,10 @@ impl Lined<'_> {
         }
         if lines & 1 != 0 {
             let size = self.face(id).map_or(0., |face| face.size);
+            let opacity = |ink: Option<u32>| ink.unwrap_or(255) & 255;
             let drawn = |line: &Underline| {
                 let letters = line.around.map_or(ink, |around| around.letters);
-                let alpha = letters.unwrap_or(255) & 255;
+                let alpha = opacity(letters);
                 let ink = line.ink.map_or(letters, |ink| Some(ink & !255 | alpha));
                 let size = line.around.map_or(size, |around| around.face.size);
                 (ink, line.offset, size)
@@ -186,7 +188,12 @@ impl Lined<'_> {
             match &found[..] {
                 [] => lines &= !1,
                 // The font places it.
-                [line] if drawn(line).1.is_none() && drawn(line).2 == size => {
+                [line]
+                    if drawn(line).1.is_none()
+                        && drawn(line).2 == size
+                        // Its line is as opaque as the letters of the run.
+                        && (line.ink.is_some() || opacity(drawn(line).0) == opacity(ink)) =>
+                {
                     look.inks[0] = line.ink.or(drawn(line).0.filter(|own| Some(*own) != ink));
                 }
                 _ => {
