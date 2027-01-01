@@ -950,7 +950,7 @@ fn a_shared_body_prints_each_number_as_its_literal() {
             &[-3.0, 0.0, 2.5, 1001.0],
         ),
         (
-            "orphans widows column-count",
+            "orphans widows",
             &[1.0, 12.0, 65535.0],
             &[-3.0, 0.0, 2.5, 65536.0],
         ),
