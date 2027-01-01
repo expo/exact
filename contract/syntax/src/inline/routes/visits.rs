@@ -39,6 +39,7 @@ pub(in crate::inline) fn visit_inputs(
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
+        let keyed = entry.starts_with(Node::USE_BINDER);
         let reads = r.request_reads();
         let mut pending: Vec<_> = reads.iter().map(|id| (id.clone(), None)).collect();
         let mut required = BTreeSet::new();
@@ -48,10 +49,14 @@ pub(in crate::inline) fn visit_inputs(
                 let input = name.split('#').next().unwrap();
                 super::SyntaxError {
                     id: "syntax-child-request-state",
-                    message: format!(
-                        "Route resource `{resource}` cannot read `{input}` {why}. \
+                    message: if keyed {
+                        format!("Keyed resource `{resource}` cannot read `{input}` {why}. Pass a value from outside the arm or initialize the input from a prop.")
+                    } else {
+                        format!(
+                            "Route resource `{resource}` cannot read `{input}` {why}. \
                          Pass a route parameter or move the source to the root."
-                    ),
+                        )
+                    },
                     span: r.span,
                 }
             };
@@ -78,7 +83,7 @@ pub(in crate::inline) fn visit_inputs(
                 }
                 continue;
             };
-            if owners[slot] == Owner::Root {
+            if owners[slot] == Owner::Root || (keyed && owners[slot] == Owner::Instance) {
                 continue;
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {

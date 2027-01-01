@@ -1,17 +1,12 @@
 //! Component-owned requests (LLP 1172.013 E9, LLP 1191 S4b).
 //!
-//! An explicitly keyed call keeps its tasks in the component frame.
-//! Each inlined use gets its own request and task rows at the root,
-//! renamed apart as its states are (`feed#3`), so
-//! two uses of one component never share a request, an answer or a pending
-//! send. A resource whose use sits under `if` arms or view `match` arms is
-//! gated on what shows them: hiding an arm unmounts the instance and lets
-//! its request go, and a reply to a request let go lands nowhere; showing
-//! the arm again asks afresh. The session owns accepted sends. The
-//! arm owns their result slots and handlers. A task under `if` and view
-//! `match` arms is gated on what shows them, as a resource is. Its timer
-//! fires outside every arm's frame, so the use's state lives in root slots
-//! the timer can write, and keeps its value while the arm is hidden.
+//! Each expanded use gets distinct request rows, named as its states are
+//! (`feed#3`). Hiding a use under `if` or view `match` arms retires its reads.
+//! The session keeps accepted sends. The arm owns their results and handlers.
+//!
+//! A keyed call mounts one row for its state, requests and timer frame.
+//! An unkeyed conditional task runs at the root while its arm is shown.
+//! Its state lives in root slots and keeps its value while the arm is hidden.
 //!
 //! Boot settlement asks a resource before the states of instances outside
 //! every region start (they may read what it settles): the states a
@@ -52,7 +47,7 @@ pub(super) fn inline_each(
     };
     let keyed_use = node.is_keyed_use();
     let tag = ctx.tag();
-    let list = subst_expr(list, subst);
+    let mut list = subst_expr(list, subst);
     let tabs = ctx.tabs;
     let mut source = &list;
     while let Expr::Call(name, args, _) = source {
@@ -69,7 +64,7 @@ pub(super) fn inline_each(
     if stack && ctx.declared_router.is_some() {
         ctx.tabs = false;
     }
-    let key = subst_expr(key, subst);
+    let mut key = subst_expr(key, subst);
     let mut index = index.clone();
     let receiver = ctx.fill.as_ref().is_some_and(|fill| fill.local_ids);
     let (capture, source) = if receiver {
@@ -89,13 +84,37 @@ pub(super) fn inline_each(
     } else {
         (None, None)
     };
-    let can_own = !keyed_use && ctx.gates.is_empty() && !ctx.row_blocked && vnext::mounts(body);
+    // A keyed call has one row while its arm shows and none while hidden.
+    // Removing the row retires the answer even if the next mount has the same key.
+    let mount = if keyed_use && !ctx.fixed_panel() {
+        placement(ctx, *span)
+    } else {
+        ctx.gates.is_empty().then_some(None)
+    };
+    let can_own = mount.is_some() && !ctx.row_blocked && vnext::mounts(body);
     if can_own {
+        let (items, by) = if keyed_use {
+            (
+                Expr::List(vec![key.clone()].into(), *span),
+                Expr::Ident(var.clone(), key.span()),
+            )
+        } else {
+            (list.clone(), key.clone())
+        };
+        let mut items = with_lets(items, &ctx.lets);
+        if let Some(Some(shown)) = mount {
+            items = Expr::Ternary(
+                Box::new(shown),
+                Box::new(items),
+                Box::new(Expr::List(Default::default(), *span)),
+                *span,
+            );
+        }
         ctx.row = Some(Box::new(Row {
             each: ResourceEach {
                 item: var.clone(),
-                list: with_lets(list.clone(), &ctx.lets),
-                key: Some(with_lets(key.clone(), &ctx.lets)),
+                list: items,
+                key: Some(with_lets(by, &ctx.lets)),
                 span: *span,
             },
             key: key.clone(),
@@ -121,6 +140,13 @@ pub(super) fn inline_each(
     }
     if can_own {
         index = ctx.row.take().and_then(|row| row.index);
+        // A request can read this mount's state before rendering the next
+        // turn. Give the mounted row the same item as the request family.
+        if keyed_use && index.is_some() {
+            let at = key.span();
+            list = Expr::List(vec![key].into(), *span);
+            key = Expr::Ident(var.clone(), at);
+        }
     }
     ctx.tabs = tabs;
     local_ids::bind_key(&mut body, capture);
@@ -186,9 +212,14 @@ impl Ctx<'_> {
     }
 
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
+        let whole = match self.gates.as_slice() {
+            [outer @ .., Gate::Keyed] => outer.iter().all(|g| matches!(g, Gate::Shown(_))),
+            [_] => c.tasks.is_empty(),
+            _ => false,
+        };
         self.row
             .as_deref_mut()
-            .filter(|_| self.gates.len() == 1 && !self.row_blocked && c.tasks.is_empty())
+            .filter(|_| whole && !self.row_blocked)
     }
 }
 
@@ -779,7 +810,7 @@ pub(super) fn lift(
         shown
     } else {
         let message = if keyed_mount(ctx) {
-            format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
+            format!("`{name}` cannot own a read here. Put `key=` on one call outside any loop or other keyed call and keep the reader mounted for that whole call.")
         } else if let Some(row) = ctx
             .row
             .as_ref()
@@ -812,16 +843,19 @@ pub(super) fn lift(
     if has_list {
         return None;
     }
-    // A state an arm instance owns, and a name a `match` arm binds, has no
-    // value at the root, where a resource's arguments and gate are read.
+    // The root can borrow inputs from the keyed row that asks, but cannot
+    // see other arms' state or a name bound by a `match` arm.
+    let keyed = row.is_some() && matches!(ctx.gates.last(), Some(Gate::Keyed));
     let mut framed: BTreeSet<String> = ctx
         .extra_states
         .iter()
-        .filter(|(_, owner, _)| matches!(owner, Owner::Arm { .. }))
+        .filter(|(_, owner, _)| {
+            matches!(owner, Owner::Arm { .. }) && !(keyed && *owner == state_owner)
+        })
         .map(|(b, _, _)| b.name.clone())
         .chain(ctx.binders.iter().cloned())
         .collect();
-    if matches!(state_owner, Owner::Arm { .. }) {
+    if !keyed && matches!(state_owner, Owner::Arm { .. }) {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());

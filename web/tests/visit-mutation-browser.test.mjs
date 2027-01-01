@@ -431,3 +431,91 @@ test('each screen save refreshes the injected list once', async () => {
     expect(calls).toEqual(['/notes', '/save', '/notes', '/save', '/notes']);
   });
 }, 30000);
+
+test('a keyed editor owns the draft, read and hint deadline', async () => {
+  await exerciseSource(editor('keyed'), [[], ['--dev']], async (page, {click, edit}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.addInitScript(() => {
+      // Let even a cancelled read deliver its response.
+      const fetch = window.fetch;
+      window.notes = [];
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://notes.example/')) return fetch(url, options);
+        return new Promise(resolve => notes.push({
+          path:new URL(url).pathname,
+          finish:(title, status) => resolve(Response.json({title}, {status})),
+        }));
+      };
+    });
+    await page.goto('https://app.test/');
+    const answer = (i, title, status = 200) =>
+      page.evaluate(args => notes[args.i].finish(args.title, args.status), {i, title, status});
+    const status = async text => expect(await page.getByTestId('status').textContent()).toBe(text);
+    const paths = () => page.evaluate(() => notes.map(n => n.path));
+    const reply = edit('Reply');
+    await click('A');
+    await reply.fill('draft');
+    await page.clock.runFor(500);
+    await click('A');
+    await status('draft||-|false');
+    expect(await paths()).toEqual(['/A']);
+    await page.clock.runFor(500);
+    await click('B');
+    expect(await reply.inputValue()).toBe('');
+    await reply.fill('different');
+    await page.clock.runFor(1000);
+    await click('A');
+    expect(await reply.inputValue()).toBe('');
+    expect(await paths()).toEqual(['/A', '/B', '/A']);
+    await reply.fill('fresh');
+    await answer(0, 'old');
+    await status('fresh||-|false');
+    await answer(2, 'new');
+    await status('fresh||new|false');
+    await answer(1, '', 500);
+    await page.clock.runFor(500);
+    await click('Rename');
+    await page.clock.runFor(2499);
+    await status('fresh||new|false');
+    await page.clock.runFor(1);
+    await status('fresh|second|new|false');
+    await click('B');
+    await page.clock.runFor(1000);
+    await click('Close');
+    expect(await reply.count()).toBe(0);
+    await click('B');
+    await answer(3, 'gone');
+    await page.clock.runFor(2000);
+    await status('||-|false');
+    await page.clock.runFor(1000);
+    await status('|second|-|false');
+    expect(await paths()).toEqual(['/A', '/B', '/A', '/B', '/B']);
+  });
+}, 30000);
+
+test('a keyed request takes the draft of the current mount', async () => {
+  const source = editor('keyed')
+    .replace('  task later mount:\n    after(3000, reveal)\n', '')
+    .replace('state reply = ""', 'state reply = id')
+    .replace('loadNote(id)', 'loadNote(reply)');
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    const paths = [];
+    await page.route('https://notes.example/**', route => {
+      const title = new URL(route.request().url()).pathname.slice(1);
+      paths.push(title);
+      return route.fulfill({json:{title}});
+    });
+    await page.goto('https://app.test/');
+    await click('A');
+    await show('A||A|false');
+    await edit('Reply').fill('draft');
+    await show('draft||draft|false');
+    await click('Rename');
+    await click('B');
+    await show('B||B|false');
+    await click('A');
+    await show('A||A|false');
+    expect(paths).toEqual(['A', 'draft', 'B', 'A']);
+  });
+}, 30000);
