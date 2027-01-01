@@ -20,6 +20,11 @@ pub fn build_public(
     if options.development || options.fragment.is_some() {
         return crate::usage("Use --request-server with a standalone web release");
     }
+    if options.app.to_str().is_none() || options.out.to_str().is_none() {
+        return crate::usage(
+            "Use UTF-8 paths for the app and output directories with --request-server",
+        );
+    }
     let mut census = Census::default();
     census.prepare_requests = Some(names(sources));
     crate::build_for(
@@ -137,9 +142,6 @@ impl Server {
                 "Deferred scalar regions have no reads to answer on a render=request route",
             ));
         }
-        if self.policies.is_empty() {
-            return Err(refuse("A request server needs a render=request route. It cannot render a render=cached route"));
-        }
         let unsupported = [
             (facts.replies.enabled(), "live Markdown or event streams"),
             (census.worlds.enabled(), "game surfaces"),
@@ -156,6 +158,9 @@ impl Server {
             if present {
                 return Err(refuse(&format!("--request-server cannot export {feature}")));
             }
+        }
+        if self.policies.is_empty() {
+            return Err(refuse("A request server needs a render=request route. It cannot render a render=cached route"));
         }
         if !self.interactive.values().any(|(_, shell)| shell.is_some()) {
             let reason = self
@@ -209,20 +214,17 @@ impl Server {
 }
 
 pub(crate) struct Staged {
-    path: std::path::PathBuf,
+    file: tempfile::TempPath,
+    path: String,
     sha256: String,
-    created: Option<tempfile::TempPath>,
 }
 
 impl Staged {
     pub(crate) fn publish(mut self, outcome: &mut exact_op::Outcome) {
-        if let Some(file) = &mut self.created {
-            file.disable_cleanup(true);
-        }
+        self.file.disable_cleanup(true);
         outcome.text += &format!(
             "\nPrivate request server {}\nSHA-256 {}",
-            self.path.display(),
-            self.sha256
+            self.path, self.sha256
         );
         outcome.result["request_server"] = json!({"path": self.path, "sha256": self.sha256});
     }
@@ -237,46 +239,28 @@ impl Archive {
         self.files.clone_from(files);
         let write = || -> io::Result<_> {
             let bytes = serde_json::to_vec(&self)?;
-            let sha256 = digest(&bytes);
-            let path = parent.join(format!("exact-request-{sha256}.json"));
-            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+            // Each build owns its file until the site is published. Identical releases can overlap.
+            let mut temp = tempfile::Builder::new()
+                .prefix("exact-request-")
+                .suffix(".json")
+                .tempfile_in(parent)?;
+            let path = temp
+                .path()
+                .to_str()
+                .ok_or_else(|| io::Error::other("the private file path is not UTF-8"))?
+                .to_owned();
             temp.write_all(&bytes)?;
-            let created = match temp.persist_noclobber(&path) {
-                Ok(_) => Some(tempfile::TempPath::try_from_path(&path)?),
-                Err(e)
-                    if e.error.kind() == io::ErrorKind::AlreadyExists
-                        && path.symlink_metadata()?.is_file() =>
-                {
-                    // Another site can still depend on this file if publication fails.
-                    let mut existing = fs::File::open(&path)?;
-                    let mut contents = Vec::new();
-                    existing.read_to_end(&mut contents)?;
-                    if contents != bytes {
-                        return Err(e.error);
-                    }
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        let mode = existing.metadata()?.permissions().mode();
-                        if mode & 0o077 != 0 {
-                            existing.set_permissions(fs::Permissions::from_mode(mode & 0o600))?;
-                        }
-                    }
-                    None
-                }
-                Err(e) => return Err(e.error),
-            };
             Ok(Staged {
+                file: temp.into_temp_path(),
                 path,
-                sha256,
-                created,
+                sha256: digest(&bytes),
             })
         };
         write().map_err(|e| {
             diagnostic::refusal(
                 diagnostic::IO,
                 format!("Cannot write the private request server: {e}"),
-                "Choose an output directory with a writable parent",
+                "Choose a UTF-8 output path with a writable parent",
             )
             .into()
         })

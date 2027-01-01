@@ -1052,9 +1052,109 @@ fn request_export_names_unsupported_features_before_publishing() {
     }
 }
 
+#[test]
+fn request_export_refuses_event_streams_without_markdown() {
+    // A router that replaces the page refuses streams before export sees them.
+    let source = r#"routes nav:
+  stock "/" render=build
+source updates() -> number:
+  url "https://shop.example/updates"
+component App:
+  state count = 0
+  resource shelf = updates()
+  action record:
+    count = shelf
+  view:
+    text count.toString()
+"#;
+    let manifest = json!({
+        "app":{"id":"dev.exact.web.export","name":"Export"},
+        "event_streams":{"shelf":{"on_event":"record"}}
+    });
+    let app = app_of(&manifest.to_string(), source, &[]);
+    let parent = tempfile::tempdir().unwrap();
+    let site = release_at(app.path(), parent.path().join("dist"));
+    let result = build_public(&site, None, &[]);
+    assert_ne!(result.exit_code, 0);
+    assert_eq!(
+        result.findings[0].message,
+        "--request-server cannot export live Markdown or event streams"
+    );
+    assert_eq!(parent.path().read_dir().unwrap().count(), 0);
+}
+
 #[cfg(unix)]
 #[test]
-fn request_export_rolls_back_a_new_private_file_and_preserves_a_reused_one() {
+fn request_export_refuses_non_utf8_paths_before_publishing() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let temp = tempfile::tempdir().unwrap();
+    let invalid = temp.path().join(OsStr::from_bytes(b"build-\xff"));
+    for site in [
+        release_at(app.path(), invalid.join("dist")),
+        release_at(app.path(), invalid.clone()),
+        release_at(&invalid, temp.path().join("dist")),
+    ] {
+        let result = build_public(&site, None, &["lookup"]);
+        assert_ne!(result.exit_code, 0);
+        assert_eq!(result.findings[0].id, "web.usage");
+        assert!(
+            result.findings[0].message.contains("UTF-8"),
+            "{:?}",
+            result.findings
+        );
+        assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn request_export_rollback_leaves_a_completed_sibling_loadable() {
+    use sha2::{Digest, Sha256};
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let parent = tempfile::tempdir().unwrap();
+    let site = |name: &str| release_at(app.path(), parent.path().join(name));
+    let first = site("blocked");
+    let second = site("dist");
+    std::os::unix::fs::symlink("absent", &first.out).unwrap();
+
+    // Pause the first build after staging its private file, before the directory rename.
+    let mut census = Census::default();
+    census.offline = true;
+    census.prepare_requests = Some(archive::names(&["lookup"]));
+    let prepared = crate::prepare_recorded(&first, &mut census).unwrap();
+    let digests = prepared
+        .files
+        .iter()
+        .map(|(name, data)| (name.clone(), format!("{:x}", Sha256::digest(data))))
+        .collect();
+    let archive = prepared
+        .server
+        .unwrap()
+        .archive(&census, &prepared.plan)
+        .unwrap();
+    let pending = archive.stage(parent.path(), &digests).unwrap();
+    let built = build_public(&second, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let error = output::publish_with_measure(&first.out, prepared.files, crate::Measure::RawOnly)
+        .err()
+        .unwrap();
+    assert!(
+        error.message.contains("publish staging directory"),
+        "{error:?}"
+    );
+    drop(pending);
+
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    seven(&load_public(&second.out, file, pin, &["lookup"]).unwrap());
+    assert_eq!(parent.path().read_dir().unwrap().count(), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn request_export_removes_only_its_own_private_file_on_failure() {
     use std::{
         fs,
         os::unix::fs::{symlink, PermissionsExt},
@@ -1092,12 +1192,15 @@ fn request_export_rolls_back_a_new_private_file_and_preserves_a_reused_one() {
     fs::set_permissions(private, fs::Permissions::from_mode(0o644)).unwrap();
     let again = publish("second");
     assert_eq!(again.exit_code, 0, "{:?}", again.findings);
+    let other = Path::new(again.result["request_server"]["path"].as_str().unwrap());
+    assert_ne!(other, private);
     assert_eq!(
-        again.result["request_server"],
-        built.result["request_server"]
+        again.result["request_server"]["sha256"],
+        built.result["request_server"]["sha256"]
     );
+    assert_eq!(fs::read(other).unwrap(), bytes);
     assert_eq!(
-        fs::metadata(private).unwrap().permissions().mode() & 0o777,
+        fs::metadata(other).unwrap().permissions().mode() & 0o777,
         0o600
     );
 }

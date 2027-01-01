@@ -937,7 +937,9 @@ exact build web --release --out dist --request-server --public-source lookup --j
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Copy `dist` and the file at `result.request_server.path` to the host. Serve only `dist`. Keep the file
+Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
+`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
+`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
 private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
 someone who replaces it change the list of public sources too.
