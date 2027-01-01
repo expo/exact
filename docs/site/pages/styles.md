@@ -932,7 +932,7 @@ On Android, iOS and macOS, you can write `field-sizing="fixed"` on the search in
 
 On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
-On Android, use a whole number from 1 to 127 on a text input or textarea. With `field-sizing="content"`, an empty textarea or vertical input wraps the hint at its own size and keeps room for at least one line of entered text. Here the hint stays at 16dp when the reader changes the body size. Type to size the field from the entered text. Clear it to size it from the hint again.
+On Android, use a whole number from 1 to 127 on a text input or textarea. With `field-sizing="content"`, an empty textarea or vertical input wraps the hint at its own size and keeps room for at least one line of entered text. A unitless `line-height` multiplies the hint’s size. A length such as `"24px"` sets the same line height for both. Here the hint stays at 16dp when the reader changes the body size and uses the line height ratio of `-exact-body`. Type to size the field from the entered text. Clear it to size it from the hint again.
 
 ```contract
 component App:

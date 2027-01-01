@@ -716,6 +716,10 @@ fn android_accepts_fixed_hint_sizes_for_text_editors() {
         ("input", "0"),
         ("input", "128"),
         ("input", "12.5"),
+        (
+            r#"textarea field-sizing="content" bind=draft"#,
+            "(on ? 12 : 16)",
+        ),
         ("input", r#""1rem""#),
     ] {
         let errors = check(tag, size).err().unwrap();

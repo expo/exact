@@ -123,6 +123,32 @@ fn content_sizing_refuses_fields_without_a_controlled_multiline_edit() {
 
 #[test]
 fn growing_hint_uses_its_own_lines_but_keeps_room_for_the_caret() {
+    struct Editor;
+    impl exact_engine_api::StyledPlatform for Editor {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+            host(VIEWPORT).platform.measure(r)
+        }
+
+        fn measure_single_line_field(
+            &self,
+            r: &exact_scene::text::Measurement<'_>,
+        ) -> exact_engine_api::Metrics {
+            panic!(
+                "a vertical editor needs multiline metrics for {:?}",
+                r.runs[0].text
+            )
+        }
+
+        fn measure_field(
+            &self,
+            r: &exact_scene::text::Measurement<'_>,
+        ) -> exact_engine_api::Metrics {
+            if r.runs[0].text == "\u{200b}" {
+                assert!(matches!(r.width, exact_scene::text::AxisOffer::Definite(_)));
+            }
+            self.measure(r)
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     for tag in ["textarea", r#"input -exact-text-axis="vertical""#] {
@@ -150,6 +176,7 @@ fn growing_hint_uses_its_own_lines_but_keeps_room_for_the_caret() {
             };
             let mut inputs = host(viewport(20.));
             inputs.column = exact_core_plan::StyleColumn::Ios;
+            inputs.platform = Box::new(Editor);
             let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
             engine.open("/").unwrap();
             let mut scene = Snapshot::default();

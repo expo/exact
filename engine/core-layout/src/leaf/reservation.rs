@@ -8,7 +8,7 @@ pub(super) struct LeafExtras {
         exact_native,
         any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
     ))]
-    pub(super) hint_size: Option<u8>,
+    pub(super) hint: Option<(u8, exact_core::style_ir::named::FontStart)>,
     pub(super) reservation: Option<Rc<str>>,
     pub(super) natural: Option<(f32, f32)>,
     pub(super) native_baseline: Option<LayoutUnit>,
@@ -137,10 +137,11 @@ impl CoreLeaf {
             exact_native,
             any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
         ))]
-        if self.extras.as_ref().is_some_and(|e| e.hint_size.is_some()) {
+        if self.extras.as_ref().is_some_and(|e| e.hint.is_some()) {
             self.asked.host.set(self.asked.host.get() + 1);
+            // A definite offer selects the editor's line metrics. The caret has zero width.
             let (line, _) = measurer
-                .unwrapped(
+                .receipt(
                     "\u{200b}",
                     MeasureFont {
                         size: self.font,
@@ -314,7 +315,7 @@ impl crate::CoreLayoutDriver {
             }
             Some(reservation.unwrap_or_default())
         } else {
-            reservation
+            reservation.filter(|text| !editor || !text.is_empty())
         };
         let current = self.reservations.get(&id);
         let same = current.map(|s| s.text.as_ref()) == reservation;

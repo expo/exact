@@ -211,12 +211,6 @@ impl FontSize {
         self.leading_bits = start.line_height(points).map_or(u32::MAX, f32::to_bits);
         self
     }
-    /// A hint uses the line spacing already resolved for the editor.
-    pub fn at_hint_size(mut self, points: u8) -> Self {
-        self.units = i32::from(points) * 64;
-        self.point_bits = f32::from(points).to_bits();
-        self
-    }
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
