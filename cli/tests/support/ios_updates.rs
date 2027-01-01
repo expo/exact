@@ -910,4 +910,25 @@ export async function label() { return String(cost() + (await fetch("https://api
             }
         }
     }
+
+    // Even a plan without calls can ship a module that imports the library.
+    record.compiled_sources = None;
+    record.direct_functions = None;
+    record.app_http = Some(true);
+    let raw = serde_json::to_vec(&record).unwrap();
+    let empty = "component App:\n  view:\n    column:\n      text \"Ready\"\n";
+    let files = [
+        ("app.contract", empty.as_bytes()),
+        ("app.rs", library.as_slice()),
+        ("app.ibc", &bytes),
+    ];
+    let next = contract::compile(empty).unwrap().encode();
+    let assets = [prior[0], ("hello.plan", &next), prior[2]];
+    let pair = signed(&f, boot, &prior, &assets);
+    for out in [check(&pair, Some(&raw)), source_check(&raw, boot, &files)] {
+        assert_eq!(
+            out.result["ios_compiled"]["status"], "not checked",
+            "{out:?}"
+        );
+    }
 }
