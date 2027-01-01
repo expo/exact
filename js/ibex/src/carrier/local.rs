@@ -502,6 +502,10 @@ impl Host {
                 None => &bytes,
             };
             let v = Value::from_bytes(value).map_err(|e| Self::unavailable(e.to_string()))?;
+            // An empty list ends the iterator without a subsequent close request.
+            if matches!(&v, Value::List(items) if items.is_empty()) {
+                self.streams.retain(|_, reading| reading.asked != id);
+            }
             to_json(&v, &shape).map_err(Self::unavailable)
         });
         self.response = Some(match payload {
@@ -1284,6 +1288,24 @@ mod tests {
         let config = EngineConfig::default();
         let carrier = IbexAppCarrier::from_plan(b.finish().unwrap(), ibc, config).unwrap();
         let carrier = carrier.with_local_streams();
+        let host = Host::open(&carrier).unwrap();
+        let mut host = host.borrow_mut();
+        let open = host
+            .request("@stream local/probe#wait", "{}")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(host.streams.contains_key(&open));
+        host.complete(open, Ok(Value::list(vec![Value::Number(1.)]).to_bytes()))
+            .unwrap();
+        let next = host
+            .request(NEXT, &open.to_string())
+            .unwrap()
+            .parse()
+            .unwrap();
+        host.complete(next, Ok(Value::list(vec![]).to_bytes()))
+            .unwrap();
+        assert!(!host.streams.contains_key(&open));
         let sent = |n: f64| Ok(Value::list(vec![Value::Number(n)]).to_bytes());
 
         let (mut call, first) = start_pending(&carrier, 1.);

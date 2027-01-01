@@ -116,8 +116,11 @@ Android supports a session actor alongside a device collection. Each module
 stream keeps one Kotlin ticket across pulls. The opening turn
 identifies the calls that can own it (LLP 1172.008.003 D3). The last caller
 leaving, a loop closing or a realm ending retires that ticket. A pull carries
-the next promise on the same ticket and admits one sample. Sign-out ends the
-client without retrying its reads, including when a token refresh fails.
+the next promise on the same ticket and admits one sample. If the provider
+ends or fails between pulls, the next pull receives that outcome. When the
+last caller leaves, the worker rejects any pending pull so the loop can run
+its cleanup. A successful sign-out or a refused token refresh ends the
+client without retrying its reads. A cancelled sign-out leaves it running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

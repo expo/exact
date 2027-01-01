@@ -126,6 +126,35 @@ fn unavailable() -> Reply {
     Reply::Called(Err(failed(None)))
 }
 
+#[cfg(feature = "data-actor")]
+fn signed_out(plan: &exact_plan::Plan, reply: &Reply) -> bool {
+    use exact_plan::Value;
+    let Reply::Called(Ok(bytes)) = reply else {
+        return false;
+    };
+    let Ok(Value::Record(values)) = Value::from_bytes(bytes) else {
+        return false;
+    };
+    let Some(source) = plan
+        .sources
+        .iter()
+        .find(|s| plan.str(s.name) == "exactSignOut")
+    else {
+        return false;
+    };
+    // The app chooses which outcome fields to expose. A cancelled sign-out
+    // has a message and is retryable even if it omits both ok and code.
+    let field = |name| values.get(plan.field_index(source.ty, name)?);
+    if let Some(ok) = field("ok") {
+        return *ok == Value::Bool(true);
+    }
+    if let Some(code) = field("code") {
+        return code.as_str() == Some("signed_out");
+    }
+    field("retryable") != Some(&Value::Bool(true))
+        && field("message").is_none_or(|v| v.as_str() == Some(""))
+}
+
 /// The app reads `code` from the failure, or `error` without one. A reason can follow the code
 /// after a space.
 fn failed(failure: Option<&str>) -> CallFailure {
@@ -778,7 +807,8 @@ impl Session {
             return Some(Verdict::Accepted);
         }
         #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
-        if READERS {
+        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        {
             if let Some(actor) = &mut self.data_actor {
                 if actor.awaits(&self.engine, id) {
                     return actor.sample(&mut self.engine, id, sequence, bytes);
@@ -862,9 +892,8 @@ impl Session {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
                 let result = match bytes {
-                    Ok(_) if READERS && actor.reading(id) => {
-                        Ok(exact_plan::Value::list(vec![]).to_bytes())
-                    }
+                    #[cfg(any(not(exact_core_product), exact_script_streams))]
+                    Ok(_) if actor.reading(id) => Ok(exact_plan::Value::list(vec![]).to_bytes()),
                     Ok(reply) if reply.is_empty() => {
                         Err(failed(Some("targetGone the screen that asked has gone")))
                     }
@@ -958,7 +987,11 @@ impl Session {
         // Each reply can start a request in its own `then` action, even when
         // another sign-in or sign-out is already waiting.
         let changed = matches!(kind, Kind::AccountChange | Kind::SignOut);
-        if kind == Kind::SignOut && matches!(&reply, Reply::Called(Ok(_))) {
+        #[cfg(feature = "data-actor")]
+        if kind == Kind::SignOut
+            && self.data_actor.is_some()
+            && signed_out(self.engine.plan(), &reply)
+        {
             self.end_account_client();
         }
         if changed && self.engine.account_seal().is_some() {

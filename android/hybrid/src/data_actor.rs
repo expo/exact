@@ -83,7 +83,9 @@ enum Event {
 }
 
 #[cfg(not(exact_no_actor_modules))]
+#[cfg(any(not(exact_core_product), exact_script_streams))]
 struct Reader {
+    terminal: Option<Result<Vec<u8>, CallFailure>>,
     open: u64,
     sequence: u64,
     callers: Vec<u64>,
@@ -93,8 +95,31 @@ struct Reader {
 struct ModuleTicket {
     // A Kotlin lease survives between pulls, when no promise needs a reply.
     operation: Option<ActorOperation>,
+    #[cfg(any(not(exact_core_product), exact_script_streams))]
     reader: Option<Box<Reader>>,
     realm: u64,
+}
+
+#[cfg(all(
+    not(exact_no_actor_modules),
+    exact_core_product,
+    not(exact_script_streams)
+))]
+const _: () =
+    assert!(std::mem::size_of::<ModuleTicket>() == std::mem::size_of::<(ActorOperation, u64)>());
+
+#[cfg(all(
+    not(exact_no_actor_modules),
+    any(not(exact_core_product), exact_script_streams)
+))]
+fn cancel_read(operation: ActorOperation) -> Job {
+    Job::Completed(
+        operation,
+        Err(CallFailure::new(
+            CallFailureKind::Unavailable,
+            "[js:retired]",
+        )),
+    )
 }
 
 struct Pending {
@@ -202,6 +227,46 @@ struct Worker {
 }
 
 impl Worker {
+    #[cfg(all(
+        not(exact_no_actor_modules),
+        any(not(exact_core_product), exact_script_streams)
+    ))]
+    fn advance_reader(
+        &mut self,
+        ticket: ModuleTicket,
+        request: &LocalRequest,
+        calls: &mut LocalCalls,
+        revoked: &mut Vec<u64>,
+    ) {
+        let Some(open) = crate::local_calls::reader_number(request) else {
+            return;
+        };
+        let close = request.operation == exact_js_ibex::carrier::CLOSE;
+        let Some((&id, current)) = self.operations.iter_mut().find(|(_, t)| {
+            t.realm == ticket.realm && t.reader.as_ref().is_some_and(|r| r.open == open)
+        }) else {
+            // The last caller can leave while the worker processes a sample.
+            if !close {
+                if let Some(operation) = ticket.operation {
+                    let _ = self.jobs.send(cancel_read(operation));
+                }
+            }
+            return;
+        };
+        if close {
+            self.operations.remove(&id);
+            revoked.push(id);
+        } else if let Some(result) = current.reader.as_mut().and_then(|r| r.terminal.take()) {
+            self.operations.remove(&id);
+            if let Some(operation) = ticket.operation {
+                let _ = self.jobs.send(Job::Completed(operation, result));
+            }
+        } else {
+            current.operation = ticket.operation;
+            calls.pull_reader(id);
+        }
+    }
+
     fn start(&mut self, host: &Host, spawn: impl FnOnce(&Self, Idle) -> std::io::Result<()>) {
         if let Some(idle) = self.idle.take() {
             // Calls queued before the host had a network already sent their jobs.
@@ -431,7 +496,8 @@ impl Actor {
             false
         });
         #[cfg(not(exact_no_actor_modules))]
-        if crate::local_calls::READERS {
+        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        {
             worker.operations.retain(|id, ticket| {
                 if let Some(reader) = &ticket.reader {
                     if !reader
@@ -439,6 +505,9 @@ impl Actor {
                         .iter()
                         .any(|id| worker.pending.contains_key(id))
                     {
+                        if let Some(operation) = ticket.operation.take() {
+                            disconnected |= worker.jobs.send(cancel_read(operation)).is_err();
+                        }
                         self.revoked.push(*id);
                         return false;
                     }
@@ -480,34 +549,20 @@ impl Actor {
                 }
                 #[cfg(not(exact_no_actor_modules))]
                 Event::Request(ticket, request, activation) => {
-                    use exact_js_ibex::carrier::{CLOSE, NEXT};
-                    if crate::local_calls::READERS
-                        && matches!(request.operation.as_str(), NEXT | CLOSE)
+                    #[cfg(any(not(exact_core_product), exact_script_streams))]
                     {
-                        let Some(open) = crate::local_calls::reader_number(&request) else {
+                        use exact_js_ibex::carrier::{CLOSE, NEXT};
+                        if matches!(request.operation.as_str(), NEXT | CLOSE) {
+                            worker.advance_reader(ticket, &request, _calls, &mut self.revoked);
                             continue;
-                        };
-                        let Some((&id, current)) = worker.operations.iter_mut().find(|(_, t)| {
-                            t.realm == ticket.realm
-                                && t.reader.as_ref().is_some_and(|r| r.open == open)
-                        }) else {
-                            continue;
-                        };
-                        if request.operation == CLOSE {
-                            worker.operations.remove(&id);
-                            self.revoked.push(id);
-                        } else {
-                            current.operation = ticket.operation;
-                            _calls.pull_reader(id);
                         }
-                        continue;
-                    }
-                    // The loop can close in the turn that opened it. No caller remains
-                    // in that case and Kotlin must never start the provider.
-                    if ticket.reader.is_none()
-                        && crate::local_calls::opens_stream(engine.plan(), &request)
-                    {
-                        continue;
+                        // The loop can close in the turn that opened it. No caller remains
+                        // in that case and Kotlin must never start the provider.
+                        if ticket.reader.is_none()
+                            && crate::local_calls::opens_stream(engine.plan(), &request)
+                        {
+                            continue;
+                        }
                     }
                     let id = _calls.queue(
                         &request.package,
@@ -609,6 +664,7 @@ impl Actor {
         true
     }
 
+    #[cfg(any(not(exact_core_product), exact_script_streams))]
     pub(crate) fn reading(&self, id: u64) -> bool {
         self.worker
             .as_ref()
@@ -616,6 +672,7 @@ impl Actor {
             .is_some_and(|t| t.reader.is_some())
     }
 
+    #[cfg(any(not(exact_core_product), exact_script_streams))]
     pub(crate) fn sample(
         &mut self,
         engine: &mut CoreEngine,
@@ -652,6 +709,20 @@ impl Actor {
         let Some(worker) = &mut self.worker else {
             return false;
         };
+        // A provider may finish while the script still holds its last sample.
+        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        if let Some(call) = worker.operations.get_mut(&ticket) {
+            if call.operation.is_none() {
+                let Some(reader) = &mut call.reader else {
+                    return false;
+                };
+                if reader.terminal.is_some() {
+                    return false;
+                }
+                reader.terminal = Some(result);
+                return true;
+            }
+        }
         let Some(call) = worker.operations.remove(&ticket) else {
             return false;
         };
@@ -722,7 +793,7 @@ impl ModuleRequests {
 
     fn finish_turn(
         &mut self,
-        calls: &BTreeMap<u64, u64>,
+        _calls: &BTreeMap<u64, u64>,
         vm: &mut IbexActorRuntime,
         activation: u64,
         batch: &mut Vec<Event>,
@@ -734,24 +805,31 @@ impl ModuleRequests {
         self.check_realm(vm, batch);
         for (operation, request) in vm.take_requests() {
             self.issued_by.get_or_insert_with(|| vm.instance());
-            let mut reader = None;
-            let mut press = if request.before_wait { activation } else { 0 };
-            if crate::local_calls::READERS {
+
+            let press = if request.before_wait { activation } else { 0 };
+            #[cfg(any(not(exact_core_product), exact_script_streams))]
+            let (reader, press) = {
                 let callers = vm.stream_callers(&operation);
                 if !callers.is_empty() {
-                    press = u64::MAX;
-                    reader = Some(Box::new(Reader {
-                        open: request.id,
-                        sequence: 0,
-                        callers: callers
-                            .iter()
-                            .filter_map(|t| calls.get(&t.id).copied())
-                            .collect(),
-                    }));
+                    (
+                        Some(Box::new(Reader {
+                            terminal: None,
+                            open: request.id,
+                            sequence: 0,
+                            callers: callers
+                                .iter()
+                                .filter_map(|t| _calls.get(&t.id).copied())
+                                .collect(),
+                        })),
+                        u64::MAX,
+                    )
+                } else {
+                    (None, press)
                 }
-            }
+            };
             let ticket = ModuleTicket {
                 operation: Some(operation),
+                #[cfg(any(not(exact_core_product), exact_script_streams))]
                 reader,
                 realm: self.realm.load(Ordering::Relaxed),
             };
