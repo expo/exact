@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-2/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-3/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -108,6 +108,8 @@ pub(crate) struct Archive {
     show_shortcuts: bool,
     fonts: bool,
     icons: BTreeSet<String>,
+    atom_texts: BTreeSet<usize>,
+    field_press: bool,
     frame_sizing: crate::preview::FrameSizing,
     asset_urls: BTreeMap<String, String>,
     asset_dims: BTreeMap<String, (u32, u32)>,
@@ -134,6 +136,11 @@ impl Server {
     // Source preparation can report a refusal on the individual request. A deployment
     // must discover a mismatched document before it starts serving any of the routes.
     fn check_documents(&self) -> Result<(), String> {
+        if self.policies.is_empty() {
+            return Err(
+                "A request server needs a render=request route. Serve render=cached pages from the publication.".into(),
+            );
+        }
         for route in self.policies.keys() {
             match self.interactive.get(route) {
                 Some((Policy::Shell, _)) | Some((Policy::Render(..), Some(_))) => {}
@@ -149,30 +156,119 @@ impl Server {
         census: &Census,
         plan: &[u8],
     ) -> Result<Box<Archive>, Box<Diagnostic>> {
-        let facts = (self.recipe.facts)();
+        use crate::{live_replies::Replies, plan::Facts};
+
+        // The worker snapshots also contain caches and browser output. Destructure them
+        // exhaustively so a new field needs a decision here before a release can ship.
+        macro_rules! inputs {
+            ($ty:ident { $($input:ident),* } omit { $($other:ident),* } tests { $($test:ident),* }) => {
+                $ty {
+                    $($input,)*
+                    $($other: _,)*
+                    $(#[cfg(test)] $test: _,)*
+                }
+            };
+        }
+
+        let inputs!(Facts {
+            replies, drawings, app_module, kept_pictures, release_single_session
+        } omit {
+            // Shared with the census or already captured by the server and its pages.
+            worlds, tooltips, mounted_refs, shortcuts, modules, motion, media, tab_keys,
+            route_options, app_id, asset_dims, asset_urls, templates, data_symbols,
+            // Inactive for a standalone release.
+            development, test_hooks, embedded_faces,
+            // Recomputed from the plan and the view, or used only to emit browser code.
+            anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
+            app_mutations, web_tools, id_declarations, svg_definitions, grouped_parts,
+            argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
+            slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
+            scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
+            option_lines, formats, adoption, viewport_bake, derive_cache, styles,
+            snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,
+            list_maximum, scalar_decoder, array_decoder, flat_view, open_row_edits, index_reads,
+            parent_keys, kept_site, outer_item_reads, route_inputs, view_each, multiple_lists,
+            inline_arms, each_prefix, indexed_lists, viewport_lists, compared_rows,
+            display_rows, filtered_rows, range_selection, fixed_text_range, fixed_buttons,
+            range_prior, filtered_text, covered_regions, route_blur, leaving, cache_journal,
+            binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
+            binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
+            keeps_records, passive_lists, hatch_bindings, derive_functions, shared_derives,
+            shared_fns, shared_lists, printed_fns, action_functions, view, name_guards,
+            route_handlers, excluded_def_arms, route_arms, late_popovers, undrawn_routes,
+            route_selections, cold_region, route_href, fragment_href, route_encode,
+            embed_non_doc, href_writes, reached, local_slots, conditional_mutations, writable,
+            changing_slots, delayed_slots, length_stops, color_literals, fixed_values, bodies,
+            scalar_derives, slot_reads, derive_checks, validation_writes, guarded,
+            artwork_guarded, finite_writes, effects, commands, controlled, direct_form,
+            login_forms, scalar_fallback, mouse_record, mouse_offsets, derive_transaction,
+            dynamic_setter, changing_mode, mode_literals, mode_tuples, window_pins,
+            list_windows, window_regions, outlet_key, ink_boundaries, local_actions,
+            mounted_turn, live_length, dead_length_arms, height_drag, disabled_fieldsets,
+            has_press_haptic, emitted_press_haptic, transition_css, local_insets,
+            container_units, action_bodies, multiple_handlers, transactional, keyed_resources,
+            input_gates, bound_split, split_navigation, joined, keyed_stack, keys_match,
+            has_tabpanel, page_in_flow, pane_frames, covering_css, route_ops, scroll_retention,
+            indexed, url_input, viewport_reads, wake_door, tx_split, variable_address,
+            scroll_keys, keeps_static, tx_constant_derives, image_sources, live_images
+        } tests {
+            inline_finite_conditions_seed, route_index_work, scan_route_patterns,
+            publication_work
+        }) = (self.recipe.facts)();
+        let inputs!(Census {
+            prepare_requests, worlds, tooltips, shortcuts, modules, motion, media, frame_sizing,
+            split_regions, tx_split, sdui_document, data_regions, keeps_early, route_launch,
+            app_id, mounted_refs, webpage_origin, scheme_cookie, css_sheet, mixed
+        } omit {
+            // Already captured by the server and its pages.
+            title, lang, pointer, edit_scheme, control_paint, control_aliases, tab_keys,
+            // The published scripts own storage, binding code and split loaders.
+            settings, restored, length_stops, literal_regions, shell_entry, shared_region_url,
+            deferred_route_hrefs,
+            // Inactive for a standalone release or refused by admission.
+            agent_manifest, test_hooks, development, session_selection, web_auth, embed,
+            fragment,
+            // Compiler state, per-view outputs and flags set by the request renderer.
+            compile_session, offline, test_plan, drawings, surfaces, press_rules,
+            layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
+            view_outlet, emitted_component_defs, preemitted_arms, member_tables,
+            region_view_code, row_markup, row_tables, covered, events_multiple, list_windows,
+            activation_cache, regions, weight_waived, map_in_head, dev_split, kept_split,
+            shell_codec, cooperative_boot, cold_documents, shared_log, own_scripts,
+            route_targets, route_selectors, region_template, defer_art, defer_route_links,
+            boots, defer_cover, markup_only, request_placement, answered, pattern_cover,
+            emitted_live, local_turn, image_requests, refusals, native, fragment_mode, sites,
+            selections, inspector, inspector_documents, styles, root_height, local_insets,
+            sides, unreachable_destructive, mounted_shadows, literal_window, css_sheet_used,
+            inline_ground, mode_css, ink_order, mode_children, edit_mode_css, edit_sheets,
+            paired_documents, edit_only, check_only, dev_previews, jobs, outer_fit,
+            keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
+            asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
+            emitted, document_handlers
+        } tests {
+            publication_work, scan_route_patterns, asset_work, omit, first_expression_refusal,
+            omitted_records, seed_release_omissions, route_cases
+        }) = census;
         let refuse = |why: &str| {
             diagnostic::unsupported(why, "Serve the published page without --request-server")
         };
-        if census.split_regions {
+        if *split_regions {
             return Err(refuse(
                 "Deferred scalar regions have no reads to answer on a render=request route",
             ));
         }
         let unsupported = [
-            (facts.replies.has_streams(), "event streams"),
-            (facts.replies.atoms, "text fields with atoms"),
-            (facts.replies.reads(), "live Markdown"),
-            (census.sdui_document, "server-driven surfaces"),
-            (census.worlds.enabled(), "game surfaces"),
-            (facts.drawings.enabled(), "drawing surfaces"),
+            (replies.has_streams(), "event streams"),
+            (replies.atoms, "text fields with atoms"),
+            (replies.reads(), "live Markdown"),
+            (*sdui_document, "server-driven surfaces"),
+            (worlds.enabled(), "game surfaces"),
+            (drawings.enabled(), "drawing surfaces"),
         ];
         for (present, feature) in unsupported {
             if present {
                 return Err(refuse(&format!("--request-server cannot export {feature}")));
             }
-        }
-        if self.policies.is_empty() {
-            return Err(refuse("A request server needs a render=request route. It cannot render a render=cached route"));
         }
         self.check_documents().map_err(|why| refuse(&why))?;
         if !self.interactive.values().any(|(_, shell)| shell.is_some()) {
@@ -180,35 +276,55 @@ impl Server {
                 "No render=request route can take an answer from the server",
             ));
         }
+        let inputs!(Replies {
+            fonts, icons, field_press, atom_texts
+        } omit {
+            // The feature checks above exclude live readers, atom fields and streams.
+            live, editor, styled, handle_sites, atoms, markdown_editor, sites, reader_inputs,
+            sends, streams, files
+        } tests {}) = replies;
+        let contract::TooltipSettings {
+            show_shortcuts,
+            // The published tooltip script owns placement and timing.
+            placement: _,
+            viewport_inset: _,
+            focus_delay_ms: _,
+            hover_delay_ms: _,
+            pointer_center_max_width: _,
+            follow_on_resize: _,
+            ignore_drags: _,
+            dismiss_on_background_move: _,
+            dismiss_on_keydown: _,
+        } = tooltips;
         Ok(Box::new(Archive {
             version: VERSION.into(),
             files: BTreeMap::new(),
             plan: STANDARD.encode(plan),
-            public: census
-                .prepare_requests
+            public: prepare_requests
                 .as_ref()
                 .expect("request preparation selected")
                 .public
                 .clone(),
             pages: self.pages,
             options: self.options,
-            app_module: facts.app_module,
-            modules: census.modules.clone(),
-            motion: census.motion.clone(),
-            media: census.media.clone(),
-            kept_pictures: facts.kept_pictures.map(Arc::unwrap_or_clone),
+            app_module,
+            modules: modules.clone(),
+            motion: motion.clone(),
+            media: media.clone(),
+            kept_pictures: kept_pictures.map(Arc::unwrap_or_clone),
             viewport: self.pointer.published(),
-            scheme_cookie: census.scheme_cookie.clone(),
-            show_shortcuts: census.tooltips.show_shortcuts,
-            fonts: facts.replies.fonts,
-            icons: facts.replies.icons,
-            frame_sizing: census.frame_sizing.clone(),
+            scheme_cookie: scheme_cookie.clone(),
+            show_shortcuts: *show_shortcuts,
+            fonts,
+            icons,
+            atom_texts,
+            field_press,
+            frame_sizing: frame_sizing.clone(),
             asset_urls: Arc::unwrap_or_clone(self.asset_urls),
             asset_dims: Arc::unwrap_or_clone(self.asset_dims),
             templates: Arc::unwrap_or_clone(self.templates),
             data_symbols: self.data_symbols,
-            classes: census
-                .css_sheet
+            classes: css_sheet
                 .classes()
                 .map(|(name, css)| (name, css.to_string()))
                 .collect(),
@@ -216,16 +332,16 @@ impl Server {
             control_aliases: self.control_aliases,
             scheme: self.scheme.into(),
             lang: self.lang,
-            app_id: census.app_id.clone(),
-            origin: census.webpage_origin.clone(),
-            shortcuts: census.shortcuts.clone(),
-            mounted_refs: census.mounted_refs,
-            data_regions: census.data_regions,
-            tx_split: census.tx_split,
-            release_single_session: facts.release_single_session,
-            route_launch: census.route_launch,
-            mixed: census.mixed,
-            keeps_early: census.keeps_early,
+            app_id: app_id.clone(),
+            origin: webpage_origin.clone(),
+            shortcuts: shortcuts.clone(),
+            mounted_refs: *mounted_refs,
+            data_regions: *data_regions,
+            tx_split: *tx_split,
+            release_single_session,
+            route_launch: *route_launch,
+            mixed: *mixed,
+            keeps_early: *keeps_early,
         }))
     }
 }
@@ -396,6 +512,8 @@ fn load(
     plan.facts.kept_pictures = archive.kept_pictures.map(Arc::new);
     plan.facts.replies.fonts = archive.fonts;
     plan.facts.replies.icons = archive.icons;
+    plan.facts.replies.atom_texts = archive.atom_texts;
+    plan.facts.replies.field_press = archive.field_press;
     plan.facts.motion = census.motion.clone();
     plan.facts.media = census.media.clone();
     plan.facts.route_options = archive.options;
@@ -407,7 +525,7 @@ fn load(
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
     let server =
-        Server::from_pages(&plan, &census, archive.pages, &files).map_err(|d| d.message)?;
+        Server::from_pages(&plan, &census, archive.pages, &files, true).map_err(|d| d.message)?;
     server.check_documents()?;
     Ok(server)
 }

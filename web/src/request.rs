@@ -309,7 +309,7 @@ impl Server {
         keys: BTreeMap<String, crate::tab_keys::Selection>,
     ) -> Result<Self, Box<Diagnostic>> {
         let pages = Pages::new(shared, openers, keys)?;
-        Self::from_pages(plan, census, pages, files)
+        Self::from_pages(plan, census, pages, files, false)
     }
 
     fn from_pages(
@@ -317,6 +317,7 @@ impl Server {
         census: &Census,
         shared: Pages,
         files: &BTreeMap<String, Vec<u8>>,
+        loading: bool,
     ) -> Result<Self, Box<Diagnostic>> {
         let routing = plan.shared_routing();
         let routes = routing
@@ -337,6 +338,7 @@ impl Server {
             .prepare_requests
             .as_ref()
             .expect("request preparation selected");
+        let verify_all = loading || config.export;
         let public = &config.public;
         public::check(plan, public).map_err(projection::unsupported)?;
         let recipe = Recipe::new(plan, census, &shared, files, public);
@@ -355,29 +357,44 @@ impl Server {
             .iter()
             .map(|(sample, file)| (sample.clone(), sample.as_str(), file.as_str()));
         for (sample, published, file) in own.chain(one) {
-            if let Some(i) = plan.route_pattern(&sample) {
-                if plan.routes[i].render == RenderPolicy::Request && !policies.contains_key(&i) {
-                    policies.insert(i, policy(plan, &routes, &sample, None));
-                    let shell = |policy| {
-                        let html = std::str::from_utf8(files.get(file)?).ok()?;
-                        let page = (published, file);
-                        Some(
-                            match Shell::new(plan, census, &recipe, &shared, page, html) {
-                                Ok(shell) => (policy, Some(shell)),
-                                Err(why) => (Policy::Refuse(format!("{why} ({file})")), None),
-                            },
-                        )
-                    };
-                    let row = match policy(plan, &routes, &sample, Some(public)) {
-                        policy @ Policy::Render(..) => {
-                            match public::required_package(plan, &packages, i) {
-                                Some(why) => Some((Policy::Refuse(why), None)),
-                                None => shell(policy),
-                            }
-                        }
-                        policy => Some((policy, None)),
-                    };
-                    interactive.extend(row.map(|row| (i, row)));
+            let Some(i) = plan.route_pattern(&sample) else {
+                continue;
+            };
+            if plan.routes[i].render != RenderPolicy::Request {
+                continue;
+            }
+            policies
+                .entry(i)
+                .or_insert_with(|| policy(plan, &routes, &sample, None));
+            let (decision, shell) = interactive.entry(i).or_insert_with(|| {
+                let mut decision = policy(plan, &routes, &sample, Some(public));
+                if matches!(decision, Policy::Render(..)) {
+                    if let Some(why) = public::required_package(plan, &packages, i) {
+                        decision = Policy::Refuse(why);
+                    }
+                }
+                (decision, None)
+            });
+            // A pattern and its concrete entries share a policy and one rendering shell.
+            // Export and load also verify each entry and pages left to a browser guard.
+            let keep = matches!(decision, Policy::Render(..)) && shell.is_none();
+            if matches!(decision, Policy::Refuse(_)) || !keep && !verify_all {
+                continue;
+            }
+            let html = files
+                .get(file)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            let page = html
+                .ok_or_else(|| "Missing request document".to_owned())
+                .and_then(|html| {
+                    Shell::new(plan, census, &recipe, &shared, (published, file), html)
+                });
+            match page {
+                Ok(page) if keep => *shell = Some(page),
+                Ok(_) => {}
+                Err(why) => {
+                    *decision = Policy::Refuse(format!("{why} ({file})"));
+                    *shell = None;
                 }
             }
         }

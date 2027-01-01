@@ -986,8 +986,9 @@ request headers.
 
 Pass `&server` to `render_public` as below. The host needs no app sources, compiler or build cache.
 It can name fewer sources than the build. Loading refuses additional names, another version of Exact,
-a changed private file and any added, missing or changed file in `dist`. It checks every request
-document against the plan at startup. Keep that directory intact while serving it.
+a changed private file and any added, missing or changed file in `dist`. Empty folders are ignored.
+The loader checks each request document against the plan at startup, including the pattern page and
+each URL in `web_entries`. Keep the files intact while serving them.
 
 When the build records a policy for the published document, send it unchanged as the
 `Content-Security-Policy` header on the request page too. Look up the document's file name in

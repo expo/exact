@@ -999,30 +999,55 @@ fn request_markup_keeps_the_keys_selected_for_its_document() {
 
 #[test]
 fn loading_checks_each_request_document_before_serving_any() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     use sha2::{Digest, Sha256};
     let temp = tempfile::tempdir().unwrap();
-    let site = request_site(&temp, &FIXTURE.replace("render=build", "render=request"));
+    let source = FIXTURE
+        .replace("render=build", "render=request")
+        .replace("render=request\n", "render=request\n    saved \"/saved\" render=request:\n      when allowed else redirect shop\n")
+        .replace("  action again", "  state allowed = true persist\n  action again");
+    let site = request_site(&temp, &source);
+    let manifest = site.app.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    settings["web_entries"] = json!(["/products/7"]);
+    fs::write(manifest, settings.to_string()).unwrap();
     let built = request::build_public(&site, None, &[]);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let private = Path::new(built.result["request_server"]["path"].as_str().unwrap());
-    let mut archive: serde_json::Value =
-        serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let check = |edited: &serde_json::Value| {
+        let bytes = edited.to_string();
+        fs::write(private, &bytes).unwrap();
+        let pin = format!("{:x}", Sha256::digest(bytes));
+        request::load_public(&site.out, private, &pin, &[])
+    };
+    fs::create_dir(site.out.join("empty")).unwrap();
+    check(&archive).unwrap();
+    let mut edited = archive.clone();
+    let bytes = STANDARD.decode(edited["plan"].as_str().unwrap()).unwrap();
+    let mut plan = exact_plan::Plan::decode(&bytes).unwrap();
+    for route in &mut plan.routes {
+        route.render = exact_plan::RenderPolicy::Build;
+    }
+    edited["plan"] = json!(STANDARD.encode(plan.encode()));
+    let why = check(&edited).err().expect("missing request route");
+    assert!(why.contains("render=request"), "{why}");
+
     // A valid file digest alone cannot establish that the plan projects the same markup.
-    let name = "routes/1.html";
-    let path = site.out.join(name);
-    let old = fs::read_to_string(&path).unwrap();
-    let changed = old.replacen("<main", "<main hidden", 1);
-    assert_ne!(old, changed);
-    fs::write(path, &changed).unwrap();
-    archive["files"][name] = json!(format!("{:x}", Sha256::digest(&changed)));
-    let bytes = archive.to_string();
-    fs::write(private, &bytes).unwrap();
-    let pin = format!("{:x}", Sha256::digest(bytes));
-    let why = request::load_public(&site.out, private, &pin, &[])
-        .err()
-        .expect("mismatched shell");
-    assert!(
-        why.contains("published view") && why.contains(name),
-        "{why}"
-    );
+    for name in ["routes/1.html", "head/3.html", "saved/index.html"] {
+        let path = site.out.join(name);
+        let old = fs::read_to_string(&path).unwrap();
+        let changed = old.replacen("<main", "<main hidden", 1);
+        assert_ne!(old, changed);
+        fs::write(&path, &changed).unwrap();
+        let mut edited = archive.clone();
+        edited["files"][name] = json!(format!("{:x}", Sha256::digest(&changed)));
+        let why = check(&edited).err().expect(name);
+        fs::write(path, old).unwrap();
+        assert!(
+            why.contains("published view") && why.contains(name),
+            "{name}: {why}"
+        );
+    }
 }

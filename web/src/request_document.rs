@@ -12,7 +12,7 @@ const ANSWER_BYTES: usize = 512 * 1024;
 /// What a projection of the published plan starts from, as on a thread of the publisher.
 pub(super) struct Recipe {
     pub(super) facts: Box<dyn Fn() -> Facts + Send + Sync>,
-    census: Box<dyn Fn() -> Census + Send + Sync>,
+    pub(super) census: Box<dyn Fn() -> Census + Send + Sync>,
     pub(super) mode_css: BTreeMap<(String, usize), String>,
     turn_candidate: bool,
     title: String,
