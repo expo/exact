@@ -380,9 +380,10 @@ impl Census {
         let worker = self.worker();
         let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
         let unreachable_destructive = &self.unreachable_destructive;
-        let view_outlet = &self.view_outlet;
+        let (view_outlet, route_targets) = (&self.view_outlet, &self.route_targets);
         move || Self {
             view_outlet: view_outlet.clone(),
+            route_targets: route_targets.clone(),
             mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,

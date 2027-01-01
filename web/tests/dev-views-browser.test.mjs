@@ -72,6 +72,8 @@ async function serve(pages) {
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), JSON.stringify({
     app: {id: 'test.dev.views', name: 'Views'}, web_routes: {client_shell: true},
+    // This page has a document of its own, in a folder.
+    web_entries: ['/nested/first'],
   }));
   const file = join(app, 'app.contract');
   let saved = source(pages);

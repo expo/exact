@@ -59,7 +59,7 @@ impl Views {
     /// in its views. A page with one of the changed views reloads by itself.
     pub(super) fn follow(&mut self, before: &Self, from: &Path, to: &Path) {
         if self.paths.keys().eq(before.paths.keys())
-            && same_but_views((from, &before.paths), (to, &self.paths)).unwrap_or(false)
+            && same_but_views((from, &before.paths), (to, &self.paths), &UNREAD).unwrap_or(false)
         {
             self.since.clone_from(&before.since);
         }
@@ -76,29 +76,32 @@ impl Views {
     }
 }
 
+/// The documents name every file under `regions`. No page reads the provenance.
+const UNREAD: [&str; 2] = ["regions", "provenance.json"];
+
 type Site<'a> = (&'a Path, &'a BTreeMap<String, String>);
 
-fn same_but_views(from: Site<'_>, to: Site<'_>) -> io::Result<bool> {
-    let names = |dir: &Path| -> io::Result<Vec<_>> {
+/// A page with a document of its own, as for its own head, has it in a folder.
+fn same_but_views(from: Site<'_>, to: Site<'_>, unread: &[&str]) -> io::Result<bool> {
+    if !from.0.is_dir() || !to.0.is_dir() {
+        return if from.0.extension().is_some_and(|kind| kind == "html") {
+            Ok(without_views(from)? == without_views(to)?)
+        } else {
+            same_tree(from.0, to.0)
+        };
+    }
+    let names = |dir: &Path| -> io::Result<BTreeSet<_>> {
         let mut names = fs::read_dir(dir)?
             .map(|entry| Ok(entry?.file_name()))
-            .collect::<io::Result<Vec<_>>>()?;
-        // The documents name every file under `regions`. No page reads the provenance.
-        names.retain(|name| name != "regions" && name != "provenance.json");
-        names.sort();
+            .collect::<io::Result<BTreeSet<_>>>()?;
+        names.retain(|name| !unread.iter().any(|other| name == other));
         Ok(names)
     };
     let files = names(from.0)?;
     let mut same = files == names(to.0)?;
     for name in files {
         let (a, b) = (from.0.join(&name), to.0.join(&name));
-        let document = a.extension().is_some_and(|kind| kind == "html");
-        same = same
-            && if document {
-                without_views(&a, from.1)? == without_views(&b, to.1)?
-            } else {
-                same_tree(&a, &b)?
-            };
+        same = same && same_but_views((&a, from.1), (&b, to.1), &[])?;
     }
     Ok(same)
 }
@@ -106,9 +109,14 @@ fn same_but_views(from: Site<'_>, to: Site<'_>) -> io::Result<bool> {
 /// The document with the names of its views in place of their addresses, and without the markup of
 /// the page that it opens with. An open page has drawn its own rows, and the shared script changes
 /// with what every page draws.
-fn without_views(file: &Path, paths: &BTreeMap<String, String>) -> io::Result<String> {
-    const MAP: &str = r#"<script type="importmap">"#;
+fn without_views((file, paths): Site<'_>) -> io::Result<String> {
+    // The site can give the tag more attributes, before or after this one.
+    const MAP: &str = r#"type="importmap""#;
     let mut page = fs::read_to_string(file)?;
+    // A file of the app that names no view draws what it holds.
+    if !paths.values().any(|path| page.contains(path)) {
+        return Ok(page);
+    }
     let end_of = |page: &str, start: &str, end: &str| {
         let from = page.find(start)? + start.len();
         Some(from..from + page[from..].find(end)?)
@@ -119,7 +127,8 @@ fn without_views(file: &Path, paths: &BTreeMap<String, String>) -> io::Result<St
         }
     }
     // The map lists the digests in the order of the addresses, which an edit changes.
-    if let Some(range) = end_of(&page, MAP, "</script>") {
+    if let Some(mut range) = end_of(&page, MAP, "</script>") {
+        range.start += page[range.clone()].find('>').map_or(0, |at| at + 1);
         let mut map: serde_json::Value = serde_json::from_str(&page[range.clone()])?;
         if let Some(digests) = map["integrity"].as_object_mut() {
             let views: BTreeSet<_> = paths.values().map(String::as_str).collect();

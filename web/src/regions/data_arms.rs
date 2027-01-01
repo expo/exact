@@ -220,7 +220,7 @@ fn passed(plan: &Plan, derive: u32) -> Vec<Scoped> {
         .collect()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct RouteTargets {
     direct: BTreeMap<usize, String>,
     possible: BTreeMap<usize, BTreeSet<String>>,

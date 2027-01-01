@@ -52,6 +52,8 @@ enum Declaration {
     Function(String, String),
     /// Draws the arm of a conditional that selects a route.
     View(String, String),
+    /// The test and the arm of a conditional that selects a route, and its region.
+    Selector(String, String, usize),
     Named(String),
     Constant(String),
     Retained,
@@ -83,6 +85,16 @@ fn resolve(source: String, names: &[String]) -> String {
 }
 
 impl Census {
+    /// Record the arm that a route's conditional draws. A worker does not know its name yet.
+    pub(crate) fn select_route(&mut self, test: &str, arm: &str, id: usize) {
+        let (test, arm) = (test.to_owned(), arm.to_owned());
+        if let Some(pending) = &mut self.view_functions.pending {
+            pending.push(Declaration::Selector(test, arm, id));
+        } else {
+            self.route_selectors.insert((test, arm), id);
+        }
+    }
+
     // Intern helpers when the walk reaches their first use, including uses
     // inside a component that a different worker prepared.
     pub(crate) fn take_view_part(&mut self, arm: ArmsId) -> Option<String> {
@@ -97,6 +109,11 @@ impl Census {
                 Declaration::View(params, body) => {
                     self.view_functions
                         .intern(params, resolve(body, &names), true)
+                }
+                Declaration::Selector(test, arm, id) => {
+                    let pair = (resolve(test, &names), resolve(arm, &names));
+                    self.route_selectors.insert(pair, id);
+                    String::new()
                 }
                 Declaration::Named(source) => {
                     self.view_functions.bodies.push(resolve(source, &names));

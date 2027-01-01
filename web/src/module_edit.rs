@@ -258,15 +258,14 @@ fn readdressed(mut files: Files, names: &Names) -> (Files, Names) {
 
 /// Put a split document's import map back in the order of its addresses.
 fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
-    const TAG: &str = r#"<script type="importmap">"#;
-    let from = memchr::memmem::find(html, TAG.as_bytes())? + TAG.len();
+    // The site can give the tag more attributes, before or after this one.
+    let tag = memchr::memmem::find(html, br#"type="importmap""#)?;
+    let from = tag + memchr::memchr(b'>', &html[tag..])? + 1;
     let to = from + memchr::memmem::find(&html[from..], b"</script>")?;
-    let map: BTreeMap<String, BTreeMap<String, String>> =
-        serde_json::from_slice(&html[from..to]).ok()?;
-    let map = serde_json::to_string(&map).ok()?;
+    let map: serde_json::Value = serde_json::from_slice(&html[from..to]).ok()?;
     html.splice(
         from..to,
-        crate::sanitize::escape_inline_script(&map).bytes(),
+        crate::sanitize::escape_inline_script(&map.to_string()).bytes(),
     );
     Some(())
 }

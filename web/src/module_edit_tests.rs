@@ -322,7 +322,8 @@ impl Simple {
 
 #[test]
 fn an_edit_updates_a_client_shell() {
-    for extra in ["", r#","modules":["app-sources"]"#] {
+    let map = r#","host":{"web":{"head":[{"script":{"type":"importmap","id":"map","text":{"imports":{"lib":"/lib.js"},"scopes":{"/a/":{"lib":"/a.js"}}}}}]}}"#;
+    for extra in ["", r#","modules":["app-sources"]"#, map] {
         for rows in [12, 1] {
             let manifest = format!(
                 r#"{{"app":{{"id":"org.exact.fixture.edit","name":"Edit"}},"web_routes":{{"client_shell":true}}{extra}}}"#

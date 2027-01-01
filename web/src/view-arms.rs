@@ -345,9 +345,7 @@ pub(super) fn emit(
     let selects = |census: &mut Census, yes: &str| {
         if census.route_targets.contains(id) {
             if let Some((arm, _)) = yes.split_once('(') {
-                census
-                    .route_selectors
-                    .insert((subject.into(), arm.into()), id);
+                census.select_route(subject, arm, id);
             }
         }
     };

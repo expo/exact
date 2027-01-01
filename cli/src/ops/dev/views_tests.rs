@@ -16,14 +16,19 @@ fn page(revision: &str, paths: [(&str, &str); 2], runtime: &str, opening: &str) 
         .collect();
     let map = json!({"imports": {"regions/": "/regions/"}, "integrity": digests});
     let table: BTreeMap<_, _> = paths.into();
-    fs::write(
-        dir.path().join("index.html"),
-        format!(
-            "<html><body class=page>{opening}<script type=\"importmap\">{map}</script><script>{} import('{runtime}')</script></body></html>",
-            json!(table)
-        ),
-    )
-    .unwrap();
+    // A page with a head of its own has a document in a folder, and a site can give its map an id.
+    let entry = dir.path().join("docs/regions");
+    fs::create_dir_all(&entry).unwrap();
+    for (folder, id) in [(dir.path(), ""), (&entry, "id=\"map\" ")] {
+        fs::write(
+            folder.join("index.html"),
+            format!(
+                "<html><body class=page>{opening}<script {id}type=\"importmap\">{map}</script><script>{} import('{runtime}')</script></body></html>",
+                json!(table)
+            ),
+        )
+        .unwrap();
+    }
     fs::write(dir.path().join("provenance.json"), revision).unwrap();
     fs::create_dir(dir.path().join("regions")).unwrap();
     let templates: BTreeMap<_, _> = paths.map(|(name, path)| (name, format!("/{path}"))).into();
@@ -86,11 +91,23 @@ fn a_page_reloads_when_anything_but_its_views_changes() {
     let style = page("r-2", EDITED, "regions/run.js", "");
     fs::write(style.dir.path().join("site.css"), "p{}").unwrap();
     refused(style, "another file");
-    let status = page("r-2", EDITED, "regions/run.js", "");
-    let file = status.dir.path().join("index.html");
-    let html = fs::read_to_string(&file).unwrap();
-    fs::write(&file, html.replace("<html>", "<html lang=en>")).unwrap();
-    refused(status, "the document");
+    for document in ["index.html", "docs/regions/index.html"] {
+        let status = page("r-2", EDITED, "regions/run.js", "");
+        let file = status.dir.path().join(document);
+        let html = fs::read_to_string(&file).unwrap();
+        fs::write(&file, html.replace("<html>", "<html lang=en>")).unwrap();
+        refused(status, document);
+    }
+    // An app's own HTML file draws what it holds.
+    let asset = |revision, text| {
+        let site = page(revision, PATHS, "regions/run.js", "");
+        let html = format!("<body>{text}<script></script>");
+        fs::write(site.dir.path().join("docs/frame.html"), html).unwrap();
+        site
+    };
+    let mut next = asset("r-2", "New");
+    follow(&asset("r-1", "Old"), &mut next);
+    assert_eq!(next.views.answer("r-1"), None);
 }
 
 #[test]
