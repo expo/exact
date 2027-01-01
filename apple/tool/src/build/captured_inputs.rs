@@ -375,10 +375,10 @@ impl super::swift_hooks::SwiftHooks {
 
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
-            keyboard || self.viewport || self.growing_textarea,
+            keyboard || self.viewport || self.resize_textarea,
             "keyboard/LayoutAnimation",
         );
-        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+        sources.swift(self.resize_textarea, "keyboard/FieldResize");
     }
 
     pub(crate) fn select_editors(

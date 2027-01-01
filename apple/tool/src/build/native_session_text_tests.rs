@@ -389,14 +389,11 @@ fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
                 .filter(|path| path.ends_with(file))
                 .count()
         };
-        for name in [
-            "FittingWidth.swift",
-            "NormalBox.swift",
-            "LayoutLines.swift",
-            "EditorLines.swift",
-        ] {
+        for name in ["NormalBox.swift", "LayoutLines.swift", "EditorLines.swift"] {
             assert_eq!(copies(name), 1, "{view} {name}");
         }
+        // Styled measurement already supplies the width helpers.
+        assert_eq!(copies("FittingWidth.swift"), 0, "{view}");
         assert_eq!(copies("GrowingTextArea.swift"), usize::from(supply));
         assert_eq!(copies("NormalLine.swift"), usize::from(named));
         assert!(bindings.swift.contains("return GrowingTextArea.self"));
@@ -411,4 +408,27 @@ fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
         .required_sources
         .iter()
         .any(|path| path.ends_with("EditorLines.swift")));
+}
+
+#[test]
+fn embedded_reader_and_editor_share_the_line_layout() {
+    let page = plan(
+        r#"column:
+      textarea aria-label="Note" height=24
+      text "Read" user-select="text" font-family="Georgia, serif""#,
+    );
+    let files = host_without("").emit(&page).unwrap().required_sources;
+    for name in [
+        "SelectableParagraph.swift",
+        "ReaderLayout.swift",
+        "NormalLine.swift",
+        "LayoutLines.swift",
+        "EditorLines.swift",
+    ] {
+        assert_eq!(
+            files.iter().filter(|p| p.ends_with(name)).count(),
+            1,
+            "{name}"
+        );
+    }
 }

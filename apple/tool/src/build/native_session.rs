@@ -12,7 +12,9 @@
 //! wall-clock changes if a plan reads the time and checks the final link.
 //!
 //! Compile the presenters with [Bindings::required_sources] and
-//! [Bindings::required_flags]. For a plan with drawings, embed [Bindings::vectors] as
+//! [Bindings::required_flags]. Compile `FittingWidth.swift` once with the styled measurer,
+//! even when title sizing or vertical text also selects it.
+//! For a plan with drawings, embed [Bindings::vectors] as
 //! `vectors.bin` and select the vector catalogue in the session archive and scene headers.
 //!
 //! ```
@@ -471,16 +473,6 @@ impl Host {
         }
 
         let hooks = &mut self.hooks;
-        if editor {
-            // A fixed text area uses the growing editor's line layout. The host
-            // may already supply that presenter for another plan.
-            sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
-            hooks.growing_textarea = true;
-            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
-            sources.swift(hooks.font_lines, "fonts/NormalBox");
-            sources.swift(hooks.font_lines, "fonts/NormalLine");
-            hooks.select_line_layout(&mut sources);
-        }
         hooks.backdrop_colour =
             hooks.apple_backdrop && exact_core_plan::backdrops::names_colour(plan, "ios");
         hooks.platform_paint = exact_core_plan::uses_platform_paint(plan, "ios");
@@ -539,6 +531,17 @@ impl Host {
             hooks.selection_actions = selection::selection_actions(plan);
             sources.swift(hooks.selection_actions, "scene/ActionButtons");
             swift_hooks::window_hooks::attach_text_selection(hooks, plan, false, &mut sources);
+        }
+        if editor {
+            // A fixed text area uses the growing editor's line layout. The host
+            // may already supply that presenter for another plan.
+            sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
+            hooks.growing_textarea = true;
+            hooks.resize_textarea = exact_core_link::plan_uses_growing_textarea(plan);
+            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+            sources.swift(hooks.font_lines, "fonts/NormalBox");
+            sources.swift(hooks.font_lines, "fonts/NormalLine");
+            hooks.select_line_layout(&mut sources);
         }
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
@@ -676,10 +679,7 @@ impl Host {
         files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");
         files.swift(self.title_sizing, "embedding/TitleFit");
-        files.swift(
-            self.title_sizing || vertical || editor,
-            "swift/FittingWidth",
-        );
+        files.swift(self.title_sizing || vertical, "swift/FittingWidth");
         files.swift(self.scene_sizing, "embedding/SceneSurface");
         hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
