@@ -22,9 +22,13 @@ import Foundation
     return configuration
   }
 
+  static func accepts(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "https" && url.host?.isEmpty == false
+  }
+
   func send(_ canvas: OpaquePointer, place: String, url: URL?, answer: @escaping Answer) {
     guard !closed else { return answer(false, "The canvas is closed.") }
-    if let url, url.scheme?.lowercased() != "https" || url.host?.isEmpty != false {
+    if let url, !Self.accepts(url) {
       return answer(false, "Use an HTTPS address for the model.")
     }
     guard active[place] != nil || active.count < Self.placeLimit else {

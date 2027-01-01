@@ -9,7 +9,7 @@
   private var downloads: WorldModels?
   private var waiting: [(place: String, url: URL?, answer: WorldModels.Answer)] = []
 
-  private func cancelModels() {
+  fileprivate func cancelModels() {
     downloads?.close()
     downloads = nil
     let pending = waiting
@@ -69,7 +69,7 @@
       view = parent.superview
     }
     let url = address.flatMap { URL(string: $0) }
-    guard address == nil || url != nil else {
+    guard address == nil || url.map(WorldModels.accepts) == true else {
       return answer(false, "Use an HTTPS address for the model.")
     }
     let controller = downloads ?? WorldModels()
@@ -85,6 +85,11 @@
     }
     waiting.append((place, url, answer))
   }
+}
+
+// UIKit can retain a departing view in the window until a pop finishes.
+@MainActor func retireModelCanvas(_ view: AnyObject) {
+  (view as? ModelCanvas)?.cancelModels()
 }
 
 extension SessionView {

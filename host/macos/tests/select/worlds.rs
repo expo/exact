@@ -75,4 +75,12 @@ fn a_game_without_model_places_names_the_worlds_entry() {
         .find(|r| r.message.contains("models = true"))
         .unwrap();
     assert_eq!(refusal.key.as_deref(), Some("worlds"));
+    let origin =
+        exact_macos::admit::check_macos_plan(&plan, app.path(), None, true, false).unwrap_err();
+    assert!(
+        origin
+            .iter()
+            .any(|r| r.message.contains("unloadModel") && r.message.contains("origin collection")),
+        "{origin:?}"
+    );
 }

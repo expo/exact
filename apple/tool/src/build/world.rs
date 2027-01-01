@@ -1293,6 +1293,19 @@ pub fn downloads_models(plan: &exact_plan::Plan, host: &str) -> bool {
     )
 }
 
+/// Collection archives do not export the game session bridge.
+pub fn check_collection_models(
+    plan: &exact_plan::Plan,
+    host: &str,
+) -> std::result::Result<(), String> {
+    exact_plan_analysis::arguments::model_call(plan, host, |call, _| {
+        Err(format!(
+            "To use {call}, build the game preview without an origin collection."
+        ))
+    })
+    .map(drop)
+}
+
 /// Only reachable calls select the session bridge. Every named game must
 /// install places, including when the page also mounts other games or drawers.
 pub fn check_model_calls(

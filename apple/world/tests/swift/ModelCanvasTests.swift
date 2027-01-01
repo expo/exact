@@ -16,12 +16,13 @@ func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: inout Bool) -
   var session: SessionView? { self }
   var snapshot: SessionView? { self }
   var views: [UInt32: NSView] = [:]
+  var address: StaticString?
   var generation: UInt32 = 7
   var reply: ((String?) -> Void)?
   func node(_ id: UInt32) -> SessionView? { id == 3 ? self : nil }
   func take() {}
 
-  func clear(then change: () -> Void = {}) async -> String? {
+  func send(then change: () -> Void = {}) async -> String? {
     await withCheckedContinuation { done in
       reply = { done.resume(returning: $0) }
       drainModelCalls()
@@ -41,6 +42,8 @@ func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: inout Bool) -
   generation = 7
   place = name.utf8Start
   count = name.utf8CodeUnitCount
+  url = host.address?.utf8Start
+  length = host.address?.utf8CodeUnitCount ?? 0
   return host.reply
 }
 
@@ -66,7 +69,7 @@ func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: inout Bool) -
   let view = ModelCanvas(frame: frame)
   let host = SessionView()
   func refused(_ reason: String) async {
-    let error = await host.clear()
+    let error = await host.send()
     precondition(error?.contains("Show the game") == true, reason)
   }
 
@@ -87,14 +90,25 @@ func exact_world_gamepad_ready(_ handle: OpaquePointer, _ enabled: inout Bool) -
     hidden.isHidden = false
   }
 
-  let closed = await host.clear { view.removeFromSuperview() }
+  let closed = await host.send { view.removeFromSuperview() }
   precondition(closed?.contains("closed") == true, "removal must cancel the request")
   await refused("detached view")
   parent.addSubview(view)
   world.ready = false
-  let cancelled = await host.clear { view.removeFromSuperview() }
-  precondition(cancelled?.contains("closed") == true)
-  parent.addSubview(view)
+  let cancelled = await host.send {
+    retireModelCanvas(view)
+    world.ready = true
+    view.drainWorldOutputs()
+  }
+  precondition(cancelled?.contains("closed") == true && view.window === window)
+  world.ready = false
+  for address: StaticString in ["http://example.org/fox.model", "https:///fox.model"] {
+    host.address = address
+    let error = await host.send { view.removeFromSuperview() }
+    precondition(error?.contains("HTTPS") == true, error ?? "accepted an invalid URL")
+    parent.addSubview(view)
+  }
+  host.address = nil
   let result = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
     var replaced = false
     host.reply = { error in replaced = error?.contains("replaced") == true }
