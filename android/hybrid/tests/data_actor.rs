@@ -525,14 +525,18 @@ export {notes};"#;
     panic!("missing actor replies");
 }
 
-/// Two resources share one promise of `local/counter`, as callers of one TypeScript client do.
-/// `spin` uses up the time of its turn, which ends the realm. `link` puts `read` in the plan.
-fn open_module_calls() -> (Session, wire::Mirror, mpsc::Receiver<()>) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/native-calls-demo/app.contract");
-    let plan = contract::compile_path_source(
-        &path,
-        r#"
+#[cfg(not(exact_no_module_calls))]
+mod modules {
+    use super::*;
+
+    /// Two resources share one promise of `local/counter`, as callers of one TypeScript client do.
+    /// `spin` uses up the time of its turn, which ends the realm. `link` puts `read` in the plan.
+    fn open_module_calls() -> (Session, wire::Mirror, mpsc::Receiver<()>) {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let plan = contract::compile_path_source(
+            &path,
+            r#"
 use read from "local/counter"
 routes nav:
   home "/"
@@ -560,9 +564,9 @@ component App:
       button("Ask", press=ask, testId="ask")
       button("Reset", press=again, testId="reset")
 "#,
-    )
-    .unwrap();
-    let source = r#"
+        )
+        .unwrap();
+        let source = r#"
 let asked, done, fail, count = 0;
 function read(label) {
   __exact_turn_host("local/counter#read", JSON.stringify({ label }));
@@ -588,234 +592,239 @@ export async function ask() {
   return read("after");
 }
 "#;
-    open(&plan, source, &["theme", "spin", "ask"])
-}
+        open(&plan, source, &["theme", "spin", "ask"])
+    }
 
-/// The ticket, press and operation of each call for Kotlin. A ticket below zero cancels its call.
-type ModuleCall = (i64, u64, String);
+    /// The ticket, press and operation of each call for Kotlin. A ticket below zero cancels its call.
+    type ModuleCall = (i64, u64, String);
 
-fn module_calls(session: &mut Session) -> Vec<ModuleCall> {
-    decode_calls(&session.take_local_calls())
-        .into_iter()
-        .map(|(call, _)| call)
-        .collect()
-}
+    fn module_calls(session: &mut Session) -> Vec<ModuleCall> {
+        decode_calls(&session.take_local_calls())
+            .into_iter()
+            .map(|(call, _)| call)
+            .collect()
+    }
 
-fn decode_calls(mut rest: &[u8]) -> Vec<(ModuleCall, &[u8])> {
-    let mut calls = Vec::new();
-    while let Some((length, tail)) = rest.split_first_chunk() {
-        let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
-        let mut texts = frame.get(16..).unwrap_or_default();
-        let mut name = Vec::new();
-        for _ in 0..2 {
-            if let Some((length, tail)) = texts.split_first_chunk() {
-                let (text, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
-                name.push(std::str::from_utf8(text).unwrap());
-                texts = tail;
+    fn decode_calls(mut rest: &[u8]) -> Vec<(ModuleCall, &[u8])> {
+        let mut calls = Vec::new();
+        while let Some((length, tail)) = rest.split_first_chunk() {
+            let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+            let mut texts = frame.get(16..).unwrap_or_default();
+            let mut name = Vec::new();
+            for _ in 0..2 {
+                if let Some((length, tail)) = texts.split_first_chunk() {
+                    let (text, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+                    name.push(std::str::from_utf8(text).unwrap());
+                    texts = tail;
+                }
             }
+            let ticket = i64::from_le_bytes(frame[..8].try_into().unwrap());
+            let press = frame
+                .get(8..16)
+                .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+            calls.push(((ticket, press, name.join("#")), texts));
+            rest = tail;
         }
-        let ticket = i64::from_le_bytes(frame[..8].try_into().unwrap());
-        let press = frame
-            .get(8..16)
-            .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
-        calls.push(((ticket, press, name.join("#")), texts));
-        rest = tail;
+        calls
     }
-    calls
-}
 
-/// Wake the session until Kotlin has something to do.
-fn next_module_calls(session: &mut Session, rx: &mpsc::Receiver<()>) -> Vec<ModuleCall> {
-    loop {
-        let calls = module_calls(session);
-        if !calls.is_empty() {
-            return calls;
+    /// Wake the session until Kotlin has something to do.
+    fn next_module_calls(session: &mut Session, rx: &mpsc::Receiver<()>) -> Vec<ModuleCall> {
+        loop {
+            let calls = module_calls(session);
+            if !calls.is_empty() {
+                return calls;
+            }
+            rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            // The host takes the module calls only after a wake that returns true.
+            assert!(session.wake_window(1));
         }
+    }
+
+    fn wait_for_texts(
+        session: &mut Session,
+        mirror: &mut wire::Mirror,
+        rx: &mpsc::Receiver<()>,
+        expected: &[&str],
+    ) {
+        loop {
+            if let Some(delta) = session.take_and_acknowledge_delta() {
+                mirror.apply(&delta);
+            }
+            let texts = mirror.texts_under(mirror.roots[0]);
+            if expected.iter().all(|e| texts.iter().any(|t| t == e)) {
+                return;
+            }
+            rx.recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("{texts:?}"));
+            session.wake_window(1);
+        }
+    }
+
+    fn text(value: &str) -> Vec<u8> {
+        exact_plan::Value::from(value).to_bytes()
+    }
+
+    #[test]
+    fn actor_sources_share_one_module_call() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        let calls = next_module_calls(&mut session, &rx);
+        let [(ticket, 0, name)] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(name, "local/counter#read");
+        // The call outlives the resource that asked first.
+        press(&mut session, &mut mirror, "hide", 2);
+        assert_eq!(module_calls(&mut session), []);
+        assert!(session.complete_local_call(*ticket as u64, Some(text("dark")), 3));
+        wait_for_texts(&mut session, &mut mirror, &rx, &["second dark 2"]);
+        assert!(!session.complete_local_call(*ticket as u64, Some(text("late")), 4));
+    }
+
+    #[test]
+    fn a_failed_module_call_rejects_in_the_actor() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        let ticket = next_module_calls(&mut session, &rx)[0].0 as u64;
+        assert!(session.answer_local_call(ticket, Err(Some("Locked no key")), 2));
+        wait_for_texts(
+            &mut session,
+            &mut mirror,
+            &rx,
+            &["first failed Locked no key", "second failed Locked no key"],
+        );
+    }
+
+    #[test]
+    fn reset_cancels_the_module_call_of_the_old_actor() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        let old = next_module_calls(&mut session, &rx)[0].0;
+        press(&mut session, &mut mirror, "reset", 2);
+        assert_eq!(module_calls(&mut session), [(-old, 0, String::new())]);
+        assert!(!session.complete_local_call(old as u64, Some(text("previous user")), 3));
+        let calls = next_module_calls(&mut session, &rx);
+        let [(new, ..)] = calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert!(session.complete_local_call(new as u64, Some(text("dark")), 4));
+        wait_for_texts(
+            &mut session,
+            &mut mirror,
+            &rx,
+            &["first dark 1", "second dark 2"],
+        );
+    }
+
+    #[test]
+    fn a_fault_cancels_the_module_call_of_the_actor() {
+        let (mut session, mut mirror, rx) = open_module_calls();
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        // The host takes the module calls only after a wake that returns true.
+        session.wake_data_actor(1);
+        let ticket = module_calls(&mut session)[0].0;
+        press(&mut session, &mut mirror, "spin", 2);
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        // The worker has retired the realm. Its notification is still in the queue.
+        assert!(!session.complete_local_call(ticket as u64, Some(text("late")), 3));
+        assert!(session.wake_window(4));
+        assert_eq!(module_calls(&mut session), [(-ticket, 0, String::new())]);
+        assert_eq!(module_calls(&mut session), []);
+    }
+
+    #[test]
+    fn only_calls_before_the_first_await_carry_the_press() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        next_module_calls(&mut session, &rx);
+        press(&mut session, &mut mirror, "ask", 2);
+        let calls = next_module_calls(&mut session, &rx);
+        assert!(matches!(calls[..], [(_, 1.., _), (_, 0, _)]), "{calls:?}");
+    }
+
+    #[test]
+    fn a_wake_reports_the_module_call_that_another_pump_took() {
+        let (mut session, _mirror, rx) = open_module_calls();
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        session.wake_data_actor(1);
         assert!(session.wake_window(1));
+        assert_eq!(module_calls(&mut session).len(), 1);
+        assert!(!session.wake_window(1));
     }
-}
 
-fn wait_for_texts(
-    session: &mut Session,
-    mirror: &mut wire::Mirror,
-    rx: &mpsc::Receiver<()>,
-    expected: &[&str],
-) {
-    loop {
-        if let Some(delta) = session.take_and_acknowledge_delta() {
-            mirror.apply(&delta);
-        }
-        let texts = mirror.texts_under(mirror.roots[0]);
-        if expected.iter().all(|e| texts.iter().any(|t| t == e)) {
-            return;
-        }
-        rx.recv_timeout(Duration::from_secs(10))
-            .unwrap_or_else(|_| panic!("{texts:?}"));
-        session.wake_window(1);
+    #[test]
+    fn a_fault_before_dispatch_sends_nothing_to_kotlin() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        session.wake_data_actor(1);
+        press(&mut session, &mut mirror, "spin", 2);
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(module_calls(&mut session), []);
+        session.wake_data_actor(3);
+        assert_eq!(module_calls(&mut session), []);
     }
-}
 
-fn text(value: &str) -> Vec<u8> {
-    exact_plan::Value::from(value).to_bytes()
-}
-
-#[test]
-fn actor_sources_share_one_module_call() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    let calls = next_module_calls(&mut session, &rx);
-    let [(ticket, 0, name)] = &calls[..] else {
-        panic!("{calls:?}")
-    };
-    assert_eq!(name, "local/counter#read");
-    // The call outlives the resource that asked first.
-    press(&mut session, &mut mirror, "hide", 2);
-    assert_eq!(module_calls(&mut session), []);
-    assert!(session.complete_local_call(*ticket as u64, Some(text("dark")), 3));
-    wait_for_texts(&mut session, &mut mirror, &rx, &["second dark 2"]);
-    assert!(!session.complete_local_call(*ticket as u64, Some(text("late")), 4));
-}
-
-#[test]
-fn a_failed_module_call_rejects_in_the_actor() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    let ticket = next_module_calls(&mut session, &rx)[0].0 as u64;
-    assert!(session.answer_local_call(ticket, Err(Some("Locked no key")), 2));
-    wait_for_texts(
-        &mut session,
-        &mut mirror,
-        &rx,
-        &["first failed Locked no key", "second failed Locked no key"],
-    );
-}
-
-#[test]
-fn reset_cancels_the_module_call_of_the_old_actor() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    let old = next_module_calls(&mut session, &rx)[0].0;
-    press(&mut session, &mut mirror, "reset", 2);
-    assert_eq!(module_calls(&mut session), [(-old, 0, String::new())]);
-    assert!(!session.complete_local_call(old as u64, Some(text("previous user")), 3));
-    let calls = next_module_calls(&mut session, &rx);
-    let [(new, ..)] = calls[..] else {
-        panic!("{calls:?}")
-    };
-    assert!(session.complete_local_call(new as u64, Some(text("dark")), 4));
-    wait_for_texts(
-        &mut session,
-        &mut mirror,
-        &rx,
-        &["first dark 1", "second dark 2"],
-    );
-}
-
-#[test]
-fn a_fault_cancels_the_module_call_of_the_actor() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    let ticket = next_module_calls(&mut session, &rx)[0].0;
-    press(&mut session, &mut mirror, "spin", 2);
-    assert_eq!(
-        next_module_calls(&mut session, &rx),
-        [(-ticket, 0, String::new())]
-    );
-    assert!(!session.complete_local_call(ticket as u64, Some(text("late")), 3));
-}
-
-#[test]
-fn only_calls_before_the_first_await_carry_the_press() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    next_module_calls(&mut session, &rx);
-    press(&mut session, &mut mirror, "ask", 2);
-    let calls = next_module_calls(&mut session, &rx);
-    assert!(matches!(calls[..], [(_, 1.., _), (_, 0, _)]), "{calls:?}");
-}
-
-#[test]
-fn a_wake_reports_the_module_call_that_another_pump_took() {
-    let (mut session, _mirror, rx) = open_module_calls();
-    rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    session.wake_data_actor(1);
-    assert!(session.wake_window(1));
-    assert_eq!(module_calls(&mut session).len(), 1);
-    assert!(!session.wake_window(1));
-}
-
-#[test]
-fn a_fault_before_dispatch_sends_nothing_to_kotlin() {
-    let (mut session, mut mirror, rx) = open_module_calls();
-    rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    session.wake_data_actor(1);
-    press(&mut session, &mut mirror, "spin", 2);
-    rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    session.wake_data_actor(3);
-    assert_eq!(module_calls(&mut session), []);
-}
-
-#[test]
-#[ignore = "requires exact-ts-build and its TypeScript tools"]
-fn generated_package_call_passes_bytes_to_kotlin() {
-    use std::fs;
-    let dir = tempfile::tempdir().unwrap();
-    let path = |name: &str| dir.path().join(name);
-    fs::write(
-        path("app.json"),
-        r#"{
+    #[test]
+    #[ignore = "requires exact-ts-build and its TypeScript tools"]
+    fn generated_package_call_passes_bytes_to_kotlin() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        fs::write(
+            path("app.json"),
+            r#"{
       "app":{"id":"example.actor.bridge","name":"Bridge"},
       "modules":["app-sources"], "packages":["@exact/clipboard"], "grants":["clipboard.write"],
       "dataActor":{"scope":"session-reset","sources":["notes"]}
     }"#,
-    )
-    .unwrap();
-    fs::write(
-        path("app.contract"),
-        r#"
+        )
+        .unwrap();
+        fs::write(
+            path("app.contract"),
+            r#"
 component App:
   resource line = notes() as shape string else empty()
   view:
     text line
 "#,
-    )
-    .unwrap();
-    fs::write(
-        path("app.ts"),
-        r#"
+        )
+        .unwrap();
+        fs::write(
+            path("app.ts"),
+            r#"
 import { writePng } from "@exact/clipboard"
 export async function notes(): Promise<string> {
   await writePng({png: new Uint8Array([7, 0, 255])})
   return "done"
 }
 "#,
-    )
-    .unwrap();
-    let output = path("app.plan");
-    assert_eq!(
-        contract::build_command::run(&[
-            path("app.contract").display().to_string(),
-            "-o".into(),
-            output.display().to_string(),
-            "--target".into(),
-            "android".into()
-        ]),
-        std::process::ExitCode::SUCCESS
-    );
-    let plan = exact_plan::Plan::decode(&fs::read(output).unwrap()).unwrap();
-    let (mut session, mut mirror, rx) =
-        open_bytes(&plan, fs::read(path("app.ibc")).unwrap(), &["notes"]);
-    rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(session.wake_window(1));
-    let bytes = session.take_local_calls();
-    let calls = decode_calls(&bytes);
-    let [((ticket, 0, name), payload)] = calls.as_slice() else {
-        panic!("{calls:?}");
-    };
-    assert_eq!(name, "local/@exact/clipboard#writePng");
-    let (arrays, _) = exact_js_ibex::carrier::arrays::split(payload).unwrap();
-    assert_eq!(arrays, [&[7, 0, 255][..]]);
-    assert!(session.complete_local_call(
-        *ticket as u64,
-        Some(exact_plan::Value::Unit.to_bytes()),
-        2
-    ));
-    wait_for_texts(&mut session, &mut mirror, &rx, &["done"]);
+        )
+        .unwrap();
+        let output = path("app.plan");
+        assert_eq!(
+            contract::build_command::run(&[
+                path("app.contract").display().to_string(),
+                "-o".into(),
+                output.display().to_string(),
+                "--target".into(),
+                "android".into()
+            ]),
+            std::process::ExitCode::SUCCESS
+        );
+        let plan = exact_plan::Plan::decode(&fs::read(output).unwrap()).unwrap();
+        let (mut session, mut mirror, rx) =
+            open_bytes(&plan, fs::read(path("app.ibc")).unwrap(), &["notes"]);
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(session.wake_window(1));
+        let bytes = session.take_local_calls();
+        let calls = decode_calls(&bytes);
+        let [((ticket, 0, name), payload)] = calls.as_slice() else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(name, "local/@exact/clipboard#writePng");
+        let (arrays, _) = exact_js_ibex::carrier::arrays::split(payload).unwrap();
+        assert_eq!(arrays, [&[7, 0, 255][..]]);
+        assert!(session.complete_local_call(
+            *ticket as u64,
+            Some(exact_plan::Value::Unit.to_bytes()),
+            2
+        ));
+        wait_for_texts(&mut session, &mut mirror, &rx, &["done"]);
+    }
 }

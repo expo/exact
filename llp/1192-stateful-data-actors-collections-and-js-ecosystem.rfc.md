@@ -49,9 +49,12 @@ completion. An app with signed updates cannot bind this list.
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because
 several sources can await the same promise. It therefore continues when its first
-caller leaves. When a reset or fault retires the realm, the worker discards
-unissued calls and the owner cancels those Kotlin received. The owner refuses
-late answers. Only calls made before the source’s first `await` carry the
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An APK without module calls omits these tickets and cancellations.
+Only calls made before the source’s first `await` carry the
 press that released it. A continuation in the same turn gets no press.
 The build refuses module streams.
 
