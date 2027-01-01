@@ -79,27 +79,72 @@ pub(super) fn stage(
 #[test]
 fn rust_app_data_preserves_open_streams_and_slow_worker_calls() {
     let dir = tempfile::tempdir().unwrap();
-    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../app-library/web");
-    for file in [
-        "abi.mjs",
-        "services.mjs",
-        "net.mjs",
-        "tests/worker-turns.mjs",
-    ] {
-        let path = web.join(file);
-        fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+    let app = dir.path();
+    let module = app.join("modules/feed");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.feed","name":"Feed"},"packages":["local/feed"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use ticks, count from "local/feed"
+component App:
+  resource tick = ticks() as shape number else empty()
+  resource total = count() as shape number else empty()
+  view:
+    text `Tick ${tick} of ${total}`
+"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  read count() -> number\n  stream ticks: number lossless(4)\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("app.rs"),
+        r#"use exact_app::{blocking, Error, EveryStream};
+#[derive(Default)]
+struct App {
+    count: std::cell::Cell<f64>,
+    readers: std::cell::RefCell<Vec<EveryStream<f64>>>,
+}
+exact_app::export!(App: count, ticks);
+impl App {
+    async fn count(&self) -> Result<f64, Error> {
+        let n = self.count.get() + blocking(|| 1.0).await?;
+        self.count.set(n);
+        self.readers.borrow_mut().retain(|out| out.try_send(n).is_ok());
+        Ok(n)
     }
-    fs::write(dir.path().join("carrier.mjs"), carrier(true).0).unwrap();
-    for case in ["close", "slow"] {
-        let result = std::process::Command::new("bun")
-            .current_dir(dir.path())
-            .args(["worker-turns.mjs", case])
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success() && result.stdout == b"done\n",
-            "{case}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+    async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
+        self.readers.borrow_mut().push(out);
+        std::future::pending().await
     }
+}
+"#,
+    )
+    .unwrap();
+    let out = app.join("site");
+    let result = crate::build(&crate::Build {
+        app: app.into(),
+        out: out.clone(),
+        development: true,
+        fragment: None,
+    });
+    assert_eq!(result.verdict, exact_op::Verdict::Pass, "{result:?}");
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../app-library/web/tests/worker-turns.mjs");
+    let run = std::process::Command::new("bun")
+        .current_dir(out.join("assets"))
+        .arg(script)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

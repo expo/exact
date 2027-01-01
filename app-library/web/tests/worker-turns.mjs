@@ -1,73 +1,46 @@
-// Drive the generated page transport at the boundary between posting a turn
-// and receiving it. No delay or particular worker speed is needed.
+// Dispatch a real turn, then cancel a reader before the worker can reply.
 import assert from 'node:assert/strict';
-import { start } from './carrier.mjs';
-import { Writer, Reader } from './services.mjs';
-import { EVENT_CALL, WORK_ANSWER, WORK_STREAM_OPEN, WORK_STREAM_EMIT, WORK_STREAM_END } from './abi.mjs';
-
+import {readFileSync, readdirSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+const assets = readdirSync('.');
+const asset = name => pathToFileURL(assets.find(f => f.startsWith(name + '.')));
+const {start} = await import(asset('exact-library'));
+const {Writer, Reader} = await import(asset('exact-services'));
+const {EVENT_CALL} = await import(asset('exact-abi'));
+const compiled = await WebAssembly.compile(readFileSync(assets.find(f => f.endsWith('.wasm'))));
+const expected = ['local/feed.ticks', 'local/feed.count'];
+const session = start({expected, compiled, url: asset('exact-turn')});
 const args = new Writer();
 args.list(0);
-const ask = name => session.ask(name, args.buf.slice(0, args.length));
-let onTurn;
-let tick;
+const ask = name => session.ask('local/feed.' + name, args.buf.slice(0, args.length));
+const stream = async () => (await ask('ticks')).readable.getReader();
+const number = bytes => new Reader(bytes).readValue();
+
+let afterPost, tick;
 globalThis.setInterval = callback => { tick = callback; };
 globalThis.clearInterval = () => { tick = undefined; };
-globalThis.Worker = class {
-  counter = 0;
-  postMessage({ records }) {
-    if (!records) return;
-    const work = [];
-    for (const [kind, id, name] of new Reader(records).readValue()) {
-      if (kind !== EVENT_CALL) continue;
-      if (name === 'count') {
-        work.push([WORK_ANSWER, id, ++this.counter]);
-        onTurn?.(work);
-      } else {
-        work.push([WORK_STREAM_OPEN, id, 2, 2]);
-      }
-    }
-    const w = new Writer();
-    w.list(work.length);
-    for (const row of work) {
-      w.list(row.length);
-      for (const value of row) w.number(value);
-    }
-    setImmediate(() => this.onmessage({ data: { records: w.buf.slice(0, w.length), views: [] } }));
-  }
-  terminate() {}
+const send = Worker.prototype.postMessage;
+Worker.prototype.postMessage = function (message, ...rest) {
+  const count = message.records && number(message.records).some(
+    ([kind, , name]) => kind === EVENT_CALL && name === 'local/feed.count');
+  send.call(this, message, ...rest);
+  if (count) afterPost();
 };
 
-const session = start({ expected: ['ticks', 'count'] }, { send() {}, stop() {} });
-if (process.argv[2] === 'slow') {
-  onTurn = () => { for (let i = 0; i < 61; ++i) tick?.(); };
-  assert.equal(new Reader(await ask('count')).readValue(), 1);
-} else {
-  const kept = ask('ticks');
-  const other = (await kept).readable.getReader();
-  for (let n = 1; n <= 300; ++n) {
-    const dropped = ask('ticks');
-    const reader = (await dropped).readable.getReader();
-    onTurn = work => {
-      reader.cancel();
-      work.push([WORK_STREAM_EMIT, dropped.id, n], [WORK_STREAM_EMIT, kept.id, n]);
-      if (n % 2) work.push([WORK_STREAM_END, dropped.id]);
-    };
-    const value = other.read();
-    const result = await Promise.all([ask('count'), value]);
-    assert.equal(new Reader(result[0]).readValue(), n);
-    assert.equal(new Reader(result[1].value.bytes).readValue(), n);
+try {
+  afterPost = () => { for (let i = 0; i < 61; ++i) tick?.(); };
+  assert.equal(number(await ask('count')), 1);
+  const kept = await stream();
+  for (let n = 2; n <= 301; ++n) {
+    const dropped = await stream();
+    afterPost = () => dropped.cancel();
+    const [answer, sample] = await Promise.all([ask('count'), kept.read()]);
+    assert.equal(number(answer), n);
+    assert.equal(number(sample.value.bytes), n);
   }
-  // Leave the page after the first sample, with the second in flight.
-  const pending = other.read();
-  onTurn = work => {
-    session.close();
-    work.push([WORK_STREAM_EMIT, kept.id, 301]);
-  };
-  const closed = { kind: 'unavailable', message: 'the session closed' };
-  await Promise.all([
-    assert.rejects(ask('count'), closed),
-    assert.rejects(pending, closed),
-  ]);
+  afterPost = () => session.close();
+  const closed = {kind: 'unavailable', message: 'the session closed'};
+  await Promise.all([assert.rejects(kept.read(), closed), assert.rejects(ask('count'), closed)]);
+} finally {
+  session.close();
 }
-session.close();
-console.log("done");

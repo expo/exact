@@ -1112,7 +1112,7 @@ export function start(module, services) {
   }
 
 // @local
-  function executeTurn(state, events) {
+  function executeTurn(state, events, streams) {
     const records = events.recordsBytes();
     const views = events.views;
     const total = BATCH_SIZE + BATCH_SIZE + views.length * VIEW_SIZE + records.byteLength;
@@ -1170,7 +1170,6 @@ export function start(module, services) {
       state.trapped = true;
       return { error: `the library trapped: ${err.message}` };
     }
-    const streams = new Set(state.streams.keys());
 // @worker batch
     if (copied.error) {
       return { error: `the library's work was refused: ${copied.error}` };
@@ -1213,7 +1212,7 @@ export function start(module, services) {
     }
 
 // @local
-    const result = executeTurn(state, events);
+    const result = executeTurn(state, events, new Set(state.streams.keys()));
 // @worker run
     if (result.error) {
       if (state.afterFailure && !state.answered) ended = result.error;
