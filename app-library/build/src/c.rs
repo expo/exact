@@ -89,7 +89,7 @@ pub(crate) fn c_compiler(
 /// Renders `exact_types.h` for `app.c` from `plans` without invoking `clang`, used by build and
 /// cache-key calculation on Web and hostless tests.
 pub fn c_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let c_path = app.join(Language::C.file_name());
+    let c_path = crate::entry_path(app, Language::C);
     let text = fs::read_to_string(&c_path).map_err(|e| format!("{}: {e}", c_path.display()))?;
     let decl = direct_c::parse_c_export_header(&text)?;
     let direct_surface = direct::inspect_lang(app, Language::C)?;

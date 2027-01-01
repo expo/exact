@@ -69,7 +69,7 @@ pub(crate) enum CompiledCode {
 /// edit to none of the files a language was compiled from does not recompile it.
 #[derive(Default)]
 pub(crate) struct Cache {
-    entries: BTreeMap<Language, Compiled>,
+    entries: BTreeMap<(Language, PathBuf), Compiled>,
     builds: usize,
 }
 
@@ -124,7 +124,7 @@ pub(crate) fn has_app_rs(app: &Path) -> bool {
     exact_library_build::file(app).is_some()
 }
 
-pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, String> {
+pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, PathBuf, Vec<u8>)>, String> {
     let found = exact_library_build::detect_all_for(app, Host::Web)?;
     if found.is_empty() {
         return Err(format!("no compiled app code file in {}", app.display()));
@@ -134,7 +134,7 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let _ = std::str::from_utf8(&bytes)
             .map_err(|_| format!("{} must be valid UTF-8", lang.file_name()))?;
-        out.push((lang, bytes));
+        out.push((lang, path, bytes));
     }
     Ok(out)
 }
@@ -481,7 +481,20 @@ fn compile_types_digest(
 
 /// Compiles one compiled language in `app` to WebAssembly, unless `cache` holds the result for
 /// the same files. Shows each of those files to `resolve`, so that development watches it.
+#[cfg(test)]
 pub(crate) fn compile_code_lang(
+    app: &Path,
+    lang: Language,
+    plan: Option<&Plan>,
+    release: bool,
+    cache: Option<&mut Cache>,
+    resolve: &mut crate::ResolveInput,
+) -> Result<CompiledCode, String> {
+    compile_code_file(app, app, lang, plan, release, cache, resolve)
+}
+
+pub(crate) fn compile_code_file(
+    root_app: &Path,
     app: &Path,
     lang: Language,
     plan: Option<&Plan>,
@@ -491,7 +504,7 @@ pub(crate) fn compile_code_lang(
 ) -> Result<CompiledCode, String> {
     lang.check_host(Host::Web)?;
     let plans = if lang.needs_plans() {
-        Some(contract::app_code_plans(app, plan, Some("web"))?)
+        Some(contract::app_code_plans(root_app, plan, Some("web"))?)
     } else {
         None
     };
@@ -511,7 +524,8 @@ pub(crate) fn compile_code_lang(
     let current_lock = (lang == Language::Rust)
         .then(|| digest(&app.join("Cargo.lock")))
         .flatten();
-    let last = cache.as_deref().and_then(|cache| cache.entries.get(&lang));
+    let key = (lang, app.to_path_buf());
+    let last = cache.as_deref().and_then(|cache| cache.entries.get(&key));
     if let Some(last) = last.filter(|last| {
         last.app == app
             && last.release == release
@@ -541,7 +555,10 @@ pub(crate) fn compile_code_lang(
             let _ = resolve(&file);
         }
     }
-    let work = work_dir(app);
+    let mut work = work_dir(root_app);
+    if root_app != app {
+        work = work.join("modules").join(app.file_name().unwrap());
+    }
     let lock = exact_library_build::lock_work(&work)?;
     let began = SystemTime::now();
     let built = Package {
@@ -597,7 +614,7 @@ pub(crate) fn compile_code_lang(
             .then(|| digest(&app.join("Cargo.lock")))
             .flatten();
         cache.entries.insert(
-            lang,
+            key,
             Compiled {
                 app: app.to_owned(),
                 release,

@@ -119,7 +119,7 @@ fn cxx_compiler(
 /// Renders `exact_types.hpp` for `app.cpp` from `plans` without invoking `clang++`, used by build
 /// and cache-key calculation on Web and hostless tests.
 pub fn cpp_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let cpp_path = app.join(Language::Cpp.file_name());
+    let cpp_path = crate::entry_path(app, Language::Cpp);
     let text = fs::read_to_string(&cpp_path).map_err(|e| format!("{}: {e}", cpp_path.display()))?;
     let decl = direct_cpp::parse_cpp_export_header(&text)?;
     let direct_surface = direct::inspect_lang(app, Language::Cpp)?;

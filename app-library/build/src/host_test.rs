@@ -35,7 +35,7 @@ pub fn build_host_libraries(
     let work = check_work_dir(app);
     let lock = lock_work(&work)?;
     let target = host_target();
-    let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+
     let ext = Path::new(CrateType::Cdylib.artifact(&target))
         .extension()
         .and_then(|s| s.to_str())
@@ -47,7 +47,12 @@ pub fn build_host_libraries(
             return Err("exact test can build app.swift only on macOS.".into());
         }
         let source_canon = source.canonicalize().unwrap_or(source);
-        let cache_dir = work.join("host-test").join(lang.id());
+        let folder = source_canon.parent().unwrap();
+        let app_canon = folder.to_path_buf();
+        let cache_dir = work
+            .join("host-test")
+            .join(lang.id())
+            .join(folder.file_name().unwrap());
         let stamp_path = cache_dir.join("stamp.txt");
         let deps_path = cache_dir.join("deps.txt");
         let prefix = format!("libexact_app_{}-", lang.id());
@@ -150,7 +155,9 @@ pub fn build_host_libraries(
             env: &[],
             plans,
         }
-        .build_lang_with_lock(lang, false, &lock)?;
+        .for_source(&source_canon, |pkg| {
+            pkg.build_lang_with_lock(lang, false, &lock)
+        })?;
 
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
         let mut deps: Vec<PathBuf> = built
@@ -239,7 +246,7 @@ fn compute_stamp(
     }
     let mut content = vec![source.to_path_buf()];
     if lang == Language::Rust {
-        let author = cargo_toml::load(app)?;
+        let author = cargo_toml::load(source.parent().unwrap_or(app))?;
         content.extend(author.files);
     } else if lang == Language::C {
         let cfg = code_config::load(app, "c", target)?;

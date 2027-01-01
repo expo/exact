@@ -76,8 +76,9 @@ impl ContractPlans {
 /// Renders `exact_types/src/lib.rs` for `app` and `plans` without running Cargo, used both by
 /// `Package` and by cache-key calculation on the web host.
 pub fn types_source(app: &std::path::Path, plans: &ContractPlans) -> Result<String, String> {
-    let rs_text = std::fs::read_to_string(app.join(crate::FILE))
-        .map_err(|e| format!("{}: {e}", app.join(crate::FILE).display()))?;
+    let entry = crate::entry_path(app, crate::Language::Rust);
+    let rs_text =
+        std::fs::read_to_string(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
     let decl = crate::direct::parse_export_header(&rs_text)?;
     let direct_surface = crate::direct::inspect_for_build(app, &rs_text)?;
     render_types_crate(plans, &decl, &direct_surface)
@@ -96,6 +97,10 @@ pub(crate) fn render_types_crate(
 
 /// Pure Rust template over the language-neutral [`AppIr`].
 pub fn render_rust(ir: &AppIr) -> Result<String, String> {
+    render_rust_entry(ir, crate::Language::Rust.entry_symbol())
+}
+
+pub(crate) fn render_rust_entry(ir: &AppIr, symbol: &str) -> Result<String, String> {
     check_source_methods(
         ir.sources
             .iter()
@@ -161,7 +166,7 @@ pub fn render_rust(ir: &AppIr) -> Result<String, String> {
     }
 
     // 3. Export & dispatch macros.
-    export::emit_export_macros(&mut out, ir)?;
+    export::emit_export_macros(&mut out, ir, symbol)?;
 
     Ok(out)
 }

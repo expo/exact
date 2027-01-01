@@ -196,7 +196,7 @@ pub fn build_shared(
     let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
     let file_label = label.join(", ");
     let expected = sources(app)?;
-    let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+    let symbols = crate::entry_symbols(&langs);
     let entry = write_entry(work, manifest, &symbols, &expected)?;
     if let Some(parent) = out_lib.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;

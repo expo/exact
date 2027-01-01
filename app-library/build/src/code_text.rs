@@ -20,7 +20,7 @@ pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
     let mut files = Files::new(app);
     for (language, entry) in detect_all(app).unwrap_or_default() {
         files.add(&entry, language);
-        files.add_folder(app, language);
+        files.add_folder(entry.parent().unwrap_or(app), language);
         for key in language_keys(language) {
             files.add_listed(key, language);
         }

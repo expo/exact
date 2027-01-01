@@ -1423,6 +1423,7 @@ mod tests {
             sync: None,
             data_only: false,
             imported: false,
+            compiled_provider: false,
             view_only: false,
             command_view: None,
             substitute: r#"{"literal":["items"],"declares":{"items":"id"}}"#.into(),

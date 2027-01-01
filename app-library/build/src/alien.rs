@@ -528,7 +528,7 @@ fn render_alien_all(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<codegen_alien::GeneratedAlien, String> {
-    let aln_path = app.join(Language::Alien.file_name());
+    let aln_path = crate::entry_path(app, Language::Alien);
     let text = fs::read_to_string(&aln_path).map_err(|e| format!("{}: {e}", aln_path.display()))?;
     let decl = direct_alien::parse_alien_export_header(&text)?;
     let hooks = direct_alien::scan_alien_hooks(&text);

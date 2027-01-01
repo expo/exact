@@ -91,7 +91,7 @@ pub(crate) fn render_swift_generated(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(String, String, Option<String>), String> {
-    let swift_path = app.join(Language::Swift.file_name());
+    let swift_path = crate::entry_path(app, Language::Swift);
     let text =
         fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
     let mut decl = direct_swift::parse_swift_export_header(&text)?;

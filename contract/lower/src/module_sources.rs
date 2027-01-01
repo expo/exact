@@ -166,6 +166,12 @@ impl Lowerer<'_> {
                 );
             }
             if let Some(m) = file.modules.iter().find(|m| m.name == *name) {
+                if m.compiled_provider {
+                    if m.live {
+                        self.b.live(id);
+                    }
+                    continue;
+                }
                 self.b.module(
                     id,
                     (&m.extension, &m.package),

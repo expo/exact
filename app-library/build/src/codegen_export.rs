@@ -6,7 +6,7 @@ use crate::ir::{AppIr, DirectParamIr, DirectReturnIr, SourceIr, SourceParamKind,
 use crate::rust_naming::{field_name, type_name};
 use std::fmt::Write as _;
 
-pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr) -> Result<(), String> {
+pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr, symbol: &str) -> Result<(), String> {
     out.push_str("#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_try_source {\n");
     for src in &ir.sources {
         if src.active {
@@ -38,7 +38,7 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr) -> Result<(), Str
     emit_direct_macro(out, ir);
 
     out.push_str(
-        "#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_export {\n    \
+        &"#[doc(hidden)]\n#[macro_export]\nmacro_rules! __exact_export {\n    \
              (direct: $($direct:ident),+ $(,)?) => {\n        \
                  const _: () = {\n            \
                      $crate::__exact_direct_fns!($($direct),+);\n            \
@@ -141,7 +141,7 @@ pub(super) fn emit_export_macros(out: &mut String, ir: &AppIr) -> Result<(), Str
                      ::exact_app::export_wasm!(__ExactApp, exact_app_library);\n        \
                  };\n    \
              };\n\
-         }\n",
+         }\n".replace("exact_library_rust", symbol),
     );
     Ok(())
 }

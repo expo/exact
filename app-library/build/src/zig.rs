@@ -120,7 +120,7 @@ pub fn zig_types_source(app: &Path, plans: &ContractPlans) -> Result<String, Str
 }
 
 fn render_zig_pair(app: &Path, plans: &ContractPlans) -> Result<(String, String), String> {
-    let zig_path = app.join(Language::Zig.file_name());
+    let zig_path = crate::entry_path(app, Language::Zig);
     let text = fs::read_to_string(&zig_path).map_err(|e| format!("{}: {e}", zig_path.display()))?;
     let decl = direct_zig::parse_zig_export_header(&text)?;
     let direct_surface = direct::inspect_lang(app, Language::Zig)?;

@@ -557,7 +557,7 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
 
 pub(crate) fn inspect_lang(app: &Path, lang: crate::Language) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
-    let file = app.join(lang.file_name());
+    let file = crate::entry_path(app, lang);
     inspect_file_with_shapes(&shapes, lang, &file)
 }
 

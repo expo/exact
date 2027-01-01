@@ -237,7 +237,7 @@ pub(crate) fn render_kotlin_generated(
     plans: &ContractPlans,
     is_jvm: bool,
 ) -> Result<(String, String, ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
+    let kt_path = crate::entry_path(app, Language::Kotlin);
     let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
     let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
@@ -1358,7 +1358,7 @@ impl KotlinDevCompiler {
         dex_dir: &Path,
     ) -> Result<(PathBuf, Vec<PathBuf>), String> {
         let _lock = lock_work(&self.work)?;
-        let source = validated_kotlin_source(&app.join(Language::Kotlin.file_name()))?;
+        let source = validated_kotlin_source(&crate::entry_path(app, Language::Kotlin))?;
         let tools = find_kotlin_tools()?;
         let sdk_jar = ensure_exact_app_jar(&self.root, &self.work, &tools)?;
 

@@ -354,7 +354,7 @@ pub fn build_with_root_unstripped(
     let file_label = label.join(", ");
     let config = crate::hybrid_verify::app_config(app)?;
     let expected = sources(app)?;
-    let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+    let symbols = exact_library_build::entry_symbols(&langs);
     let entry = exact_library_build::write_entry(work, &config, &symbols, &expected)?;
     let map = work.join("exports.map");
     exact_library_build::write_changed(
@@ -427,7 +427,7 @@ pub fn build_with_root_unstripped(
     let mut all_flags = Vec::new();
     let mut link_inputs = Vec::with_capacity(built_all.len());
     let multi = built_all.len() > 1;
-    for (lang, built) in built_all {
+    for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
         all_files.extend(built.files);
         all_flags.extend(built.link_flags);
         if multi {
@@ -435,15 +435,15 @@ pub fn build_with_root_unstripped(
                 lld.as_ref().filter(|p| p.is_file()),
                 objcopy.as_ref().filter(|p| p.is_file()),
             ) {
-                let reloc = work.join(format!("app_code_{}.o", lang.id()));
+                let reloc = work.join(format!("app_code_{symbol}.o"));
                 let mut ld = Command::new(lld_bin);
-                ld.args(["-r", "--gc-sections", "-u", lang.entry_symbol()])
+                ld.args(["-r", "--gc-sections", "-u", symbol])
                     .arg(&built.library)
                     .arg("-o")
                     .arg(&reloc);
                 exact_library_build::run(ld, &format!("isolate {}", lang.file_name()))?;
                 let mut copy = Command::new(copy_bin);
-                copy.arg(format!("--keep-global-symbol={}", lang.entry_symbol()))
+                copy.arg(format!("--keep-global-symbol={}", symbol))
                     .arg(&reloc);
                 exact_library_build::run(copy, &format!("localize {}", lang.file_name()))?;
                 link_inputs.push(reloc);

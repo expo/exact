@@ -104,7 +104,7 @@ fn render_laser_all(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(codegen_laser::GeneratedLaser, BTreeSet<String>), String> {
-    let lsr_path = app.join(Language::Laser.file_name());
+    let lsr_path = crate::entry_path(app, Language::Laser);
     let text = fs::read_to_string(&lsr_path).map_err(|e| format!("{}: {e}", lsr_path.display()))?;
     let decl = direct_laser::parse_laser_export_header(&text)?;
     let hooks = direct_laser::scan_laser_hooks(&text);

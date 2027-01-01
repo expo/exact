@@ -299,7 +299,7 @@ impl<'a> Build<'a> {
         let langs = self.languages()?;
         let expected = sources(self.app)?;
         let built_all = self.compile_all(&langs, false, &lock)?;
-        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let symbols = exact_library_build::entry_symbols(&langs);
         let entry = write_entry(&self.work, self.manifest, &symbols, &expected)?;
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
@@ -309,14 +309,14 @@ impl<'a> Build<'a> {
         let mut resource_bundles = Vec::new();
         let mut frameworks = Vec::new();
         let multi = built_all.len() > 1;
-        for (lang, built) in built_all {
+        for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
             files.extend(built.files);
             link_flags.extend(built.link_flags);
             resource_bundles.extend(built.resource_bundles);
             frameworks.extend(built.frameworks);
             if multi {
-                let obj = self.work.join(format!("AppCode_{}.o", lang.id()));
-                let keep = [format!("_{}", lang.entry_symbol())];
+                let obj = self.work.join(format!("AppCode_{symbol}.o"));
+                let keep = [format!("_{}", symbol)];
                 native_views::library::isolate(
                     &built.library,
                     self.target,
@@ -521,7 +521,7 @@ impl<'a> Build<'a> {
         let langs = self.languages()?;
         let expected = sources(self.app)?;
         let built_all = self.compile_all(&langs, release, &lock)?;
-        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let symbols = exact_library_build::entry_symbols(&langs);
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
         compile.args(["-c", if release { "-Os" } else { "-O1" }]);
@@ -540,13 +540,13 @@ impl<'a> Build<'a> {
         let mut raw_link_flags = declared_framework_flags(self.manifest, self.target)?;
         let mut resource_bundles = Vec::new();
         let mut frameworks = Vec::new();
-        for (lang, built) in built_all {
+        for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
             let object = if langs.len() == 1 {
                 self.work.join("AppCode.o")
             } else {
-                self.work.join(format!("AppCode_{}.o", lang.id()))
+                self.work.join(format!("AppCode_{symbol}.o"))
             };
-            let calls = [format!("_{}", lang.entry_symbol())];
+            let calls = [format!("_{}", symbol)];
             native_views::library::isolate(
                 &built.library,
                 self.target,
@@ -628,11 +628,7 @@ impl<'a> Build<'a> {
             None
         };
         self.package(plans.as_ref(), |package| {
-            let mut out = Vec::with_capacity(langs.len());
-            for &lang in langs {
-                out.push((lang, package.build_lang_with_lock(lang, release, lock)?));
-            }
-            Ok(out)
+            package.build_all_with_lock(release, lock)
         })
     }
 

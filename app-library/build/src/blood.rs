@@ -193,7 +193,7 @@ fn render_blood_all(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(codegen_blood::GeneratedBlood, BTreeSet<String>), String> {
-    let bld_path = app.join(Language::Blood.file_name());
+    let bld_path = crate::entry_path(app, Language::Blood);
     let text = fs::read_to_string(&bld_path).map_err(|e| format!("{}: {e}", bld_path.display()))?;
     let decl = direct_blood::parse_blood_export_header(&text)?;
     let hooks = direct_blood::scan_blood_hooks(&text);

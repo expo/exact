@@ -286,9 +286,13 @@ fn specialize_app_code(
         )
     })?;
     let file = read_files[0].0.file_name();
+    let folders: Vec<_> = read_files
+        .iter()
+        .map(|(_, path, _)| path.parent().unwrap().to_owned())
+        .collect();
     let code_files: Vec<(&'static str, Vec<u8>)> = read_files
         .into_iter()
-        .map(|(lang, bytes)| (lang.file_name(), bytes))
+        .map(|(lang, _, bytes)| (lang.file_name(), bytes))
         .collect();
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
@@ -466,6 +470,14 @@ fn specialize_app_code(
         .flat_map(|(lang, used, _)| used.iter().map(move |name| (name.clone(), *lang)))
         .collect();
     let langs_present: Vec<code::Language> = lang_sources.iter().map(|(l, _, _)| *l).collect();
+    let prefix_for = |i: usize| {
+        let lang = langs_present[i];
+        if langs_present[..i].contains(&lang) {
+            format!("app-{}-{i}", lang.id())
+        } else {
+            format!("app-{}", lang.id())
+        }
+    };
     code_bake::specialize_build_time(
         compiled,
         map,
@@ -513,12 +525,13 @@ fn specialize_app_code(
             }));
         }
         let mut compiled_by_lang = Vec::new();
-        for (lang, used, _) in &lang_sources {
+        for (i, (lang, used, _)) in lang_sources.iter().enumerate() {
             if used.is_empty() {
                 continue;
             }
-            let built = code::compile_code_lang(
+            let built = code::compile_code_file(
                 app,
+                &folders[i],
                 *lang,
                 Some(compiled),
                 release,
@@ -532,28 +545,28 @@ fn specialize_app_code(
                     "Fix the compiler error in compiled app code",
                 )
             })?;
-            compiled_by_lang.push((*lang, built));
+            compiled_by_lang.push((i, *lang, built));
         }
         let single_wasm = compiled_by_lang.len() == 1;
         let use_factory = account || (!owned_sources.is_empty() && client.is_some());
         let mut built_mods = Vec::new();
-        for (lang, used, offered) in &lang_sources {
+        for (i, (_, used, offered)) in lang_sources.iter().enumerate() {
             if used.is_empty() {
                 continue;
             }
             let code_val = compiled_by_lang
                 .iter()
-                .find_map(|(l, c)| (*l == *lang).then(|| c.clone()))
+                .find_map(|(idx, _, c)| (*idx == i).then(|| c.clone()))
                 .expect("compiled above");
             let wasm_prefix = if single_wasm {
                 "app".to_owned()
             } else {
-                format!("app-{}", lang.id())
+                prefix_for(i)
             };
             let prefix = if single_wasm && owned_sources.is_empty() {
                 "app".to_owned()
             } else {
-                format!("app-{}", lang.id())
+                prefix_for(i)
             };
             let m = code::build_code_module(
                 Some(app),
@@ -637,15 +650,16 @@ fn specialize_app_code(
     )?;
 
     // Compile each language that owns at least one web source or a direct function used by app.ts.
-    let mut compiled_by_lang: Vec<(code::Language, code::CompiledCode)> = Vec::new();
-    for (lang, used, _) in &lang_sources {
+    let mut compiled_by_lang: Vec<(usize, code::Language, code::CompiledCode)> = Vec::new();
+    for (i, (lang, used, _)) in lang_sources.iter().enumerate() {
         let owns_direct =
             has_direct && ts_uses_direct && direct_owners.values().any(|&owner| owner == *lang);
         if used.is_empty() && !owns_direct {
             continue;
         }
-        let built = code::compile_code_lang(
+        let built = code::compile_code_file(
             app,
+            &folders[i],
             *lang,
             Some(compiled),
             release,
@@ -659,27 +673,27 @@ fn specialize_app_code(
                 "Fix the compiler error in compiled app code",
             )
         })?;
-        compiled_by_lang.push((*lang, built));
+        compiled_by_lang.push((i, *lang, built));
     }
 
     let single_wasm = compiled_by_lang.len() == 1;
-    let wasm_prefix_for = |lang: code::Language| -> String {
+    let wasm_prefix_for = |i: usize| -> String {
         if single_wasm {
             "app".into()
         } else {
-            format!("app-{}", lang.id())
+            prefix_for(i)
         }
     };
 
     if ts_sources.is_empty() {
         let mut built_mods = Vec::new();
-        for (lang, used, offered) in &lang_sources {
+        for (i, (_, used, offered)) in lang_sources.iter().enumerate() {
             if used.is_empty() {
                 continue;
             }
             let code_val = compiled_by_lang
                 .iter()
-                .find_map(|(l, c)| (*l == *lang).then(|| c.clone()))
+                .find_map(|(idx, _, c)| (*idx == i).then(|| c.clone()))
                 .expect("compiled above");
             let prefix = if lang_sources
                 .iter()
@@ -689,7 +703,7 @@ fn specialize_app_code(
             {
                 "app".to_owned()
             } else {
-                format!("app-{}", lang.id())
+                prefix_for(i)
             };
             let m = code::build_code_module(
                 Some(app),
@@ -700,7 +714,7 @@ fn specialize_app_code(
                 &grants,
                 account,
                 &prefix,
-                &wasm_prefix_for(*lang),
+                &wasm_prefix_for(i),
             )
             .map_err(|why| {
                 refuse(
@@ -727,7 +741,7 @@ fn specialize_app_code(
     let direct_owners_ref = &direct_owners;
     let direct_wasms: Vec<(code::Language, &code::CompiledCode)> = compiled_by_lang
         .iter()
-        .filter_map(|(lang, c)| lang.supports_direct().then_some((*lang, c)))
+        .filter_map(|(_, lang, c)| lang.supports_direct().then_some((*lang, c)))
         .collect();
     let direct_link = has_direct.then(|| esm::DirectLink {
         surface: direct_surface_ref,
@@ -768,13 +782,13 @@ fn specialize_app_code(
 
     let use_factory = (account || ts_module.client.is_some()) && !ts_module.local_imports;
     let mut built_mods = Vec::new();
-    for (lang, used, offered) in &lang_sources {
+    for (i, (_, used, offered)) in lang_sources.iter().enumerate() {
         if used.is_empty() {
             continue;
         }
         let code_val = compiled_by_lang
             .iter()
-            .find_map(|(l, c)| (*l == *lang).then(|| c.clone()))
+            .find_map(|(idx, _, c)| (*idx == i).then(|| c.clone()))
             .expect("compiled above");
         let m = code::build_code_module(
             Some(app),
@@ -784,8 +798,8 @@ fn specialize_app_code(
             code_val,
             &grants,
             use_factory,
-            &format!("app-{}", lang.id()),
-            &wasm_prefix_for(*lang),
+            &prefix_for(i),
+            &wasm_prefix_for(i),
         )
         .map_err(|why| {
             refuse(

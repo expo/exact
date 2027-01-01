@@ -82,7 +82,7 @@ pub fn delivery_digest(
                     feed(rel.as_bytes());
                     feed(bytes);
                 }
-                let author = cargo_toml::load(app)?;
+                let author = cargo_toml::load(main_file.parent().unwrap_or(app))?;
                 feed(&[u8::from(author.present)]);
                 if author.present {
                     let mut cargo_files = BTreeMap::new();
