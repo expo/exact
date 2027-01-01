@@ -168,7 +168,6 @@ async function elsewhere(user) {
   await context.addCookies([cookieOf(user)]);
   expect(await owner()).toBe(user);
 }
-const REQUESTS = '**/api/auth/**';
 const WARNING = 'This device may still keep the sign-in.', ENDED = 'The sign-in ended. Sign in again.';
 
 
@@ -580,12 +579,14 @@ const TABLE = {
     'sign-out of a tab': 'form | form* | nobody | nobody | kit',
   },
   leaving: {
-    reset: 'form | form* | nobody | nobody | kit',
+    // A reset fails the calls that still wait, so the warning shows. The new client signs out.
+    reset: 'form! | form*! | nobody | nobody | kit',
     reload: 'form | form* | nobody | nobody | kit',
     'sign-in': 'robin | form*! | robin | nobody | kit',
     'sign-out': 'form | form*! | nobody | nobody | kit',
-    'sign-in of a tab': 'robin | form | robin | nobody | kit',
-    'sign-out of a tab': 'form | form* | nobody | nobody | kit',
+    // The server ends the session before the step, and the guide's app then starts over.
+    'sign-in of a tab': 'robin | waits | robin | nobody | kit',
+    'sign-out of a tab': 'form | waits | nobody | nobody | kit',
   },
 };
 for (const [state, steps] of Object.entries(TABLE)) {

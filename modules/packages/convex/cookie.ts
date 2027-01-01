@@ -231,7 +231,7 @@ export function cookieAccount<Login extends unknown[]>(
       return signedIn
     },
     /** As that of `convexAccount`. Rejects until the server says that the session has ended. */
-    async signOut() {
+    async signOut(): Promise<boolean> {
       leave()
       page.end("")
       void operate(finish).catch(() => {})
