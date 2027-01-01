@@ -792,7 +792,7 @@ Only a visit under the top of the selected stack changes. Otherwise the router s
 - The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
 - The draft is in the stack of another tab.
 
-As with `replace`, a location that no route matches is refused, and the first screen of a stack keeps its route.
+As with `replace`, a location that no route matches is refused, and the first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
 
 On the web, the browser's history keeps the draft's address until the person goes back to it. The page then shows the document and puts its address in place of the old one.
 
@@ -840,6 +840,18 @@ From `/book/7?section=overview`, `replace` does this:
 | `/book/8?section=overview` | Either | New |
 
 The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
+
+For filters with separate paths, mark each alternative root of a tab with `peer`. Give it a literal path and put it directly under the tab.
+
+```text
+routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer
+    following "/feed/following" peer
+```
+
+In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it. A peer cannot be a `split` itself, but a route under it can.
 
 ## Tabs
 
