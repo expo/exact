@@ -835,7 +835,6 @@ struct ChromeBarItemsMain {
     snap.colours[24] = ExactSceneTextColour(light: 0xff00_00ff, dark: 0x0000_ffff)
     snap.faces[24] = ButtonFaceOverride(style: borderedProminentStyle)
     session.applyNavigationChrome(changed: true, coverage: [21])
-    check(session.symbolPoints == 24, "lost the bar symbol point size")
     check(headerView.isHidden, "authored header view must be hidden when covered by native bar")
     check(detailVC.title == "Detail", "native title must match header heading")
 
@@ -848,6 +847,7 @@ struct ChromeBarItemsMain {
       leftItems.count == 1 && leftItems[0].title == "Edit",
       "expected 1 leading item 'Edit', got \(leftItems.count)")
 
+    check(session.symbolPoints == 24, "lost the bar symbol point size")
     checkTitles(session, nav.navigationBar, detailVC.navigationItem)
 
     let screen = ScreenController()
