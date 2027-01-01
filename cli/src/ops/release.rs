@@ -713,6 +713,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    if host_str != "ios" && !request.strings("extension-product").is_empty() {
+        return usage("--extension-product requires a local iOS build.");
+    }
     if host_str == "tvos" {
         return tvos::build(request);
     }

@@ -10,32 +10,34 @@ use exact_module_schema::{local::IosBundles, BundleContribution, GrantSpec};
 use exact_toolchain_api::macho;
 use plist::Value;
 use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-pub(super) fn paths(manifest: &contract::Manifest, simulator: bool) -> impl Iterator<Item = &str> {
-    let sdk = if simulator { "simulator" } else { "device" };
-    manifest.json["host"]["ios"]["extensions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(move |row| row[sdk].as_str())
-}
-
-fn plain_files(path: &Path, output: Option<&Path>) -> Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
+fn plain_files(path: &Path, output: Option<&Path>, hash: &mut Sha256) -> Result<()> {
+    let mut entries = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let bytes = name.as_encoded_bytes();
+        hash.update((bytes.len() as u64).to_be_bytes());
+        hash.update(bytes);
         let kind = entry.file_type()?;
         let to = output.map(|dir| dir.join(entry.file_name()));
         if kind.is_dir() {
             if let Some(dir) = &to {
                 fs::create_dir(dir)?;
             }
-            plain_files(&entry.path(), to.as_deref())?;
+            hash.update(b"d");
+            plain_files(&entry.path(), to.as_deref(), hash)?;
+            hash.update(0u64.to_be_bytes());
         } else if kind.is_file() {
             if let Some(file) = to {
                 let bytes = read_no_follow(&entry.path()).map_err(|e| e.to_string())?;
-                write_file_mode(&file, &bytes, macho::executable_bit(&entry.metadata()?))
-                    .map_err(|e| e.to_string())?;
+                let executable = macho::executable_bit(&entry.metadata()?);
+                hash.update([u8::from(executable)]);
+                hash.update((bytes.len() as u64).to_be_bytes());
+                hash.update(&bytes);
+                write_file_mode(&file, &bytes, executable).map_err(|e| e.to_string())?;
             }
         } else {
             return Err(format!(
@@ -50,6 +52,8 @@ fn plain_files(path: &Path, output: Option<&Path>) -> Result<()> {
 
 #[derive(Debug)]
 pub struct Compiled {
+    root: PathBuf,
+    name: String,
     pub(super) path: PathBuf,
     pub(super) id: String,
     pub(super) executable: String,
@@ -57,7 +61,7 @@ pub struct Compiled {
 }
 
 fn inspect(path: &Path, simulator: bool) -> Result<(String, String, Value)> {
-    plain_files(path, None)?;
+    plain_files(path, None, &mut Sha256::new())?;
     let bytes = read_no_follow(&path.join("Info.plist")).map_err(|e| e.to_string())?;
     let info = Value::from_reader(std::io::Cursor::new(bytes))
         .map_err(|e| format!("Supply a valid Info.plist. {e}"))?;
@@ -91,7 +95,22 @@ pub fn check(
     manifest: &contract::Manifest,
     app: &str,
     simulator: bool,
+    products: &[String],
 ) -> Result<Vec<Compiled>> {
+    let mut supplied = BTreeMap::new();
+    for value in products {
+        let (id, path) = value
+            .split_once('=')
+            .filter(|(id, path)| !id.is_empty() && Path::new(path).is_absolute())
+            .ok_or_else(|| {
+                Failure::check("Use --extension-product bundleId=/absolute/path/to/Product.appex.")
+            })?;
+        if supplied.insert(id, Path::new(path)).is_some() {
+            return Err(Failure::check(format!(
+                "Supply --extension-product for {id} only once."
+            )));
+        }
+    }
     let mut compiled = Vec::new();
     let json = &manifest.json;
     let mut names = BTreeSet::new();
@@ -116,13 +135,33 @@ pub fn check(
     if json.get("watch").is_some() {
         ids.insert(manifest.watch_bundle_id(app).to_ascii_lowercase());
     }
-    for name in paths(manifest, simulator) {
+    let sdk = if simulator { "simulator" } else { "device" };
+    for row in json["host"]["ios"]["extensions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let expected = row["bundleId"].as_str();
+        let (root, name) = if let Some(id) = expected {
+            let path = supplied.remove(id).ok_or_else(|| Failure::check(format!(
+                "Supply --extension-product {id}=/absolute/path/to/Product.appex with exact build ios --sdk {sdk}. Use --plan to check it."
+            )))?;
+            let file = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| {
+                Failure::check("Name an .appex directory with --extension-product.")
+            })?;
+            (path.parent().unwrap(), file)
+        } else {
+            (
+                root,
+                row[sdk]
+                    .as_str()
+                    .ok_or_else(|| Failure::check(format!("Name the {sdk} extension product.")))?,
+            )
+        };
         let problem = |why: String| Failure::check(format!("host.ios.extensions: {name}: {why}"));
         let path = join_confined(root, name).map_err(|e| problem(e.to_string()))?;
         if path.extension().is_none_or(|ext| ext != "appex") || !path.is_dir() {
-            return Err(problem(
-                "Name a compiled .appex folder relative to app.json.".into(),
-            ));
+            return Err(problem("Name a compiled .appex folder.".into()));
         }
         let file = format!("PlugIns/{}", path.file_name().unwrap().to_string_lossy());
         if !names.insert(apfs_fold(&file)) {
@@ -132,6 +171,11 @@ pub fn check(
         }
         let (id, executable, info) =
             inspect(&path, simulator).map_err(|e| problem(e.to_string()))?;
+        if let Some(required) = expected {
+            if required != id {
+                return Err(problem(format!("Expected CFBundleIdentifier {required}, found {id}. Supply the matching product.")));
+            }
+        }
         if !id.starts_with(&format!("{app}."))
             || exact_apple_stamp::plist::validate_bundle_id(&id).is_err()
         {
@@ -145,11 +189,18 @@ pub fn check(
             )));
         }
         compiled.push(Compiled {
+            root: root.into(),
+            name: name.into(),
             path: file.into(),
             id,
             executable,
             info,
         });
+    }
+    if let Some(id) = supplied.keys().next() {
+        return Err(Failure::check(format!(
+            "Declare {id} in host.ios.extensions or remove its --extension-product."
+        )));
     }
     Ok(compiled)
 }
@@ -377,14 +428,9 @@ impl Bundles {
         let manifest = &self.manifest;
         let id = app.bundle_id();
         let mut signing = BTreeMap::new();
-        for extension in publication::declared_extensions(
-            app,
-            manifest,
-            reads,
-            std::mem::take(&mut self.compiled),
-            self.sdk,
-        )
-        .into_values()
+        for extension in
+            publication::declared_extensions(app, manifest, reads, &self.compiled, self.sdk)
+                .into_values()
         {
             let e = extension.entitlements;
             signing.insert(e.bundle_id().to_owned(), e);
@@ -566,26 +612,44 @@ impl Bundles {
     }
 }
 
-fn copy_product(root: &Path, name: &str, to: &Path) -> Result<()> {
+fn copy_product(root: &Path, name: &str, to: &Path) -> Result<String> {
     let from = join_confined(root, name).map_err(|e| e.to_string())?;
     fs::create_dir(to)?;
     if to.canonicalize()?.starts_with(from.canonicalize()?) {
         return Err("Choose an output directory outside the extension.".into());
     }
-    plain_files(&from, Some(to))
+    let mut hash = Sha256::new();
+    plain_files(&from, Some(to), &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
-pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>) -> Result<()> {
-    for name in paths(ctx.manifest, ctx.options.simulator) {
-        let from = ctx.app_dir.join(name);
-        let to = ctx.bundle.join("PlugIns").join(from.file_name().unwrap());
+#[derive(Serialize)]
+pub(super) struct Receipt {
+    pub id: String,
+    pub sha256: String,
+}
+
+pub(super) type Staged = BTreeMap<PathBuf, Receipt>;
+
+pub(super) fn package(bundle: &Path, products: &[Compiled], simulator: bool) -> Result<Staged> {
+    let mut staged = Staged::new();
+    for product in products {
+        let to = bundle.join(&product.path);
         fs::create_dir_all(to.parent().unwrap())?;
-        copy_product(ctx.app_dir, name, &to)?;
-        if ctx.options.simulator {
+        let sha256 = copy_product(&product.root, &product.name, &to)?;
+        let (id, executable, info) = inspect(&to, simulator)?;
+        if id != product.id || executable != product.executable || info != product.info {
+            return Err(Failure::check(format!(
+                "{} changed during the build. Rebuild with a stable product.",
+                product.name
+            )));
+        }
+        if simulator {
             publication::sign_simulator(&to)?;
         }
+        staged.insert(product.path.clone(), Receipt { id, sha256 });
     }
-    Ok(())
+    Ok(staged)
 }
 
 #[cfg(all(test, unix))]

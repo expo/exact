@@ -63,7 +63,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
     let parsed = contract::Manifest::read(root)?;
     let error = resident::check_manifest(&parsed).unwrap_err().to_string();
     assert!(error.contains("host.ios.extensions"), "{error}");
-    extensions::check(root, &parsed, "org.example.editor", false)?;
+    extensions::check(root, &parsed, "org.example.editor", false, &[])?;
     let product = build()?;
     let embedded = product.bundle.join("PlugIns/Keyboard.appex");
     for file in ["Info.plist", "dictionary.txt"] {
@@ -91,6 +91,69 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         fs::read_to_string(embedded.join("dictionary.txt"))?,
         "edited"
     );
+    assert_eq!(fs::metadata(&map)?.modified()?, marker);
+    let products = tempfile::tempdir()?;
+    let keyboard = products.path().join("Keyboard.appex");
+    fs::rename(root.join("sim/Keyboard.appex"), &keyboard)?;
+    let id = "org.example.editor.keyboard";
+    let mut named = app.clone();
+    named["host"]["ios"]["extensions"][0] = json!({"bundleId":id});
+    fs::write(&manifest, named.to_string())?;
+    let selected = [format!("{id}={}", keyboard.display())];
+    let mut wrong = contract::Manifest::read(root)?;
+    wrong.json["host"]["ios"]["extensions"][0]["bundleId"] = json!("org.example.editor.other");
+    let other = [format!("org.example.editor.other={}", keyboard.display())];
+    let error = extensions::check(root, &wrong, "org.example.editor", true, &other)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Expected CFBundleIdentifier"), "{error}");
+    let original = fs::read(keyboard.join("Keyboard"))?;
+    let assemble = |out: &Path| -> Result<(PathBuf, String)> {
+        let product = build_with_products(
+            Options::development(true),
+            ("keyboard", &source),
+            true,
+            false,
+            None,
+            BuildAction::LinkPath {
+                core: true,
+                out: Some(out),
+            },
+            None,
+            &selected,
+        )?
+        .unwrap();
+        run(
+            "codesign",
+            &strings(&["--verify", "--deep", product.bundle.to_str().unwrap()]),
+        )?;
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join("product.json"))?)?;
+        let row = &receipt["extension_products"]["PlugIns/Keyboard.appex"];
+        assert_eq!(row["id"], id);
+        assert!(!receipt.to_string().contains(keyboard.to_str().unwrap()));
+        let digest = row["sha256"].as_str().unwrap();
+        assert_eq!(digest.len(), 64);
+        Ok((
+            product.bundle.join("PlugIns/Keyboard.appex/dictionary.txt"),
+            digest.into(),
+        ))
+    };
+    let out = product.bundle.parent().unwrap();
+    let (dictionary, before) = assemble(out)?;
+    fs::File::options()
+        .write(true)
+        .open(&map)?
+        .set_modified(marker)?;
+    fs::write(keyboard.join("dictionary.txt"), "new")?;
+    let (_, after) = assemble(out)?;
+    assert_ne!(before, after);
+    assert_eq!(fs::metadata(&map)?.modified()?, marker);
+    assert_eq!(fs::read_to_string(dictionary)?, "new");
+    assert_eq!(fs::read(keyboard.join("Keyboard"))?, original);
+
+    fs::rename(&keyboard, root.join("sim/Keyboard.appex"))?;
+    fs::write(&manifest, app.to_string())?;
     let plist = root.join("sim/Keyboard.appex/Info.plist");
     let edit = |args: &[&str]| {
         let mut args = strings(args);
@@ -117,7 +180,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         edit(&["-replace", "CFBundleIdentifier", "-string", id])?;
         let mut parsed = contract::Manifest::read(root)?;
         parsed.json[key] = json!([{}]);
-        let error = extensions::check(root, &parsed, "org.example.editor", true)
+        let error = extensions::check(root, &parsed, "org.example.editor", true, &[])
             .unwrap_err()
             .to_string();
         assert!(
@@ -126,7 +189,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         );
     }
     edit(&["-remove", "NSExtension.NSExtensionPointIdentifier"])?;
-    let error = extensions::check(root, &parsed, "org.example.editor", true)
+    let error = extensions::check(root, &parsed, "org.example.editor", true, &[])
         .unwrap_err()
         .to_string();
     assert!(
@@ -141,4 +204,50 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         "{message}"
     );
     Ok(())
+}
+
+#[test]
+fn unsigned_compiled_extensions_get_only_their_own_groups() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = temp.path().join("Editor.app");
+    let name = "PlugIns/Keyboard.appex";
+    let id = "org.example.editor.keyboard";
+    let group = "group.example.editor";
+    let manifest = contract::Manifest {
+        json: json!({"host":{"ios":{
+            "extensions":[{"device":"ios/Keyboard.appex","simulator":"sim/Keys.appex"}],
+            "appGroups":["group.other",{"id":group,"module":"local/preferences","extensions":[id]}],
+            "keychainGroups":["org.example.signin"]
+        }}}),
+        ..Default::default()
+    };
+    let staged = extensions::Staged::from([(
+        name.into(),
+        extensions::Receipt {
+            id: id.into(),
+            sha256: String::new(),
+        },
+    )]);
+    for development in [true, false] {
+        let app = Entitlements::new(
+            &manifest,
+            "org.example.editor",
+            SdkTarget::Device,
+            development,
+            true,
+            false,
+        );
+        let inputs = publication::signing_inputs(&bundle, &app, &manifest, false, &staged).unwrap();
+        let mut expected = Entitlements::new(
+            &Default::default(),
+            id,
+            SdkTarget::Device,
+            development,
+            false,
+            false,
+        );
+        expected.application_groups.push(group.into());
+        assert_eq!(inputs.get(Path::new(name)), Some(&expected));
+    }
 }

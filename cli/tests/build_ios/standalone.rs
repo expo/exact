@@ -1366,6 +1366,57 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         let result = mobile(dir, args, false);
         assert_eq!(result["exit_code"], 0, "{args}: {result}");
     }
+    let external = TempDir::new().unwrap();
+    let path = external.path().join("Keyboard.appex");
+    fs::rename(&product, &path).unwrap();
+    let mut named = manifest.clone();
+    named["host"]["ios"]["extensions"][0]["device"] = serde_json::json!(path);
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    let result = mobile(dir, "build ios --sdk device --unsigned --plan", false);
+    assert_ne!(result["exit_code"], 0, "{result}");
+    named["host"]["ios"]["extensions"][0] =
+        serde_json::json!({"bundleId":"org.example.editor.keyboard"});
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    let plan = "build ios --sdk device --unsigned --plan";
+    let option = format!(
+        "--extension-product org.example.editor.keyboard={}",
+        path.display()
+    );
+    let args = format!("{plan} {option}");
+    let result = mobile(dir, &args, false);
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert!(!result.to_string().contains(path.to_str().unwrap()));
+    for (command, expected) in [
+        (plan.to_owned(), "--extension-product"),
+        (
+            format!("{args} --extension-product other=/unused.appex"),
+            "remove its --extension-product",
+        ),
+        (
+            args.replace(path.to_str().unwrap(), "relative.appex"),
+            "absolute",
+        ),
+        (
+            format!("build android --plan {option}"),
+            "requires a local iOS build",
+        ),
+        (format!("{args} {option}"), "once"),
+        (args.replace(".keyboard=", ".other="), "--extension-product"),
+        (
+            args.replace("device --unsigned", "simulator"),
+            "LC_BUILD_VERSION",
+        ),
+    ] {
+        let result = mobile(dir, &command, false);
+        assert!(
+            result["findings"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{result}"
+        );
+    }
+    fs::rename(&path, &product).unwrap();
     manifest["host"]["ios"]["appGroups"] = serde_json::json!(["group.example.editor"]);
     manifest["host"]["ios"]["widgetBundle"] = "Widgets".into();
     fs::create_dir(dir.join("Widgets")).unwrap();
