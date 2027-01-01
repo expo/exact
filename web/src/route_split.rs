@@ -465,13 +465,18 @@ pub(crate) fn compact_sheets(plan: &Plan) -> bool {
 
 /// The pages that can ask to open over the page below, which then still shows.
 fn overlay_sites<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
-    (0..plan.nodes.len()).filter(|&site| {
-        plan.router.is_some()
-            && owns_modal_presentation(plan, site)
-            && props::binding(plan, site, PropId::NavigationPresentation).is_some_and(|b| {
-                literal_value(plan, b.expr).is_none_or(|v| matches!(v, "modal" | "sheet"))
-            })
-    })
+    let sites = plan.facts.view.overlay_sites.get_or_init(|| {
+        let overlays = |site: &usize| {
+            plan.count_shared_visits(1);
+            plan.router.is_some()
+                && owns_modal_presentation(plan, *site)
+                && props::binding(plan, *site, PropId::NavigationPresentation).is_some_and(|b| {
+                    literal_value(plan, b.expr).is_none_or(|v| matches!(v, "modal" | "sheet"))
+                })
+        };
+        (0..plan.nodes.len()).filter(overlays).collect()
+    });
+    sites.iter().copied()
 }
 
 pub(crate) fn asks_overlay(plan: &Plan) -> bool {
