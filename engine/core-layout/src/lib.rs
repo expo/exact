@@ -279,6 +279,10 @@ impl CoreLayoutDriver {
             }
             for _ in 0..32 {
                 let Some(item) = self.undo.pop() else { break };
+                #[cfg(exact_native_measure)]
+                if let DriverUndo::Remove { slot, old, .. } = &item {
+                    self.retire_native_offer(*slot, old.kind);
+                }
                 drop(item);
             }
         }
@@ -351,6 +355,17 @@ impl CoreLayoutDriver {
         self.rollback_count.take().map(|n| n as u64)
     }
 
+    #[cfg(exact_native_measure)]
+    fn retire_native_offer(&self, id: SlotId, kind: LayoutKind) {
+        if kind == LayoutKind::NativeView {
+            if let Some(measure) = &self.measurer.borrow().native_measure {
+                if let Some(host) = measure.destination.borrow().as_deref() {
+                    host.retire(id);
+                }
+            }
+        }
+    }
+
     fn undo_one(&mut self, item: DriverUndo) {
         fn restore<T>(map: &mut BTreeMap<SlotId, T>, slot: SlotId, old: Option<T>) {
             if let Some(value) = old {
@@ -367,7 +382,10 @@ impl CoreLayoutDriver {
                 was_root,
                 was_abs,
             } => {
-                self.nodes.remove(&slot_key(slot));
+                if let Some(_old) = self.nodes.remove(&slot_key(slot)) {
+                    #[cfg(exact_native_measure)]
+                    self.retire_native_offer(slot, _old.kind);
+                }
                 if let Some(k) = key {
                     self.key_to_slot.remove(&k);
                 }

@@ -1,13 +1,21 @@
 use super::*;
+use exact_core::SlotId;
 
 #[test]
 fn native_view_refreshes_only_an_offer_that_read_the_changed_trait() {
     use std::cell::Cell;
     struct Destination {
-        field: Cell<Option<u32>>,
+        field: Cell<Option<SlotId>>,
+        retired: std::rc::Rc<Cell<bool>>,
     }
     impl exact_core::layout_seam::NativeDestination for Destination {
-        fn measure(&self, slot: u32, _: &str, props: &str, _: f32) -> Option<(f32, Option<f32>)> {
+        fn measure(
+            &self,
+            slot: SlotId,
+            _: &str,
+            props: &str,
+            _: f32,
+        ) -> Option<(f32, Option<f32>)> {
             if props.contains("Editor") {
                 self.field.replace(Some(slot)).map(|_| (80., None))
             } else {
@@ -15,21 +23,31 @@ fn native_view_refreshes_only_an_offer_that_read_the_changed_trait() {
             }
         }
 
-        fn changed(&self, slot: u32) -> bool {
+        fn changed(&self, slot: SlotId) -> bool {
             self.field.get() == Some(slot)
         }
+        fn retire(&self, slot: SlotId) {
+            assert_eq!(self.field.get(), Some(slot));
+            self.retired.set(true);
+        }
     }
+    let retired = std::rc::Rc::new(Cell::new(false));
     let mut engine = measured_field(
         r#"component App:
+  state visible = true
+  action hide(value: string):
+    visible = false
   view:
     column:
-      native-toggle width=130 min-height=1 note="Editor"
-      native-toggle width=130 note="Caption" testId="next"
+      if visible:
+        native-toggle width=130 min-height=1 note="Editor"
+      native-toggle width=130 note="Caption" testId="next" message=hide
 "#,
     );
     engine.set_native_view_measure(|_, _, _| panic!("missing destination"));
     engine.bind_native_destination(Box::new(Destination {
         field: Cell::new(None),
+        retired: retired.clone(),
     }));
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
@@ -52,4 +70,23 @@ fn native_view_refreshes_only_an_offer_that_read_the_changed_trait() {
     assert_eq!(engine.work().unwrap().1.host_measurements, 1);
     apply_next(&mut engine, &mut scene);
     assert_eq!(scene.item(id).unwrap().node.y, 80.);
+    assert!(!retired.get());
+    let target = Target::new(
+        scene.header.revision,
+        id,
+        scene.item(id).unwrap().node.generation,
+    );
+    assert_eq!(
+        engine.post(Event::Native {
+            target,
+            kind: NativeEvent::Message,
+            request: 0,
+            value: "hide".into(),
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert!(retired.get());
+    assert_eq!(scene.item(id).unwrap().node.y, 0.);
 }

@@ -17,7 +17,15 @@ final class FieldModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [
       "wrapping-field": ExactNativeFactory(
-        for: FieldModule.self, measureAtWidth: Field.fit
+        for: FieldModule.self,
+        measureAtWidth: { width, props, context in
+          #if canImport(UIKit)
+            precondition(context === UITraitCollection.current)
+          #else
+            precondition(context === NSAppearance.currentDrawing())
+          #endif
+          return Field.fit(width, props, context)
+        }
       ) { module, props, events in
         precondition(!module.made)
         module.made = true
@@ -43,19 +51,21 @@ final class Field: ExactNativeInstance {
   private var step = 0
   private let steps = ["wide", "narrow", "large", "wider", "short", "visible"]
 
-  static func fit(_ width: CGFloat, _ props: [String: String]) -> (CGFloat, CGFloat?)? {
+  static func fit(
+    _ width: CGFloat, _ props: [String: String], _ context: ExactNativeFactory.MeasurementContext
+  ) -> (CGFloat, CGFloat?)? {
     var points = CGFloat(Double(props["points"]!)!)
     #if canImport(UIKit)
-      if #available(iOS 17, *) { UITraitCollection.current[Calls.self]?.count += 1 }
+      if #available(iOS 17, *) { context[Calls.self]?.count += 1 }
       points = UIFontMetrics.default.scaledValue(
-        for: points, compatibleWith: UITraitCollection.current)
+        for: points, compatibleWith: context)
       let label = UILabel()
       label.numberOfLines = 0
       label.text = props["note"]
       label.font = .systemFont(ofSize: points)
       let h = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
     #else
-      if NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+      if context.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
         points += 8
       }
       let label = NSTextField(wrappingLabelWithString: props["note"]!)
@@ -99,10 +109,12 @@ final class Field: ExactNativeInstance {
     let width: CGFloat = step == 1 || step == 2 ? 130 : 260
     var height: CGFloat = 0
     #if canImport(UIKit)
-      editor.traitCollection.performAsCurrent { height = Self.fit(width, props)!.0 }
+      editor.traitCollection.performAsCurrent {
+        height = Self.fit(width, props, ExactNativeFactory.measurementContext)!.0
+      }
     #else
       editor.effectiveAppearance.performAsCurrentDrawingAppearance {
-        height = Self.fit(width, props)!.0
+        height = Self.fit(width, props, ExactNativeFactory.measurementContext)!.0
       }
     #endif
     let offset =
@@ -135,7 +147,7 @@ final class Field: ExactNativeInstance {
         host.layoutSubtreeIfNeeded()
         var expected: CGFloat = 0
         editor.effectiveAppearance.performAsCurrentDrawingAppearance {
-          expected = Self.fit(width, props)!.0
+          expected = Self.fit(width, props, ExactNativeFactory.measurementContext)!.0
         }
         let next =
           button.convert(button.bounds, to: host).minY
@@ -172,18 +184,18 @@ final class Field: ExactNativeInstance {
       root.view.addSubview(child.view)
       child.didMove(toParent: root)
       child.view.layoutIfNeeded()
-      let other = SessionView(frame: host.bounds, identity: 42, openAtCreation: false)
+      let other = SessionView(frame: host.bounds, identity: 42)
+      precondition(other.snapshot?.header.revision == 0)
       child.view.addSubview(other)
-      other.open("/", launching: true)
+      child.view.layoutIfNeeded()
       defer {
         child.willMove(toParent: nil)
         child.view.removeFromSuperview()
         child.removeFromParent()
-        other.dispose()
+        if other.session != nil { other.dispose() }
       }
-      let field = other.views.values.compactMap {
-        ($0 as? SceneNativeViewContainer)?.instance as? Field
-      }.first!
+      let (id, box) = other.views.first { $0.value is SceneNativeViewContainer }!
+      let field = (box as! SceneNativeViewContainer).instance as! Field
       field.ticket?.stop()
       let button = other.views.first {
         other.snapshot?.node($0.key)?.kind == SceneKind.button.rawValue
@@ -211,15 +223,17 @@ final class Field: ExactNativeInstance {
       }
       verify()
       child.view.layoutIfNeeded()
-      // The opening revision owns the frames until the run loop acknowledges it.
-      let deadline = Date().addingTimeInterval(3)
-      while other.acknowledgement != nil {
-        precondition(Date() < deadline, "Opening revision did not settle")
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+      func settle() {
+        let deadline = Date().addingTimeInterval(3)
+        while other.acknowledgement != nil {
+          precondition(Date() < deadline, "Revision did not settle")
+          RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
       }
+      settle()
       let measured = calls.count
       NSLog("initial measurements %d", measured)
-      precondition(measured > 0)
+      precondition(measured == 1)
       if #available(iOS 18, *) {
         child.traitOverrides.legibilityWeight = .bold
         child.view.layoutIfNeeded()
@@ -233,6 +247,20 @@ final class Field: ExactNativeInstance {
       verify()
       precondition(calls.count > measured)
       precondition(field.editor.markedTextRange != nil && field.editor.selectedRange.location == 1)
+      if #available(iOS 18, *) {
+        precondition(!other.subviews.contains { $0 is NativeTraitReader })
+        let reader = other.subviews.flatMap { $0.subviews }.first { $0 is NativeTraitReader }!
+        let container = reader.superview!
+        precondition(container.isHidden && !container.isUserInteractionEnabled)
+        settle()
+        let target = other.snapshot!.nativeTarget(id)!
+        precondition(other.postNativeInput(target, .message, value: "removed"))
+        other.runPosted(shown: true, immediately: true)
+        precondition(!field.editor.isDescendant(of: other))
+        precondition(reader.superview == nil)
+        other.dispose()
+        precondition(container.superview == nil)
+      }
     }
   #endif
 }

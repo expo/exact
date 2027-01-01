@@ -63,8 +63,15 @@ pub struct NativeMeasure {
 
 #[cfg(exact_native_measure)]
 pub trait NativeDestination {
-    fn measure(&self, slot: u32, tag: &str, props: &str, width: f32) -> Option<(f32, Option<f32>)>;
-    fn changed(&self, slot: u32) -> bool;
+    fn measure(
+        &self,
+        slot: SlotId,
+        tag: &str,
+        props: &str,
+        width: f32,
+    ) -> Option<(f32, Option<f32>)>;
+    fn changed(&self, slot: SlotId) -> bool;
+    fn retire(&self, slot: SlotId);
 }
 
 #[cfg(exact_native_measure)]

@@ -250,7 +250,7 @@ impl CoreLeaf {
         self.asked.host.set(self.asked.host.get() + 1);
         let points = width.to_f64() as f32;
         let fit = match measure.destination.borrow().as_deref() {
-            Some(host) => host.measure(self.extras.as_ref()?.native_slot, tag, &self.text, points),
+            Some(host) => host.measure(self.extras.as_ref()?.native_slot?, tag, &self.text, points),
             None => (measure.fit)(tag, &self.text, points),
         };
         let Some((height, baseline)) = fit else {
@@ -980,7 +980,7 @@ impl super::CoreLayoutDriver {
                 let meta = self.nodes.find(&super::slot_key(id));
                 #[cfg(exact_native_measure)]
                 {
-                    extras.native_slot = id.slot;
+                    extras.native_slot = Some(id);
                 }
                 extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
             }

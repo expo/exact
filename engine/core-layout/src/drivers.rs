@@ -102,7 +102,7 @@ pub fn refresh_native_views(driver: &mut dyn LayoutDriver) -> Result<(), CoreFau
                 }
                 let key = meta.key?;
                 let id = *layout.key_to_slot.find(&key)?;
-                host.changed(id.slot).then_some((id, key))
+                host.changed(id).then_some((id, key))
             })
             .collect()
     };

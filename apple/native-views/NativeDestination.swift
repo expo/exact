@@ -1,7 +1,7 @@
 #if canImport(UIKit)
   // UIKit tracks the traits read in layoutSubviews, including those that a font reads
   // through UITraitCollection.current. Each cached offer needs its own set of reads.
-  @MainActor private final class NativeTraitReader: UIView {
+  @MainActor final class NativeTraitReader: UIView {
     var measure: (() -> Void)?
     var changed = false
 
@@ -25,7 +25,9 @@
 
   #if canImport(UIKit)
     private var traits: UITraitCollection
-    private var readers: [UInt32: NativeTraitReader] = [:]
+    var opening = false
+    private let readerHost = UIView()
+    private var readers: [UInt64: NativeTraitReader] = [:]
   #else
     private var appearance: NSAppearance
   #endif
@@ -47,14 +49,19 @@
     #endif
   }
 
-  func measure(_ slot: UInt32, _ body: @escaping () -> Void) {
+  func measure(_ slot: UInt64, _ body: @escaping () -> Void) {
     guard let view else { return }
     #if canImport(UIKit)
       if #available(iOS 18, *) {
         let reader = readers[slot] ?? NativeTraitReader()
         if reader.superview == nil {
-          reader.isUserInteractionEnabled = false
-          view.addSubview(reader)
+          if readerHost.superview == nil {
+            readerHost.isHidden = true
+            readerHost.isUserInteractionEnabled = false
+            view.addSubview(readerHost)
+            view.reordered(view)
+          }
+          readerHost.addSubview(reader)
           readers[slot] = reader
         }
         reader.measure = body
@@ -69,7 +76,20 @@
     #endif
   }
 
-  func changed(_ slot: UInt32) -> Bool {
+  func retire(_ slot: UInt64) {
+    #if canImport(UIKit)
+      readers.removeValue(forKey: slot)?.removeFromSuperview()
+    #endif
+  }
+
+  #if canImport(UIKit)
+    func dispose() {
+      readerHost.removeFromSuperview()
+      readers.removeAll()
+    }
+  #endif
+
+  func changed(_ slot: UInt64) -> Bool {
     #if canImport(UIKit)
       if #available(iOS 18, *) { return readers[slot]?.changed ?? true }
     #endif
@@ -80,6 +100,13 @@
     guard view.session == raw else { return }
     #if canImport(UIKit)
       let next = view.traitCollection
+      if opening {
+        guard view.superview != nil else { return }
+        opening = false
+        traits = next
+        view.open("/", launching: true)
+        return
+      }
       guard traits !== next else { return }
       guard
         traits.preferredContentSizeCategory != next.preferredContentSizeCategory
@@ -98,21 +125,43 @@
       guard appearance !== view.effectiveAppearance else { return }
       appearance = view.effectiveAppearance
     #endif
-    if updateNativeDestination(raw, nil) { view.take() }
+    let updated = updateNativeDestination(raw, nil)
+    #if canImport(UIKit)
+      // Hidden leaves may not receive another width during this refresh.
+      for reader in readers.values { reader.changed = false }
+    #endif
+    if updated { view.take() }
   }
 }
+
+#if canImport(UIKit)
+  @MainActor func defersNativeOpening(_: SessionView) -> Bool { true }
+
+  @MainActor func disposeNativeDestination(_ view: SessionView) {
+    (objc_getAssociatedObject(view, NativeDestination.key) as? NativeDestination)?.dispose()
+    objc_setAssociatedObject(view, NativeDestination.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+#endif
 
 @MainActor func refreshNativeDestination(_ view: SessionView) {
   (objc_getAssociatedObject(view, NativeDestination.key) as? NativeDestination)?.refresh(view)
 }
 
-@MainActor func attachNativeDestination(_ view: SessionView, _ raw: UnsafeMutableRawPointer) {
+@MainActor func attachNativeDestination(
+  _ view: SessionView, _ raw: UnsafeMutableRawPointer, opening: Bool = false
+) {
   if let old = objc_getAssociatedObject(view, NativeDestination.key) as? NativeDestination,
     old.raw == raw
   {
+    #if canImport(UIKit)
+      old.opening = false
+    #endif
     return
   }
   let destination = NativeDestination(view, raw)
+  #if canImport(UIKit)
+    destination.opening = opening
+  #endif
   objc_setAssociatedObject(
     view, NativeDestination.key, destination, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   var host = ExactNativeDestination(
@@ -132,6 +181,12 @@
         Unmanaged<NativeDestination>.fromOpaque(owner!).takeUnretainedValue().changed(slot)
       }
     },
+    retire: { owner, slot in
+      MainActor.assumeIsolated {
+        Unmanaged<NativeDestination>.fromOpaque(owner!).takeUnretainedValue().retire(slot)
+      }
+    },
     release: { owner in Unmanaged<NativeDestination>.fromOpaque(owner!).release() })
-  _ = updateNativeDestination(raw, &host)
+  // The opening path takes its first revision once the host has installed its inputs.
+  if updateNativeDestination(raw, &host), (view.snapshot?.header.revision ?? 0) > 0 { view.take() }
 }
