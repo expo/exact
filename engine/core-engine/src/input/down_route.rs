@@ -12,7 +12,7 @@ pub(crate) struct Listeners {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// The listeners from `inner` up to the dialog or the sheet that holds it.
+    /// The listeners from `inner` up to the dialog, the popover or the sheet that holds it.
     pub(crate) fn down_listeners(
         &self,
         session: &Session<DATA, SELECT>,
@@ -61,13 +61,14 @@ mod early {
         pub modifiers: u8,
     }
 
-    /// What the listeners of a press did before the host tells its holder.
+    /// A press that its listeners heard. The host tells no element of its down.
     #[derive(Clone, Copy)]
     pub(crate) struct Heard {
         /// The element under the press, before an action moved it.
+        #[cfg_attr(not(feature = "contact-input"), allow(dead_code))]
         pub inner: SlotId,
-        /// No other element hears this down.
-        pub done: bool,
+        /// The element whose `pointerdown` ran.
+        pub down: Option<SlotId>,
     }
 
     /// One listener, with its record.
@@ -76,19 +77,18 @@ mod early {
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
     {
-        /// Tell the capture listeners around a press, wherever the host shows `node`. The nearest
-        /// `pointerdown` also runs here if its element does not hold the press: a host tells a
-        /// disabled element nothing, and an element inside that hears only moves holds its own.
+        /// Tell the capture listeners around a press, and then the nearest `pointerdown`, wherever
+        /// the host shows `node`. None if no capture listener is around it.
         pub(crate) fn hear_press<E>(
             &mut self,
             node: u32,
             press: &Press,
             mut deliver: impl FnMut(&mut Self, SlotId, EventKind, Value) -> Result<(), E>,
         ) -> Result<Option<Heard>, E> {
-            let Some((inner, last, turns)) = self.press_turns(node, press) else {
+            let Some((inner, turns)) = self.press_turns(node, press) else {
                 return Ok(None);
             };
-            let mut done = last;
+            let mut down = None;
             for (slot, generation, event, record) in turns {
                 let Some(session) = self.session.as_ref() else {
                     break;
@@ -100,17 +100,31 @@ mod early {
                     continue;
                 }
                 deliver(self, slot, event, record)?;
+                down = (event == EventKind::Pointerdown).then_some(slot);
                 if self.session.as_ref().is_some_and(|s| s.stopped_key()) {
-                    done = true;
                     break;
                 }
             }
-            Ok(Some(Heard { inner, done }))
+            Ok(Some(Heard { inner, down }))
         }
 
-        /// Measure each listener before any action can move it. Also say whether the nearest
-        /// `pointerdown` is among them.
-        fn press_turns(&self, node: u32, press: &Press) -> Option<(SlotId, bool, Vec<Turn>)> {
+        /// Whether an element keeps a press from the `pointerdown` of the elements around it, which
+        /// would not hear its end.
+        fn keeps_press(&self, node: u32) -> bool {
+            use exact_scene::Kind;
+            let scene = self.view.scene.snapshot();
+            scene.item(node).is_some_and(|item| {
+                let is = |kind: Kind| item.node.kind == kind as u32;
+                item.node.flags & exact_scene::flag::EDITABLE != 0
+                    || is(Kind::Range)
+                    // GTK shows each of these as a field of its own.
+                    || cfg!(feature = "contact-input")
+                        && [Kind::Date, Kind::Time, Kind::File, Kind::Color].into_iter().any(is)
+            })
+        }
+
+        /// Measure each listener before any action can move it.
+        fn press_turns(&self, node: u32, press: &Press) -> Option<(SlotId, Vec<Turn>)> {
             let session = self.session.as_ref()?;
             let inner = self.under(node, press.border)?;
             let listeners = self.down_listeners(session, inner);
@@ -118,17 +132,10 @@ mod early {
                 return None;
             }
             let reader = session.reader();
-            let disabled = |slot| {
-                let around = reader.ancestor(slot, |slot| self.view.slot_disabled(&reader, slot));
-                around.is_some()
-            };
-            let holder = reader.ancestor(inner, |slot| {
-                use EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
-                let mut events = [Pointerdown, Pointermove, Pointerup, Pointercancel].into_iter();
-                events.any(|event| session.handler(slot, event).is_some())
-            });
-            let mut downs = listeners.downs.into_iter();
-            let down = downs.find(|slot| holder != Some(*slot) || disabled(*slot));
+            let number = |slot| self.view.numbers.held(slot).or_else(|| reader.number(slot));
+            let kept = number(inner).is_some_and(|node| self.keeps_press(node));
+            let downs = listeners.downs.into_iter();
+            let down = downs.take(1).find(|slot| *slot == inner || !kept);
             let captures = listeners.captures.into_iter().rev();
             let route = captures
                 .map(|slot| (slot, EventKind::Pointerdowncapture))
@@ -138,11 +145,7 @@ mod early {
             let border = press.border.map(f64::from);
             let turn = |(slot, event)| {
                 let generation = self.slot_generation(slot)?;
-                let to = self
-                    .view
-                    .numbers
-                    .held(slot)
-                    .or_else(|| reader.number(slot))?;
+                let to = number(slot)?;
                 let placed = points.as_ref().and_then(|p| p.across(node, border, to));
                 let offset = match placed {
                     Some(at) => {
@@ -173,9 +176,9 @@ mod early {
                 );
                 Some((slot, generation, event, record))
             };
-            Some((inner, down.is_some(), route.filter_map(turn).collect()))
+            Some((inner, route.filter_map(turn).collect()))
         }
     }
 }
 #[cfg(feature = "pointer-events")]
-pub(crate) use early::{Heard, Press};
+pub(crate) use early::Press;

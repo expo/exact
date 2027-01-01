@@ -77,6 +77,11 @@ impl DialogWidgets {
         let hovered = Rc::<crossing::Crossing>::default();
         #[cfg(feature = "commands")]
         let trail = Rc::<contacts::Trail>::default();
+        // A press on them is in this dialog, also if the dialog itself does not hear it.
+        #[cfg(feature = "commands")]
+        for widget in [self.card.upcast_ref(), self.backdrop.upcast_ref()] {
+            contacts::show(widget, target, self.content.upcast_ref());
+        }
         // With `pointer-events="none"`, the pointer is only over what the dialog holds.
         let widgets: Vec<Widget> = match ignored {
             true => vec![self.popup.clone().upcast()],
@@ -101,11 +106,8 @@ impl DialogWidgets {
                 layers::watch_context(widget, target, Some(self.content.upcast_ref()), false, tx);
             }
             #[cfg(feature = "commands")]
-            {
-                contacts::show(widget, target, self.content.upcast_ref());
-                if meta.pointer.captures {
-                    contacts::hear_early(widget, queue(), tx);
-                }
+            if meta.pointer.captures {
+                contacts::hear_early(widget, queue(), tx);
             }
             #[cfg(feature = "commands")]
             if meta.pointer.any() {

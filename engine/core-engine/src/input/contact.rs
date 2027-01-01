@@ -16,13 +16,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         contact: &Contact,
     ) -> Option<(SlotId, EventKind, Value)> {
         if contact.edge == ContactEdge::Down && self.reads_points() {
+            // A press that its holder never heard leaves this, and a second finger has none.
             let heard = self.view.measured.as_mut().and_then(|m| m.heard.take());
-            let under = contact.aim.and_then(|aim| match &heard {
-                Some(heard) => Some(heard.inner),
+            let heard = heard.filter(|(_, client)| *client == contact.at.client);
+            let under = contact.aim.and_then(|aim| match heard {
+                Some((inner, _)) => Some(inner),
                 None => self.under(node, aim),
             });
             self.view.measured.get_or_insert_default().pressed = Some((node, under));
-            if heard.is_some_and(|heard| heard.done) {
+            if heard.is_some() {
                 return None;
             }
         }
@@ -94,7 +96,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.tell_shown(event)
     }
 
-    /// Run the capture listeners of a press, and keep what they did for its `Down`.
+    /// Run the capture listeners of a press and the nearest `pointerdown`, and keep what was under
+    /// it for its `Down`.
     pub(super) fn hear_early<E>(
         &mut self,
         node: u32,
@@ -110,7 +113,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         self.view.measured.get_or_insert_default().heard = None;
         let heard = self.hear_press(node, &press, deliver)?;
-        self.view.measured.get_or_insert_default().heard = heard;
+        self.view.measured.get_or_insert_default().heard =
+            heard.map(|heard| (heard.inner, press.client));
         Ok(heard.is_some())
     }
 

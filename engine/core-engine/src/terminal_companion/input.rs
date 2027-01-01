@@ -289,10 +289,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, event, None, &[record])
     }
 
-    /// Tell the capture listeners around a press of the mouse, before the host tells the element
-    /// that holds it. Say whether that element still hears the down.
+    /// Tell the capture listeners around a press of the mouse, and then the nearest `pointerdown`.
+    /// The result is the element of that `pointerdown`, if it ran. The outer `None` is a press with
+    /// no capture listener around it, which the host tells the element that holds it.
     #[cfg(feature = "pointer-events")]
-    pub fn terminal_press(&mut self, node: u32, sample: PointerSample) -> Result<bool, String> {
+    pub fn terminal_press(
+        &mut self,
+        node: u32,
+        sample: PointerSample,
+    ) -> Result<Option<Option<u32>>, String> {
         let press = crate::input::down_route::Press {
             pointer: "mouse",
             pressure: 0.5,
@@ -303,7 +308,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let heard = self.hear_press(node, &press, |engine, slot, event, record| {
             engine.companion_dispatch_at(slot, event, None, &[record])
         })?;
-        Ok(!heard.is_some_and(|heard| heard.done))
+        let number = |slot| self.view.numbers.held(slot);
+        Ok(heard.map(|heard| heard.down.and_then(number)))
     }
 
     /// Runs the action of a canvas for a text that its surface sent, or for why it ended.

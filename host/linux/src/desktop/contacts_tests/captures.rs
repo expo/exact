@@ -90,13 +90,13 @@ const PLACES: &str = r#"component App:
       column width=200 height=40 pointerdowncapture=hear("around") pointerup=say("up"):
         button "Fixed" id="fixed" position="fixed" left=300 top=0 width=80 height=30 disabled=true
         text "Around" width=100 height=40
-      column width=200 height=(lower ? 80 : 40) padding-top=(lower ? 40 : 0) pointerdowncapture=lowers:
-        box id="low" width=100 height=40 pointerdowncapture=hear("inner") pointerdown=hear("box")
       column width=200 height=30 pointerdowncapture=hear("first") pointerdown=hear("nearest"):
         box id="moves" width=100 height=30 pointerup=say("up")
       row:
         button "Open" commandfor="card" command="show-modal" width=100 height=30
         button "Clear" press=clear width=100 height=30
+      column width=200 height=(lower ? 80 : 40) padding-top=(lower ? 40 : 0) pointerdowncapture=lowers:
+        box id="low" width=100 height=40 pointerdowncapture=hear("inner") pointerdown=hear("box")
       text `Log ${log}.`
       dialog id="card" aria-label="Card" pointerdowncapture=hear("dialog"):
         text "Inside" width=200 height=40
@@ -107,6 +107,15 @@ fn scrollers(widget: &Widget, found: &mut Vec<ScrolledWindow>) {
     found.extend(widget.downcast_ref::<ScrolledWindow>().cloned());
     let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
     children.for_each(|child| scrollers(&child, found));
+}
+
+/// Wait until the window has placed what says `text`, which it shows first.
+async fn placed(hand: &Hand, text: &str) {
+    hand.shows(text).await;
+    let words = labelled(hand.0.upcast_ref(), text).unwrap();
+    while words.width() == 0 {
+        glib::timeout_future(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 async fn press_places() {
@@ -127,12 +136,12 @@ async fn press_places() {
         // again for each one.
         // The box holds the press and hears no down, so the nearest listener around it does.
         (
-            300.,
+            260.,
             [20., 20.],
             "first moves 20,20; nearest moves 20,20; up; ",
         ),
         (
-            260.,
+            320.,
             [20., 20.],
             "lowers 20; inner low 20,20; box low 20,20; ",
         ),
@@ -158,11 +167,7 @@ async fn press_places() {
     // The backdrop and the card are the dialog. The page behind them hears nothing.
     let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
     assert!(open.parent().unwrap().activate());
-    hand.shows("Inside").await;
-    let words = labelled(hand.0.upcast_ref(), "Inside").unwrap();
-    while words.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    placed(&hand, "Inside").await;
     at(&hand, 40., [5., 5.], &["click", "1"]).await;
     hand.click("1", "Inside").await;
     logs_as(&hand, "dialog card; dialog card; ", |log| {
@@ -181,4 +186,92 @@ fn seeded_a_container_hears_presses_that_its_controls_keep_in_a_real_window() {
     let name =
         "contacts::tests::captures::seeded_a_container_hears_presses_that_its_controls_keep_in_a_real_window";
     in_window(name, contract::compile(PLACES).unwrap(), press_places());
+}
+
+const LAYERS: &str = r#"component App:
+  state log = ""
+  action clear:
+    log = ""
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${round(e.offsetX)},${round(e.offsetY)}; `
+  action say(what: string):
+    log = `${log}${what}; `
+  action stop(e: PointerEvent):
+    log = `${log}stop ${e.target}; `
+    stopPropagation()
+  view:
+    column width=400 height=400:
+      text "Page" width=100 height=40
+      column pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up") width=300 height=40:
+        button "Fixed" id="fixed" position="fixed" left=320 top=0 width=70 height=30 disabled=true
+        box id="moves" pointerup=say("inner") width=200 height=40:
+          input id="name" aria-label="Name" value="" width=150 height=40
+      column pointerdowncapture=stop width=300 height=40:
+        input id="other" aria-label="Other" value="" width=150 height=40
+      input id="level" type="range" value=50 aria-label="Level" pointerdown=hear("level") width=200 height=40
+      row:
+        button "Panel" popovertarget="panel" width=90 height=30
+        button "First" commandfor="first" command="show-modal" width=90 height=30
+        button "Second" commandfor="second" command="show-modal" width=90 height=30
+        button "Clear" press=clear width=90 height=30
+      text `Log ${log}.`
+      column pointerdowncapture=say("outside") pointerdown=say("outside"):
+        column id="panel" popover="manual" width=200 height=80 pointerdowncapture=hear("panel"):
+          text "Within" id="within" width=150 height=30
+          button "Shut" popovertarget="panel" popovertargetaction="hide"
+      dialog id="first" aria-label="First" pointerdowncapture=hear("first"):
+        text "Inside" id="words" width=200 height=40
+      dialog id="second" aria-label="Second" pointer-events="none":
+        text "Beside" width=200 height=40
+        box pointer-events="auto" pointerdowncapture=say("done"):
+          button "Done" commandfor="second" command="close"
+"#;
+
+async fn press_layers() {
+    use gdk::EventType::{TouchBegin, TouchEnd};
+    let hand = Hand::opened("Page").await;
+    // The field keeps the press and its end, also from the listener outside the box around it.
+    at(&hand, 40., [20., 20.], &["click", "1"]).await;
+    logs(&hand, "around name 20,20; ").await;
+    cleared(&hand).await;
+    // GTK shows this disabled button outside the column, which hears the down all the same.
+    at(&hand, 0., [330., 10.], &["click", "1"]).await;
+    logs(&hand, "around fixed 330,-30; down fixed 330,-30; ").await;
+    cleared(&hand).await;
+    // What stopped the press of one finger does not stop that of another.
+    let (field, slider) = ([20., 100.], [20., 140.]);
+    touch(&hand, TouchBegin, FINGER, field).await;
+    touch(&hand, TouchBegin, FINGER + 1, slider).await;
+    touch(&hand, TouchEnd, FINGER + 1, slider).await;
+    touch(&hand, TouchEnd, FINGER, field).await;
+    logs(&hand, "stop other; level level 20,20; ").await;
+    cleared(&hand).await;
+    hand.click("1", "Panel").await;
+    placed(&hand, "Within").await;
+    hand.click("1", "Within").await;
+    logs(&hand, "panel within 75,15; ").await;
+    hand.click("1", "Shut").await;
+    cleared(&hand).await;
+    hand.click("1", "First").await;
+    placed(&hand, "Inside").await;
+    hand.click("1", "Inside").await;
+    logs(&hand, "first words 100,20; ").await;
+    hand.key("Escape").await;
+    cleared(&hand).await;
+    // The closed dialog hears nothing in the next one, which itself is not under the pointer.
+    hand.click("1", "Second").await;
+    placed(&hand, "Beside").await;
+    at(&hand, 40., [5., 5.], &["click", "1"]).await;
+    hand.click("1", "Beside").await;
+    hand.click("1", "Done").await;
+    logs(&hand, "done; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_press_reaches_only_what_it_is_in_in_a_real_window() {
+    let name =
+        "contacts::tests::captures::seeded_a_press_reaches_only_what_it_is_in_in_a_real_window";
+    in_window(name, contract::compile(LAYERS).unwrap(), press_layers());
 }

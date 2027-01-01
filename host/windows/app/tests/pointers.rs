@@ -1266,3 +1266,143 @@ fn seeded_a_container_hears_presses_that_what_is_in_it_keeps() {
     let expected = "list second 20,20; row second 20,20; down second 20,20; up;";
     assert_eq!(heard(&mut display), expected);
 }
+
+/// Press a place and then let go elsewhere. The result is what the page heard.
+fn press_at(display: &mut Display, (x, y): (i32, i32)) -> String {
+    send(display, [MouseDown(x, y, NONE), MouseUp(x, y, NONE)]);
+    heard(display)
+}
+
+#[test]
+fn seeded_a_down_after_a_capture_listener_has_its_end() {
+    let source = r##"component App:
+  state log = ""
+  action clear:
+    log = ""
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${e.offsetX},${e.offsetY}; `
+  action say(what: string):
+    log = `${log}${what}; `
+  view:
+    column width=300 height=400:
+      column width=100 height=40 pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
+        button "Out" id="out" margin-left=110 width=80 height=30
+      column width=300 height=40 pointer-events="none" pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
+        button "Through" id="through" pointer-events="auto" width=80 height=30
+      column width=300 height=40 pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
+        box id="first" width=300 height=40 pointerup=say("inner"):
+          input id="name" aria-label="Name" value="" width=150 height=40
+      column width=300 height=40 pointerdowncapture=hear("around") pointerdown=hear("down") pointerup=say("up"):
+        box id="second" width=300 height=40 pointerup=say("inner"):
+          input id="level" type="range" value=50 aria-label="Level" width=150 height=40
+      text log testId="log"
+      button press=clear testId="clear" position="absolute" top=380 left=0 width=40 height=20:
+        text "x"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 400), 96), Expose]);
+    for (at, log) in [
+        // This button is outside the box of its column, which a press alone would not reach.
+        ((150, 20), "around out 150,20; down out 150,20; up;"),
+        ((20, 60), "around through 20,20; down through 20,20; up;"),
+        // A text field and a slider keep the press and its end, also from a listener further out.
+        ((20, 100), "around name 20,20;"),
+        ((20, 140), "around level 20,20;"),
+        // The box holds the press and hears its end.
+        ((200, 100), "around first 200,20; down first 200,20; inner;"),
+    ] {
+        assert_eq!(press_at(&mut display, at), log);
+    }
+}
+
+#[test]
+fn seeded_what_is_over_the_page_hears_a_press_where_it_shows() {
+    let source = r##"component App:
+  state log = ""
+  action clear:
+    log = ""
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${e.offsetX},${e.offsetY}; `
+  action who(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target}; `
+  action panel:
+    showPopover("info", source="source")
+  action alert:
+    showModal("alert")
+  action card:
+    showModal("card")
+  view:
+    column width=400 height=400:
+      PAGE
+      box id="source" width=40 height=20
+      button press=panel testId="open-panel" width=40 height=20:
+        text "p"
+      button press=alert testId="open-alert" width=40 height=20:
+        text "a"
+      button press=card testId="open-card" width=40 height=20:
+        text "c"
+      text log testId="log"
+      button press=clear testId="clear" position="absolute" top=380 left=0 width=40 height=20:
+        text "x"
+      column pointerdowncapture=who("outside") pointerdown=who("outside"):
+        column id="info" popover="manual" width=200 height=80 pointerdowncapture=hear("info"):
+          button "In" testId="in" id="in" width=100 height=30 pointerdown=hear("down")
+          box id="low" width=100 height=30 pointerdowncapture=hear("low")
+      dialog id="alert" role="alertdialog" aria-label="Sure?" pointerdowncapture=who("alert"):
+        text "This"
+        button "Cancel" id="cancel" testId="cancel" commandfor="alert" command="close" pointerdown=hear("down")
+        button "Keep" id="keep" testId="keep" press=clear commandfor="alert" command="close" pointerdown=hear("down")
+      dialog id="card" aria-label="Card" pointerdowncapture=hear("card"):
+        button "Alpha" id="alpha" testId="alpha" width=100 height=30 pointerdown=hear("down")
+        button "Beta" id="beta" testId="beta" width=100 height=30 disabled=true
+"##;
+    let plain = r#"box id="page" width=400 height=100"#;
+    let listens = format!(r#"{plain} pointerdowncapture=hear("page")"#);
+    for (page, outside) in [(plain, ""), (&listens, "page page 20,20; ")] {
+        let opened = |button: &str| {
+            let mut display = open(&source.replace("PAGE", page));
+            send(&mut display, [Resize((400, 400), 96), Expose]);
+            support::click(&mut display, button);
+            display
+        };
+        let down = |display: &mut Display, at: (i32, i32)| {
+            let before = display.host.text("log").unwrap_or_default();
+            send(display, [MouseDown(at.0, at.1, NONE)]);
+            let log = display.host.text("log").unwrap_or_default();
+            // Let go elsewhere, which presses no button.
+            send(display, [MouseUp(399, 399, NONE)]);
+            log.strip_prefix(&before).unwrap().to_owned()
+        };
+        // The corner of a button as the window shows it.
+        let corner = |display: &Display, name: &str| {
+            let node = display.host.find(name).unwrap();
+            let controls = &display.host.presented().unwrap().controls;
+            let rect = controls.iter().find(|c| c.node == node).unwrap().rect;
+            (rect.x, rect.y)
+        };
+
+        let mut display = opened("open-panel");
+        let (x, y) = corner(&display, "in");
+        let log = down(&mut display, (x + 10, y + 10));
+        assert_eq!(log, "info in 10,10; down in 10,10; ");
+        let log = down(&mut display, (x + 10, y + 40));
+        assert_eq!(log, "info low 10,40; low low 10,10; ");
+        // The page beside an open panel hears its own presses.
+        assert_eq!(down(&mut display, (20, 20)), outside);
+
+        let mut display = opened("open-alert");
+        for name in ["cancel", "keep"] {
+            let (x, y) = corner(&display, name);
+            let log = down(&mut display, (x + 5, y + 5));
+            assert_eq!(log, format!("alert {name}; down {name} 5,5; "));
+        }
+        assert_eq!(down(&mut display, (5, 5)), "alert alert; ");
+
+        let mut display = opened("open-card");
+        let (x, y) = corner(&display, "alpha");
+        let log = down(&mut display, (x + 10, y + 10));
+        assert_eq!(log, "card alpha 10,10; down alpha 10,10; ");
+        let log = down(&mut display, (x + 10, y + 40));
+        assert_eq!(log, "card beta 10,40; ");
+    }
+}

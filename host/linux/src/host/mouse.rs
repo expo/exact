@@ -3,7 +3,7 @@
 use super::*;
 use crate::keys::Held;
 use crate::paint::{Corner, Target};
-use exact_core_engine::{PointerHandlers, PointerSample};
+use exact_core_engine::{PointerHandlers, PointerSample, ShownLayer};
 use exact_plan::EventKind;
 
 /// How far the pointer moves before a press becomes a drag, in layout pixels.
@@ -137,9 +137,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let holder = self
             .pointer_target(x, y, PointerHandlers::listens)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node));
-        let tells = self.hear_early((x, y), at, keys)?;
-        if let Some((node, corner)) = holder {
-            self.hold(node, corner, at, keys, tells)?;
+        let heard = self.hear_early((x, y), at, keys)?;
+        // An element that heard the down also hears the end, unless one inside it holds the press.
+        let down = heard.flatten().filter(|down| {
+            let holds = |(node, _)| node == *down || self.inside(node, *down);
+            !holder.is_some_and(holds)
+        });
+        let down = down.and_then(|node| Some((node, self.painted_corner(node)?)));
+        if let Some((node, corner)) = down.or(holder) {
+            self.hold(node, corner, at, keys, heard.is_none())?;
         }
         if slider.is_none() {
             self.begin_pan(pan, at);
@@ -148,26 +154,46 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_lost()
     }
 
-    /// Tell the `pointerdowncapture` listeners around the press. The engine finds them from any
-    /// place in the page, so the press needs no enabled element under it. Say whether the element
-    /// that holds the press still hears its down.
+    /// Tell the listeners around the press, if one has `pointerdowncapture`, as
+    /// [`exact_core_engine::CoreEngine::terminal_press`] does. The engine finds them from any place
+    /// in the page, so the press needs no enabled element under it.
     fn hear_early(
         &mut self,
         (x, y): (f32, f32),
         at: (f32, f32),
         keys: Held,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<Option<u32>>, String> {
+        if !self.engine.plan().captures_down() {
+            return Ok(None);
+        }
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let near = self.presented().and_then(|frame| {
-            let listens = |p: &crate::paint::Control| self.handlers(p.node).captures;
-            let mut pointers = frame.pointers.iter().enumerate();
-            let mut found = pointers.clone().filter(|(_, (p, _))| listens(p));
-            let over = pointers.rfind(|(_, (p, _))| listens(p) && p.covers(px, py));
-            let (at, (p, _)) = over.or_else(|| found.next())?;
-            Some((p.node, frame.corner(Target::Pointer(at), p.rect)))
+            let pointers = frame.pointers.iter().enumerate();
+            let pointers = pointers.map(|(i, (p, _))| (Target::Pointer(i), p));
+            // The window itself places an open panel and the buttons of an alert, so start from the
+            // control under the press.
+            let controls = frame.controls.iter().enumerate();
+            let controls = controls.map(|(i, c)| (Target::Control(i), c));
+            let shown = pointers.chain(controls);
+            let mut shown = shown.filter(|(_, c)| self.snapshot.item(c.node).is_some());
+            let covers = |(at, c): &(Target, &crate::paint::Control)| {
+                c.covers(px, py) && frame.shows(*at, px, py)
+            };
+            let over = shown.clone().rfind(covers);
+            let (at, c) = over.or_else(|| shown.next())?;
+            let panels = self.menus.stack.iter().filter_map(|open| {
+                let root = open.root;
+                let panel = frame.controls.iter().rfind(|c| c.node == root.node)?;
+                Some(ShownLayer {
+                    node: root.node,
+                    generation: root.generation,
+                    at: [panel.rect.x as f32, panel.rect.y as f32],
+                })
+            });
+            Some((c.node, frame.corner(at, c.rect), panels.collect()))
         });
-        let Some((node, corner)) = near else {
-            return Ok(true);
+        let Some((node, corner, panels)) = near else {
+            return Ok(None);
         };
         let sample = PointerSample {
             border: corner.offset(at.0, at.1),
@@ -175,12 +201,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             pressed: true,
             modifiers: keys.pointer_bits(),
         };
-        let tells = self.engine.terminal_press(node, sample)?;
+        // The engine keeps no place of a panel, which can close without a word to it.
+        self.engine.show_layers(panels);
+        let heard = self.engine.terminal_press(node, sample);
+        self.engine.show_layers(Vec::new());
+        let heard = heard?;
         self.settle()?;
-        Ok(tells)
+        Ok(heard)
     }
 
-    /// `tells` is false when a listener around the element ended the down.
+    /// `tells` is false when the listeners around the element heard the down.
     fn hold(
         &mut self,
         node: u32,
@@ -372,13 +402,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     fn follow_hold(&self, c: &mut Hold, at: (f32, f32), keys: Held) {
-        let painted = self.presented().and_then(|f| {
-            let mut shown = f.pointers.iter().enumerate();
-            let (at, (target, _)) = shown.find(|(_, (p, _))| p.node == c.node)?;
-            Some(f.corner(Target::Pointer(at), target.rect))
-        });
-        c.corner = painted.unwrap_or(c.corner);
+        c.corner = self.painted_corner(c.node).unwrap_or(c.corner);
         (c.at, c.modifiers) = (at, keys.pointer_bits());
+    }
+
+    fn painted_corner(&self, node: u32) -> Option<Corner> {
+        let frame = self.presented()?;
+        let mut shown = frame.pointers.iter().enumerate();
+        let (at, (target, _)) = shown.find(|(_, (p, _))| p.node == node)?;
+        Some(frame.corner(Target::Pointer(at), target.rect))
     }
 
     fn lives(&self, c: &Hold) -> bool {
