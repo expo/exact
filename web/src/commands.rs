@@ -34,6 +34,7 @@ const HELPER: [(bool, &str); 11] = [
 pub(crate) struct Selection {
     browser: bool,
     dialog: bool,
+    show_dialog: bool,
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
@@ -533,8 +534,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
-                    seen.dialog |=
-                        !plan.facts.mounted_refs && matches!(name, "showModal" | "close");
+                    seen.show_dialog |= name == "showModal";
                     seen.close_dialog |= name == "close";
                     let element = instruction.args[1] != 0;
                     seen.request_fullscreen |= name == "requestFullscreen" && element;
@@ -587,6 +587,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.open_here_answer
             || seen.fields;
         seen.browser |= seen.focus || seen.window_focus;
+        seen.dialog = !plan.facts.mounted_refs && (seen.show_dialog || seen.close_dialog);
         if seen.dialog {
             // Defer when one handler can both navigate and open a dialog.
             // A separate navigation button must preserve dialog rollback.
@@ -1045,7 +1046,8 @@ pub(crate) fn wire(
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
     // Ordered and mounted commands see the final tree. A dialog requesting
     // focus itself takes precedence over its first button.
-    let self_focus = (selection.dialog && command_queue || plan.facts.mounted_refs)
+    let self_focus = selection.show_dialog
+        && (command_queue || plan.facts.mounted_refs)
         && crate::autofocus::dialog_target(plan, false);
     if self_focus {
         script.push_str(concat!(

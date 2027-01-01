@@ -38,8 +38,8 @@ mounts.observe(root,{childList:true,subtree:true});
 for(const type of ['click','keydown'/*select{*/,'input','change'/*}else{*//*}select*//*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
   if(!event.isTrusted/*select{*/||(type==='input'||type==='change')&&!event.target.matches('select')/*}else{*//*}select*/)return;
   /*dialog{*/
-  // Native cancel continues the Escape keydown that scheduled the retry.
-  if(type!=='cancel')turn++;
+  // Escape and cancel are one action, as are a select's input and change.
+  if(type!=='cancel'/*select{*/&&(type!=='change'||event.target!==used)/*}else{*//*}select*/)turn++;
   if(event.target.closest('dialog')!==used?.closest('dialog'))outside=used;
   /*}else{*//*}dialog*/used=event.target;
   /*late-field{*/root._pressEvent=event;/*}else{*//*}late-field*/

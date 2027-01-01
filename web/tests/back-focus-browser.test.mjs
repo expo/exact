@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
 import {prose, publishedPages} from './support/published-pages.mjs';
+import {editors, exitingSelect, selectEditor} from './support/command-autofocus.mjs';
 import {webPublisher} from './support/browser.mjs';
 
 // The browser confirms a Back, or refuses it, when the test says so.
@@ -196,51 +197,32 @@ describe('autofocus during a browser command', () => {
     expect(await page.evaluate(focusedName)).toBe(names.at(-1));
   };
   for (const engine of ['chromium', 'firefox', 'webkit']) {
-    published(`select change in ${engine}`, 'select-editor', `routes nav:
-  home "/" render=client
-component App:
-  state kind = "none"
-  action pick(value: string):
-    kind = value
-  view:
-    column navigationKey=\`\${top(nav).id}\`:
-      h1 "Profile"
-      select value=kind change=pick aria-label="Kind":
-        option "None" value="none"
-        option "Custom" value="custom"
-      if kind == "custom":
-        input autofocus=true aria-label="Edit"
-`, '/', async page => {
-      await page.evaluate(trace);
-      const choice = page.getByLabel('Kind');
-      await choice.focus();
-      await choice.press('c');
-      await page.getByLabel('Edit').waitFor();
-      await checkFocus(page, 'Kind', 'Edit');
-    }, [], {'app.json': JSON.stringify({app: manifest.app, web_routes: {client_shell: true}})}, engine);
+    const shell = {'app.json': JSON.stringify({app: manifest.app, web_routes: {client_shell: true}})};
+    for (const [name, source] of [['change', selectEditor], ['input during exit', exitingSelect]]) {
+      published(`select ${name} in ${engine}`, 'select-' + name, source, '/', async page => {
+        await page.evaluate(trace);
+        if (source === exitingSelect) await page.getByRole('button', {name: 'Begin'}).press('Enter');
+        const choice = page.getByLabel('Kind');
+        await choice.focus();
+        await choice.press('c');
+        await page.getByLabel('Edit', {exact: true}).waitFor();
+        await page.locator('dialog[open]').waitFor({state: 'detached'});
+        await checkFocus(page, 'Kind', 'Edit');
+      }, [], shell, engine);
+    }
 
-    for (const name of ['transactional', 'mounted', 'ordered']) {
-      const mounted = name === 'mounted';
-      const files = mounted ? {'app.json': JSON.stringify(manifest)} : {};
-      const ordered = name === 'ordered';
-      published(`${name} dialog Begin in ${engine}`, name + '-editor', `component App:
-  state editing = false
-  action begin:
-    editing = true
-    showModal("editor")${ordered ? '\n  action stop:\n    close("editor")' : ''}
-  view:
-    column:
-      button "Begin" press=begin
-      dialog id="editor" aria-label="Editor":
-        button "Stop"${ordered ? ' press=stop' : ''}
-        if editing:
-          input autofocus=true aria-label="Edit"
-`, '/', async page => {
+    const files = name => name === 'mounted' ? {'app.json': JSON.stringify(manifest)} : {};
+    for (const [name, source] of Object.entries(editors)) {
+      published(`${name} dialog Begin in ${engine}`, name + '-editor', source, '/', async page => {
         await page.evaluate(trace);
         await page.getByText('Begin').click();
         await checkFocus(page, 'Edit');
-      }, [], files, engine);
+      }, [], files(name), engine);
+    }
 
+    for (const name of ['transactional', 'mounted', 'ordered']) {
+      const mounted = name === 'mounted';
+      const ordered = name === 'ordered';
       const dialog = `      dialog id="warning" autofocus=true aria-label="Warning":
         button "Dismiss"${ordered ? ' press=dismiss' : ''}`;
       published(`${name} dialog Warn in ${engine}`, name + '-warning', `component App:
@@ -257,7 +239,7 @@ ${mounted ? '      if visible:\n' + dialog.replace(/^/gm, '  ') : dialog}
         await page.getByText('Warn').click();
         await checkFocus(page, 'Warning');
         expect(await page.evaluate(() => window.requested)).toBe(true);
-      }, [], files, engine);
+      }, [], files(name), engine);
     }
 
     published(`popover target in ${engine}`, 'popover-editor', `routes nav:
