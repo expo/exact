@@ -868,19 +868,23 @@ impl Lowerer<'_> {
                     .position(|r| &r.name == target)
                     .unwrap();
                 let r = self.resources[index];
+                let visit = match stmt {
+                    Stmt::Refresh { visit, .. } | Stmt::Retry { visit, .. } => visit.as_ref(),
+                    _ => None,
+                };
                 if matches!(stmt, Stmt::Retry { .. }) && root.resources[index].pages.is_none() {
                     // Emit the ordinary if statement with an empty else arm.
                     let done = asm.label();
-                    asm.failed_resource(r)
-                        .jump_if_false(done)
-                        .refresh(r)
-                        .jump(done)
-                        .place(done);
+                    self.resource_read(asm, "failed", index, visit, scope, locals)?;
+                    asm.jump_if_false(done);
+                    self.ask_again(asm, index, visit, scope, locals)?;
+                    asm.jump(done).place(done);
+                } else if matches!(stmt, Stmt::Refresh { .. }) {
+                    self.ask_again(asm, index, visit, scope, locals)?;
                 } else {
                     let op = match stmt {
                         Stmt::More { .. } => Opcode::MoreResource,
-                        Stmt::Retry { .. } => Opcode::RetryResource,
-                        _ => Opcode::Refresh,
+                        _ => Opcode::RetryResource,
                     };
                     asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
                 }
@@ -984,6 +988,12 @@ impl Lowerer<'_> {
                         sites.copy_image.get_or_insert(*span);
                     }
                 }
+                let here = name == "openURL"
+                    && self.cx.shortcut_platform == Some("web")
+                    && args.iter().any(|arg| {
+                        matches!(arg, Expr::NamedArg(_, target, _)
+                            if matches!(&**target, Expr::Str(word, _) if word == "_self"))
+                    });
                 let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
@@ -1032,6 +1042,7 @@ impl Lowerer<'_> {
                 // A motion and its action are one command, with the element's `id` first.
                 if name != "motion" || then.is_none() {
                     let argc = args.len() + usize::from(iframe);
+                    let name = if here { exact_plan::OPEN_HERE } else { name };
                     self.emit_command(asm, action, name, argc, *span)?;
                 }
                 if let Some(then) = then {
