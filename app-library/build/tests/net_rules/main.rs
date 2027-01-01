@@ -131,76 +131,77 @@ fn build_cpp() -> Library {
     .clone()
 }
 
-fn build_zig() -> Library {
+fn build_zig() -> Option<Library> {
     static LIB: OnceLock<Library> = OnceLock::new();
-    LIB.get_or_init(|| {
-        assert!(exact_library_build::test_compiler(Language::Zig));
-        let zig = find_zig(&[]).unwrap();
-        let root = repo_root();
-        let dir = work_dir("zig");
-        let bridge_obj = dir.join("exact_zig_bridge.o");
-        let cc = Command::new("clang")
-            .args(["-c", "-fPIC", "-std=c11", "-Wno-unused-function", "-I"])
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg(root.join("app-library/zig/exact_zig_bridge.c"))
-            .arg("-o")
-            .arg(&bridge_obj)
-            .output()
-            .unwrap();
-        assert!(
-            cc.status.success(),
-            "compile Zig bridge:\n{}",
-            String::from_utf8_lossy(&cc.stderr)
-        );
-        let out = dir.join(format!("librules_zig.{}", dylib_ext()));
-        let ztarget = if cfg!(target_os = "macos") {
-            if cfg!(target_arch = "aarch64") {
-                "aarch64-macos.14.0"
+    exact_library_build::test_compiler(Language::Zig).then(|| {
+        LIB.get_or_init(|| {
+            let zig = find_zig(&[]).unwrap();
+            let root = repo_root();
+            let dir = work_dir("zig");
+            let bridge_obj = dir.join("exact_zig_bridge.o");
+            let cc = Command::new("clang")
+                .args(["-c", "-fPIC", "-std=c11", "-Wno-unused-function", "-I"])
+                .arg(root.join("app-library/abi/include"))
+                .arg("-I")
+                .arg(root.join("app-library/c"))
+                .arg(root.join("app-library/zig/exact_zig_bridge.c"))
+                .arg("-o")
+                .arg(&bridge_obj)
+                .output()
+                .unwrap();
+            assert!(
+                cc.status.success(),
+                "compile Zig bridge:\n{}",
+                String::from_utf8_lossy(&cc.stderr)
+            );
+            let out = dir.join(format!("librules_zig.{}", dylib_ext()));
+            let ztarget = if cfg!(target_os = "macos") {
+                if cfg!(target_arch = "aarch64") {
+                    "aarch64-macos.14.0"
+                } else {
+                    "x86_64-macos.14.0"
+                }
+            } else if cfg!(target_arch = "aarch64") {
+                "aarch64-linux-gnu"
             } else {
-                "x86_64-macos.14.0"
-            }
-        } else if cfg!(target_arch = "aarch64") {
-            "aarch64-linux-gnu"
-        } else {
-            "x86_64-linux-gnu"
-        };
-        let zc = Command::new(&zig)
-            .args([
-                "build-lib",
-                "-dynamic",
-                "-target",
-                ztarget,
-                "-ODebug",
-                "-lc",
-                "--cache-dir",
-            ])
-            .arg(dir.join("cache-local"))
-            .arg("--global-cache-dir")
-            .arg(dir.join("cache-global"))
-            .args(["--dep", "exact_app"])
-            .arg(format!(
-                "-Mroot={}",
-                rules_dir().join("rules_zig.zig").display()
-            ))
-            .args(["-target", ztarget, "-ODebug"])
-            .arg(format!(
-                "-Mexact_app={}",
-                root.join("app-library/zig/exact_app.zig").display()
-            ))
-            .arg(&bridge_obj)
-            .arg(format!("-femit-bin={}", out.display()))
-            .output()
-            .unwrap();
-        assert!(
-            zc.status.success(),
-            "compile Zig rules:\n{}",
-            String::from_utf8_lossy(&zc.stderr)
-        );
-        load_library(&out, b"exact_library_rules_zig\0")
+                "x86_64-linux-gnu"
+            };
+            let zc = Command::new(&zig)
+                .args([
+                    "build-lib",
+                    "-dynamic",
+                    "-target",
+                    ztarget,
+                    "-ODebug",
+                    "-lc",
+                    "--cache-dir",
+                ])
+                .arg(dir.join("cache-local"))
+                .arg("--global-cache-dir")
+                .arg(dir.join("cache-global"))
+                .args(["--dep", "exact_app"])
+                .arg(format!(
+                    "-Mroot={}",
+                    rules_dir().join("rules_zig.zig").display()
+                ))
+                .args(["-target", ztarget, "-ODebug"])
+                .arg(format!(
+                    "-Mexact_app={}",
+                    root.join("app-library/zig/exact_app.zig").display()
+                ))
+                .arg(&bridge_obj)
+                .arg(format!("-femit-bin={}", out.display()))
+                .output()
+                .unwrap();
+            assert!(
+                zc.status.success(),
+                "compile Zig rules:\n{}",
+                String::from_utf8_lossy(&zc.stderr)
+            );
+            load_library(&out, b"exact_library_rules_zig\0")
+        })
+        .clone()
     })
-    .clone()
 }
 
 const LASER_BRIDGE_C: &str = r#"#include "exact_laser_bridge.h"
@@ -319,79 +320,80 @@ EXACT_EMIT_LIBRARY_NAMED_(
 );
 "#;
 
-fn build_laser() -> Library {
+fn build_laser() -> Option<Library> {
     static LIB: OnceLock<Library> = OnceLock::new();
-    LIB.get_or_init(|| {
-        assert!(exact_library_build::test_compiler(Language::Laser));
-        let laser_py = find_laser(&[]).unwrap();
-        let root = repo_root();
-        let dir = work_dir("laser");
-        let src = dir.join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::copy(
-            root.join("app-library/laser/exact_app.lsr"),
-            src.join("exact_app.lsr"),
-        )
-        .unwrap();
-        fs::copy(
-            rules_dir().join("rules_laser.lsr"),
-            src.join("rules_laser.lsr"),
-        )
-        .unwrap();
-        fs::write(src.join("bridge.c"), LASER_BRIDGE_C).unwrap();
-        let laser_c = src.join("laser_out.c");
-        let py = Command::new("python3")
-            .arg("-B")
-            .arg(&laser_py)
-            .args(["build"])
-            .arg(src.join("rules_laser.lsr"))
-            .args(["--whole", "-o"])
-            .arg(&laser_c)
-            .env("LASER_TURNS", "1")
-            .env("LASER_CACHE", dir.join("cache"))
-            .output()
+    exact_library_build::test_compiler(Language::Laser).then(|| {
+        LIB.get_or_init(|| {
+            let laser_py = find_laser(&[]).unwrap();
+            let root = repo_root();
+            let dir = work_dir("laser");
+            let src = dir.join("src");
+            fs::create_dir_all(&src).unwrap();
+            fs::copy(
+                root.join("app-library/laser/exact_app.lsr"),
+                src.join("exact_app.lsr"),
+            )
             .unwrap();
-        assert!(
-            py.status.success(),
-            "laser codegen:\n{}",
-            String::from_utf8_lossy(&py.stderr)
-        );
-        let out = dir.join(format!("librules_laser.{}", dylib_ext()));
-        let cc = Command::new("clang")
-            .args([
-                "-shared",
-                "-fPIC",
-                "-std=gnu11",
-                "-fno-strict-aliasing",
-                "-ffp-contract=off",
-                "-Wno-ignored-attributes",
-                "-Wno-unused-function",
-                "-Wno-unused-parameter",
-                "-Wno-parentheses",
-                "-I",
-            ])
-            .arg(&src)
-            .arg("-I")
-            .arg(root.join("app-library/abi/include"))
-            .arg("-I")
-            .arg(root.join("app-library/c"))
-            .arg("-I")
-            .arg(root.join("app-library/laser"))
-            .arg("-I")
-            .arg(laser_py.parent().unwrap())
-            .arg(src.join("bridge.c"))
-            .args(["-lm", "-lpthread", "-o"])
-            .arg(&out)
-            .output()
+            fs::copy(
+                rules_dir().join("rules_laser.lsr"),
+                src.join("rules_laser.lsr"),
+            )
             .unwrap();
-        assert!(
-            cc.status.success(),
-            "compile Laser S rules:\n{}",
-            String::from_utf8_lossy(&cc.stderr)
-        );
-        load_library(&out, b"exact_library_rules_laser\0")
+            fs::write(src.join("bridge.c"), LASER_BRIDGE_C).unwrap();
+            let laser_c = src.join("laser_out.c");
+            let py = Command::new("python3")
+                .arg("-B")
+                .arg(&laser_py)
+                .args(["build"])
+                .arg(src.join("rules_laser.lsr"))
+                .args(["--whole", "-o"])
+                .arg(&laser_c)
+                .env("LASER_TURNS", "1")
+                .env("LASER_CACHE", dir.join("cache"))
+                .output()
+                .unwrap();
+            assert!(
+                py.status.success(),
+                "laser codegen:\n{}",
+                String::from_utf8_lossy(&py.stderr)
+            );
+            let out = dir.join(format!("librules_laser.{}", dylib_ext()));
+            let cc = Command::new("clang")
+                .args([
+                    "-shared",
+                    "-fPIC",
+                    "-std=gnu11",
+                    "-fno-strict-aliasing",
+                    "-ffp-contract=off",
+                    "-Wno-ignored-attributes",
+                    "-Wno-unused-function",
+                    "-Wno-unused-parameter",
+                    "-Wno-parentheses",
+                    "-I",
+                ])
+                .arg(&src)
+                .arg("-I")
+                .arg(root.join("app-library/abi/include"))
+                .arg("-I")
+                .arg(root.join("app-library/c"))
+                .arg("-I")
+                .arg(root.join("app-library/laser"))
+                .arg("-I")
+                .arg(laser_py.parent().unwrap())
+                .arg(src.join("bridge.c"))
+                .args(["-lm", "-lpthread", "-o"])
+                .arg(&out)
+                .output()
+                .unwrap();
+            assert!(
+                cc.status.success(),
+                "compile Laser S rules:\n{}",
+                String::from_utf8_lossy(&cc.stderr)
+            );
+            load_library(&out, b"exact_library_rules_laser\0")
+        })
+        .clone()
     })
-    .clone()
 }
 
 const BLOOD_BRIDGE_C: &str = r#"#include "exact_blood_bridge.h"
@@ -525,54 +527,54 @@ EXACT_EMIT_LIBRARY_NAMED_(
 );
 "#;
 
-fn build_blood() -> Library {
+fn build_blood() -> Option<Library> {
     static LIB: OnceLock<Library> = OnceLock::new();
-    LIB.get_or_init(|| {
-        assert!(exact_library_build::test_compiler(Language::Blood));
-        let blood = find_blood(&[]).unwrap();
-        let root = repo_root();
-        let dir = work_dir("blood");
-        let pkg = dir.join("pkg");
-        let src = pkg.join("src");
-        let inc = pkg.join("include");
-        fs::create_dir_all(&src).unwrap();
-        fs::create_dir_all(&inc).unwrap();
+    exact_library_build::test_compiler(Language::Blood).then(|| {
+        LIB.get_or_init(|| {
+            let blood = find_blood(&[]).unwrap();
+            let root = repo_root();
+            let dir = work_dir("blood");
+            let pkg = dir.join("pkg");
+            let src = pkg.join("src");
+            let inc = pkg.join("include");
+            fs::create_dir_all(&src).unwrap();
+            fs::create_dir_all(&inc).unwrap();
 
-        for p in [
-            "app-library/abi/include/exact_library.h",
-            "app-library/c/exact_app.h",
-            "app-library/c/exact_net.h",
-            "app-library/c/exact_services.h",
-            "app-library/c/exact_services_internal.h",
-            "app-library/c/exact_slab.h",
-            "app-library/c/exact_json.h",
-            "app-library/c/exact_schema_json.h",
-            "app-library/blood/exact_blood_bridge.h",
-            "app-library/blood/exact_blood_services.h",
-            "app-library/blood/exact_blood_net.h",
-        ] {
-            let full = root.join(p);
-            fs::copy(&full, inc.join(full.file_name().unwrap())).unwrap();
-        }
-        fs::copy(
-            root.join("app-library/blood/exact_app.blood"),
-            src.join("exact_app.blood"),
-        )
-        .unwrap();
-        fs::copy(
-            root.join("app-library/blood/exact_net.blood"),
-            src.join("exact_net.blood"),
-        )
-        .unwrap();
-        fs::copy(
-            rules_dir().join("rules_blood.blood"),
-            src.join("main.blood"),
-        )
-        .unwrap();
-        fs::write(src.join("bridge.c"), BLOOD_BRIDGE_C).unwrap();
-        fs::write(
-            pkg.join("package.blood"),
-            r#"Package {
+            for p in [
+                "app-library/abi/include/exact_library.h",
+                "app-library/c/exact_app.h",
+                "app-library/c/exact_net.h",
+                "app-library/c/exact_services.h",
+                "app-library/c/exact_services_internal.h",
+                "app-library/c/exact_slab.h",
+                "app-library/c/exact_json.h",
+                "app-library/c/exact_schema_json.h",
+                "app-library/blood/exact_blood_bridge.h",
+                "app-library/blood/exact_blood_services.h",
+                "app-library/blood/exact_blood_net.h",
+            ] {
+                let full = root.join(p);
+                fs::copy(&full, inc.join(full.file_name().unwrap())).unwrap();
+            }
+            fs::copy(
+                root.join("app-library/blood/exact_app.blood"),
+                src.join("exact_app.blood"),
+            )
+            .unwrap();
+            fs::copy(
+                root.join("app-library/blood/exact_net.blood"),
+                src.join("exact_net.blood"),
+            )
+            .unwrap();
+            fs::copy(
+                rules_dir().join("rules_blood.blood"),
+                src.join("main.blood"),
+            )
+            .unwrap();
+            fs::write(src.join("bridge.c"), BLOOD_BRIDGE_C).unwrap();
+            fs::write(
+                pkg.join("package.blood"),
+                r#"Package {
   name: "rules_blood"
   ffi: Ffi {
     symbols: ["exact_bld_*", "exact_blood_entry_*", "rules_bld_*", "exact_library_rules_blood"]
@@ -584,37 +586,38 @@ fn build_blood() -> Library {
   }
 }
 "#,
-        )
-        .unwrap();
+            )
+            .unwrap();
 
-        let out = dir.join(format!("librules_blood.{}", dylib_ext()));
-        let mut cmd = Command::new(&blood);
-        cmd.current_dir(&pkg)
-            .args([
-                "build",
-                "rules_blood",
-                "--emit",
-                "cdylib",
-                "--dev",
-                "--rt-prefix",
-                "exact_blood",
-                "-o",
-            ])
-            .arg(&out)
-            .env("BLOOD_OFFLINE", "1");
-        if cfg!(target_os = "macos") && Path::new("/usr/bin/clang").is_file() {
-            cmd.env("BLOOD_CC", "/usr/bin/clang");
-        }
-        let res = cmd.output().unwrap();
-        assert!(
-            res.status.success(),
-            "compile Blood rules:\nstdout: {}\nstderr: {}",
-            String::from_utf8_lossy(&res.stdout),
-            String::from_utf8_lossy(&res.stderr)
-        );
-        load_library(&out, b"exact_library_rules_blood\0")
+            let out = dir.join(format!("librules_blood.{}", dylib_ext()));
+            let mut cmd = Command::new(&blood);
+            cmd.current_dir(&pkg)
+                .args([
+                    "build",
+                    "rules_blood",
+                    "--emit",
+                    "cdylib",
+                    "--dev",
+                    "--rt-prefix",
+                    "exact_blood",
+                    "-o",
+                ])
+                .arg(&out)
+                .env("BLOOD_OFFLINE", "1");
+            if cfg!(target_os = "macos") && Path::new("/usr/bin/clang").is_file() {
+                cmd.env("BLOOD_CC", "/usr/bin/clang");
+            }
+            let res = cmd.output().unwrap();
+            assert!(
+                res.status.success(),
+                "compile Blood rules:\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&res.stdout),
+                String::from_utf8_lossy(&res.stderr)
+            );
+            load_library(&out, b"exact_library_rules_blood\0")
+        })
+        .clone()
     })
-    .clone()
 }
 
 mod c_rules {
@@ -667,7 +670,7 @@ mod zig_rules {
     // - closed_upload_ends_a_waiting_send (no async BodySender channel)
     // - package_events_wait_for_a_reader (push callback, not pull next())
     // - stopped_event_read_still_unsubscribes (no per-read awaitable or timeout)
-    net_rules::net_rules!(build_zig:
+    net_rules::net_rules!(optional build_zig:
         open_socket_outlives_its_call
         connecting_socket_closes_with_its_call
         package_bytes_travel_beside_the_value
@@ -687,7 +690,7 @@ mod laser_rules {
     // - closed_upload_ends_a_waiting_send (no async BodySender channel)
     // - package_events_wait_for_a_reader (push callback, not pull next())
     // - stopped_event_read_still_unsubscribes (no per-read awaitable or timeout)
-    net_rules::net_rules!(build_laser:
+    net_rules::net_rules!(optional build_laser:
         open_socket_outlives_its_call
         connecting_socket_closes_with_its_call
         package_bytes_travel_beside_the_value
@@ -707,7 +710,7 @@ mod blood_rules {
     // - closed_upload_ends_a_waiting_send (no async BodySender channel)
     // - package_events_wait_for_a_reader (push callback, not pull next())
     // - stopped_event_read_still_unsubscribes (no per-read awaitable or timeout)
-    net_rules::net_rules!(build_blood:
+    net_rules::net_rules!(optional build_blood:
         open_socket_outlives_its_call
         connecting_socket_closes_with_its_call
         package_bytes_travel_beside_the_value
@@ -732,12 +735,13 @@ impl Services for Collect {
 #[test]
 fn notice_of_a_user_initiated_transfer_all_five_languages() {
     for (name, lib) in [
-        ("C", build_c()),
-        ("C++", build_cpp()),
+        ("C", Some(build_c())),
+        ("C++", Some(build_cpp())),
         ("Zig", build_zig()),
         ("Laser S", build_laser()),
         ("Blood", build_blood()),
     ] {
+        let Some(lib) = lib else { continue };
         let (ops_tx, ops_rx) = channel();
         let carrier = Carrier::start(lib, move |_| Collect(ops_tx));
         let args = Value::list(vec![]).to_bytes();
@@ -763,12 +767,13 @@ fn notice_of_a_user_initiated_transfer_all_five_languages() {
 #[test]
 fn refused_handshake_status_and_headers_all_five_languages() {
     for (name, lib) in [
-        ("C", build_c()),
-        ("C++", build_cpp()),
+        ("C", Some(build_c())),
+        ("C++", Some(build_cpp())),
         ("Zig", build_zig()),
         ("Laser S", build_laser()),
         ("Blood", build_blood()),
     ] {
+        let Some(lib) = lib else { continue };
         let (ops_tx, ops_rx) = channel();
         let (rep_tx, rep_rx) = channel::<Replies>();
         let carrier = Carrier::start(lib, move |replies| {
