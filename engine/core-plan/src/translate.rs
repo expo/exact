@@ -129,13 +129,20 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
 }
 
+/// Whether a link's `target` can only be `_blank`. In an app with routes, a host with windows opens
+/// a page of the app in another one and any other address in the person's browser.
+pub fn targets_blank(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node)
+        .find(|b| b.is_prop(PropId::Target))
+        .is_some_and(|b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank")))
+}
+
 /// Whether a link's `target` can only be `_blank` and its address only one that starts with one of
 /// `schemes`. A host then opens it in the person's browser, as it does without a `target`.
 pub fn opens_browser(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
     let bound = |id| node_bindings(p, node).find(|b| b.is_prop(id));
     let on_the_web = |address: &str| schemes.iter().any(|scheme| address.starts_with(scheme));
-    let blank = |b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank"));
-    bound(PropId::Target).is_some_and(blank)
+    targets_blank(p, node)
         && bound(PropId::Href).is_some_and(|b| {
             let mut leads_out = true;
             // A link with an empty address does nothing.

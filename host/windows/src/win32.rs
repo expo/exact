@@ -26,9 +26,14 @@ use windows_sys::{
 pub(super) mod access;
 #[cfg(feature = "post-attention")]
 pub(crate) mod attention;
+mod class;
 #[cfg(feature = "before-unload")]
 mod closing;
 mod engine;
+#[cfg(feature = "app-windows")]
+mod family;
+#[cfg(feature = "app-windows")]
+pub use family::run_windows;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
 #[cfg(feature = "surfaces")]
@@ -96,6 +101,7 @@ pub(crate) mod tray;
 #[cfg(feature = "system-theme")]
 pub use theme::app_dark_mode;
 
+use class::{create, Class, CLASS};
 use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
@@ -208,15 +214,24 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
+    /// Its place among the windows of an app that can open more.
+    #[cfg(feature = "app-windows")]
+    seat: Option<crate::app_windows::Seat>,
 }
 
-fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
-    let style = if cfg!(feature = "warp") {
+fn window_style() -> WINDOW_EX_STYLE {
+    if cfg!(feature = "warp") {
         WS_EX_NOREDIRECTIONBITMAP
     } else {
         0
-    };
-    unsafe { window(Some(procedure), style, |hwnd| pump(hwnd, app)) }
+    }
+}
+
+fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
+    unsafe {
+        let _class = Class::register(Some(procedure), CLASS)?;
+        window(window_style(), |hwnd| pump(hwnd, app))
+    }
 }
 
 /// Run one window on an OLE STA.
@@ -229,7 +244,8 @@ pub unsafe fn with_window(
     proc: WNDPROC,
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
-    window(proc, 0, pump)
+    let _class = Class::register(proc, CLASS)?;
+    window(0, pump)
 }
 
 #[cfg(feature = "file-picker")]
@@ -262,8 +278,8 @@ fn apartment() -> Result<impl Drop, String> {
     Ok(Apartment)
 }
 
+/// Run one window of the registered `CLASS`.
 unsafe fn window(
-    proc: WNDPROC,
     style: WINDOW_EX_STYLE,
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -272,7 +288,7 @@ unsafe fn window(
         return Err(error("SetThreadDpiAwarenessContext"));
     }
     let sized = |hwnd| prepare_preview(hwnd).and_then(|()| pump(hwnd));
-    with_window_class(proc, w!("ExactWindow"), w!("Exact"), style, INITIAL, sized)
+    create(CLASS, w!("Exact"), style, INITIAL, sized)
 }
 
 /// Own the hidden top-level window for a custom message pump. The caller
@@ -292,49 +308,8 @@ pub unsafe fn with_window_class(
     size: (i32, i32),
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
-    let class = WNDCLASSW {
-        hInstance: GetModuleHandleW(null()),
-        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        lpszClassName: name,
-        lpfnWndProc: proc,
-        ..Default::default()
-    };
-    if RegisterClassW(&class) == 0 {
-        return Err(error("RegisterClassW"));
-    }
-    let hwnd = CreateWindowExW(
-        style,
-        class.lpszClassName,
-        caption,
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        size.0,
-        size.1,
-        null_mut(),
-        null_mut(),
-        class.hInstance,
-        null(),
-    );
-    struct Window(HWND, WNDCLASSW);
-    impl Drop for Window {
-        fn drop(&mut self) {
-            unsafe {
-                if IsWindow(self.0) != 0 {
-                    DestroyWindow(self.0);
-                }
-                UnregisterClassW(self.1.lpszClassName, self.1.hInstance);
-            }
-        }
-    }
-    let _window = Window(hwnd, class);
-    if hwnd.is_null() {
-        if GetLastError() == 0 {
-            return Err("CreateWindowExW failed. Check WM_NCCREATE and WM_CREATE.".into());
-        }
-        return Err(error("CreateWindowExW"));
-    }
-    pump(hwnd)
+    let _class = Class::register(proc, name)?;
+    create(name, caption, style, size, pump)
 }
 
 /// Read the client extent in the calling thread's coordinate system.
@@ -365,6 +340,8 @@ struct Port {
     ime: Box<ime::Ime>,
     #[cfg(feature = "shell")]
     kind: Option<shell::WindowKind>,
+    #[cfg(feature = "app-windows")]
+    windows: Option<crate::app_windows::AppWindows>,
     #[cfg(feature = "resident")]
     keep: bool,
     #[cfg(feature = "tray")]
@@ -583,6 +560,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         ime: Default::default(),
         #[cfg(feature = "shell")]
         kind: app.shell.as_ref().map(|s| s.kind),
+        #[cfg(feature = "app-windows")]
+        windows: app.seat.as_ref().map(|seat| seat.windows().clone()),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
         #[cfg(feature = "tray")]
@@ -676,8 +655,14 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "controls")]
     let platform_events =
         platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
+    #[cfg(feature = "app-windows")]
+    let platform_events = platform_events || app.seat.is_some();
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "app-windows")]
+    if let Some(seat) = &app.seat {
+        family::join(seat, hwnd, &targets, &sender);
+    }
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]

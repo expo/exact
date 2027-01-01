@@ -169,6 +169,8 @@ mod portal_tests;
 pub(crate) mod reminders;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
+#[cfg(all(feature = "reminders", feature = "app-windows"))]
+pub use reminders::Together;
 #[cfg(feature = "reminders")]
 pub mod schedule;
 #[cfg(feature = "script-worker")]
