@@ -214,27 +214,24 @@ impl Hand {
     }
 
     /// Move the pointer to a part of the width of `widget`, and then do the rest.
+    ///
     /// GTK follows the pointer once in a frame, and gives a press that comes before it to the
-    /// widget at the old place.
+    /// widget at the old place. On X11, it also loses the first press after one of its menus if the
+    /// pointer came in a single motion. So the pointer arrives in two, as a person's does in many.
     pub async fn over(&self, widget: &Widget, across: f32, then: &[&str]) {
         self.drawn().await;
         let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
-        let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
+        let x = x + (w as f32 * across) as i32 + dx as i32;
         let y = (y + h / 2 + dy as i32).to_string();
-        self.run(&["mousemove", "--window", "%1", &x, &y]).await;
-        if !then.is_empty() {
+        for x in [x - 1, x] {
+            self.run(&["mousemove", "--window", "%1", &x.to_string(), &y])
+                .await;
             self.drawn().await;
+        }
+        if !then.is_empty() {
             self.run(then).await;
         }
-    }
-
-    /// Wait until the menu of GTK that says `item` is gone, and press on `text`. On X11, GTK drops
-    /// the first press after a menu that no press closed.
-    async fn left_menu(&self, item: &str, text: &str) {
-        self.eventually(|window| labelled(window.upcast_ref(), item).is_none())
-            .await;
-        self.click("1", text).await;
     }
 
     /// Wait for the next frame. A change of the page moves its boxes only then.
@@ -350,7 +347,8 @@ async fn use_context_menus() {
     hand.click("3", "note").await;
     hand.shows("Paste").await;
     hand.key("Escape").await;
-    hand.left_menu("Paste", "1 saved").await;
+    hand.eventually(|window| labelled(window.upcast_ref(), "Paste").is_none())
+        .await;
     hand.shows("none A B A B").await;
     // 76 is the F10 key. For its name, xdotool can hold Alt too, because Alt changes that key.
     for (key, asked) in [("Menu", "none A B A B A"), ("shift+76", "none A B A B A A")] {
@@ -427,7 +425,8 @@ async fn copy_selected_words() {
     hand.shows("Copy").await;
     assert!(!copies(), "nothing is selected");
     hand.key("Escape").await;
-    hand.left_menu("Copy", "Asked free").await;
+    // An open menu takes the next press.
+    hand.eventually(|_| shown("Copy").is_none()).await;
 
     select("Kept words", 4);
     hand.click("3", "Kept words").await;
@@ -445,7 +444,7 @@ async fn copy_selected_words() {
     let copied = hand.0.clipboard().read_text_future().await.unwrap();
     assert_eq!(copied.as_deref(), Some("Free"));
 
-    hand.left_menu("Copy", "Asked free").await;
+    hand.eventually(|_| shown("Copy").is_none()).await;
     hand.click("3", "Cover words").await;
     hand.shows("Card words").await;
     glib::timeout_future(Duration::from_millis(200)).await;
