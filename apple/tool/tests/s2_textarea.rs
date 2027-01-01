@@ -849,6 +849,12 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../fonts/NormalLine.swift"));
     sources.push(manifest.join("../controls/HintSize.swift"));
     sources.push(manifest.join("../controls/HintChoices.swift"));
+    let search = dir.join("LineSearchField.swift");
+    let (line, _) = include_str!("../../search/SearchField.swift")
+        .split_once("@MainActor func singleLineFieldType")
+        .unwrap();
+    fs::write(&search, line).unwrap();
+    sources.push(search);
     sources.push(manifest.join("../search/InsetSearchTextField.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldLimit.swift"));

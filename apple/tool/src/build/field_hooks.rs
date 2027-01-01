@@ -130,6 +130,7 @@ impl SwiftHooks {
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
         self.growing_textarea = textarea && enabled(selection::editor_lines);
+        self.resize_textarea = textarea && enabled(exact_core_link::plan_uses_growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
@@ -197,6 +198,41 @@ fn field_sources(
 }
 
 #[test]
+fn only_content_sizing_joins_field_resizes() {
+    for (size, grows) in [("height=24", false), (r#"field-sizing="content""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {size}\n"
+        ))
+        .unwrap();
+        let host = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+            .textarea();
+        let host = if grows { host.growing_textarea() } else { host };
+        let embedded = host.emit(&plan).unwrap();
+        let check = |sources: &[PathBuf], swift: &str, resize| {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("FieldResize.swift")),
+                resize,
+                "{size}"
+            );
+            assert_eq!(swift.contains("joinLayout(self, l,"), resize, "{size}");
+        };
+        check(&embedded.required_sources, &embedded.swift, grows);
+        for reload in [false, true] {
+            let (_, mut sources, hooks) = field_sources(&plan, false, reload);
+            hooks.layout_sources(true, &mut sources);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            check(&sources, &swift, grows || reload);
+        }
+    }
+}
+
+#[test]
 fn inline_search_links_cancel_only_for_a_handler_or_reload() {
     let header = contract::compile(include_str!(
         "../../tests/navigation/header_search.contract"
@@ -256,12 +292,11 @@ fn only_placeholder_choices_or_reload_link_fitting() {
         for reload in [false, true] {
             let (config, files, hooks) = field_sources(&plan, false, reload);
             assert_eq!(config.uikit.hint_choices, choices || reload);
-            assert_eq!(hooks.padded_fields, choices || reload);
+            assert_eq!(hooks.padded_fields, reload);
             assert_eq!(linked(&files), choices || reload);
         }
         let host = crate::build::native_session::Host::default()
             .field()
-            .padded_fields()
             .native_hints()
             .emit(&plan)
             .unwrap();
