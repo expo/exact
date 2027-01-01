@@ -194,6 +194,7 @@ final class SessionView: UIView {
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {}
   var entryByNode: [UInt32: UInt32] = [:]
+  var viewport = CGSize.zero
   var viewportCover = false
   var snapEvents: [String] = []
   var glass = false
@@ -996,6 +997,12 @@ extension StyleCornerClipMain {
     check(place(frame).minY == 0, "selected list stopped below the large title")
     check(scroll.frame == full, "list stopped above the home indicator")
     check(scroll.clipsToBounds && scroll.layer.mask == nil, "logical clip cut off the last rows")
+    // UIKit expands the title before the scene with the shorter viewport arrives.
+    host.viewport = frame.size
+    parent.top = 172
+    let expanding = frame.offsetBy(dx: 0, dy: 19)
+    check(place(expanding) == full, "title expansion resized the scroll during a bounce")
+    host.viewport = .zero
     // Style can apply the new clip before the frame pass, which skips unchanged bounds.
     parent.top = 358.0 / 3
     snapshot.nodes[11]?.frame.size.height = 690.671875

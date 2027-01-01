@@ -458,7 +458,11 @@ extension SessionView {
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
-      let edge = abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
+      // UIKit can move the safe top before the scene gets its new height.
+      // Resizing a full-page scroll for that interval clamps an active bounce.
+      let fillsPage =
+        !sheet && bottom == bounds.height && abs(rect.height - viewport.height) <= bottom.ulp
+      let edge = fillsPage || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
       return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
