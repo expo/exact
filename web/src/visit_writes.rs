@@ -104,14 +104,16 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
         return Ok(Vec::new());
     }
     let plan = probe.get_or_init(|| Plan::new(raw));
-    let fields = address_payloads::seeds(plan, sites);
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::new(raw, &mut index);
+    let fields = address_payloads::seeds(plan, &mounts, sites);
     if fields.is_empty() {
         return Ok(Vec::new());
     }
     let mut graph = Graph::new(plan)?;
     graph.follow_fills(plan);
     graph.walk(plan)?;
-    address_payloads::attach(&mut graph, plan)?;
+    address_payloads::attach(&mut graph, plan, &mounts)?;
     let mut leaks = BTreeSet::new();
     for (site, origins) in fields {
         let seeds: Vec<_> = origins

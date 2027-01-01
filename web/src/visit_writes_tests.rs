@@ -432,3 +432,53 @@ component Link(value: string, follow: action(string)):
         assert_eq!(addresses(&plan).unwrap().len(), expected, "{rows}");
     }
 }
+
+#[test]
+fn a_password_change_bubbles_out_of_its_slot_to_the_callers_handler() {
+    let source = r#"component App:
+  state secret = ""
+  state path = "home"
+  action edit(value: string):
+    secret = value
+  action changePath(value: string):
+    path = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      column change=changePath:
+        Panel():
+          input type="password" input=edit aria-label="Password"
+      column change=edit:
+        Panel():
+          text "Ready"
+      Link(value=secret, follow=edit)
+      Link(value=path, follow=visit)
+
+component Panel:
+  slot
+  view:
+    column:
+      children
+
+component Link(value: string, follow: action(string)):
+  view:
+    button "Go" press=follow(value)
+"#;
+    let findings = |source: &str| {
+        let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        addresses(&plan).unwrap().len()
+    };
+    assert_eq!(findings(source), 1);
+    let sibling = source.replace("change=edit", "change=changePath").replacen(
+        "change=changePath",
+        "change=edit",
+        1,
+    );
+    assert_eq!(findings(&sibling), 0);
+    let mirror = sibling.replace(
+        r#"text "Ready""#,
+        r#"input value=secret readonly=false aria-label="Copy""#,
+    );
+    assert_eq!(findings(&mirror), 1);
+}
