@@ -48,7 +48,7 @@ fn matching_bars<'a>(
                 return None;
             }
             bar(row, |target, gap| {
-                (id == target).then(|| (row.frame()[3], gap))
+                (id == target && parent(row) == Some(scope)).then(|| (row.frame()[3], gap))
             })?
         })?
     })

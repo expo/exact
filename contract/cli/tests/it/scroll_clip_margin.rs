@@ -185,12 +185,29 @@ component App:
             .err()
             .map(|errors| errors[0].clone())
     };
+    let boundary = source.replace("row position", r#"row navigationKey="2" position"#);
+    let named = source.replace("state table", "state name = \"rows\"\n  state table");
+    let choice = named.replace(
+        r#"results-table id="results""#,
+        r#"results-table id=(name.includes("row") ? "results" : "more")"#,
+    );
+    let conditional = named.replace(
+        r##""bottom #results 8px""##,
+        r##"(name.includes("row") ? "bottom #results" : "bottom #elsewhere")"##,
+    );
     for mapped in [true, false] {
         assert!(refusal(source, "ios", mapped).is_none());
         let refused = refusal(source, "macos", mapped).unwrap();
         for part in ["macos", "`#results`", "below"] {
             assert!(refused.message.contains(part), "{refused}");
         }
+        for dynamic in [&conditional, &choice] {
+            assert_eq!(
+                refusal(dynamic, "macos", mapped).unwrap().message,
+                refused.message
+            );
+        }
+        assert!(refusal(&boundary, "macos", mapped).is_none());
         // The same name outside the bar's parent is no target.
         let apart = source
             .replace("results-table id=\"results\"", "results-table id=\"rows\"")

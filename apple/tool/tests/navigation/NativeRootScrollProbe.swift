@@ -12,10 +12,10 @@ struct ExactSceneScrollPolicy {
   let vertical_bottom: Float = 40
 }
 struct Revision {
-  let scroll_policies: [ExactSceneScrollPolicy] = []
-  let header = (whole: 0, revision: 1)
+  var scroll_policies: [ExactSceneScrollPolicy] = []
+  var header = (whole: 0, revision: 1)
   let roles: [ExactSceneAuthored] = []
-  let removals: [ExactSceneRemoval] = []
+  var removals: [ExactSceneRemoval] = []
 }
 enum SceneTable: UInt32 {
   case node = 0
@@ -279,7 +279,7 @@ struct NativeRootScrollProbeMain {
   static func checkBarSpace(_ check: (Bool, String) -> Void) {
     let host = SessionView()
     let snapshot = Snapshot()
-    snapshot.policy = ExactSceneScrollPolicy(node: 1)
+    let policy = ExactSceneScrollPolicy(node: 1)
     host.snapshot = snapshot
     let box = SceneNativeViewContainer(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
     defer { box.teardown() }
@@ -291,13 +291,36 @@ struct NativeRootScrollProbeMain {
     mount("list")
     let list = box.instance as! ScrollListInstance
     let scroll = list.scroll
+    host.views[1] = box
+    func edges() -> [CGFloat] {
+      [scroll.contentInset.bottom, scroll.verticalScrollIndicatorInsets.bottom]
+    }
+    snapshot.policy = policy
+    settleBarSpaces(host, Revision(header: (whole: 1, revision: 1)))
+    check(edges() == [48, 40], "whole revision missed the bar")
+    for _ in 0..<3 {
+      scroll.contentInset.top = 10
+      scroll.verticalScrollIndicatorInsets.top = 0
+    }
+    check(edges() == [48, 40], "repeating a top inset added the bar twice")
+    let current = scroll.contentInset
+    scroll.contentInset = current
+    check(edges() == [48, 40], "copying the inset added the bar twice")
+    snapshot.policy = nil
+    let removal = ExactSceneRemoval(table: SceneTable.scrollpolicy.rawValue, key: 1)
+    settleBarSpaces(host, Revision(removals: [removal]))
+    check(edges() == [0, 0], "removed policy left the bar in place")
+    snapshot.policy = policy
+    settleBarSpaces(host, Revision(scroll_policies: [policy]))
+    check(edges() == [48, 40], "incremental revision missed the bar")
+
+    scroll.contentInset.bottom = 12
+    scroll.verticalScrollIndicatorInsets.bottom = 5
     scroll.contentInset.bottom = 48
     scroll.verticalScrollIndicatorInsets.bottom = 40
-    check(
-      scroll.contentInset.bottom == 96 && scroll.verticalScrollIndicatorInsets.bottom == 80,
-      "an assignment equal to the bar's last write was lost")
-    scroll.contentInset.top = 10
-    check(scroll.contentInset.bottom == 96, "a top inset added the bar twice")
+    check(edges() == [96, 80], "the bar missed a change to the module's bottom insets")
+    scroll.contentInset.left = 10
+    check(edges() == [96, 80], "a left inset added the bar twice")
     scroll.scrollIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: 12, right: 0)
     box.setNeedsLayout()
     box.layoutIfNeeded()

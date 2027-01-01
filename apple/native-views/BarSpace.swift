@@ -42,10 +42,7 @@ import UIKit
     }
     watchPlace(of: next, in: box)
     let wanted = (content: CGFloat(row.content_bottom), track: CGFloat(row.vertical_bottom))
-    guard let next,
-      wanted != share || next.contentInset.bottom != content.written
-        || next.verticalScrollIndicatorInsets.bottom != track.written
-    else { return }
+    guard let next, wanted != share || changed(next) else { return }
     share = wanted
     write(next, followingEnd: Self.restsAtEnd(next))
   }
@@ -65,34 +62,27 @@ import UIKit
     content = Edge(scroll.contentInset.bottom)
     track = Edge(scroll.verticalScrollIndicatorInsets.bottom)
     // UIKit moves a list at its end when an inset shrinks, so read the place before the change.
-    insets = [
-      scroll.observe(\.contentInset, options: [.prior, .old]) { [weak self] _, change in
-        let (prior, old) = (change.isPrior, change.oldValue)
-        MainActor.assumeIsolated { self?.moduleWrites(prior, oldContent: old) }
-      },
-      scroll.observe(\.verticalScrollIndicatorInsets, options: [.prior, .old]) {
-        [weak self] _, change in
-        let (prior, old) = (change.isPrior, change.oldValue)
-        MainActor.assumeIsolated { self?.moduleWrites(prior, oldTrack: old) }
-      },
-    ]
+    insets = [\UIScrollView.contentInset, \.verticalScrollIndicatorInsets].map { edge in
+      scroll.observe(edge, options: .prior) { [weak self] _, change in
+        let prior = change.isPrior
+        MainActor.assumeIsolated { self?.moduleWrites(prior) }
+      }
+    }
   }
 
-  private func moduleWrites(
-    _ isPrior: Bool, oldContent: UIEdgeInsets? = nil, oldTrack: UIEdgeInsets? = nil
-  ) {
+  private func moduleWrites(_ isPrior: Bool) {
     guard !writing, let scroll else { return }
     if isPrior {
       followsEnd = Self.restsAtEnd(scroll)
-    } else {
-      // UIKit reports even an identical assignment. A change to another edge,
-      // however, copies the current bottom including our share.
-      if oldContent == scroll.contentInset { content.own = scroll.contentInset.bottom }
-      if oldTrack == scroll.verticalScrollIndicatorInsets {
-        track.own = scroll.verticalScrollIndicatorInsets.bottom
-      }
+    } else if changed(scroll) {
       write(scroll, followingEnd: followsEnd)
     }
+  }
+
+  // UIKit also reports writes to other edges, including repeated assignments.
+  private func changed(_ scroll: UIScrollView) -> Bool {
+    scroll.contentInset.bottom != content.written
+      || scroll.verticalScrollIndicatorInsets.bottom != track.written
   }
 
   private func write(_ scroll: UIScrollView, followingEnd: Bool) {

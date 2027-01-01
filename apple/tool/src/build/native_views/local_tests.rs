@@ -613,6 +613,14 @@ fn bar_space_links_only_when_a_bar_can_name_a_native_view() {
     ));
     assert!(!links(r#"id="rows""#, ""));
     assert!(!links("", bar));
+    let dynamic = r##"-exact-scroll-content-inset=(name.includes("row") ? "bottom #rows" : "bottom #other")"##;
+    assert!(links(r#"id="rows""#, dynamic));
+    assert!(!links(r#"id="unrelated""#, dynamic));
+    assert!(!links(r#"id=(name.includes("row") ? "one" : "two")"#, bar));
+    assert!(!links(
+        r#"id="rows""#,
+        &format!(r#"navigationKey="2" {bar}"#)
+    ));
 }
 
 #[test]

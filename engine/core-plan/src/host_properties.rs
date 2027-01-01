@@ -246,9 +246,15 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan:
             continue;
         }
         for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Id)) {
-            let closed = closed_words(plan, &b, |id| views.push((node, Some(String::from(id)))));
-            if !closed && include_computed {
-                views.push((node, None));
+            if closed_words(plan, &b, |id| views.push((node, Some(String::from(id))))) {
+                continue;
+            }
+            // A condition can call a helper even when both IDs are literal.
+            for result in crate::code::results::<false>(plan, b.expr, |_| false) {
+                let id = result.and_then(|v| v.as_str().map(String::from));
+                if id.is_some() || include_computed {
+                    views.push((node, id));
+                }
             }
         }
     }
@@ -259,7 +265,8 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan:
     let mounts = Mounts::new(plan, &mut cache);
     let mut found = None;
     mounts.visit_child_sites(|bar, parent, _| {
-        if found.is_some() {
+        let node = plan.node(bar);
+        if found.is_some() || visit(&node) {
             return;
         }
         let under = |view: &NodesRow| {
@@ -269,20 +276,22 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan:
                 })
                 .contains(&parent)
         };
-        for b in
-            node_bindings(plan, &plan.node(bar)).filter(|b| b.is_prop(PropId::ScrollContentInset))
-        {
-            closed_words(plan, &b, |value| {
-                let Some((target, _)) = exact_schema::safe_area::bottom_bar(value) else {
-                    return;
+        for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::ScrollContentInset)) {
+            // Contract requires a complete literal declaration in each arm.
+            for value in written_results(plan, b.expr) {
+                let Some((target, _)) =
+                    value.as_str().and_then(exact_schema::safe_area::bottom_bar)
+                else {
+                    continue;
                 };
                 if views
                     .iter()
                     .any(|(view, id)| id.as_deref().is_none_or(|id| id == target) && under(view))
                 {
                     found = Some((bar, String::from(target)));
+                    return;
                 }
-            });
+            }
         }
     });
     found

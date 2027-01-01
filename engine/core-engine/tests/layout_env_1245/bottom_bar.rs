@@ -306,6 +306,7 @@ component App:
           scroll id="results" testId="scroll" flex=1
         else:
           results-table id=(step == 2 ? "other" : "results") testId="table" flex=1
+      row navigationKey="2" position="absolute" bottom=0 height=96 -exact-scroll-content-inset="bottom #other"
       row position="absolute" bottom=0 height=(step == 1 ? 72 : 40) -exact-scroll-content-inset="bottom #results 8px"
 "##,
     );

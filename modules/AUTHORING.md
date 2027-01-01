@@ -8069,7 +8069,7 @@ scroll view that `contentScrollView` returns. Give the widget an ID and name it
 on the bar. Both share a relative parent.
 
 ```text
-column position="relative" flex=1:
+column position="relative" height="100%":
   results-table id="results" flex=1
   row position="absolute" left=0 right=0 bottom=0:
     -exact-scroll-content-inset="bottom #results 8px"
@@ -8081,9 +8081,10 @@ to `verticalScrollIndicatorInsets.bottom`. It follows the bar’s height, keeps 
 list at its end there, and takes its share off when the bar leaves or the
 widget unmounts. UIKit still adds the safe area.
 
-Set your own bottom insets to their full value at any time, as in
-`table.contentInset.bottom = 12`. Exact adds the bar’s share to what you set.
-Do not add to a value you read back, which already holds that share.
+Set your own bottom insets directly, as in `table.contentInset.bottom = 12`.
+Exact adds the bar’s share when the bottom value changes. Reading the inset
+back gives you the combined value. Assigning that same value again leaves
+the reservation unchanged, so you can set the top inset on every layout.
 
 You can return another scroll view while the widget is mounted. Exact moves the
 space when you exchange the views in their parent or hide the old one. After
