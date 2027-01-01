@@ -21,6 +21,14 @@ pub(super) fn check_report(
     report.ok = report.error_count() == 0;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
+    if report.ok && request.verb == "check" {
+        let host = exact_library_build::Host::for_target(request.host);
+        if let Some(root) = path.parent() {
+            if let Err(why) = exact_library_build::delivery::validate_inputs(root, host) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+            }
+        }
+    }
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
         let links = contract::target_links(ctx.host, ctx.plan).0;
         let mut summary = None;

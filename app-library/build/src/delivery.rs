@@ -24,6 +24,15 @@ mod build_tests;
 mod inputs;
 pub(super) use inputs::check;
 
+/// Check declarations even on hosts whose compiler runs on another machine.
+pub fn validate_inputs(app: &Path, host: Host) -> Result<(), String> {
+    inputs::validate(app)?;
+    for (_, folder) in crate::provider_roots_for(app, host) {
+        inputs::validate(&folder)?;
+    }
+    Ok(())
+}
+
 fn config_target(host: Host) -> &'static str {
     match host {
         Host::Macos => "aarch64-apple-darwin",
@@ -512,13 +521,19 @@ mod tests {
             "exact_app::export!(Deck: deal);\nconst TEXT: &str = include_str!(\"t.txt\");\n",
         )
         .unwrap();
+        fs::write(
+            module.join("module.json"),
+            r#"{"code":{"inputs":["linux/t.txt","linux/selected.dat"]}}"#,
+        )
+        .unwrap();
+        let selected = module.join("linux/selected.dat");
+        fs::write(&selected, b"one").unwrap();
         let data = module.join("linux/t.txt");
         fs::write(&data, "first").unwrap();
         let linux = digest(crate::Host::Linux);
         fs::write(&data, "second").unwrap();
         assert_ne!(linux, digest(crate::Host::Linux));
-        let selected = module.join("linux/selected.dat");
-        fs::write(&selected, b"one").unwrap();
+
         let before_edit = digest(crate::Host::Linux);
         fs::write(selected, b"two").unwrap();
         assert_ne!(before_edit, digest(crate::Host::Linux));

@@ -841,9 +841,15 @@ pub(crate) fn env_value<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<
 
 pub(crate) fn is_system_path(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
-        || ["/Applications/", "/System/", "/usr/", "/Library/"]
-            .iter()
-            .any(|p| path.starts_with(p))
+        || [
+            "/Applications/",
+            "/System/",
+            "/usr/",
+            "/opt/homebrew/",
+            "/Library/",
+        ]
+        .iter()
+        .any(|p| path.starts_with(p))
 }
 
 /// Runs `build` and writes `stamp_path` unless `ready` is true and `stamp_path` matches `stamp`.

@@ -47,7 +47,7 @@ fn language_keys(language: Language) -> &'static [&'static str] {
     }
 }
 
-fn extensions(language: Language) -> &'static [&'static str] {
+pub(crate) fn extensions(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
         Language::C | Language::Cpp => &["c", "h", "cc", "cpp", "hpp"],

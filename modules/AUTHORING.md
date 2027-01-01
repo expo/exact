@@ -3851,18 +3851,21 @@ declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
 imports. Exact assigns each module its own Kotlin package, so two modules
 can both call their class `Hand`.
 
-Keep compiled inputs in the module folder. For files elsewhere, list
-paths relative to `module.json`, for example
-`{"code":{"inputs":["../../shared/rates.csv"]}}`. You can list a folder.
-Exact also follows declared source files, include folders, libraries and
-local packages. A signed update pins those files and this host's module
-files, excluding Contract text and build output. Changing a screen keeps
-the digest stable when the compiled interface stays the same.
+A signed update pins the compiled entry for this host, source files and
+headers of its language beside it, package and lock files, and declared
+sources, include folders, libraries and local packages. Changing a screen
+keeps the digest stable when the compiled interface stays the same.
 
-Exact checks outside paths reported by Rust, C, C++ and Swift. A build
+List other inputs in `module.json`, including data in the module folder.
+For example, `{"code":{"inputs":["words.txt","../../shared/rates.csv"]}}`
+names two files relative to that manifest. A folder includes its contents.
+For the app's own compiled code use paths relative to `app.json`.
+
+Exact checks dependencies reported by Rust, C, C++ and Swift. A build
 script or compiler plugin may read files it never reports. Zig, Laser S,
 Blood and Kotlin do not report every file they read. Declare those inputs
-too so their contents count when publishing an update.
+too. When a Rust library uses crates, the first build writes `Cargo.lock`.
+Commit it before publishing. Release builds require it.
 
 Choose one implementation per host. A root compiled entry and a host
 adapter such as `web/index.ts` would compete for the same call. For a
@@ -4202,6 +4205,11 @@ test "Read the frame for each revision":
   clock +100
   expect text "revision" == "Revision 42"
 ```
+
+If two resources read the same compiled stream, a schedule applies only
+to the resource it names. The other still calls the library. For a loop in
+`app.ts`, name the imported stream. The function runs on the supplied
+events and computes its own result.
 
 ### Show each value while the loop runs
 

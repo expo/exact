@@ -188,11 +188,15 @@ a module with a root `app.rs` cannot also have a `web/index.ts` provider.
 A module with separate `linux/app.rs` and `windows/app.rs` can implement
 the same operation on both.
 
-A signed update pins the files in the module folder and its declared
-inputs. It skips Contract text and build output. For a file read from
-outside the folder, add `{"code":{"inputs":["../../shared/words.txt"]}}`
-to `module.json`. An app's own `app.rs` uses paths relative to `app.json`.
-Include files read by build scripts even when Cargo cannot report them.
+A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`,
+`Cargo.lock`, and local crates. When you use a crate, the first build
+writes `Cargo.lock`. Commit the lock file. Releases require it.
+
+For other inputs, add a list such as
+`{"code":{"inputs":["words.txt","../../shared/data"]}}` to `module.json`.
+Each path names a file or folder relative to that manifest. Use `app.json`
+for the app's own code. Include files read by build scripts even when
+Cargo cannot report them.
 
 Import direct functions from the module's own specifier in `app.ts`.
 
