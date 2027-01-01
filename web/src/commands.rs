@@ -331,12 +331,7 @@ pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
     if plan.facts.cold_region.is_some() {
         return crate::regions::codes(plan);
     }
-    let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.eventless_actions();
-    let timers = plan.timers.iter().map(|t| t.action);
-    let actions = replies.chain(timers).chain(plan.facts.replies.actions());
-    roots.extend(actions.map(|id| plan.action(id).body));
-    roots
+    crate::active::action_roots(plan, |_, arm| plan.baked_path(arm))
 }
 
 /// The declared sounds that a web page can play: each literal source, or every sound once a
@@ -1090,7 +1085,7 @@ pub(crate) fn wire(
     development: bool,
     popovers: bool,
     data_module: bool,
-    windows: bool,
+    windows: crate::list_window::Selection,
 ) -> Result<String, String> {
     let selection = selected(plan);
     let scoped = plan.facts.scoped_dialog.get();
@@ -1239,7 +1234,8 @@ pub(crate) fn wire(
                 ("offset", selection.seek_offset),
                 ("percent", percent),
                 ("across", across),
-                ("windows", windows),
+                ("windows", windows.enabled()),
+                ("lazy", windows.lazy),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
                 ("results", selection.reveal_end),
@@ -1280,7 +1276,7 @@ pub(crate) fn wire(
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
             let metrics = crate::page_scroll::select(plan, "page", metrics);
-            let metrics = select_template(&metrics, "windows", windows);
+            let metrics = select_template(&metrics, "windows", windows.enabled());
             script.push_str(&crate::events::compact_script(&metrics));
         }
         if selection.lang {
