@@ -52,11 +52,11 @@ through the Android session and inspect the deltas sent to the view with
 
 #### One Apple actor per session between navigation resets
 
-The owner waiver of 2026-12-23 covers standalone macOS builds, including
-Mac App Store releases, and standalone iOS development builds. An iOS
-release needs a run on a physical iPhone first. Both hosts refuse
+A standalone app can use a session actor on macOS, including Mac App Store
+releases, and in direct iOS builds. On iOS an account actor still needs a
+development build. Both hosts refuse
 `delivery.json` because updates do not bind the source list or WebSocket
-transport linked into the binary. Mac releases refuse grants that allow
+transport linked into the binary. Both hosts refuse release grants that allow
 cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 

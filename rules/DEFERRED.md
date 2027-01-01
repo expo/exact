@@ -284,8 +284,10 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
-  Both Apple hosts refuse `delivery.json`. An iOS release still requires
-  qualification on a physical iPhone.
+  The owner request of 2027-01-01 covers standalone direct iOS releases
+  without a collection, with the same reset and secure WebSocket requirements.
+  Both Apple hosts refuse `delivery.json` because the binary fixes the actor's
+  source list and transports. Physical iPhone qualification remains open.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.

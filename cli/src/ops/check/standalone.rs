@@ -263,7 +263,8 @@ pub(super) fn check_standalone(
     } else if host != "linux" {
         let mac_release =
             host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
-        manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
+        let ios_release = host == "ios" && release && direct && map.collection_source().is_none();
+        manifest.admit_data_actor(standalone, mac_release || ios_release || !release && direct)?;
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)
@@ -273,7 +274,7 @@ pub(super) fn check_standalone(
         if !windows_build && !release {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
         }
-        let actor = !release && !manifest.data_actor().is_empty();
+        let actor = !manifest.data_actor().is_empty();
         // Collection checks skip `app_module`. Check their compiled grants here too.
         let check_collection = request.verb == "check" && map.collection_source().is_some();
         let kept = keeps

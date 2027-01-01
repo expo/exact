@@ -56,7 +56,11 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     let dir = root.path();
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
 
-    for command in ["build ios", "build ios --profile Direct"] {
+    for command in [
+        "build ios",
+        "build ios --profile Direct",
+        "build ios --release",
+    ] {
         let build = mobile(dir, command, false);
         let finding = &build["findings"][0];
         assert_eq!(build["findings"].as_array().unwrap().len(), 1, "{build}");
@@ -66,9 +70,6 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
             .unwrap()
             .contains("macOS with Xcode"));
     }
-    let release = mobile(dir, "build ios --release", false);
-    let reason = release["findings"][0]["message"].as_str().unwrap();
-    assert!(reason.contains("physical iPhone"), "{release}");
 
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     let plan = mobile(dir, "build ios --plan", false);
@@ -429,7 +430,7 @@ export function count() { return 1 }"#,
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
-            if host == "macos" && mode[0] == "--release" {
+            if mode == ["--release"] || host == "macos" && mode[0] == "--release" {
                 assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
                 continue;
             }
@@ -610,7 +611,7 @@ fn seeded_data_actor_product_admission() {
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");
-    let tool_refuses = |development| {
+    let tool_refuses = |development, reason: &str| {
         let options = Options {
             simulator: true,
             development,
@@ -620,17 +621,14 @@ fn seeded_data_actor_product_admission() {
             .unwrap_err()
             .outcome();
         assert!(
-            error
-                .findings
-                .iter()
-                .any(|d| d.message.contains("dataActor")),
+            error.findings.iter().any(|d| d.message.contains(reason)),
             "{:?}",
             error.findings
         );
     };
     // Stop before linking if a release path skips admission.
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
-    tool_refuses(false);
+    tool_refuses(false, "app.ts");
     #[cfg(target_os = "macos")]
     {
         let options = exact_macos::MacosBuildOptions {
@@ -645,7 +643,7 @@ fn seeded_data_actor_product_admission() {
     write(&manifest);
     refused(dir, "ios", "standalone");
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
-    tool_refuses(true);
+    tool_refuses(true, "dataActor");
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     manifest.as_object_mut().unwrap().remove("worlds");
     write(&manifest);
@@ -768,7 +766,9 @@ fn seeded_data_actor_socket() {
             assert!(findings(dir, &["check", "macos"]).is_empty(), "{grant}");
         }
         let commands = [
-            &["check", "macos", "--release"][..],
+            &["check", "ios", "--release"][..],
+            &["check", "macos", "--release"],
+            &["build", "ios", "--release", "--plan"],
             &["build", "macos", "--release", "--plan"],
             &[
                 "build",
@@ -779,7 +779,7 @@ fn seeded_data_actor_socket() {
                 "app-store",
             ],
         ];
-        for args in &commands[..if origin { commands.len() } else { 1 }] {
+        for args in &commands[..if origin { commands.len() } else { 2 }] {
             let out = exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), dir);
             if !secure {
                 assert!(
