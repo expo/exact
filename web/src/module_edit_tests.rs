@@ -339,3 +339,72 @@ fn an_edit_updates_a_client_shell() {
         }
     }
 }
+
+#[test]
+fn stateless_packages_follow_their_inputs_across_saves() {
+    let source = "import {label as word} from '@test/words'\nexport function greet(name: string) { return word(name) }";
+    let mut app = App::new(MANIFEST, PAGE, source);
+    fs::create_dir_all(app.temp.path().join("app/node_modules/@test/words")).unwrap();
+    app.write(
+        "node_modules/@test/words/package.json",
+        r#"{"exports":{"browser":"./browser.ts","default":"./node.ts"}}"#,
+    );
+    app.write(
+        "node_modules/@test/words/node.ts",
+        "export function label() { return 42 }",
+    );
+    let file = "node_modules/@test/words/browser.ts";
+    let code = "export function label(name: string) { return 'Hello ' + name }\nexport function unused() { return 'unreachable' }";
+    app.write(file, code);
+    let packages = |files: Files| {
+        files
+            .into_iter()
+            .filter(|(path, _)| path.starts_with("assets/npm."))
+            .collect::<Files>()
+    };
+    let (first, _) = app.built(None);
+    let first = packages(first);
+    assert_eq!(first.len(), 1);
+    assert!(!String::from_utf8_lossy(first.values().next().unwrap()).contains("unreachable"));
+    app.write("app.ts", &source.replace("word(name)", "word(name.trim())"));
+    let (edited, reused) = app.build();
+    assert!(reused);
+    assert_eq!(packages(edited), first);
+    assert_eq!(app.session.bundle_builds(), 1);
+    app.write(file, &code.replace("Hello", "Howdy"));
+    assert_ne!(packages(app.built(None).0), first);
+    assert_eq!(app.session.bundle_builds(), 2);
+    for (code, reason) in [
+        ("export function label(n: string) { return eval(n) }", "eval"),
+        ("import {readFileSync} from 'node:fs'; export function label(n: string) { return readFileSync(n, 'utf8') }", "node:fs"),
+        ("import {read} from 'https://example.org/read'; export function label(n: string) { return read(n) }", "https://example.org/read"),
+    ] {
+        app.write(file, code);
+        let result = crate::build_dev(&Build {
+            app: app.temp.path().join("app"),
+            out: app.temp.path().join("refused"),
+            development: true,
+            fragment: None,
+        }, &mut app.session);
+        assert_eq!(result.exit_code, 1);
+        let error = &result.findings[0].message;
+        for part in ["app.ts", "@test/words", reason] {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn a_page_without_sources_pays_nothing_for_a_package() {
+    let page = "component App:\n  view:\n    text \"Hello\"\n";
+    let mut app = App::new(MANIFEST, page, "");
+    let (before, _) = app.built(None);
+    fs::create_dir_all(app.temp.path().join("app/node_modules/words")).unwrap();
+    app.write("node_modules/words/index.ts", "export const word = 'hello'");
+    app.write(
+        "app.ts",
+        "import {word} from 'words'\nexport function greet() { return word }",
+    );
+    let (after, _) = app.built(Some(&mut DevSession::default()));
+    assert_eq!(before, after);
+}
