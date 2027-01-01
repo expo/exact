@@ -26,16 +26,36 @@ shader tools. The worker packages the declared world, its renderer and
 its baked files. UI-only apps omit the renderer.
 
 Android and iOS builds draw static SVG files under `assets/` to PNGs.
-Give `image` a complete path, such as `"assets/home.svg"`. The build follows
-component arguments and defaults across imports, function results,
-inline `data`, state assignments and choices in conditionals and lists.
-It cannot predict a path assembled at run time.
+Give `image` a complete path, such as `"assets/home.svg"`. Both builds
+follow component arguments and defaults across imports, including
+functions and inline `data` declarations in other Contract files.
+
+The build also follows a path through a ternary or any of these sources.
+
+- the arms of an enum or option `match`
+- a literal list, through `for` or a `match` on `.at()`
+- a `state` or `derive`, including values that an action assigns
+- an inline `data` declaration, such as
+  `data home: string = "assets/home.svg"`
+- the result of a function, including a path passed as its argument
+- a field of a record written in the app
+
+Neither build follows a path in a file that `data` loads with `from`,
+or one interpolated from a list item, such as
+`` `assets/icons/${name}.svg` ``. Write each complete path in the app
+instead.
 
 Use shapes and gradients. The build draws no text and loads no external
 resources or embedded images. Keep the longest edge at or below 4096
-pixels. Android reports `android-svg-image` at the path if it cannot
-read or draw the file. The iOS build keeps the original file too.
-It skips an invalid drawing selected only through a list or a `match`.
+pixels. On Android, `exact check android` and the build report
+`android-svg-image` at the path if the file is missing or cannot be drawn.
+
+The iOS build keeps the original file too. For a path written directly
+or in a ternary, in the `image` or in a component’s argument, the build
+fails when it cannot draw the file or the drawing's longest edge exceeds
+4096 pixels. It skips such a file when the `image` reaches it only
+through a `match`, list, `state`, `derive`, `data`, function or record
+field.
 
 ```sh
 out="$HOME/exact-release"
