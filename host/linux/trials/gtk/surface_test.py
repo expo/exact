@@ -670,7 +670,7 @@ component App:
     postMessage("right", "arena")
   view:
     main padding=20 gap=8 display="flex" flex-direction="column":
-      canvas surface=arena() width=320 height=180 aria-label="Arena"
+      canvas surface=arena() width=320 height=180 aria-label="Board"
       text `At ${marker.at}`
       button "Right" press=right
 """
@@ -689,7 +689,7 @@ def game(cli):
         with Shown(program, "Arena", (560, 420)) as shown:
             def puck():
                 """The left edge of the orange marker on the middle line of the canvas."""
-                x, y, w, h = shown.bounds("Arena")
+                x, y, w, h = shown.bounds("Board")
                 line = (near(shown.pixel(x + at, y + h // 2), (252, 106, 68)) for at in range(w))
                 return next((at for at, orange in enumerate(line) if orange), None)
 
@@ -698,16 +698,16 @@ def game(cli):
             shown.click(shown.get("Right"))
             shown.get("At 4")
             shown.until("the marker on its way", lambda: (puck() or 0) > start)
-            shown.click(shown.get("Arena"))
+            shown.click(shown.get("Board"))
             shown.send("keydown", "Right")
             shown.get("At 160")
             shown.send("keyup", "Right")
             still = shown.until("a marker at its stop", lambda: (
-                before := shown.picture("Arena")) and time.sleep(0.5) is None
-                and before == shown.picture("Arena") and before)
+                before := shown.picture("Board")) and time.sleep(0.5) is None
+                and before == shown.picture("Board") and before)
             shown.click(shown.get("Right"))
             time.sleep(0.5)
-            assert shown.picture("Arena") == still
+            assert shown.picture("Board") == still
     print("Game passed")
 
 

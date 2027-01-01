@@ -26,7 +26,11 @@ pub fn library(
         .iter()
         .filter(|(_, row)| drawer(row).is_none())
         .collect();
-    let engine = game_engine(root, &games, &dirs).unwrap_or(engine);
+    // The library and a game share the type of a hosted world.
+    let linked = games
+        .iter()
+        .find_map(|(name, _)| engine_of(root, &dirs[*name], "exact-game-hosted", "game/hosted"));
+    let engine = linked.unwrap_or(engine);
     let mut host = path_dependency(&engine.join("game/surface/linux"));
     if !games.is_empty() {
         let fields = host.as_table_mut().expect("a table");
@@ -132,28 +136,6 @@ pub fn library(
         .map(|(name, _)| dirs[*name].join("examples/bake_shaders.rs"));
     let inputs = inputs.chain(bakers.filter(|file| file.is_file()));
     Ok((library, inputs.collect()))
-}
-
-/// The checkout by the path that a game's crate gives it, for Cargo takes two paths to one crate
-/// as two crates, and the library and the game share the type of a hosted world.
-fn game_engine(
-    root: &Path,
-    games: &[(&String, &String)],
-    dirs: &BTreeMap<String, PathBuf>,
-) -> Option<PathBuf> {
-    let own = root.join("game/hosted").canonicalize().ok()?;
-    games.iter().find_map(|(name, _)| {
-        let dir = &dirs[*name];
-        let manifest = exact_surface_build::read_manifest(dir).ok()?;
-        let targets = manifest.get("target").and_then(toml::Value::as_table);
-        let tables = targets.into_iter().flat_map(|all| all.values());
-        let path = [&manifest]
-            .into_iter()
-            .chain(tables)
-            .find_map(|table| dependency(table, dir, "exact-game-hosted"))?;
-        let same = path.ends_with("game/hosted") && path.canonicalize().ok()? == own;
-        same.then(|| path.ancestors().nth(2).unwrap().into())
-    })
 }
 
 fn surface_flags(windows: bool) -> &'static [&'static str] {

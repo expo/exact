@@ -4,7 +4,7 @@ use super::{
     streams::{declared_url, sends_headers, socket_message},
     App, Provider,
 };
-use exact_plan::{FetchesRow, Plan};
+use exact_plan::{FetchesRow, Plan, PERMISSION_SEND};
 
 /// How a window reaches the network for its requests and pictures.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -244,6 +244,10 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         }
     }
     if sources.len() != plan.sources.len() {
+        let mut names = plan.sources.iter().map(|source| plan.str(source.name));
+        if app.surfaces.is_some() && names.any(|name| name == PERMISSION_SEND) {
+            return Err(crate::surfaces::PERMISSION_REFUSAL.into());
+        }
         return Err("Linux needs a declared URL for every remote source".into());
     }
     Ok(())

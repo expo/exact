@@ -31,6 +31,9 @@ pub struct Game {
 /// The logical pixels of one line of a wheel.
 const LINE: f64 = 16.0;
 
+/// The nanoseconds of a frame at 60 Hz.
+const SIXTIETH: u64 = 16_666_667;
+
 const REQUIRED: Capabilities = Capabilities::BASE_INSTANCE;
 const OPTIONAL: [Capabilities; 5] = [
     Capabilities::SHADER_F16,
@@ -65,9 +68,7 @@ pub(crate) fn now() -> WallTime {
 pub(crate) struct Playing {
     name: &'static str,
     world: HostedWorld,
-    /// The codes of the keys that are down. The window repeats the press of a held key, which a
-    /// game hears once.
-    held: Vec<String>,
+    pub shown: bool,
 }
 
 impl Playing {
@@ -84,8 +85,8 @@ impl Playing {
             None => (game.hosted)("{}", shaders)?,
         };
         world.set_os_text_bridge(Arc::new(Text::default()));
-        let held = Vec::new();
-        Ok(Self { name, world, held })
+        let shown = true;
+        Ok(Self { name, world, shown })
     }
 
     /// Passes an input on. A game can refuse one, such as a message that it does not know, and
@@ -125,23 +126,11 @@ impl Playing {
                     phase,
                 })
             }
-            surface::Input::Key(key) => {
-                let was = self.held.iter().position(|code| code == key.code);
-                match (was, key.down) {
-                    (None, true) => self.held.push(key.code.into()),
-                    (Some(at), false) => drop(self.held.swap_remove(at)),
-                    _ => return,
-                }
-                GameEvent::Key(key.code.into(), key.down)
-            }
+            surface::Input::Key(key) => GameEvent::Key(key.code.into(), key.down),
             surface::Input::Wheel(wheel) => {
                 GameEvent::Wheel(wheel.delta.map(|points| f64::from(points) / LINE))
             }
-            surface::Input::Focus(focused) => {
-                // A game lets go of everything when it loses the focus.
-                self.held.clear();
-                return self.take(Input::Focus { at, focused });
-            }
+            surface::Input::Focus(focused) => return self.take(Input::Focus { at, focused }),
             _ => return,
         };
         self.take(Input::Device { at, event });
@@ -172,7 +161,12 @@ impl World<DeviceEvent> for Playing {
         }
         Ok(())
     }
-    fn frame(&mut self, clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+    fn frame(&mut self, mut clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+        // The window knows the display's period after its first picture.
+        if clock.period == 0 {
+            clock.period = SIXTIETH;
+            clock.target = HostTime(clock.began.0.saturating_add(SIXTIETH));
+        }
         self.world.frame(clock, out)
     }
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {

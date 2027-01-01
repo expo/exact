@@ -53,8 +53,9 @@ mod tests {
             why.contains(r#"Write "world" in place of "stage""#),
             "{why}"
         );
-        for worlds in ["", r#", "worlds": {"world": "chronobounce"}"#] {
-            let why = build(PAGE, worlds).unwrap_err();
+        let named = |game: &str| format!(r#", "worlds": {{"world": "{game}"}}"#);
+        for worlds in ["".into(), named("chronobounce"), named("my-game")] {
+            let why = build(PAGE, &worlds).unwrap_err();
             assert!(why.contains("needs a Linux game with places"), "{why}");
         }
     }

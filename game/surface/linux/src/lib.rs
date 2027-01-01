@@ -271,13 +271,19 @@ impl Canvas {
     }
 
     pub fn show(&mut self, shown: bool) -> Result<(), String> {
-        let event = if shown { Event::Show } else { Event::Hide };
-        let now = match self.drawer {
+        let now = match &mut self.drawer {
             // A surface reads no wall clock.
             Drawer::Surface(_) => WallTime(0),
             #[cfg(all(feature = "games", target_os = "linux"))]
-            Drawer::Game(_) => games::now(),
+            Drawer::Game(game) => {
+                // A game refuses a state that it is in already.
+                if std::mem::replace(&mut game.shown, shown) == shown {
+                    return Ok(());
+                }
+                games::now()
+            }
         };
+        let event = if shown { Event::Show } else { Event::Hide };
         self.drawer.world().state(event, now).map_err(why)
     }
 

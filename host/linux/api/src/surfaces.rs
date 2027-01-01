@@ -17,6 +17,8 @@ pub const REPAIR: &str =
 
 pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game that Exact provides. Leave the canvas out of the Linux entry.";
 
+pub const PERMISSION_REFUSAL: &str = "On Linux an app's own game has no motion sensor to ask for. Leave requestPermission(\"accelerometer\", …) out of the Linux entry.";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surfaces {

@@ -1,6 +1,7 @@
 check = "cargo test --manifest-path game/Cargo.toml -p exact-linux-surface --features games -- --include-ignored"
 
 builds = "Builds the library of an app's surfaces in the game workspace and bakes the shaders of its tests and of two games to SPIR-V."
+exclusive = ["build-directory"]
 
 gate = false
 platform = "linux"
