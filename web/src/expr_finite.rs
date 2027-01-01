@@ -120,7 +120,8 @@ impl Entry {
             }
             _ => return,
         };
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+        // An inlined alias already carries the choices of the prop it reads.
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
             self.among = passed(plan, id as u32);
             self.from_prop = self.among.is_some();
         }

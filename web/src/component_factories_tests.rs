@@ -1436,6 +1436,9 @@ component Press(fg: string, press: action()):
 "#;
     let js = extract_scripts(&component_page(CALLS, &wrapped));
     assert_eq!(js.matches("function _c").count(), 2, "Wrap and Press");
+    // Development keeps the derive that a release can replace with the prop.
+    let (_, dev) = crate::tests::build_app(CALLS, &wrapped, true);
+    assert_eq!(dev.exit_code, 0, "{:?}", dev.findings);
     super::component_dom::run(
         &js,
         r#"
