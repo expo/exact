@@ -610,7 +610,7 @@ the element and `padding-top` when the build lacks that calculation.
 
 UIKit checks the plan first. If it refuses a style, the message gives the
 first location it can identify. For example, build this app, then change
-both margins to `margin-top="-21474836.48%"` and run the check again.
+both margins to `margin-top="-33.333%"` and run the check again.
 
 ```contract
 component App:
