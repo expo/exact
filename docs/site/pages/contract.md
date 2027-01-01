@@ -916,6 +916,37 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To provide several related values under one name, put them in a record. Each component reads the fields it needs:
+
+```contract
+type Colors = { text: string, accent: string }
+type Theme = { colors: Colors, gap: number }
+
+component App:
+  state dark = false
+  view:
+    Themed(dark=dark)
+
+component Themed(dark: bool):
+  provide:
+    theme = Theme(
+      colors=Colors(text=(dark ? "#ffffff" : "#111111"), accent="#0a84ff"),
+      gap=(dark ? 12 : 8)
+    )
+  view:
+    column:
+      Label(text="First")
+      Label(text="Second")
+
+component Label(text: string):
+  inject:
+    theme: Theme
+  view:
+    text(text, color=theme.colors.text, padding=theme.gap)
+```
+
+The compiler keeps one copy of the record for all the components that read it, so this takes about as much memory as providing each value by itself.
+
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
@@ -1481,6 +1512,29 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+
+If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
+
+Here `0 / 0` gives `NaN`. Press **Count** to see the count change while the read stays failed. Press **Correct** to give `lookup` a valid argument and start the first GET. In an app where zero means the input is missing, add `when divisor != 0` to wait for it.
+
+```contract
+source lookup(id: number) -> string:
+  url "https://requests.example/{id}"
+component App:
+  state divisor = 0
+  resource item = lookup(0 / divisor)
+  state count = 0
+  derive detail = match failure(item) { case some(f) => f.code + " " + f.message, case none => "" }
+  action increment:
+    count = count + 1
+  action correct:
+    divisor = 1
+  view:
+    column:
+      text `${count} ${pending(item)} ${failed(item)} ${detail}` testId="reading"
+      button "Count" press=increment testId="count"
+      button "Correct" press=correct testId="correct"
+```
 
 On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
 
@@ -2403,7 +2457,7 @@ component Note:
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 
 Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
 
