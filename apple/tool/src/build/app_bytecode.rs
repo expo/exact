@@ -171,6 +171,9 @@ pub(super) fn resolve_for_host(
             reject_if!(dir.join("delivery.json").is_file() =>
                 "An iOS device collection reads app.ts from its bundle. Remove delivery.json or build without the collection.");
         }
+        if target == "ios" && !development && !actor.is_empty() {
+            admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+        }
         if map.collection_source().is_some() && !actor.is_empty() {
             admit_account_actor(&bytes)?;
         }
