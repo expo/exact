@@ -445,7 +445,7 @@ fn closing_lets_a_write_end() {
                 .act_by_name("typeDraft", &[text])
                 .unwrap();
             window.sends((0, 1));
-            let node = window.node("Add note").unwrap();
+            let node = window.until(|w| w.node("Add note"));
             let engine = window.session.door.engine().unwrap();
             engine.post(exact_engine_api::Event::Press { node });
             while engine.run() != exact_engine_api::Verdict::Idle {}
@@ -683,7 +683,7 @@ collection notes"#,
         }
         window.says("mailSaid", subject);
         window.rests();
-        assert!(window.node("Signed in as north").is_some());
+        window.until(|w| w.node("Signed in as north"));
         assert!(window.node("Profile south").is_none());
         window.end();
     }
