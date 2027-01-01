@@ -1,6 +1,7 @@
 //! The types of a store's members (LLP 1035.005.004 D4): each store is checked whole, where it is
 //! declared, and the components that read a member take its type from there.
 
+use crate::prop_defaults::check_default;
 use crate::strings::Strings;
 use crate::{check_declarations, component, infer, Scope, Sink, Ty, TypeError, Types};
 use crate::{Component, ComponentTypes};
@@ -90,6 +91,13 @@ pub fn type_injects(file: &mut File) {
 pub(crate) fn check(file: &File, types: &mut Types, sink: &mut Sink) -> bool {
     let before = sink.errors.len();
     let stores = check_members(file, types, sink);
+    for (store, ct) in &stores {
+        for (p, want) in store.props.iter().zip(&ct.props) {
+            if let Some(default) = file.prop_default(&store.name, &p.name) {
+                sink.keep_unit(check_default(types, store, &p.name, want, default, false));
+            }
+        }
+    }
     if sink.errors.len() > before {
         return false;
     }
@@ -176,7 +184,7 @@ pub(crate) fn caused_by_arguments(file: &File, errors: &mut Vec<TypeError>) {
     errors.retain(|e| e.id == ARGUMENT || !caused.contains(&e.span));
 }
 
-const ARGUMENT: &str = "type-store-argument";
+pub(crate) const ARGUMENT: &str = "type-store-argument";
 
 /// How an author writes `ty`, where there is a way to.
 pub fn written(ty: &Ty, span: Span) -> Option<TypeExpr> {

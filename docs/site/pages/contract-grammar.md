@@ -694,7 +694,7 @@ store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
 A `store` holds the state, derived values, resources, mutations and actions of one feature. The root component or the screen of a route owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has a complete example of each.
 
 - The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it.
-- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store (`syntax-store-inject`).
+- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store, and an `inject:` that gives a store any other type (`syntax-store-inject`).
 - A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
 - The compiler checks every member, also one that no component reads.
 - A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, and its state takes no `persist` or `restore` (`syntax-store-member`). Keep a task in the component that owns the store, and have it call an action of the store. Pass a value that outlives a launch as an argument.

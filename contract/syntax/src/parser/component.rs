@@ -52,6 +52,7 @@ impl Parser<'_> {
         self.in_block = block;
         self.scan_stores();
         let name = self.named_ident(span)?;
+        let header = self.pos;
         let inline_props = if !block {
             self.parse_component_inline_params(&name)?
         } else {
@@ -62,6 +63,15 @@ impl Parser<'_> {
             .vnext()
             .and_then(|v| v.named_slots.get(&name))
             .is_some_and(|s| !s.is_empty());
+        if store && has_inline_slots {
+            let header = &self.tokens[header..self.pos];
+            let at = header.iter().find(|t| t.kind == TokenKind::Punct("@"));
+            let refused = self.store_section("slot").map(|e| SyntaxError {
+                span: at.map_or(span, |t| t.span),
+                ..e
+            });
+            return Err(refused.expect("a store has no slot"));
+        }
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",

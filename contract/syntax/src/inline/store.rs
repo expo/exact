@@ -6,6 +6,7 @@ use crate::stores::Of;
 
 /// The members of `store` at `store alias = Store(args)`, ready to be spliced into its owner.
 /// They are named by the alias, never by the store, so two instances in one owner stay apart.
+/// `args` also has the file's names that the owner gives another meaning.
 pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, Expr>) -> Component {
     // `operation(saved)` reads a state that is named after the mutation, and `on failed(e):` is an
     // action that is.

@@ -157,7 +157,7 @@ fn marker(store: &str, alias: &str, span: Span) -> Binding {
 }
 
 /// The store that a provided value stands for, if it is one.
-pub(crate) fn store_of(value: &Expr) -> Option<&str> {
+pub fn store_of(value: &Expr) -> Option<&str> {
     // An author cannot write a type on a provided value.
     match value {
         Expr::Typed(value, TypeExpr::Named(ty, _), _) if ty == "string" => match &**value {
@@ -175,7 +175,7 @@ impl File {
     }
 
     /// The name that a store was declared by.
-    pub(crate) fn store_name<'a>(&'a self, name: &'a str) -> &'a str {
+    pub fn store_name<'a>(&'a self, name: &'a str) -> &'a str {
         (self.stores().iter())
             .find(|c| c.name == name)
             .map_or(name, Component::declared_name)
@@ -311,7 +311,9 @@ pub(crate) fn lift(file: &mut File) -> Result<(), SyntaxError> {
         // Later lines first, so that the place of each still counts the component's own members.
         for used in owned.iter().rev() {
             let store = &stores[&used.store];
-            let args = arguments(used, store, file)?;
+            let mut args = arguments(used, store, file)?;
+            let owner = &file.components[index];
+            args.extend(file.hidden_data(owner, store, used.span));
             let instance = crate::inline::store::instance(store, &used.alias, &args);
             crate::members::splice(&mut file.components[index], used.at, instance);
         }
@@ -454,14 +456,15 @@ fn arguments(
     for p in &store.props {
         let value = args
             .next()
-            .or_else(|| file.prop_default(&store.name, &p.name));
+            .cloned()
+            .or_else(|| file.filled_default(&store.name, &p.name));
         let Some(value) = value else {
             return bad(
                 format!("`{}` needs a value for `{}`", store.declared_name(), p.name),
                 used.span,
             );
         };
-        out.insert(p.name.clone(), value.clone());
+        out.insert(p.name.clone(), value);
     }
     Ok(out)
 }

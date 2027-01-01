@@ -365,6 +365,7 @@ fn a_store_refuses_by_name_what_it_cannot_hold() {
         (DERIVE, "  view:\n    text \"x\"\n  derive long", id, "a store cannot have `view`"),
         (DERIVE, "  props:\n    a: string\n  derive long", id, "parentheses after its name"),
         ("id: string", "id: string, done: action", id, "a store takes values"),
+        ("id: string", "id: string, @content: view", id, "a store cannot have `slot`"),
         ("edit(value", "toggle(value", id, "rename `toggle`"),
     ]);
 }
@@ -731,6 +732,12 @@ fn a_store_can_have_the_name_of_a_type_in_another_file() {
 /// An argument of the wrong type hides what follows from it in the store, and nothing else.
 #[test]
 fn a_wrong_argument_hides_only_its_own_consequences() {
+    // It is told before what follows from it where the members are read.
+    let optional = SMALL
+        .replace("id: string", "id: option<string>")
+        .replace("draft = id\n", "draft = id ?? \"\"\n");
+    let error = contract::compile(&optional).unwrap_err();
+    assert_eq!(error.id, "type-store-argument", "{error}");
     let (store, components) = SMALL.split_once("component App:").unwrap();
     let source = format!(
         "{}\nroutes nav:\n  home \"/\" Home\n    when nothing else redirect other\n  other \"/other\" Home\n\ncomponent Home:\n  view:\n    text \"Home\"\n",
@@ -747,4 +754,126 @@ fn a_wrong_argument_hides_only_its_own_consequences() {
         ["type-route-guard-scope", "type-store-argument"],
         "{errors:?}"
     );
+}
+
+/// The owner's own names do not change what a store reads of its file.
+#[test]
+fn a_store_keeps_the_file_data_that_its_owner_hides() {
+    let store = "data title: string = \"Original\"\n\nstore Desk(id: string = title):\n  state draft = id\n  derive size = title.length\n  action reset:\n    draft = title\n\n";
+    let members = "  state title = 5\n  store desk = Desk()\n  view:\n    column:\n      text desk.draft\n      text desk.size\n      text title\n      button \"Reset\" press=desk.reset\n";
+    contract::compile(&format!("{store}component App:\n{members}")).unwrap();
+    contract::compile(&format!("{store}routes nav:\n  home \"/\" Home\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n{members}")).unwrap();
+}
+
+/// A store's own check fills the fields that a record leaves out.
+#[test]
+fn a_store_leaves_out_the_fields_of_a_record_that_have_a_default() {
+    let source = SMALL.replace(
+        DERIVE,
+        "  state note = Note()\n  action write(value: string):\n    note = Note(title=value)\n  derive long",
+    );
+    let source = source.replace(READ, "  view:\n    text desk.note.title\n");
+    let note = "type Note = { title: string = \"\", count: number = 1 }\n\n";
+    contract::compile(&format!("{note}{source}")).unwrap();
+}
+
+/// A store takes the status of a request as an argument, also of a request in another store.
+#[test]
+fn an_argument_can_be_the_status_of_a_request() {
+    const ORDER: &str = "resource order = getOrder(\"7\") as shape Order else empty()";
+    let editor =
+        |can: &str| format!("{DATA}\nstore Editor(ready: bool):\n  derive can = {can}\n\n");
+    for can in ["ready", "true"] {
+        for (members, subject) in [
+            (format!("  {ORDER}\n"), "order"),
+            (format!("  state on = true\n  {ORDER} when on\n"), "order"),
+            ("  mutation saved as shape Saved\n".into(), "saved"),
+        ] {
+            for status in ["Ok", "Idle", "Pending", "Failed"] {
+                let source = format!("{}component App:\n{members}  store editor = Editor({subject} is {status})\n  view:\n    text (editor.can ? \"Edit\" : \"Wait\")\n", editor(can));
+                contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            }
+        }
+        let source = format!("{}store Read():\n  {ORDER}\n\nroutes nav:\n  home \"/\" Home\n\ncomponent App:\n  store read = Read()\n  provide:\n    read\n  view:\n    main:\n      outlet\n\ncomponent Home:\n  inject:\n    read: Read\n  store editor = Editor(read.order is Ok)\n  view:\n    text (editor.can ? \"Edit\" : \"Wait\")\n", editor(can));
+        contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+    }
+}
+
+/// A component cannot take a whole store as a value, whatever type it names.
+#[test]
+fn a_store_is_not_injected_as_a_value() {
+    let take = "  inject:\n    desk: Desk\n  view:\n    text desk.draft\n";
+    let read =
+        "the nearest `provide` of `desk` is the store `Desk`, not a value. Write `desk: Desk`";
+    refused(&[
+        (
+            take,
+            "  inject:\n    desk: string\n  view:\n    text desk\n",
+            "syntax-store-inject",
+            read,
+        ),
+        (
+            take,
+            "  inject:\n    desk: string = \"\"\n  view:\n    text desk\n",
+            "syntax-store-inject",
+            read,
+        ),
+        (
+            take,
+            "  inject:\n    desk: action()\n  view:\n    button \"x\" press=desk\n",
+            "syntax-store-inject",
+            read,
+        ),
+    ]);
+    let record = format!(
+        "type Note = {{ draft: string }}\n\n{}",
+        SMALL.replace("desk: Desk", "desk: Note")
+    );
+    let error = contract::compile(&record).unwrap_err();
+    assert_eq!(error.id, "syntax-store-inject", "{error}");
+    // A value that is nearer than the store is the one that is meant.
+    let nearer = SMALL.replace("      Reader()\n", "      Near()\n").replace(
+        take,
+        "  inject:\n    desk: string\n  view:\n    text desk\n",
+    );
+    let near = "\ncomponent Near:\n  provide:\n    desk = \"x\"\n  view:\n    Reader()\n";
+    contract::compile(&format!("{nearer}{near}")).unwrap();
+}
+
+/// The default of a parameter is checked where it is declared, whether or not a line uses it.
+#[test]
+fn the_default_of_a_parameter_has_its_type() {
+    let wrong = ("id: string", "id: string = 7");
+    let says = "the default of `id` is `number`, where the parameter is declared `string`";
+    refused(&[
+        (wrong.0, wrong.1, "type-store-argument", says),
+        (
+            wrong.0,
+            "id: string = nothing",
+            "type-unknown-name",
+            "a parameter's default reads only",
+        ),
+    ]);
+    let used = SMALL.replace(wrong.0, wrong.1).replace("(\"7\")", "()");
+    let error = contract::compile(&used).unwrap_err();
+    assert!(error.message.contains(says), "{error}");
+    contract::compile(&used.replace("= 7", "= \"7\"")).unwrap();
+}
+
+/// A screen's store can wait until the visit is on screen, as the screen can. The root has no visit.
+#[test]
+fn a_store_asks_if_its_visit_is_on_screen() {
+    let order =
+        "  resource order = getOrder(\"7\") as shape Order else empty() when visitVisible()\n";
+    let store = format!("{DATA}\nstore Desk():\n{order}\n");
+    let owner = "  store desk = Desk()\n  view:\n    text desk.order.title\n";
+    let page = "routes nav:\n  home \"/\" Home\n\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n";
+    same(
+        &plan(&format!("{store}{page}{owner}")),
+        &plan(&format!(
+            "{DATA}\n{page}{order}  view:\n    text order.title\n"
+        )),
+    );
+    let error = contract::compile(&format!("{store}component App:\n{owner}")).unwrap_err();
+    assert_eq!(error.id, "type-visit-visible", "{error}");
 }

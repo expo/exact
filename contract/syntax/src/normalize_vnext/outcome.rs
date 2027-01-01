@@ -118,6 +118,9 @@ pub(super) fn rewrite_component_outcomes(
     for d in &mut c.derives {
         rewrite_outcome_expr(&mut d.expr, &mut ctx);
     }
+    for arg in c.stores.lifted.iter_mut().flat_map(|used| &mut used.args) {
+        rewrite_outcome_expr(arg, &mut ctx);
+    }
     for r in &mut c.resources {
         if let Some(pages) = &mut r.pages {
             ctx.shadowed.insert(pages.page.clone());

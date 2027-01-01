@@ -806,6 +806,20 @@ impl crate::File {
             })
     }
 
+    /// The file data that `from` reads and `into` hides, by the names that no member can have.
+    pub(crate) fn hidden_data(
+        &self,
+        into: &Component,
+        from: &Component,
+        span: crate::Span,
+    ) -> Vec<(String, Expr)> {
+        let names = self.data_decls().iter().map(|d| &d.name);
+        names
+            .filter(|name| self.shadows_data(into, name) && !self.shadows_data(from, name))
+            .map(|name| (name.clone(), Expr::Ident(format!("{name}@"), span)))
+            .collect()
+    }
+
     /// Preserve free file data reads when copying an expression into another
     /// component. No caller can bind `name@`. Local binders still win.
     pub fn bind_data(&self, expr: Expr, owner: Option<&Component>) -> Expr {

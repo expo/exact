@@ -288,11 +288,12 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         )?;
     }
     fallback::copy_sources(&mut file.sources, &optional);
+    // While the stores are still among the components.
+    crate::scope::fill_shape_field_defaults(file);
     if stores {
         crate::stores::settle(file)?;
     }
 
-    crate::scope::fill_shape_field_defaults(file);
     declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
     crate::scope::local_ids::expand(file, whole)
