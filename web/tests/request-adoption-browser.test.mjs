@@ -45,7 +45,7 @@ beforeAll(async () => {
     const html = read(served === 'fallback' ? join(kind, published) : file);
     if (!paused(kind)) return void response.end(html);
     const cut = served === 'fallback' ? html.indexOf('<script', html.indexOf('<main')) : html.indexOf('<script type="application/json" data-exact-answers');
-    assert.ok(cut >= 0, 'expected the answer block before activation');
+    assert.ok(cut >= 0, 'expected a script after the controls');
     pause.then(() => response.end(html.slice(cut)));
     response.write(html.slice(0, cut));
   });
@@ -134,7 +134,8 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
 for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
   const field = page.getByLabel('Draft');
   await field.fill('ab');
-  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).click();
+  // WebKit can defer animation frames until the parser resumes. Space activates the button now.
+  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).press('Space');
   else {
     await page.evaluate(() => window.addEventListener('submit', e => window.submission = e, {capture: true, once: true}));
     await field.press('Enter');
