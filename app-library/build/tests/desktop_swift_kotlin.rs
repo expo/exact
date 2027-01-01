@@ -459,6 +459,13 @@ let exactApp = exactExport(
         .expect_err("an invalid app.swift must fail exact check");
     fs::write(app.join("app.swift"), app_swift).unwrap();
     package.check_all(false).expect("check the desktop package");
+    #[cfg(windows)]
+    exact_library_build::build_host_libraries(
+        &app.canonicalize().unwrap(),
+        &repo_root().canonicalize().unwrap(),
+        Some(&plans),
+    )
+    .expect("exact test passes canonical Windows paths to the compiler");
     #[cfg(target_os = "linux")]
     {
         let libraries = exact_library_build::build_host_libraries(&app, &repo_root(), Some(&plans))
@@ -763,6 +770,13 @@ val exactApp = exactExport(
         .expect("check_desktop kotlin")
         .expect("some desktop app code");
     assert_eq!(checked.file_name(), "app.kt");
+    #[cfg(windows)]
+    exact_library_build::build_host_libraries(
+        &app.canonicalize().unwrap(),
+        &repo_root().canonicalize().unwrap(),
+        Some(&plans),
+    )
+    .expect("exact test passes canonical Windows paths to the compiler");
 
     let work = dir.path().join("work");
     let out_lib = dir

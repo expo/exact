@@ -28,6 +28,11 @@ pub fn build_host_libraries(
     root: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Vec<BuiltHostLibrary>, String> {
+    // Swift resolves relative header paths and MinGW parses drive letters using Win32 syntax.
+    #[cfg(windows)]
+    let (app, root) = (c::msvc_path(app), c::msvc_path(root));
+    #[cfg(windows)]
+    let (app, root) = (app.as_path(), root.as_path());
     let langs = crate::detect_all_for(app, Host::Hostless)?;
     if langs.is_empty() {
         return Err(format!("no compiled app code file in {}", app.display()));
