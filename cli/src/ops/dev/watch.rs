@@ -112,7 +112,7 @@ fn listed(name: &str) -> bool {
 }
 
 /// How long saves can hold back what was built, from the first build that they replaced.
-const HOLD: Duration = Duration::from_secs(2);
+pub(super) const HOLD: Duration = Duration::from_secs(2);
 
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
@@ -455,6 +455,11 @@ impl InputWatch {
         self.observe_since(target, paths, complete, self.captured);
     }
 
+    #[cfg(test)]
+    pub(super) fn scan_after_timestamp_margin(&mut self) {
+        self.captured = SystemTime::now() + 2 * TIME_STEP;
+    }
+
     pub(super) fn observe_preview(
         &mut self,
         paths: Vec<PathBuf>,
@@ -522,7 +527,17 @@ impl InputWatch {
         }
     }
 
-    pub fn rebuild(&mut self, mut manual: bool, mut build: impl FnMut(&mut Self)) {
+    /// Returns false when the selected variant has lost its declaration.
+    pub fn rebuild(&mut self, manual: bool, build: impl FnMut(&mut Self)) -> bool {
+        self.rebuild_variant(manual, contract::variant, build)
+    }
+
+    pub(super) fn rebuild_variant(
+        &mut self,
+        mut manual: bool,
+        variant: impl Fn() -> Option<String>,
+        mut build: impl FnMut(&mut Self),
+    ) -> bool {
         loop {
             self.captured = SystemTime::now();
             self.scratch.capture_into(
@@ -544,7 +559,7 @@ impl InputWatch {
                     .is_none_or(|data| data.read() == data.seen)
                 && self.kept()
             {
-                return;
+                return true;
             }
             let mut changed = (!manual).then(|| self.differing());
             if !std::mem::take(&mut self.skipped) {
@@ -566,9 +581,9 @@ impl InputWatch {
             self.remember();
             manual = false;
             // Do not replace a running variant or its published page while its declaration is missing.
-            if let Some(why) = undeclared_variant(&self.root) {
+            if let Some(why) = variant().and_then(|name| undeclared_variant(&self.root, &name)) {
                 eprintln!("exact dev: {why}");
-                return;
+                return false;
             }
             build(self);
         }
@@ -576,13 +591,12 @@ impl InputWatch {
 }
 
 /// A build reports any other mistake in `app.json`.
-fn undeclared_variant(root: &Path) -> Option<String> {
-    let name = contract::variant()?;
+fn undeclared_variant(root: &Path, name: &str) -> Option<String> {
     let json = match fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice(&raw).ok()?,
         Err(_) => serde_json::Value::Null,
     };
-    selected(&json["variants"], &name).err()
+    selected(&json["variants"], name).err()
 }
 
 pub(super) fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {

@@ -320,7 +320,7 @@ pub fn run(request: &Request) -> Outcome {
             if let Some(server) = &mut server {
                 server.collect_ios(&mut inputs);
             }
-            inputs.rebuild(manual, |inputs| {
+            let admitted = inputs.rebuild(manual, |inputs| {
                 // A save during the build that a person asked for starts another, which is a save's.
                 let manual = inputs.changed().is_none();
                 // A log of this output can be one of the watched files.
@@ -361,7 +361,7 @@ pub fn run(request: &Request) -> Outcome {
                 scan = Instant::now();
             });
             if let Some(server) = &mut server {
-                server.advance_ios();
+                server.advance_ios(admitted);
             }
             interval = poll_interval(
                 server.is_some(),

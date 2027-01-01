@@ -1,4 +1,5 @@
 //! The dev loop owns publication. The compiler sees only one generation at a time.
+use super::super::watch::HOLD;
 use super::*;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -14,6 +15,7 @@ pub(super) struct Worker {
     thread: JoinHandle<()>,
     pub(super) generation: u64,
     busy: bool,
+    held: Option<Instant>,
     ready: Option<IosRevision>,
 }
 
@@ -48,6 +50,7 @@ impl Worker {
             thread,
             generation: 0,
             busy: false,
+            held: None,
             ready: None,
         })
     }
@@ -80,6 +83,15 @@ impl DevServer {
 
     #[cfg(test)]
     pub(super) fn wait_ios(&mut self, inputs: &mut InputWatch) {
+        self.wait_ios_after(inputs, |_| {});
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_ios_after(
+        &mut self,
+        inputs: &mut InputWatch,
+        edit: impl FnOnce(&mut InputWatch),
+    ) {
         let Some(worker) = self.ios.as_ref().filter(|worker| worker.busy) else {
             return;
         };
@@ -87,13 +99,14 @@ impl DevServer {
             .results
             .recv_timeout(Duration::from_secs(90))
             .unwrap();
+        edit(inputs);
         self.receive_ios(inputs, done);
     }
 
     fn receive_ios(&mut self, inputs: &mut InputWatch, done: Completed) {
         let worker = self.ios.as_mut().unwrap();
         worker.busy = false;
-        if worker.generation == self.generation {
+        if worker.generation != 0 {
             inputs.observe_preview(done.paths, done.revision.is_some(), done.started);
             worker.ready = done.revision;
         }
@@ -105,14 +118,29 @@ impl DevServer {
         }
     }
 
-    /// After the scan only the newest successful build can start or publish.
-    pub fn advance_ios(&mut self) {
-        if !self.ios_enabled
-            || !self
-                .state
-                .ios_requested
-                .as_ref()
-                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    /// A refused variant stays suspended until a successful web build enables it again.
+    pub fn advance_ios(&mut self, admitted: bool) {
+        if !admitted {
+            self.ios_enabled = false;
+        }
+        self.advance_ios_at(Instant::now());
+    }
+
+    pub(super) fn advance_ios_at(&mut self, now: Instant) {
+        if !self.ios_enabled {
+            if let Some(worker) = &mut self.ios {
+                // An outstanding result from before a refusal cannot cross a recovery.
+                worker.generation = 0;
+                worker.ready = None;
+                worker.held = None;
+            }
+            return;
+        }
+        if !self
+            .state
+            .ios_requested
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
             return;
         }
@@ -130,17 +158,29 @@ impl DevServer {
         if worker.busy {
             return;
         }
-        if worker.generation != self.generation {
-            worker.ready = None;
+        let newer = worker.generation != self.generation;
+        let ready = worker.ready.take();
+        if newer {
             worker.generation = self.generation;
             worker.busy = true;
             let _ = worker
                 .jobs
                 .send(format!("{}-{}", self.run_id, self.generation));
-        } else if let Some(ios) = worker.ready.take() {
+            if ready.is_none() {
+                return;
+            }
+            // A single compiler finishes in order. After the limit, show its latest
+            // complete result while the queued save builds.
+            let since = *worker.held.get_or_insert(now);
+            if now.duration_since(since) < HOLD {
+                return;
+            }
+        }
+        worker.held = None;
+        if let Some(ios) = ready {
             let mut active = self.state.active.lock().unwrap();
             let revisions = &mut Arc::make_mut(&mut active).ios_revisions;
-            if self.force_ios
+            if (!newer && self.force_ios)
                 || revisions.last().is_none_or(|prev| {
                     prev.plan != ios.plan || prev.ibc != ios.ibc || prev.sites != ios.sites
                 })
@@ -198,5 +238,86 @@ pub(super) fn compile_ios_revision(
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DECLARED: &str = r#"{"app":{"id":"org.example.edits","name":"Edits"},"variants":{"test":{"idSuffix":".test","name":"Test"}}}"#;
+
+    fn preview(app: &Path) -> (DevServer, InputWatch) {
+        fs::write(app.join("app.json"), DECLARED).unwrap();
+        fs::write(
+            app.join("app.contract"),
+            "use Card from \"./card.contract\" by platform\ncomponent App:\n  view:\n    Card()\n",
+        )
+        .unwrap();
+        for file in ["card.contract", "card.ios.contract"] {
+            fs::write(
+                app.join(file),
+                "component Card:\n  view:\n    text \"Start\"\n",
+            )
+            .unwrap();
+        }
+        let mut server =
+            DevServer::bind_with_ios(app.into(), Some(0), false, false, Some("1")).unwrap();
+        let built = server.refresh();
+        assert!(built.passed, "{}", built.summary);
+        server.advance_ios(true);
+        (server, InputWatch::new(app))
+    }
+
+    #[test]
+    fn ios_progresses_during_continuous_saves() {
+        let app = tempfile::tempdir().unwrap();
+        let (mut server, mut inputs) = preview(app.path());
+        let start = Instant::now();
+        for second in 0..=2 {
+            let edit = format!("component Card:\n  view:\n    text \"Save {second}\"\n");
+            fs::write(app.path().join("card.contract"), edit).unwrap();
+            assert!(server.refresh().passed);
+            server.wait_ios(&mut inputs);
+            server.advance_ios_at(start + Duration::from_secs(second));
+            let active = server.state.active.lock().unwrap();
+            assert_eq!(active.ios_revisions.len(), usize::from(second == 2));
+        }
+        assert_eq!(server.ios.as_ref().unwrap().generation, 4);
+    }
+
+    #[test]
+    fn ios_refuses_pending_publication_until_variant_returns() {
+        let app = tempfile::tempdir().unwrap();
+        let (mut server, mut inputs) = preview(app.path());
+        server.wait_ios(&mut inputs);
+        let manifest = app.path().join("app.json");
+        fs::write(
+            &manifest,
+            r#"{"app":{"id":"org.example.edits","name":"Edits"}}"#,
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let admitted = inputs.rebuild_variant(
+                false,
+                || Some("test".into()),
+                |_| panic!("undeclared variant rebuilt"),
+            );
+            server.advance_ios(admitted);
+            assert!(server.state.active.lock().unwrap().ios_revisions.is_empty());
+        }
+        fs::write(manifest, DECLARED).unwrap();
+        let admitted = inputs.rebuild_variant(
+            false,
+            || Some("test".into()),
+            |_| assert!(server.refresh().passed),
+        );
+        server.advance_ios(admitted);
+        server.wait_ios(&mut inputs);
+        server.advance_ios(true);
+        assert_eq!(
+            server.state.active.lock().unwrap().version(true),
+            format!("{}-2", server.run_id)
+        );
     }
 }

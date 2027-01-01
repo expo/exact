@@ -925,9 +925,9 @@ impl Demo {
 }
 
 fn finish_ios(server: &mut DevServer) {
-    server.advance_ios();
+    server.advance_ios(true);
     server.wait_ios(&mut InputWatch::new(&server.app));
-    server.advance_ios();
+    server.advance_ios(true);
 }
 
 #[test]
@@ -940,6 +940,7 @@ fn ios_coalesces_web_saves_and_discards_late_results() {
         r#"{"app":{"id":"org.example.edits","name":"Edits"}}"#,
     )
     .unwrap();
+    let now = Instant::now();
     let edit = |server: &mut DevServer, label| {
         fs::write(
             app.path().join("app.contract"),
@@ -948,7 +949,7 @@ fn ios_coalesces_web_saves_and_discards_late_results() {
         .unwrap();
         let built = server.refresh();
         assert!(built.passed, "{}", built.summary);
-        server.advance_ios();
+        server.advance_ios_at(now);
         built.revision
     };
     let mut watch = InputWatch::new(app.path());
@@ -957,7 +958,7 @@ fn ios_coalesces_web_saves_and_discards_late_results() {
     edit(&mut server, "three");
     assert_eq!(server.ios.as_ref().unwrap().generation, 1);
     server.wait_ios(&mut watch);
-    server.advance_ios();
+    server.advance_ios_at(now);
     assert_eq!(server.ios.as_ref().unwrap().generation, 3);
     server.wait_ios(&mut watch);
     // The next scan finds a fourth save after collecting the third result.
@@ -996,7 +997,7 @@ fn ios_poll_skips_a_web_build_with_a_broken_ios_import() {
         request(&server, "GET", version, "Sec-Fetch-Site: cross-site\r\n").0,
         403
     );
-    server.advance_ios();
+    server.advance_ios(true);
     assert!(server.ios.is_none());
     assert_eq!(
         request(&server, "GET", version, "").2,
@@ -1081,19 +1082,33 @@ component Card:
     inputs.opens(Some("web"));
     let mut server =
         DevServer::bind_with_ios(app.clone(), Some(0), false, false, Some("1")).unwrap();
-    let mut publish = |manual| {
-        inputs.rebuild(manual, |watch| {
+    let scan = |manual, inputs: &mut InputWatch, server: &mut DevServer| {
+        let admitted = inputs.rebuild(manual, |watch| {
             let outcome = server.refresh();
             assert!(outcome.passed, "{}", outcome.summary);
             report_build(watch, outcome);
         });
-        server.advance_ios();
+        server.advance_ios(admitted);
+    };
+    scan(true, &mut inputs, &mut server);
+    // Save after the compiler has read the new package, before its paths reach the watcher.
+    server.wait_ios_after(&mut inputs, |inputs| {
+        write(
+            detail,
+            "component Detail:\n  view:\n    text \"During compilation\"\n",
+        );
+        inputs.scan_after_timestamp_margin();
+    });
+    scan(false, &mut inputs, &mut server);
+    assert!(server.state.active.lock().unwrap().ios_revisions.is_empty());
+    let mut publish = |manual| {
+        scan(manual, &mut inputs, &mut server);
         server.wait_ios(&mut inputs);
-        server.advance_ios();
+        scan(false, &mut inputs, &mut server);
         let active = server.state.active.lock().unwrap();
         (active.revision.clone(), active.version(true).to_owned())
     };
-    let (web, first) = publish(true);
+    let (web, first) = publish(false);
     assert!(!first.is_empty());
     write("card.contract", &card.replace("First", "Browser"));
     let (edited, second) = publish(false);
