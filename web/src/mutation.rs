@@ -583,6 +583,7 @@ pub(crate) fn script(
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
         pictures: plan.has_pictures(),
+        kept: plan.facts.kept_pictures.is_some(),
         split_reads: &split_reads,
     };
     if transport.mutations {
@@ -655,13 +656,18 @@ pub(crate) fn script(
         if transport.pictures {
             let pictures = crate::control_emission::select_template(
                 include_str!("pictures.js"),
-                "decoder",
-                crate::image_decoder::selected(plan),
+                "kept",
+                transport.kept,
             );
+            let decoder = crate::image_decoder::selected(plan);
+            let pictures = crate::control_emission::select_template(&pictures, "decoder", decoder);
             let embed = census.embed.is_some();
             let pictures = crate::control_emission::select_template(&pictures, "embed", embed);
             template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
+            if let Some(kept) = &plan.facts.kept_pictures {
+                kept.link(plan, &mut template)?;
+            }
         }
         let mut runtime = transaction_with_requests(
             &template,
