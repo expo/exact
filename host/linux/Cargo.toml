@@ -75,7 +75,7 @@ exact-image-api = { path = "../../engine/api/images", optional = true }
 exact-plan = { path = "../../plan" }
 exact-plan-observe = { path = "../../plan/observe", optional = true }
 exact-vector = { path = "../../vector", optional = true }
-exact-scene = { path = "../../scene" }
+exact-scene = { path = "../../scene", features = ["choice_keys"] }
 exact-schema = { path = "../../kernel/schema" }
 exact-stdlib = { path = "../../engine/stdlib", optional = true }
 
