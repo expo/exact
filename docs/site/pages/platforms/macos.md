@@ -190,7 +190,9 @@ In a standalone app with [`restore` state](../data.md#keep-a-value-with-its-wind
 
 After a normal quit, a [named window](../windows.md#window-size-and-relaunch), such as Settings, waits for the app to open it again. It remembers its position and size even without `restore`.
 
-For a [signed update](../../../@main/toolchain/guides/app.md#sign-a-mac-update), a standalone app can call `relaunch()` when `exactDelivery()` reports `staged`. This restart brings back the open windows, including named windows, with their positions, sizes and compatible saved state. Cancelling the quit keeps the current release running.
+For a [signed update](../../../@main/toolchain/guides/app.md#sign-a-mac-update), a standalone app can call `relaunch()` when `exactDelivery()` reports `staged`. You can cancel while reviewing unsaved documents or when the app asks to quit. The current release keeps running and the update stays ready.
+
+On approval, the app restores open windows with their positions, sizes, stacking order, focus and compatible saved state. Minimized windows stay minimized. The restart leaves full-screen mode off. Named windows other than Settings lose the address used to open them.
 
 Opening files from Finder starts a standalone Mac app with one window per file. To use the same reader as your library, set the [`file_handlers` action](../../../@main/contract/reference/APP-JSON.md#macos-document-type) to the reader route, set `launch_handler.client_mode` to `navigate-new` and grant `fs.read doc:/`. A Swift provider with `requires fs.read` can call `try await self.context.readLaunchFile(context, offset: 0, count: 4096)` for the first 4 KiB of a read-only snapshot. A window opened from the library gets `nil`.
 

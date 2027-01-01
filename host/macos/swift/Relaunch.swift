@@ -4,6 +4,7 @@ import AppKit
 // recovery after a failed start never replay this handoff.
 private struct RelaunchWindow: Codable {
   let primary: Bool
+  let key: Bool
   let frame: NSRect
   let miniaturized: Bool
   let hidden: Bool
@@ -16,6 +17,7 @@ private struct RelaunchWindow: Codable {
       !host.retired, let raw = host.session
     else { return nil }
     primary = host.isPrimaryWindow
+    key = window.isKeyWindow
     frame = window.frame
     miniaturized = window.isMiniaturized
     hidden = !window.isVisible && !miniaturized
@@ -32,19 +34,21 @@ private struct RelaunchWindow: Codable {
     restoreRelaunchRecord(window, record)
   }
 
-  @MainActor func show(_ window: ExactWindow?) {
-    guard let window, !ExactWindow.headless else { return }
-    if hidden, hideMacWindowIfKept(window) { return }
+  @MainActor func show(_ window: ExactWindow?) -> ExactWindow? {
+    guard let window, !ExactWindow.headless else { return nil }
+    if hidden, hideMacWindowIfKept(window) { return nil }
     if miniaturized {
       window.miniaturize(nil)
-    } else {
-      showMacWindow(window)
+      return nil
     }
+    clearMacReopen(window)
+    window.orderFront(nil)
+    return window
   }
 }
 
 private enum MacRelaunch {
-  case checking, requesting, deferred
+  case checking, quitting
 
   static let key = unsafeBitCast(MacRelaunch.self, to: UnsafeRawPointer.self)
   static let flag = "-ExactRelaunch"
@@ -71,31 +75,57 @@ var macRestoringUpdate: Bool { CommandLine.arguments.dropFirst().first == MacRel
   // Coalesce presses while checking. An unrelated quit must still exit normally.
   MacRelaunch.set(app, .checking)
   host.readStaged { [weak view] staged in
-    if staged, let view, !view.retired, DeliveryHost.attached(to: app) === host {
-      MacRelaunch.set(app, .requesting)
-      NSApp.terminate(nil)
+    guard staged, let view, !view.retired, DeliveryHost.attached(to: app) === host else {
+      MacRelaunch.set(app, nil)
+      return
     }
-    // AppKit can cancel before consulting the delegate. Only an outstanding review survives.
-    if MacRelaunch.state(app) != .deferred { MacRelaunch.set(app, nil) }
+    // AppKit can return from terminate before consulting the app delegate. Ask the
+    // document controller directly so we also hear when a save sheet cancels quit.
+    let documents = NSDocumentController.shared
+    if documents.hasEditedDocuments {
+      documents.reviewUnsavedDocuments(
+        withAlertTitle: nil, cancellable: true, delegate: app,
+        didReviewAllSelector: #selector(app.reviewedForRelaunch), contextInfo: nil)
+    } else {
+      app.quitForRelaunch()
+    }
+  }
+}
+
+extension ExactMacAppDelegate {
+  @MainActor @objc fileprivate func reviewedForRelaunch(
+    _: NSDocumentController, approved: Bool, contextInfo: UnsafeMutableRawPointer?
+  ) {
+    if approved {
+      quitForRelaunch()
+    } else {
+      MacRelaunch.set(self, nil)
+    }
+  }
+
+  @MainActor fileprivate func quitForRelaunch() {
+    MacRelaunch.set(self, .quitting)
+    NSApp.terminate(nil)
   }
 }
 
 @MainActor func macQuitReply(_ app: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply)
   -> NSApplication.TerminateReply
 {
-  if let state = MacRelaunch.state(app), state != .checking {
-    if reply == .terminateLater { MacRelaunch.set(app, .deferred) }
-    if reply == .terminateCancel { MacRelaunch.set(app, nil) }
-  }
+  if reply == .terminateCancel, MacRelaunch.state(app) == .quitting { MacRelaunch.set(app, nil) }
   return reply
 }
 
 @MainActor func macRelaunchAfterQuit(_ app: ExactMacAppDelegate) -> (() -> Void)? {
-  guard let state = MacRelaunch.state(app), state != .checking,
+  guard MacRelaunch.state(app) == .quitting,
     let executable = Bundle.main.executableURL
   else { return nil }
   MacRelaunch.set(app, nil)
-  let windows = NSApp.windows.compactMap { RelaunchWindow($0) }
+  // Keep hidden windows even when AppKit leaves them out of the stacking order.
+  let ordered = NSApp.orderedWindows
+  let listed = Set(ordered)
+  let all = ordered + NSApp.windows.filter { !listed.contains($0) }
+  let windows = all.compactMap { RelaunchWindow($0) }
   return {
     do {
       // Use an anonymous file so a large set of windows cannot block on pipe capacity.
@@ -127,11 +157,22 @@ var macRestoringUpdate: Bool { CommandLine.arguments.dropFirst().first == MacRel
     let windows = try PropertyListDecoder().decode([RelaunchWindow].self, from: data)
     if let main = windows.first(where: { $0.primary }) {
       app.startIfNeeded(presentation: .restore, prepare: main.prepare)
-      main.show(app.sessionView?.window as? ExactWindow)
     } else {
       app.startIfNeeded(presentation: .auxiliariesOnly)
     }
-    for other in windows where !other.primary { reopenAuxiliary(app, other) }
+    var front: ExactWindow?
+    var key: ExactWindow?
+    for saved in windows.reversed() {
+      let window =
+        saved.primary ? app.sessionView?.window as? ExactWindow : reopenAuxiliary(app, saved)
+      guard let shown = saved.show(window) else { continue }
+      front = shown
+      if saved.key { key = shown }
+    }
+    if let focus = key ?? front {
+      activateMacWindows()
+      focus.makeKey()
+    }
     return app.started
   } catch {
     NSLog("Exact could not restore the windows. %@", error.localizedDescription)

@@ -382,12 +382,17 @@ component App:
         button "Restart to update" press=restart
 ```
 
-With no update staged, the call does nothing. Otherwise macOS asks the
-app to quit. The restart waits for the app to finish reviewing the quit.
-Cancelling leaves the current windows open and the update ready. A later
-ordinary quit exits normally. On approval, the installed app reopens the
-windows in place. If all windows were closed, they stay closed.
-Mark a window's state with `restore` to bring it back with the window.
+With no update staged, the call does nothing. Otherwise the restart
+waits for you to review unsaved documents and for the app to approve
+the quit. Cancelling either step keeps the app running and the update
+ready. A later ordinary quit exits normally.
+
+The installed app reopens the windows in the same positions, sizes and
+order, with the same window focused. Minimized windows stay minimized
+and closed windows stay closed. Mark a window's state with `restore` to
+bring it back with the window. The restart does not restore full-screen
+mode or the address used to open a named window. Settings keeps its
+opening address so opening it again leaves you on the same pane.
 The same startup checks and rollback apply as on a normal launch.
 
 If the check names a missing feature such as `host.macos.v1.tooltips`,

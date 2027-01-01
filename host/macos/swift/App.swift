@@ -466,6 +466,10 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   guard !ExactWindow.headless else { return }
   if window.isMiniaturized { window.deminiaturize(nil) }
   window.makeKeyAndOrderFront(nil)
+  activateMacWindows()
+}
+
+@MainActor func activateMacWindows() {
   if macAutomatic { (NSApp.delegate as? ExactMacAppDelegate)?.updateMacActivation() }
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
