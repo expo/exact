@@ -35,7 +35,8 @@ function routeMove(op,live,raw,d,arrival){
 }/*}else{*//*}router-store*/
 function routeNext(op,live,raw,d,arrival,capture){
   /*}else{*//*}project-router*/
-  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
+  /*cover{*/let cover;if(op==='replaceCovered'){[cover,raw]=raw;op='replace';}
+  /*}else{*//*}cover*//*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
   /*}else{*//*}sheets*//*document-scroll{*/routePageLeave();
   /*}else{*//*}document-scroll*//*split-push{*/routeSplitPush=false;/*}else{*//*}split-push*//*continuation{*//*}else{*//*route-scroll{*/d||(fresh=0);/*}else{*//*}route-scroll*//*}continuation*//*project-router{*/if(capture)/*}else{*//*}project-router*/routeCapture();
@@ -45,8 +46,8 @@ function routeNext(op,live,raw,d,arrival,capture){
   const mint=(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,tab=out.tab/*}else{*//*}tabs*/,frag/*mint-id{*/,id=out.next++/*}else{*//*}mint-id*/)=>[/*mint-id{*/id/*}else{*/out.next++/*}mint-id*/,row.name,url,/*tabs{*/tab/*}else{*/routeRoot.name/*}tabs*/,/*path-params{*/paramNames.map(n=>params?.[n]||'')/*}else{*/[]/*}path-params*/,frag];
   /*redo{*/if(arrival){
     /*other-tabs{*/const tab=routeTab(out.tabs,arrival.tab);if(tab)out.tab=tab[0];/*}else{*//*}other-tabs*/
-    const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id);
-    if(index>=0&&stack[index][2]===raw){out.stack=stack.slice(0,index+1);return out;}
+    const saved=arrival.stack,stack=out.stack,top=saved.at(-1),id=top?.[0],index=stack.findLastIndex(e=>e[0]===id/*cover{*/||e[6]?.includes(id)/*}else{*//*}cover*/);
+    if(index>=0&&/*cover{*/(stack[index][6]?.includes(id)||/*}else{*//*}cover*/stack[index][2]===raw/*cover{*/)/*}else{*//*}cover*/){out.stack=stack.slice(0,index+1);return out;}
     if(id!=null&&index<0&&saved.length===stack.length+1&&current().scope===routeScope&&top[2]===raw
       &&stack.every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2];})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
@@ -57,7 +58,7 @@ function routeNext(op,live,raw,d,arrival,capture){
       {d??=routeURL(raw);out.stack=[...stack.slice(0,-1),mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];out.next=Math.max(out.next,id+1);/*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;}/*}else{*//*}split-push*/
   }
   /*}else{*/if(arrival){
-    const id=arrival.stack.at(-1)?.[0],index=out.stack.findLastIndex(e=>e[0]===id&&e[2]===raw);
+    const id=arrival.stack.at(-1)?.[0],index=out.stack.findLastIndex(e=>e[0]===id&&e[2]===raw/*cover{*/||e[6]?.includes(id)/*}else{*//*}cover*/);
     if(index>=0){out.stack=out.stack.slice(0,index+1);return out;}
     /*split-push{*/const saved=arrival.stack,stack=out.stack;if(id!=null&&saved.length===stack.length&&stack.length>1&&saved.at(-1)?.[2]===raw&&stack.slice(0,-1).every((e,i)=>saved[i]?.[0]===e[0]&&saved[i]?.[2]===e[2])){d??=routeURL(raw);out.stack=[...stack.slice(0,-1),mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'')];return out;}/*}else{*//*}split-push*/
   }/*}redo*/
@@ -82,11 +83,13 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
   }
   /*replace{*/else if(op==='replace'){
-    const last=stack.length-1,old=stack[last];
-    if(last===0&&old[1]!==d.row.name)throw Error('replace cannot change the root route');
+    const last=/*cover{*/cover!==undefined?stack.slice(0,-1).findIndex(e=>e[0]===cover):/*}else{*//*}cover*/stack.length-1,old=stack[last];
+    /*cover{*/if(!old)return live;
+    /*}else{*//*}cover*/if(last===0&&old[1]!==d.row.name)throw Error('replace cannot change the root route');
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
-    out.stack=stack.slice();out.stack[last]=next;
+    /*cover{*/if(cover!==undefined)next[6]=[...new Set([...old[6]||[],old[0]])];
+    /*}else{*//*}cover*/out.stack=stack.slice();out.stack[last]=next;
   }/*}else{*//*}replace*/
   else if(found>=0){out.stack=stack.slice(0,found+1);const f=d.fragment||'';if((found===stack.length-1||f)&&out.stack[found][5]!==f)out.stack[found]=[...out.stack[found].slice(0,5),f];}
   else if(stack.at(-1)[2]!==d.url)/*owner-kept{*/{
@@ -202,7 +205,8 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
 /*startup{*/let routeScope;const routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}else{*/const start=current(),routeScope=start.scope||scopeKey+Math.random(),routeAddress=/*embed{*/routeEmbedAddress/*}else{*/()=>location.pathname+location.search/*}embed*/;/*}startup*/
 /*stack-hash{*/function routeReadHash(){/*own-hash*/
   const entry=routeTop();
-  if(entry[5]!==location.hash.slice(1))nav=routeMove('go',nav,entry[2]+location.hash);
+  /*cover{*/if(entry[2]!==routeAddress())return;
+  /*}else{*//*}cover*/if(entry[5]!==location.hash.slice(1))nav=routeMove('go',nav,entry[2]+location.hash);
 }
 /*}else{*//*}stack-hash*/function stamp(url,push/*retry-receipt{*/,received/*}else{*//*}retry-receipt*/){
   /*commit-blur{*/const arrival=url&&(traversing===true||traversing==='link')?readRecord():null;/*}else{*//*keep-arrival{*/const arrival=traversing===true&&url?current():null;/*}else{*//*}keep-arrival*//*}commit-blur*//*commit-blur{*//*private-rows{*/

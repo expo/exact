@@ -245,3 +245,106 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
     let urls: Vec<_> = exact_route::stack(&reset).iter().map(|e| &e.url).collect();
     assert_eq!(sres["resetUrls"], serde_json::json!(urls));
 }
+
+/// The page's `replaceCovered` and the native router agree on every visit, refusal and new ID.
+/// A page that does not call it carries no code for it.
+#[test]
+fn replace_covered_matches_the_native_router_and_costs_other_pages_nothing() {
+    let source = r#"routes nav:
+  home "/":
+    note "/notes/:id" ?q: string = "" & rev: string = "" identity
+  about "/about"
+component App:
+  action change(visit: number, url: string):
+    nav = replaceCovered(nav, visit, url)
+  action open(url: string):
+    nav = push(nav, url)
+  view:
+    row:
+      button "Open" press=open("/notes/1")
+      button "Change" press=change(0, "/")
+"#;
+    let session = |source: &str| {
+        let compiled = contract::compile(source).unwrap();
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = false;
+        let options = crate::routes::Session {
+            deferred_local: true,
+            ..Default::default()
+        };
+        let session = crate::routes::session(&plan, options).unwrap();
+        (emit_for_plan(&plan), session)
+    };
+    let plain = source.replace("replaceCovered(nav, visit, url)", "replace(nav, url)");
+    let (_, other) = session(&plain);
+    assert!(
+        !other.contains("cover") && !other.contains("[6]"),
+        "{other}"
+    );
+    let (codec, js) = session(source);
+    let pushes = ["/notes/1", "/notes/2?q=a", "/notes/3"];
+    let cases = [
+        (1, "/notes/9"),
+        (1, "/notes/1?q=b#end"),
+        (2, "/notes/2?q=a&rev=b"),
+        (2, "/about"),
+        (3, "/notes/9"),
+        (7, "/notes/9"),
+        (0, "/#end"),
+        (0, "/about"),
+        (1, "/missing"),
+    ];
+    let script = format!(
+        r#"(()=>{{{codec}
+const r={{isConnected:false,querySelector:()=>null}};
+globalThis.navigation={{currentEntry:{{key:'k0',index:0,getState:()=>({{}})}},entries:()=>[],updateCurrentEntry(){{}},addEventListener(){{}}}};
+const location={{pathname:'/',search:'',hash:'',origin:'http://localhost'}};
+const history={{pushState(){{}},replaceState(){{}}}},addEventListener=()=>{{}},turn=fn=>fn();
+{js}
+for(const url of {pushes})nav=routeMove('push',nav,url);
+const before=nav;
+console.log(JSON.stringify({cases}.map(([visit,url])=>{{
+  let next=before,refused=false;
+  try{{next=routeMove('replaceCovered',before,[visit,url]);}}catch{{refused=true;}}
+  return [refused,next===before,next.stack.map(e=>[e[0],e[1],e[2],e[5]]),next.stack.map(e=>e[6]||null)];
+}})));}})();"#,
+        pushes = json!(pushes),
+        cases = json!(cases),
+    );
+    let web: serde_json::Value = serde_json::from_slice(&crate::tests::run_js(&script)).unwrap();
+
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let table = plan.route_table();
+    let (mut start, _) = exact_route::Router::launch(table, "/");
+    for url in pushes {
+        start = exact_route::push(table, start, url).0;
+    }
+    let native: Vec<_> = cases
+        .iter()
+        .map(|&(visit, url)| {
+            let (next, refusal) =
+                exact_route::replace_covered(table, start.clone(), visit, url, &["rev"]);
+            let visits = |stack: &[exact_route::Entry]| -> Vec<serde_json::Value> {
+                let visit = |e: &exact_route::Entry| json!([e.id, e.name, e.url, e.fragment]);
+                stack.iter().map(visit).collect()
+            };
+            let was: Vec<_> = exact_route::stack(&start)
+                .iter()
+                .map(|e| match e.id == visit && next != start {
+                    true => json!([visit]),
+                    false => json!(null),
+                })
+                .collect();
+            json!([
+                refusal.is_some(),
+                next == start,
+                visits(exact_route::stack(&next)),
+                was
+            ])
+        })
+        .collect();
+    for ((case, web), native) in cases.iter().zip(web.as_array().unwrap()).zip(&native) {
+        assert_eq!(web, native, "{case:?}");
+    }
+}

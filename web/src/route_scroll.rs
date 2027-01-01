@@ -609,6 +609,9 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
         &disabled_guard(&slide_script, slide && !plan.disabled_fieldsets().is_empty()),
     ]
     .concat();
+    // Other alternatives enclose these, and an enclosed one is chosen first.
+    let covers = crate::routes::operations(plan).cover;
+    let source = select_template(&source, "cover", covers);
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);
     let source = select_template(&source, "focus-only", simple && !places);
     let source = select_template(&source, "recent-push", simple && (!places || single));
