@@ -4,7 +4,7 @@ use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    actor::{ActorOperation, ActorRead, ActorTicket},
+    actor::{ActorInstance, ActorOperation, ActorRead, ActorTicket},
     IbexActorRuntime, IbexAppCarrier, LocalRequest,
 };
 use sha2::{Digest, Sha256};
@@ -120,6 +120,8 @@ pub(crate) struct Actor {
     sources: Vec<String>,
     wake: Wake,
     worker: Option<Worker>,
+    /// Tickets increase across resets. Kotlin can only cancel calls it has received.
+    sent_through: u64,
     /// Tickets of module calls that Kotlin has yet to cancel.
     revoked: Vec<u64>,
 }
@@ -138,6 +140,7 @@ impl Actor {
             sources,
             wake,
             worker: None,
+            sent_through: 0,
             revoked: Vec::new(),
             #[cfg(exact_app_http)]
             sender: None,
@@ -374,18 +377,36 @@ impl Actor {
     }
 
     pub fn take_revoked(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.revoked)
+        let mut revoked = std::mem::take(&mut self.revoked);
+        revoked.retain(|id| *id <= self.sent_through);
+        revoked
     }
 
-    /// Give the answer of a module call to the realm. The worker wakes the owner if a source
-    /// can go on.
-    pub fn complete(&mut self, ticket: u64, result: Result<Vec<u8>, CallFailure>) {
-        if let Some(worker) = &mut self.worker {
-            if let Some(operation) = worker.operations.remove(&ticket) {
-                // `drain` finds a worker that closed.
-                let _ = worker.jobs.send(Job::Completed(operation, result));
-            }
+    pub fn dispatch(&mut self, engine: &CoreEngine, ticket: u64) -> bool {
+        if !self.awaits(engine, ticket) {
+            return false;
         }
+        self.sent_through = ticket;
+        true
+    }
+
+    pub fn complete(
+        &mut self,
+        engine: &mut CoreEngine,
+        ticket: u64,
+        result: Result<Vec<u8>, CallFailure>,
+    ) -> bool {
+        let Some(worker) = &mut self.worker else {
+            return false;
+        };
+        let Some(operation) = worker.operations.remove(&ticket) else {
+            return false;
+        };
+        if worker.jobs.send(Job::Completed(operation, result)).is_err() {
+            self.close(engine);
+            return false;
+        }
+        true
     }
 }
 
@@ -403,6 +424,33 @@ fn retire(vm: &mut IbexActorRuntime) {
     vm.take_diagnostics();
     vm.take_requests();
     vm.take_sockets();
+}
+
+fn finish_turn(
+    vm: &mut IbexActorRuntime,
+    instance: ActorInstance,
+    activated: u64,
+    asked: &mut bool,
+    batch: &mut Vec<Event>,
+    dispatched: std::io::Result<()>,
+) {
+    if dispatched.is_err() {
+        vm.retire();
+    }
+    if instance != vm.instance() && std::mem::take(asked) {
+        batch.push(Event::Ended);
+    }
+    // Binding a new identity can end one realm and start another in the same turn.
+    // Only the surviving realm still holds requests.
+    for (op, request) in vm.take_requests() {
+        *asked = true;
+        let press = if vm.before_first_wait(&op) {
+            activated
+        } else {
+            0
+        };
+        batch.push(Event::Request(op, request, press));
+    }
 }
 
 impl Worker {
@@ -519,36 +567,32 @@ impl Worker {
                             vm.run_timer();
                         }
                     }
-                    let requests = vm.take_requests();
                     if !vm.take_sockets().is_empty() {
                         vm.retire();
                     }
-                    if instance != vm.instance() {
-                        #[cfg(exact_app_http)]
-                        owners.cancel();
-                        if std::mem::take(&mut asked) {
-                            batch.push(Event::Ended);
-                        }
-                    }
-                    asked |= !requests.is_empty();
-                    batch.extend(
-                        requests
-                            .into_iter()
-                            .map(|(op, request)| Event::Request(op, request, activated)),
-                    );
                     #[cfg(exact_app_http)]
-                    if let Some(sender) = &sender {
-                        while let Some(fetch) = vm.take_fetch() {
-                            if owners
-                                .dispatch(fetch, sender, resume.clone(), &active, epoch)
-                                .is_err()
-                            {
-                                vm.retire();
-                                owners.cancel();
-                                break;
+                    let dispatched = {
+                        if instance != vm.instance() {
+                            owners.cancel();
+                        }
+                        let mut result = Ok(());
+                        if let Some(sender) = &sender {
+                            while let Some(fetch) = vm.take_fetch() {
+                                result =
+                                    owners.dispatch(fetch, sender, resume.clone(), &active, epoch);
+                                if result.is_err() {
+                                    owners.cancel();
+                                    break;
+                                }
                             }
                         }
-                    }
+                        result
+                    };
+                    #[cfg(not(exact_app_http))]
+                    let dispatched = Ok(());
+                    finish_turn(
+                        &mut vm, instance, activated, &mut asked, &mut batch, dispatched,
+                    );
                     for (_, fault) in vm.take_diagnostics() {
                         eprintln!("dataActor: {fault}");
                     }
@@ -623,10 +667,9 @@ export function notes() {
 }
 
 #[cfg(test)]
-fn intercept(disconnect: bool) {
+fn boot_fixture((plan, code): (exact_plan::Plan, Vec<u8>)) -> Session {
     use exact_engine_api::{SafeAreaInsets, Viewport};
-    let (plan, code) = reader_fixture();
-    let mut session = Session::boot_with_inputs(
+    Session::boot_with_inputs(
         &plan.encode(),
         1,
         Viewport {
@@ -642,7 +685,12 @@ fn intercept(disconnect: bool) {
             ..Default::default()
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[cfg(test)]
+fn intercept(disconnect: bool) {
+    let mut session = boot_fixture(reader_fixture());
     let actor = session.data_actor.as_mut().unwrap();
     let worker = actor.worker.as_mut().unwrap();
     let mut batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -694,4 +742,90 @@ fn reset_drains_reader_cleanup_faults() {
     assert!(vm.take_requests().is_empty());
     assert!(vm.take_sockets().is_empty());
     assert!(vm.take_diagnostics().is_empty());
+}
+
+#[cfg(test)]
+fn module_fixture() -> (exact_plan::Plan, Vec<u8>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let plan = contract::compile_path_source(
+        &path,
+        r#"
+use read from "local/counter"
+component App:
+  resource line = notes() as shape string else empty()
+  mutation result as shape string
+  action link:
+    send result = read(label="linked")
+  view:
+    text line
+"#,
+    )
+    .unwrap();
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        r#"
+export function notes() {
+  __exact_turn_host("local/counter#read", '{"label":"test"}');
+  return new Promise(() => {});
+}
+"#,
+    )
+    .unwrap();
+    (plan, code.bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
+    let (plan, code) = module_fixture();
+    let app = IbexAppCarrier::from_plan(plan, code, EngineConfig::default()).unwrap();
+    let mut vm =
+        IbexActorRuntime::new(EngineConfig::default(), 1, ExecutionMode::StatefulActor, [])
+            .unwrap();
+    let args = exact_plan::Value::list(vec![]).to_bytes();
+    let mut asked = false;
+    let instance = vm.instance();
+    vm.start_local_call(&instance, &app, "notes", &args)
+        .unwrap();
+    let mut batch = Vec::new();
+    finish_turn(&mut vm, instance.clone(), 0, &mut asked, &mut batch, Ok(()));
+    assert!(matches!(batch[..], [Event::Request(..)]));
+    batch.clear();
+    vm.start_local_call(&instance, &app, "notes", &args)
+        .unwrap();
+    finish_turn(
+        &mut vm,
+        instance,
+        0,
+        &mut asked,
+        &mut batch,
+        Err(std::io::ErrorKind::WouldBlock.into()),
+    );
+    assert!(matches!(batch[..], [Event::Ended]));
+}
+
+#[cfg(test)]
+#[test]
+fn a_disconnected_worker_refuses_the_module_reply() {
+    let mut session = boot_fixture(module_fixture());
+    let actor = session.data_actor.as_mut().unwrap();
+    let worker = actor.worker.as_mut().unwrap();
+    let batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (tx, events) = mpsc::channel();
+    worker.events = events;
+    tx.send(batch).unwrap();
+    actor.drain(&mut session.engine, &mut session.local_calls);
+    let bytes = session.take_local_calls();
+    let ticket = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+    let worker = session
+        .data_actor
+        .as_mut()
+        .unwrap()
+        .worker
+        .as_mut()
+        .unwrap();
+    worker.jobs = Arc::new(mpsc::channel().0);
+    assert!(!session.complete_local_call(ticket, None, 1));
+    assert!(session.data_actor.as_ref().unwrap().worker.is_none());
 }

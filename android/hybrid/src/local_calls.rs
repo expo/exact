@@ -691,7 +691,7 @@ impl Session {
         }
         for (id, frame) in calls.pending.drain(..) {
             #[cfg(feature = "data-actor")]
-            let actor = (self.data_actor.as_ref()).is_some_and(|a| a.awaits(&self.engine, id));
+            let actor = (self.data_actor.as_mut()).is_some_and(|a| a.dispatch(&self.engine, id));
             #[cfg(not(feature = "data-actor"))]
             let actor = false;
             if actor || calls.active.contains_key(&id) {
@@ -813,8 +813,7 @@ impl Session {
         if let Some(actor) = &mut self.data_actor {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
-                actor.complete(id, bytes.map_err(failed));
-                return true;
+                return actor.complete(&mut self.engine, id, bytes.map_err(failed));
             }
         }
         let Entry::Occupied(entry) = self.local_calls.active.entry(id) else {

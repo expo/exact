@@ -49,14 +49,16 @@ completion. An app with signed updates cannot bind this list.
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because
 several sources can await the same promise. It therefore continues when its first
-caller leaves. A reset or a fault that retires the realm cancels it, and the
-owner refuses a late answer. A call that a source makes before its first `await`
-carries the press that released the source, and a later call carries none. The
-build refuses streams of modules.
+caller leaves. When a reset or fault retires the realm, the worker discards
+unissued calls and the owner cancels those Kotlin received. The owner refuses
+late answers. Only calls made before the source’s first `await` carry the
+press that released it. A continuation in the same turn gets no press.
+The build refuses module streams.
 
-Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
-through the Android session and inspect the deltas sent to the view with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated binding for `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 
