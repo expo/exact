@@ -94,6 +94,17 @@ pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
 
+/// Ends the protocol of a presenter that keeps the client of `dataActor` beside signed updates or
+/// a document store.
+pub const CLIENT: &str = "+client";
+
+pub const CLIENT_REPAIR: &str = "This presenter was built without the client of `dataActor`. Install it again with the `script-actor` Cargo feature.";
+
+/// Ends the protocol of a presenter that drags beside live queries or the client of `dataActor`.
+pub const TRANSFERS: &str = "+transfers";
+
+pub const TRANSFERS_REPAIR: &str = "This presenter was built without drag and drop. Install it again with the `transfers` Cargo feature.";
+
 /// Ends the protocol of a presenter that opens and closes popovers from actions.
 pub const POPOVERS: &str = "+popovers";
 
@@ -607,6 +618,7 @@ impl Provider {
             return true;
         }
         matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+            || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.

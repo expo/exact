@@ -333,9 +333,34 @@ pub(super) fn run<const MOTION: bool, C: crate::Calls + 'static>(
     dev: bool,
     open: impl Fn(&Plan) -> Result<C, String> + Send + Sync + 'static,
 ) -> Result<(), String> {
+    run_as::<MOTION, C>(app, plan, entry, dev, Default::default(), open)
+}
+
+/// What tells the delivery of a signed release how its first window does.
+#[cfg(feature = "signed-updates")]
+pub(super) type Witness = Option<updates::Witness>;
+#[cfg(not(feature = "signed-updates"))]
+pub(super) type Witness = ();
+
+/// As [`run`], for a release that `witness` watches.
+pub(super) fn run_as<const MOTION: bool, C: crate::Calls + 'static>(
+    app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    witness: Witness,
+    open: impl Fn(&Plan) -> Result<C, String> + Send + Sync + 'static,
+) -> Result<(), String> {
     let open = Arc::new(open);
+    let witness = Cell::new(witness);
     sessions::<MOTION, _, _, _>(app, plan, entry, dev, move |options, _, _, _| {
         options.drain_on_close = C::durable();
+        #[cfg(feature = "signed-updates")]
+        {
+            options.witness = witness.take();
+        }
+        #[cfg(not(feature = "signed-updates"))]
+        witness.take();
         let open = open.clone();
         move |plan: &Plan| open(plan).map(|calls| (calls, ()))
     })

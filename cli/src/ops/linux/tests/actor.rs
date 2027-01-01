@@ -1,6 +1,8 @@
-use super::super::{actor, api, compile};
+use super::super::{actor, api, app_code::tests::delivery, compile};
 use serde_json::{json, Value};
 use std::path::Path;
+
+const ID: &str = "org.example.notes";
 
 const APP: &str = r#"routes nav:
   home "/"
@@ -24,7 +26,7 @@ export async function addNote(text: string): Promise<number> { await write("note
 fn app(contract: &str, script: &str, more: Value) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let mut manifest = json!({
-        "app": { "id": "org.example.notes", "name": "Notes" },
+        "app": { "id": ID, "name": "Notes" },
         "dataActor": { "scope": "session-reset", "sources": ["addNote"] }
     });
     let rows = manifest.as_object_mut().unwrap();
@@ -231,23 +233,132 @@ fn the_client_shares_its_window_with_packages() {
     }
 }
 
+const CARD: &str = r#"      link href="/" draggable=true dataTransfer=DataTransfer(text="Milk") width=99 height=70:
+        text "Milk"
+"#;
+
+#[test]
+fn a_drag_beside_the_client_needs_a_part_of_its_presenter() {
+    let parts = |contract: &str| {
+        let dir = app(contract, NOTES, json!({}));
+        let (app, plan) = built(dir.path(), true).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::ScriptActor);
+        api::script::decode_actor(&api::encode(&app, &plan).unwrap()).unwrap();
+        super::super::parts(&app, &plan)
+    };
+    let drags = (api::TRANSFERS, api::TRANSFERS_REPAIR);
+    assert!(!parts(APP).contains(&drags));
+    assert!(parts(&format!("{APP}{CARD}")).contains(&drags));
+    // A link drags what app.ts saved, with its grant.
+    let file = CARD.replace(
+        r#"text="Milk""#,
+        r#"files=["app:/data/list.txt"], names=["List.txt"]"#,
+    );
+    let granted = KEEPER.replace(
+        "\"secret.keep note\"",
+        "`secret.keep note\nfs.read app:/data`",
+    );
+    for (script, line) in [(KEEPER, None), (&granted, Some("fs.read app:/data"))] {
+        let dir = app(&format!("{APP}{file}"), script, json!({}));
+        match built(dir.path(), true) {
+            Ok((app, _)) => assert_eq!(Some(app.drag_reads.as_str()), line),
+            Err(why) => assert!(line.is_none() && why.contains("fs.read app:/data"), "{why}"),
+        }
+    }
+}
+
+#[test]
+fn signed_updates_carry_the_client_alone_and_beside_app_rs() {
+    use super::super::app_code;
+    use api::delivery::package;
+    let updates = json!({ "host": { "linux": { "updates": { "mode": "nextLaunch" } } } });
+    for code in [false, true] {
+        let contract = if code { greeted(APP) } else { APP.into() };
+        let dir = app(&contract, KEEPER, updates.clone());
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write("delivery.json", &delivery(ID));
+        if code {
+            write("app.rs", GREETER);
+        }
+        let (app, plan) = built(dir.path(), false).unwrap();
+        assert_eq!(app.provider(&plan), api::Provider::ScriptActor);
+        assert_eq!(app_code::links(&app, &plan, true), code);
+        if code {
+            let (features, entry) = app_code::app_code_host(&app, &plan, true).unwrap();
+            let linked = ["desktop-script-app-code", "script-actor", "signed-network"];
+            assert_eq!(features, linked);
+            assert!(entry.contains("updates::run_installed"), "{entry}");
+        } else {
+            let (runner, _, needs) = super::super::presenter(&app, &plan, true);
+            assert_eq!(runner, "exact-linux-updates");
+            assert!(needs.contains(&(api::CLIENT, api::CLIENT_REPAIR)));
+        }
+        let bytes = api::encode_update(&app, &plan).unwrap();
+        package::decode(&bytes, api::Provider::ScriptActor, ID).unwrap();
+    }
+}
+
+#[test]
+fn a_document_store_and_the_client_each_answer_their_own_sources() {
+    let fieldbook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/fieldbook");
+    let read = |name: &str| std::fs::read_to_string(fieldbook.join(name)).unwrap();
+    let contract = read("app.contract");
+    let manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
+    let store = &manifest["host"]["linux"]["store"];
+    let build = |source: &str, code: bool| {
+        let more = json!({
+            "host": { "linux": { "store": store } },
+            "dataActor": { "scope": "session-reset", "sources": [source] }
+        });
+        let contract = if code {
+            let resource =
+                "  resource hello = greeting() as shape string else empty()\n  mutation saved";
+            contract.replacen("  mutation saved", resource, 1)
+        } else {
+            contract.clone()
+        };
+        let dir = app(&contract, &read("app.ts"), more);
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write("store.rs", &read("store.rs"));
+        write("writing.ts", &read("writing.ts"));
+        if code {
+            write("app.rs", GREETER);
+        }
+        built(dir.path(), false)
+    };
+    for code in [false, true] {
+        let (app, plan) = build("writingStats", code).unwrap();
+        assert_eq!(app.provider(&plan).base(), api::Provider::Documents);
+        assert_eq!(app.app_code.is_some(), code);
+        let needs = super::super::parts(&app, &plan);
+        assert!(needs.contains(&(api::CLIENT, api::CLIENT_REPAIR)));
+        if code {
+            let (features, _) = program(&app, &plan);
+            assert!(features.contains(&"script-actor"), "{features:?}");
+        }
+    }
+    let why = build("saveNote", false).err().unwrap();
+    assert!(why.contains("which the document store answers"), "{why}");
+}
+
 #[test]
 fn what_cannot_stand_beside_the_client_is_named_with_the_remedy() {
     let why = |contract: &str, script: &str, more: Value| {
         let dir = app(contract, script, more);
         built(dir.path(), true).err().unwrap_or_default()
     };
-    let updates = json!({ "host": { "linux": { "updates": { "mode": "nextLaunch" } } } });
-    assert_eq!(
-        why(APP, NOTES, updates),
-        actor::refusal("`host.linux.updates`")
-    );
-    let drags = format!("{APP}      link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Milk\") width=99 height=70:
-        text \"Milk\"\n");
-    assert_eq!(
-        why(&drags, NOTES, json!({})),
-        actor::refusal("drag and drop")
-    );
+    let live = json!({ "host": { "linux": { "updates": { "mode": "live", "slots": {} } } } });
+    let dir = app(APP, NOTES, live);
+    std::fs::write(dir.path().join("delivery.json"), delivery(ID)).unwrap();
+    let refused = built(dir.path(), false).err().unwrap();
+    assert!(refused.contains("Use mode nextLaunch"), "{refused}");
+    let dragged = greeted(&format!("{APP}{CARD}"));
+    let dir = app(&dragged, NOTES, json!({}));
+    std::fs::write(dir.path().join("app.rs"), GREETER).unwrap();
+    let refused = built(dir.path(), true).err().unwrap();
+    assert!(refused.contains("compiled app code"), "{refused}");
+    let module = json!({ "rust": { "module": { "package": "sample-logic" } } });
+    assert_eq!(why(APP, NOTES, module), actor::refusal("`rust.module`"));
     let policy = KEEPER.replace("secret.keep note", "secret.keep note user-presence");
     let why = why(APP, &policy, json!({}));
     assert!(why.contains("Remove the policy from its"), "{why}");

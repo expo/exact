@@ -206,83 +206,51 @@ impl Installation {
         let entry = self.entry.clone();
         // An update brings no font files, so they are the installed ones.
         let folder = self.config.embedded_dir.clone();
-        #[cfg(feature = "app-code")]
-        let installed_app_code = self.installed_app_code;
-        #[cfg(all(feature = "app-code-direct", feature = "app-http"))]
+        #[cfg(feature = "desktop-app-code")]
+        let library =
+            (self.installed_app_code).map(|digest| (digest, folder.join(api::app_code::FILE)));
+        #[cfg(any(feature = "desktop-app-code", feature = "script-actor"))]
         let presenter = self.presenter;
-        #[cfg_attr(not(feature = "app-code-direct"), allow(unused_mut))]
-        self.observed(Self::load, |mut content, witness| {
+        self.observed(Self::load, |content, witness| {
+            let Some(entry) = entry.first(&content.plan, false)? else {
+                return Ok(());
+            };
             fonts::register(&content.plan, &folder)?;
-            let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
-            #[cfg(feature = "app-code")]
-            if let Some(digest) = installed_app_code {
-                let lib = folder.join(api::app_code::FILE);
-                let code_http = cfg!(feature = "app-code-http")
-                    && content.app.app_code.as_ref().is_some_and(|c| c.http);
-                let app_code = crate::app_code::AppCode::open_file(
-                    &lib,
-                    Some(digest),
-                    &content.plan,
-                    code_http,
-                    crate::app_code::AppIdentity::new(&content.app.id, content.app.dev),
-                )?;
-                let options = Options {
-                    entry,
-                    witness,
-                    before_unload,
-                    #[cfg(feature = "commands")]
-                    commands: Some(commands::Policy::read(&content.plan)),
-                    #[cfg(feature = "commands")]
-                    slider: exact_core_plan::needs_slider(&content.plan),
-                    #[cfg(feature = "surfaces")]
-                    surfaces: surface::App::new(&content.app),
-                    ..Default::default()
-                };
-                #[cfg(feature = "app-code-direct")]
-                if let Some(api::Payload::Script(module)) = content.app.payload.take() {
-                    #[cfg(feature = "app-http")]
-                    if presenter.app_http() {
-                        let files = std::sync::Arc::<crate::app_files::AppFiles>::default();
-                        crate::worker::Requests::keep(&files, data_dir(&content.app));
-                        let calls = crate::app_code::ScriptWithAppCode::open(
-                            app_code,
-                            content.plan.clone(),
-                            module,
-                            files,
-                        )?;
-                        return facts::show(
-                            content.app,
-                            content.plan,
-                            content.catalogue,
-                            calls,
-                            Some(content.facts),
-                            options,
-                        );
+            #[cfg(feature = "desktop-app-code")]
+            if let Some(library) = library {
+                let Content { app, plan, .. } = content;
+                return match presenter {
+                    #[cfg(all(feature = "script-actor", feature = "desktop-script-app-code"))]
+                    api::Provider::ScriptActor => {
+                        script::actor::present_beside(app, plan, entry, false, library, witness)
                     }
-                    let calls = crate::app_code::ScriptWithAppCode::open(
-                        app_code,
-                        content.plan.clone(),
-                        module,
-                        (),
-                    )?;
-                    return facts::show(
-                        content.app,
-                        content.plan,
-                        content.catalogue,
-                        calls,
-                        Some(content.facts),
-                        options,
-                    );
-                }
-                return facts::show(
-                    content.app,
-                    content.plan,
-                    content.catalogue,
-                    app_code,
-                    Some(content.facts),
-                    options,
-                );
+                    #[cfg(all(feature = "script-http", feature = "desktop-script-app-code"))]
+                    api::Provider::ScriptAppCodeHttp => {
+                        type Files = std::sync::Arc<crate::app_files::AppFiles>;
+                        let show = app_code::present_script::<true, Files>;
+                        show(app, plan, entry, false, library, witness)
+                    }
+                    #[cfg(feature = "desktop-script-app-code")]
+                    api::Provider::ScriptAppCode => {
+                        let show = app_code::present_script::<false, ()>;
+                        show(app, plan, entry, false, library, witness)
+                    }
+                    #[cfg(feature = "app-code-http")]
+                    api::Provider::AppCodeHttp => {
+                        app_code::present::<true>(app, plan, entry, false, library, witness)
+                    }
+                    api::Provider::AppCode => {
+                        app_code::present::<false>(app, plan, entry, false, library, witness)
+                    }
+                    _ => Err("This Linux update presenter lacks the app's compiled code.".into()),
+                };
             }
+            #[cfg(feature = "script-actor")]
+            if presenter == api::Provider::ScriptActor {
+                let Content { app, plan, .. } = content;
+                return script::actor::present(app, plan, entry, false, witness);
+            }
+            let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
             facts::show(
                 content.app,
                 content.plan,

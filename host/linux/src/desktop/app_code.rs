@@ -13,7 +13,7 @@ fn library_path() -> Result<std::path::PathBuf, String> {
         .with_file_name(api::app_code::FILE))
 }
 
-pub(super) fn verify_and_digest(app: &api::App) -> Result<([u8; 32], std::path::PathBuf), String> {
+pub(super) fn verify_and_digest(app: &api::App) -> Result<Library, String> {
     let code = app
         .app_code
         .as_ref()
@@ -47,7 +47,23 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    let (digest, path) = verify_and_digest(&app)?;
+    let library = verify_and_digest(&app)?;
+    present::<HTTP>(app, plan, entry, dev, library, Default::default())
+}
+
+/// The digest and the file of an app's compiled library.
+pub(super) type Library = ([u8; 32], std::path::PathBuf);
+
+/// The windows of an app whose sources are all in compiled code.
+#[cfg(feature = "desktop-app-code")]
+pub(super) fn present<const HTTP: bool>(
+    app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    (digest, path): Library,
+    witness: windows::Witness,
+) -> Result<(), String> {
     let dev_nav = (dev && plan.router.is_some())
         .then(|| data_dir(&app).ok())
         .flatten();
@@ -56,7 +72,7 @@ pub fn run<const HTTP: bool>() -> Result<(), String> {
         let opened = AppCode::open_file(&path, Some(digest), plan, HTTP, identity.clone())?;
         Ok(opened.with_dev_nav(dev_nav.clone()))
     };
-    windows::run::<true, _>(app, plan, entry, dev, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, witness, open)
 }
 
 #[cfg(feature = "desktop-script-app-code")]
@@ -68,7 +84,7 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
     let Some((bundle, dev, entry)) = entry::package_for::<true>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) =
+    let (app, plan) =
         bundle.decode(|data| api::app_code::decode_script_window::<true>(data, provider, HTTP))?;
     if std::env::args_os()
         .nth(1)
@@ -84,7 +100,20 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    let (digest, path) = verify_and_digest(&app)?;
+    let library = verify_and_digest(&app)?;
+    present_script::<HTTP, S>(app, plan, entry, dev, library, Default::default())
+}
+
+/// The windows of an app whose sources are in compiled code and in app.ts.
+#[cfg(feature = "desktop-script-app-code")]
+pub(super) fn present_script<const HTTP: bool, S: Requests + Default>(
+    mut app: api::App,
+    plan: Plan,
+    entry: LaunchUrl,
+    dev: bool,
+    (digest, path): Library,
+    witness: windows::Witness,
+) -> Result<(), String> {
     let code_http = app.app_code.as_ref().is_some_and(|c| c.http);
     let Some(api::Payload::Script(module)) = app.payload.take() else {
         return Err("Missing app.ts module".into());
@@ -107,7 +136,7 @@ pub fn run_script<const HTTP: bool, S: Requests + Default>() -> Result<(), Strin
         files.keep(folder.clone());
         ScriptWithAppCode::open(app_code, plan.clone(), module.clone(), files)
     };
-    windows::run::<true, _>(app, plan, entry, dev, open)
+    windows::run_as::<true, _>(app, plan, entry, dev, witness, open)
 }
 
 #[cfg(all(feature = "queries", feature = "app-code"))]

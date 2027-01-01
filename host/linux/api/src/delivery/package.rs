@@ -34,6 +34,8 @@ pub fn presenter(boot: &DeliveryBootstrap) -> Result<Provider, String> {
         Provider::ScriptAppCode,
         #[cfg(all(feature = "script", feature = "app-code"))]
         Provider::ScriptAppCodeHttp,
+        #[cfg(feature = "data-actor")]
+        Provider::ScriptActor,
     ]
     .into_iter()
     .find(|p| p.protocol() == boot.target);
@@ -119,6 +121,8 @@ pub fn decode(bytes: &[u8], provider: Provider, domain: &str) -> Result<(App, Pl
         Provider::ScriptAppCode | Provider::ScriptAppCodeHttp => {
             app_code::decode_script_window::<true>(bytes, provider, provider.app_http())?
         }
+        #[cfg(feature = "data-actor")]
+        Provider::ScriptActor => script::decode_actor(bytes)?,
         _ => decode_for(bytes, provider)?,
     };
     if app.id != domain || app.dev || app.provider(&plan) != provider {

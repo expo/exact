@@ -88,8 +88,15 @@ fn presenter(
     if signed {
         let runner = api::Provider::Live.runner();
         let protocol = api::delivery::package::protocol();
-        let needs = player(plan).into_iter().chain(ranges(app, plan));
-        return (runner, protocol, needs.collect());
+        let client = app.provider(plan) == api::Provider::ScriptActor;
+        let needs = match client {
+            // The client first, because its feature brings others.
+            true => std::iter::once((api::CLIENT, api::CLIENT_REPAIR))
+                .chain(parts(app, plan))
+                .collect(),
+            false => player(plan).into_iter().chain(ranges(app, plan)).collect(),
+        };
+        return (runner, protocol, needs);
     }
     let provider = app.provider(plan);
     (provider.runner(), provider.protocol(), parts(app, plan))
@@ -119,6 +126,12 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
+    let drags = app.provider(plan) == api::Provider::ScriptActor
+        && exact_core_plan::native_tables::plan_uses_transfers(plan);
+    let drags = drags.then_some((api::TRANSFERS, api::TRANSFERS_REPAIR));
+    let documents = app.provider(plan).base() == api::Provider::Documents;
+    let client = documents && !app.data_actor.is_empty();
+    let client = client.then_some((api::CLIENT, api::CLIENT_REPAIR));
     // The first missing part is named, and the feature of `popovers` brings `context` too.
     let parts = tray.into_iter().chain(reader).chain(surface);
     parts
@@ -137,6 +150,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(kept)
         .chain(ranges(app, plan))
         .chain(api::live::window_parts(app, plan))
+        .chain(drags)
+        .chain(client)
         .collect()
 }
 
@@ -232,12 +247,14 @@ fn collection(
             if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
                 return Err(KEPT_REFUSAL.into());
             }
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let module = match (actor.is_empty(), script) {
                 (false, _) => Some(actor::compile(
                     map,
                     plan.plan(),
                     &actor,
+                    None,
                     Some(code),
                     release,
                 )?),
@@ -252,7 +269,7 @@ fn collection(
             return api::origin::describe(root, bytes, dev);
         }
         if !actor.is_empty() {
-            let module = actor::compile(map, plan.plan(), &actor, None, release)?;
+            let module = actor::compile(map, plan.plan(), &actor, None, None, release)?;
             return api::origin::describe_script(root, bytes, dev, module);
         }
         if !contract::kept_secret_names(root).is_empty() {
@@ -354,13 +371,23 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
-    let manifest = contract::Manifest::read(map.compiled_app_root())?;
-    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
-    app.streams = streams;
-    app.drag_reads = drag_reads(map, plan, &app)?;
+    declare(map, plan, dev, &mut app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// Gives `app` the streams that app.json declares and the files that its links drag.
+fn declare(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    app: &mut api::App,
+) -> Result<(), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    app.streams = manifest.native_streams(plan, true, dev)?;
+    app.drag_reads = drag_reads(map, plan, app)?;
+    Ok(())
 }
 
 /// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
@@ -378,7 +405,7 @@ fn drag_reads(
     {
         return Ok(String::new());
     }
-    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let saves = app.provider(plan).drags_app_files();
     let lines = if saves {
         let source = super::check_admit::read_entry(map.compiled_app_root());
         let source = source.map_err(|e| format!("app.ts: {e}"))?;
@@ -489,13 +516,21 @@ fn described(
         return Ok((app, None));
     }
     if !actor.is_empty() {
-        let bytes = actor::compile(map, plan, &actor, used_code, release.is_some())?;
+        let store = api::documents::read(root, plan)?;
+        let release = release.is_some();
+        let bytes = actor::compile(map, plan, &actor, store.as_ref(), used_code, release)?;
         let app = match used_code {
             Some(code) => {
-                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
-                api::app_code::describe_script(root, plan, dev, meta, bytes)?
+                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names());
+                match store {
+                    Some(store) => {
+                        api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?
+                    }
+                    None => api::app_code::describe_script(root, plan, dev, meta, bytes)?,
+                }
             }
-            None => api::script::prepared(root, plan, dev, bytes, None)?,
+            None => api::script::prepared(root, plan, dev, bytes, store)?,
         };
         return Ok((app, None));
     }
@@ -919,7 +954,8 @@ fn stamp(
     };
     let mut library = String::new();
     let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
-    if queries && links(api::live::SECRETS) {
+    let client = signed && app.data_actor.is_empty() && links(api::CLIENT);
+    if client || queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
     let plays = api::videos::used(plan) || api::sounds::used(plan);
