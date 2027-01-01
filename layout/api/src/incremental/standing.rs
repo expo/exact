@@ -20,6 +20,11 @@ impl<T: LayoutTree> Asking<'_, T> {
         let Some(first) = records.iter().filter(ran).map(|rec| rec.fragment).min() else {
             return;
         };
+        let start = resize.runs.start;
+        let older = |node: NodeKey, layout: FragmentId| {
+            let obs = self.state.caches.last_observation(&node);
+            layout < first || obs.is_some_and(|obs| obs.held_before(start, layout))
+        };
         let mut keeps = HashMap::new();
         keeps.insert(resize.root, false);
         for rec in records {
@@ -30,12 +35,15 @@ impl<T: LayoutTree> Asking<'_, T> {
                 || match rec.content_height {
                     ContentHeight::Unread => false,
                     // Without a measurement, the pass read the layout that it made.
-                    ContentHeight::Shown => self.content_layout(rec).is_some_and(|id| id < first),
-                    _ => self.content_layout(rec).is_none_or(|id| id < first),
+                    ContentHeight::Shown => {
+                        (self.content_layout(rec)).is_some_and(|id| older(rec.child, id))
+                    }
+                    _ => (self.content_layout(rec)).is_none_or(|id| older(rec.child, id)),
                 };
             // The pass can have asked the box more than once.
             *keeps.entry(rec.child).or_insert(false) |= older;
         }
+        let mut forgotten = alloc::vec::Vec::new();
         // A box's answer is recorded after what it asked.
         for rec in records.iter().rev() {
             if keeps.get(&rec.parent) != Some(&false) {
@@ -57,15 +65,21 @@ impl<T: LayoutTree> Asking<'_, T> {
             #[cfg(debug_assertions)]
             {
                 let edits = self.state.edited.len();
-                self.state.forgotten.push((rec.child, first, edits));
+                let up = |&at: &NodeKey| self.tree.parent(at);
+                let chain = core::iter::successors(Some(rec.child), up).collect();
+                self.state.forgotten.push((chain, first, edits));
             }
-            self.state.save_observed_for_txn(rec.child);
-            let obs = self.state.caches.observation_mut(&rec.child).unwrap();
-            obs.clear_questions(&self.state.arena);
+            forgotten.push(rec.child);
             // A box further up that was measured has a question that stands, too.
             if let Some(cache) = self.state.caches.get_mut(&rec.parent) {
-                cache.forget_before(first);
+                cache.forget_before(first, start);
             }
+        }
+        // Until here the records tell which answers are older.
+        for child in forgotten {
+            self.state.save_observed_for_txn(child);
+            let obs = self.state.caches.observation_mut(&child).unwrap();
+            obs.clear_questions(&self.state.arena);
         }
     }
 
@@ -98,9 +112,11 @@ impl<T: LayoutTree> Asking<'_, T> {
                 .take_while(|&up| up != below)
                 .any(|up| self.tree.style(up).display == Display::None)
         };
-        for &(child, first, edits) in &self.state.forgotten {
-            if layout < first && child != node && within(child, node) {
-                let mut since = self.state.edited[edits..].iter();
+        for (chain, first, edits) in &self.state.forgotten {
+            // The older layouts of a box that it has moved into since then never held it.
+            let child = chain[0];
+            if layout < *first && chain[1..].contains(&node) && within(child, node) {
+                let mut since = self.state.edited[*edits..].iter();
                 assert!(
                     !since.any(|&at| within(at, child) && !hidden(at, child)),
                     "{node:?} still answers {layout:?}, but {child:?} forgot why"

@@ -229,6 +229,8 @@ pub(super) fn link(
             &own,
         )?;
         hooks.images = images;
+        hooks.picture_cache =
+            images::PictureCache::read(&manifest.json, "ios").map_err(Failure::check)?;
         hooks.image_events = image_events;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident, &mut sources);
@@ -756,7 +758,7 @@ pub(super) fn link(
             && !saves
             && hooks.worker_engine_enabled(
                 app_dir,
-                own.is_core() && !own.has_companions(),
+                own.supports_worker(),
                 own.config.uikit.button_metrics,
                 simulator,
             )
@@ -770,7 +772,6 @@ pub(super) fn link(
             && !owner.element_scroll
             && !canvas
             && !companion
-            && !own.packages.selected()
             && !own.config.screen_requests()
             && !own.config.uikit.scene_capture
             && own.config.event_streams.is_empty()
@@ -1293,9 +1294,7 @@ pub(super) fn link(
         );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
-        if hooks.source_pictures {
-            images::link_source_pictures(&mut header, &mut registry, false, images, account);
-        }
+        hooks.link_source_pictures(&mut header, &mut registry, account);
         launch_marks = development && launch_transport;
         if !embedded {
             registry += &swift_hooks::launch_hooks(
@@ -1408,7 +1407,7 @@ pub(super) fn link(
                 development,
                 carrier_prefix,
                 live_reads,
-                hooks.source_pictures,
+                (hooks.source_pictures, hooks.picture_cache.is_some()),
                 &mut sources,
             )?;
         }
