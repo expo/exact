@@ -283,6 +283,9 @@ pub(super) fn linux_findings(
             if key == "command.openURL" {
                 return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
             }
+            if key == "value.style.text_stroke" {
+                return exact_apple_tool::admit::format_refusal_guidance(key).1;
+            }
             if key == "command.openURL.reply" {
                 return Some(linux::OPEN_REPLY_REPAIR.into());
             }
