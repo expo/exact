@@ -187,7 +187,7 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS (`exact check ios` does not report that build refusal), and on Linux an app with a game or with `host.linux.drawing`.
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas or a game is refused on iOS (`exact check ios` does not report that build refusal), and on Linux an app with a game or with `host.linux.drawing`.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
@@ -1342,7 +1342,9 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 
 No host supports the built-in MIDI commands. For the notes and control changes of a keyboard on standalone iOS, macOS, Android and web, [install the MIDI module](../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard) and add `device.midi` to `grants` in `app.json`, without a purpose key.
 
-`exact check` warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
+To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool), install `process`, import `run` from `local/process` and grant `process.run` for the command. For example, grant `process.run echo` for `run(command="echo", args=["ready"], env="login", timeoutMs=30000)` on macOS.
+
+The `process.spawn` warning applies to the old `@exact/child-process` import. When a native module asks permission without the grant its interface names, `exact check` reports `grant-missing` with the line to add. A passing check does not validate every grant line.
 
 ### Require user presence
 
