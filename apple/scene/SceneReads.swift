@@ -82,6 +82,17 @@ final class Snapshot {
     guard accepted else {
       throw NSError(domain: stringBytes { exact_snapshot_error(raw, $0) }, code: 1)
     }
+    #if DEVELOPMENT
+      if let warnings = segmentWarnings {
+        if revision.header.whole != 0 {
+          warnings.active = warnings.active.filter { node($0.key)?.generation == $0.value }
+        } else {
+          for row in revision.removals where row.table == SceneTable.node.rawValue {
+            warnings.active[UInt32(truncatingIfNeeded: row.key)] = nil
+          }
+        }
+      }
+    #endif
     #if SNAP || os(macOS)
       snapAreas.apply(revision)
     #endif
@@ -163,6 +174,35 @@ final class Snapshot {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }
   #if DEVELOPMENT
+    private final class SegmentWarnings {
+      static let key = unsafeBitCast(SegmentWarnings.self, to: UnsafeRawPointer.self)
+      var active: [UInt32: UInt32] = [:]
+    }
+
+    private var segmentWarnings: SegmentWarnings? {
+      objc_getAssociatedObject(self, SegmentWarnings.key) as? SegmentWarnings
+    }
+
+    func reportSegments(_ id: UInt32, joined: Bool) {
+      guard !joined, let mounted = node(id), role(id) == .radiogroup,
+        let message = segmentFallback(id)
+      else {
+        segmentWarnings?.active[id] = nil
+        return
+      }
+      let warnings: SegmentWarnings
+      if let current = segmentWarnings {
+        warnings = current
+      } else {
+        warnings = SegmentWarnings()
+        objc_setAssociatedObject(
+          self, SegmentWarnings.key, warnings, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      }
+      guard warnings.active[id] != mounted.generation else { return }
+      warnings.active[id] = mounted.generation
+      FileHandle.standardError.write(Data(message.utf8))
+    }
+
     func segmentFallback(_ id: UInt32) -> String? {
       guard let site: ExactSceneSite = row(id, .site),
         site.grouped_edges & (256 | 1 << 16) == 1 << 16
