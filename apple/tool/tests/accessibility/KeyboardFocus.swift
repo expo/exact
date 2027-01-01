@@ -186,6 +186,11 @@ extension AccessibilityChecks {
             implementation, "q@:")
         }
       }
+      // The delegate may first report the end of an already active edit.
+      if let field = host.views.values.first(where: { $0 is UITextField }) as? TextInputView {
+        host.textInputFocus(field, focused: false)
+        MainActor.assumeIsolated { settleFocusLoss(host) }
+      }
       step = 1
       fallthrough
     case 1:
@@ -257,7 +262,9 @@ extension AccessibilityChecks {
       press("Lose", key: " ")
     case 8:
       let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
-      if visits != "Visits +a<before -a>b* +b<a* -b>a* +a<b* -a>c* +c<a* -c>d inside" {
+      if visits
+        != "Visits -edit>? outside +a<before -a>b* +b<a* -b>a* +a<b* -a>c* +c<a* -c>d inside"
+      {
         failures.append("Unexpected pane focus events: \(visits ?? "none")")
       }
       expect("Remain")
@@ -280,16 +287,14 @@ extension AccessibilityChecks {
       host.textInputFocus(field, focused: true)
       host.textInputFocus(field, focused: false)
       if !focus("First") { failures.append("Could not return to First") }
-      // Settle a loss while UIKit still identifies First as the keyboard destination.
+      // Explicit blur must not start a visit on the button UIKit still remembers.
       host.textInputFocus(field, focused: true)
       host.textInputFocus(field, focused: false)
-      MainActor.assumeIsolated { settleFocusLoss(host) }
+      host.applyFocusCommand(3, 0)
+      if !focus("Second") { failures.append("Could not return to Second") }
       if !box.becomeFirstResponder() { failures.append("The key box refused focus") }
       if !box.resignFirstResponder() { failures.append("The key box refused to resign") }
       MainActor.assumeIsolated { settleFocusLoss(host) }
-      if system.focusedItem !== control("First") {
-        failures.append("After the key box, found \(String(describing: system.focusedItem))")
-      }
       waitingFor = scene.header.revision
       step += 1
       poll()
@@ -297,8 +302,8 @@ extension AccessibilityChecks {
       let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
       let expected =
         "-a>edit +edit<a -edit>b inside +b<edit -b>edit +edit<b -edit>a inside +a<edit"
-        + " -a>edit +edit<a -edit>a inside +a<edit -a>pad inside +a<pad"
-      if visits?.contains(expected) != true {
+        + " -a>edit +edit<a -edit>? outside +b<? -b>pad inside"
+      if visits?.hasSuffix(expected) != true {
         failures.append("Unexpected mixed focus events: \(visits ?? "none")")
       }
       priority("1", "3")

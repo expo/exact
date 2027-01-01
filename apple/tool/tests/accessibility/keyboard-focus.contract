@@ -112,7 +112,7 @@ component Home(visitId: string):
           button "Middle" press=next
           button "Bottom" press=next
         input id="edit" aria-label="Search" width=60 focusin=enter focusout=exitPane
-        view id="pad" role="group" aria-label="Keys" width=28 height=30 tabindex=0 keydown=hear
+        view id="pad" focusin=enter focusout=exitPane role="group" aria-label="Keys" width=28 height=30 tabindex=0 keydown=hear
       column role="grid" aria-label="Files" direction="rtl":
         row role="row":
           row role="gridcell":

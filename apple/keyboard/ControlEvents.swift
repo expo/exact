@@ -39,10 +39,3 @@ extension SessionView {
 
 @inline(__always)
 private func pairFocus<T>(_: T, _: UInt32, _: NativeTarget?, _: SceneNativeEvent) -> Bool { false }
-
-@MainActor func keyboardDestination(_ host: SessionView) -> NativeTarget? {
-  guard let scene = host.snapshot, let stop = host.focusedControl(scene),
-    host.focusView(stop, scene) != nil
-  else { return nil }
-  return scene.nativeTarget(stop.id)
-}

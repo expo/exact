@@ -26,16 +26,23 @@ import UIKit
   ) {
     guard let node = host.snapshot?.node(id) else { return }
     let visit = Visit(id: id, generation: node.generation, surface: surface)
+    let pairs: FocusPairs
+    if let existing = of(host) {
+      pairs = existing
+    } else {
+      pairs = FocusPairs()
+      objc_setAssociatedObject(host, key, pairs, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
     if kind == .focus {
-      let pairs: FocusPairs
-      if let existing = of(host) {
-        pairs = existing
-      } else {
-        pairs = FocusPairs()
-        objc_setAssociatedObject(host, key, pairs, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-      }
       pairs.enter(host, visit, event)
-    } else if let pairs = of(host), pairs.active == visit {
+    } else {
+      // A live responder may already be editing when observation starts. A late loss
+      // must not replace another visit or its pending exit.
+      let responder = surface || node.kind == SceneKind.field.rawValue
+      guard
+        pairs.active == visit
+          || responder && pairs.left == nil && (pairs.active == nil || pairs.active?.id == id)
+      else { return }
       pairs.active = nil
       pairs.left = (visit, event)
       DispatchQueue.main.async { [weak host] in
@@ -60,17 +67,10 @@ import UIKit
     if let event { host.nativeInput(event, .focus, value: from) }
   }
 
-  func settle(_ host: SessionView, to next: String? = nil) {
+  func settle(_ host: SessionView, to next: String = "") {
     guard let left else { return }
-    // A control can already have keyboard focus while its update is still in flight.
-    if next == nil, let target = keyboardDestination(host), target.target.node != left.visit.id {
-      let id = target.target.node
-      let heard = (host.snapshot?.node(id)?.flags ?? 0) & SceneFlag.fieldFocus != 0
-      FocusPairs.change(host, id, heard ? target : nil, .focus)
-      return
-    }
     self.left = nil
-    if let event = left.event { host.nativeInput(event, .blur, value: next ?? "") }
+    if let event = left.event { host.nativeInput(event, .blur, value: next) }
   }
 }
 
@@ -92,5 +92,3 @@ import UIKit
   }
   FocusPairs.change(host, id, nil, entered ? .focus : .blur, surface: true)
 }
-
-@inline(__always) private func keyboardDestination<T>(_: T) -> NativeTarget? { nil }

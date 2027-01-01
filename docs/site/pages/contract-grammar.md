@@ -2079,7 +2079,7 @@ In a native app other than on Windows, a field that stays focused while its wind
 
 On iOS, text fields report focus when editing starts and ends. Buttons, links, checkboxes, switches and pressable views report keyboard focus when UIKit moves it, for example with a hardware keyboard on iPad or with Full Keyboard Access. Listen on a pane to follow keyboard moves among its mounted buttons without adding the pane to the Tab order. If you remove the focused button, iOS can detach it before reporting the loss. Only macOS guarantees that the remaining ancestors hear that exit.
 
-On an iPhone without a keyboard, tapping a button sends no button focus event and leaves the focus in the field. Use `press` to select a pane by touch. A `canvas` or `view` with `tabindex` and `keydown` or `keyup` can also be the other element of a focus event on a field or keyboard control.
+On an iPhone without a keyboard, tapping a button sends no button focus event and leaves the focus in the field. Use `press` to select a pane by touch. On iOS, a `canvas` or `view` that takes keys with `tabindex` and `keydown` or `keyup` can be the other element for `relatedTarget` and `within`. Taking keys alone sends no focus event from that element.
 
 On macOS, text fields, toolbar search, buttons and views with `tabindex` can send these events. A control can be the other element even when it has no focus handler.
 
