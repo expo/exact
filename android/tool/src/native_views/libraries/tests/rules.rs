@@ -378,7 +378,7 @@ fn seeded_an_include_after_an_option_that_is_left_out_is_refused() {
         "-identifiernamestring class sdk.A extends sdk.B",
     ] {
         let tmp = tempfile::tempdir().unwrap();
-        let product = library(&[("sdk/A", "")], &format!("{option}\n@more.pro"));
+        let product = library(&[("sdk/A", "")], &[option, "@more.pro"].join("\n"));
         let refused = std::panic::catch_unwind(|| {
             resolve(tmp.path(), &product, &[], &library(&[], ""));
         });
