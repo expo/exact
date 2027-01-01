@@ -543,18 +543,14 @@ pub fn build_with_root_unstripped(
             fs::copy(&unstripped, out_so).map_err(|e| format!("{}: {e}", out_so.display()))?;
         }
     }
-    if langs.contains(&Language::Swift)
-        && all_flags.iter().any(|f| {
-            f == "-lFoundation" || f == "-lFoundationEssentials" || f == "-l_FoundationICU"
-        })
-    {
-        if let Ok(meta) = fs::metadata(out_so) {
-            let mb = meta.len() as f64 / (1024.0 * 1024.0);
-            eprintln!(
-                "note: app.swift with Foundation on Android ({target}): {} is {mb:.1} MB stripped.",
-                out_so.display()
-            );
-        }
+    if langs.contains(&Language::Swift) {
+        // The linker can discard ICU even when Foundation autolinks it.
+        let size = fs::metadata(out_so)
+            .map_err(|e| format!("{}: {e}", out_so.display()))?
+            .len();
+        eprintln!(
+            "note: Android app code including Swift ({target}) is {size} bytes after linking."
+        );
     }
     Ok(all_files)
 }

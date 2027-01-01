@@ -967,28 +967,6 @@ impl Package<'_> {
         link_flags.push("-lc++abi".to_owned());
         link_flags.extend(deps.link_flags);
 
-        let uses_foundation = autolink_flags.iter().any(|f| {
-            matches!(
-                f.as_str(),
-                "-lFoundation"
-                    | "-lFoundationEssentials"
-                    | "-l_FoundationICU"
-                    | "-lFoundationInternationalization"
-            )
-        });
-        if uses_foundation {
-            let has_icu = autolink_flags.iter().any(|f| f == "-l_FoundationICU");
-            if has_icu {
-                eprintln!(
-                    "note: app.swift links Foundation (with ICU) on Android ({arch}), adding ~47 MB stripped (~18 MB APK-deflated) per ABI over Swift core."
-                );
-            } else {
-                eprintln!(
-                    "note: app.swift links FoundationEssentials on Android ({arch}) without ICU."
-                );
-            }
-        }
-
         if self.crate_type == CrateType::Cdylib {
             let cc_bin = env_value(self.env, &format!("CC_{lower}")).ok_or_else(|| {
                 format!("linking app.swift cdylib for Android requires CC_{lower}")
