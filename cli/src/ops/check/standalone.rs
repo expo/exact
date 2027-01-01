@@ -100,8 +100,14 @@ pub(super) fn check_standalone(
             let compiled = if has_products {
                 let id = plist::declared_bundle_id(manifest)
                     .ok_or("Set app.id before using host.ios.extensions.")?;
-                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator, products)
-                    .map_err(|e| e.to_string())?
+                extensions::check(
+                    root,
+                    manifest,
+                    id,
+                    sdk == SdkTarget::Simulator,
+                    (request.verb != "check").then_some(products),
+                )
+                .map_err(|e| e.to_string())?
             } else {
                 Vec::new()
             };

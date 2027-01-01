@@ -1382,10 +1382,17 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         "--extension-product org.example.editor.keyboard={}",
         path.display()
     );
+    let check = mobile(dir, "check ios", false);
+    assert_eq!(check["exit_code"], 0, "{check}");
     let args = format!("{plan} {option}");
     let result = mobile(dir, &args, false);
     assert_eq!(result["exit_code"], 0, "{result}");
     assert!(!result.to_string().contains(path.to_str().unwrap()));
+    let refuses = |command: &str, expected: &str| {
+        let result = mobile(dir, command, false);
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{result}");
+    };
     for (command, expected) in [
         (plan.to_owned(), "--extension-product"),
         (
@@ -1407,14 +1414,19 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
             "LC_BUILD_VERSION",
         ),
     ] {
-        let result = mobile(dir, &command, false);
-        assert!(
-            result["findings"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains(expected),
-            "{result}"
-        );
+        refuses(&command, expected);
+    }
+    let rows = &mut named["host"]["ios"]["extensions"];
+    rows.as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"bundleId":"org.example.editor.KEYBOARD"}));
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    refuses("check ios", "unique CFBundleIdentifier");
+    let undeclared = serde_json::json!({"app": named["app"]});
+    fs::write(dir.join("app.json"), undeclared.to_string()).unwrap();
+    for pack in ["", "--host-pack pack"] {
+        let command = format!("build ios --sdk simulator --plan {pack} {option}");
+        refuses(&command, "--extension-product");
     }
     fs::rename(&path, &product).unwrap();
     manifest["host"]["ios"]["appGroups"] = serde_json::json!(["group.example.editor"]);

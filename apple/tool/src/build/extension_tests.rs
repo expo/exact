@@ -63,7 +63,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
     let parsed = contract::Manifest::read(root)?;
     let error = resident::check_manifest(&parsed).unwrap_err().to_string();
     assert!(error.contains("host.ios.extensions"), "{error}");
-    extensions::check(root, &parsed, "org.example.editor", false, &[])?;
+    extensions::check(root, &parsed, "org.example.editor", false, Some(&[]))?;
     let product = build()?;
     let embedded = product.bundle.join("PlugIns/Keyboard.appex");
     for file in ["Info.plist", "dictionary.txt"] {
@@ -103,7 +103,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
     let mut wrong = contract::Manifest::read(root)?;
     wrong.json["host"]["ios"]["extensions"][0]["bundleId"] = json!("org.example.editor.other");
     let other = [format!("org.example.editor.other={}", keyboard.display())];
-    let error = extensions::check(root, &wrong, "org.example.editor", true, &other)
+    let error = extensions::check(root, &wrong, "org.example.editor", true, Some(&other))
         .unwrap_err()
         .to_string();
     assert!(error.contains("Expected CFBundleIdentifier"), "{error}");
@@ -180,7 +180,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         edit(&["-replace", "CFBundleIdentifier", "-string", id])?;
         let mut parsed = contract::Manifest::read(root)?;
         parsed.json[key] = json!([{}]);
-        let error = extensions::check(root, &parsed, "org.example.editor", true, &[])
+        let error = extensions::check(root, &parsed, "org.example.editor", true, Some(&[]))
             .unwrap_err()
             .to_string();
         assert!(
@@ -189,7 +189,7 @@ fn keyboard_product_matches_the_sdk_and_keeps_its_resources() -> Result<()> {
         );
     }
     edit(&["-remove", "NSExtension.NSExtensionPointIdentifier"])?;
-    let error = extensions::check(root, &parsed, "org.example.editor", true, &[])
+    let error = extensions::check(root, &parsed, "org.example.editor", true, Some(&[]))
         .unwrap_err()
         .to_string();
     assert!(
@@ -250,4 +250,61 @@ fn unsigned_compiled_extensions_get_only_their_own_groups() {
         expected.application_groups.push(group.into());
         assert_eq!(inputs.get(Path::new(name)), Some(&expected));
     }
+}
+
+#[test]
+fn packaging_rechecks_metadata_and_hashes_resources() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let keyboard = root.join("Keyboard.appex");
+    fs::create_dir(&keyboard)?;
+    let id = "org.example.editor.keyboard";
+    let app = json!({
+        "app":{"name":"Editor","id":"org.example.editor"},
+        "host":{"ios":{"extensions":[{"bundleId":id}]}}
+    });
+    fs::write(root.join("app.json"), app.to_string())?;
+    let plist = keyboard.join("Info.plist");
+    let info = r#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>org.example.editor.keyboard</string>
+        <key>CFBundleExecutable</key><string>Keyboard</string>
+        <key>NSExtension</key><dict>
+        <key>NSExtensionPointIdentifier</key><string>com.apple.keyboard-service</string>
+        </dict></dict></plist>"#;
+    fs::write(&plist, info)?;
+    // arm64 MH_EXECUTE with one LC_BUILD_VERSION for iOS.
+    let header = [0xfeedfacfu32, 0x0100000c, 0, 2, 1, 24, 0, 0];
+    let platform = [0x32, 24, 2, 0, 0, 0];
+    let bytes: Vec<_> = header
+        .into_iter()
+        .chain(platform)
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    exact_apple_stamp::fs_confined::write_file_mode(&keyboard.join("Keyboard"), &bytes, true)
+        .map_err(|e| e.to_string())?;
+    let selected = [format!("{id}={}", keyboard.display())];
+    let manifest = contract::Manifest::read(root)?;
+    let products = extensions::check(
+        root,
+        &manifest,
+        "org.example.editor",
+        false,
+        Some(&selected),
+    )?;
+    let stage = |name: &str| -> Result<String> {
+        let staged = extensions::package(&root.join(name), &products, false)?;
+        let receipt = &staged[Path::new("PlugIns/Keyboard.appex")];
+        assert_eq!(receipt.id, id);
+        assert_eq!(receipt.sha256.len(), 64);
+        Ok(receipt.sha256.clone())
+    };
+    let dictionary = keyboard.join("dictionary");
+    fs::write(&dictionary, "one")?;
+    let before = stage("first")?;
+    fs::write(&dictionary, "two")?;
+    assert_ne!(before, stage("second")?);
+    fs::write(plist, info.replace("keyboard-service", "other-service"))?;
+    let error = stage("changed").unwrap_err().to_string();
+    assert!(error.contains("changed during the build"), "{error}");
+    Ok(())
 }

@@ -89,16 +89,17 @@ fn inspect(path: &Path, simulator: bool) -> Result<(String, String, Value)> {
     Ok((id.to_owned(), executable.to_owned(), info))
 }
 
-/// Return the signing inputs from the selected products while validating their plists.
+/// A source check passes None to validate named IDs before their products exist.
+/// Builds pass Some, even with no options, and must resolve every declaration.
 pub fn check(
     root: &Path,
     manifest: &contract::Manifest,
     app: &str,
     simulator: bool,
-    products: &[String],
+    products: Option<&[String]>,
 ) -> Result<Vec<Compiled>> {
     let mut supplied = BTreeMap::new();
-    for value in products {
+    for value in products.unwrap_or_default() {
         let (id, path) = value
             .split_once('=')
             .filter(|(id, path)| !id.is_empty() && Path::new(path).is_absolute())
@@ -135,6 +136,21 @@ pub fn check(
     if json.get("watch").is_some() {
         ids.insert(manifest.watch_bundle_id(app).to_ascii_lowercase());
     }
+    let mut validate = |id: &str| -> std::result::Result<(), String> {
+        if !id.starts_with(&format!("{app}."))
+            || exact_apple_stamp::plist::validate_bundle_id(id).is_err()
+        {
+            return Err(format!(
+                "Change CFBundleIdentifier {id} to a valid ID beginning with {app}."
+            ));
+        }
+        if !ids.insert(id.to_ascii_lowercase()) {
+            return Err(format!(
+                "Another bundle uses {id}. Choose a unique CFBundleIdentifier."
+            ));
+        }
+        Ok(())
+    };
     let sdk = if simulator { "simulator" } else { "device" };
     for row in json["host"]["ios"]["extensions"]
         .as_array()
@@ -143,6 +159,11 @@ pub fn check(
     {
         let expected = row["bundleId"].as_str();
         let (root, name) = if let Some(id) = expected {
+            if products.is_none() {
+                validate(id)
+                    .map_err(|why| Failure::check(format!("host.ios.extensions: {why}")))?;
+                continue;
+            }
             let path = supplied.remove(id).ok_or_else(|| Failure::check(format!(
                 "Supply --extension-product {id}=/absolute/path/to/Product.appex with exact build ios --sdk {sdk}. Use --plan to check it."
             )))?;
@@ -176,18 +197,7 @@ pub fn check(
                 return Err(problem(format!("Expected CFBundleIdentifier {required}, found {id}. Supply the matching product.")));
             }
         }
-        if !id.starts_with(&format!("{app}."))
-            || exact_apple_stamp::plist::validate_bundle_id(&id).is_err()
-        {
-            return Err(problem(format!(
-                "Change CFBundleIdentifier {id} to a valid ID beginning with {app}."
-            )));
-        }
-        if !ids.insert(id.to_ascii_lowercase()) {
-            return Err(problem(format!(
-                "Another bundle uses {id}. Choose a unique CFBundleIdentifier."
-            )));
-        }
+        validate(&id).map_err(problem)?;
         compiled.push(Compiled {
             root: root.into(),
             name: name.into(),
@@ -203,6 +213,14 @@ pub fn check(
         )));
     }
     Ok(compiled)
+}
+
+fn named_ids(manifest: &contract::Manifest) -> impl Iterator<Item = &str> {
+    manifest.json["host"]["ios"]["extensions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["bundleId"].as_str())
 }
 
 pub fn scoped_groups(manifest: &contract::Manifest) -> bool {
@@ -242,6 +260,7 @@ impl Bundles {
         let source = manifest.clone().for_ios();
         let manifest = activities::for_plan(&source, plan, origin);
         let mut extensions: BTreeSet<_> = compiled.iter().map(|c| c.id.clone()).collect();
+        extensions.extend(named_ids(&manifest).map(str::to_owned));
         if actor::has_widget_bundle(&manifest) || alarm {
             extensions.insert(format!("{id}.widgets"));
         }
@@ -435,6 +454,11 @@ impl Bundles {
             let e = extension.entitlements;
             signing.insert(e.bundle_id().to_owned(), e);
         }
+        for id in named_ids(manifest) {
+            signing
+                .entry(id.to_owned())
+                .or_insert_with(|| app.compiled_extension(manifest, id, self.sdk));
+        }
         if self.alarm {
             signing.insert(format!("{id}.widgets"), app.alarm_extension(manifest));
         }
@@ -492,6 +516,11 @@ impl Bundles {
         let mut info = BTreeMap::new();
         for product in &self.compiled {
             info.insert(product.id.clone(), serde_json::to_value(&product.info)?);
+        }
+        // A source check knows the child ID before Xcode produces its plist.
+        for id in named_ids(&self.manifest) {
+            info.entry(id.to_owned())
+                .or_insert_with(|| json!({"CFBundleIdentifier": id}));
         }
         let mut signing = self.signing(app, reads)?;
         let manifest = &self.manifest;

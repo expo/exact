@@ -663,7 +663,7 @@ exact build ios --sdk simulator --out "$BUILD_DIR/editor" \
   --extension-product "org.example.editor.keyboard=$BUILT_PRODUCTS_DIR/Keyboard.appex"
 ```
 
-Use an absolute path and repeat the option once per named extension. Add `--plan` to check the selection without building. The identifier must match `CFBundleIdentifier` exactly. Keep the input outside the output directory and stable throughout the build. Only the embedded copy is signed. In `product.json`, `extension_products` maps each embedded path to its `id` and the `sha256` digest of the unsigned product. A development simulator rebuild can reuse the containing app’s link after a dictionary edit.
+Use an absolute path and repeat the option once per named extension. `exact check ios` checks the declared child IDs without reading external products. Add `--plan` to the build command to check the products too. The identifier must match `CFBundleIdentifier` exactly. Keep the input outside the output directory and stable throughout the build. Only the embedded copy is signed. In `product.json`, `extension_products` maps each embedded path to its `id` and the `sha256` digest of the unsigned product. A development simulator rebuild can reuse the containing app’s link after a dictionary edit.
 
 For a [development build on your phone](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone), supply an unsigned device product without an embedded profile. Pass one profile per bundle. For example, if the editor also has a WidgetKit extension, run this from the app directory.
 

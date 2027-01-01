@@ -105,7 +105,7 @@ fn build_with_products(
                     "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
                 )
             })?;
-        extensions::check(app_dir, &manifest, id, options.simulator, supplied)?
+        extensions::check(app_dir, &manifest, id, options.simulator, Some(supplied))?
     } else {
         Vec::new()
     };
