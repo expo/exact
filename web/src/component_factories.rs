@@ -387,10 +387,7 @@ fn svg_tint_style(
             .iter()
             .nth(index as usize)
             .ok_or("missing tint argument")?;
-        // A shared caller can forward a prop. Follow its callers as for other style inputs.
-        let mut scope = Scope::at_use(plan, u);
-        scope.string_choices = true;
-        scope.optional_style = true;
+        let scope = Scope::at_use(plan, u).checking_colors();
         expr::finite(plan, plan.arg(arg).expr, &scope, &mut |v| {
             let key = quote(v.as_str().ok_or("expected a string tint")?);
             if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {

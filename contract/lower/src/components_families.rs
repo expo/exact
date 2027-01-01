@@ -59,6 +59,8 @@ component BadTone(label: string, tone: Tone?):
 
 #[test]
 fn closed_color_prop_mixed_sites_inline_unbounded_state_and_refuse_multi_side_lists() {
+    let design = "forma app\naxes\n  density = compact | roomy\ntheme\n  \
+        ink = #112233\n    when density=roomy: #334455\n";
     let src = r##"component App:
   state dyn_color = "#ef4444"
   view:
@@ -67,6 +69,8 @@ fn closed_color_prop_mixed_sites_inline_unbounded_state_and_refuse_multi_side_li
       ColorBox(tint="#222222")
       ColorBox(tint=dyn_color)
       ColorBox(tint="#111111 #222222")
+      column -exact-mode="density=roomy":
+        ColorBox(tint="ink")
       StateColorBox(tint="#111111")
       StateColorBox(tint="#222222")
       DeriveAliasStateColorBox(tint="#111111")
@@ -93,7 +97,7 @@ component DeriveAliasStateColorBox(tint: string):
     for web_target in [false, true] {
         let (plan, census) = super::lower_with_options(
             src,
-            None,
+            Some(design),
             crate::ComponentTier::Frames,
             crate::LowerOptions {
                 web_target,
@@ -103,10 +107,13 @@ component DeriveAliasStateColorBox(tint: string):
         );
         let census = census.unwrap();
         assert_eq!(census.final_defs, vec!["ColorBox"], "{census:#?}");
-        assert_eq!(plan.component_uses.len(), 2);
+        assert_eq!(plan.component_uses.len(), if web_target { 2 } else { 3 });
         let component = |name: &str| census.components.iter().find(|c| c.name == name).unwrap();
         let cbox = component("ColorBox");
-        assert_eq!(cbox.remaining_inline_uses, 2);
+        assert_eq!(cbox.remaining_inline_uses, if web_target { 3 } else { 2 });
+        if web_target {
+            assert_eq!(cbox.context_counts.get("caller_mode"), Some(&1));
+        }
         assert_eq!(cbox.context_counts.get("unproved_tint"), Some(&2));
         for name in ["StateColorBox", "DeriveAliasStateColorBox"] {
             let entry = component(name);
