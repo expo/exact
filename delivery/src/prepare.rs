@@ -38,13 +38,13 @@ pub struct Comparison {
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
     fn record_sha256(&self) -> [u8; 32];
-    /// `script` tells whether the candidate brings `app.ibc`.
+    /// The verified `app.ibc` carries the grants that the installed app must support.
     fn verify(
         &self,
         bootstrap_sha256: &str,
         prior: &[u8],
         plan: (&str, &[u8]),
-        script: bool,
+        script: Option<&[u8]>,
     ) -> std::result::Result<(), String>;
 }
 
@@ -125,7 +125,7 @@ fn check_plan_needs(
         let plan = asset(next.0, next.1, name)?;
         if let Some((build, base)) = build {
             build
-                .verify(base, &old, (name, &plan), ibc.is_some())
+                .verify(base, &old, (name, &plan), ibc.as_deref())
                 .map_err(invalid)?;
         }
         (needs.installed)(

@@ -31,6 +31,7 @@ pub unsafe extern "C" fn exact_ibex_update_loads(
     capacity: usize,
 ) -> bool {
     if plan.is_null()
+        || plan_len == 0
         || ibc.is_null()
         || len == 0
         || error.is_null()

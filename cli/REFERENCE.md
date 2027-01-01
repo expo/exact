@@ -6156,6 +6156,20 @@ Its result, when it passes:
       ],
       "type": "object"
     },
+    "ios_http": {
+      "description": "An older record cannot establish whether this build supplies exact:http.",
+      "properties": {
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "ios_kinds": {
       "properties": {
         "status": {
@@ -6172,6 +6186,10 @@ Its result, when it passes:
     },
     "ios_styles": {
       "properties": {
+        "archive_error": {
+          "description": "Why the archived plan could not establish an older build's readers.",
+          "type": "string"
+        },
         "missing_bindings": {
           "description": "Counts each element and property pair with a missing style value or reader once.",
           "minimum": 0,

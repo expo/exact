@@ -164,6 +164,9 @@ pub struct BuildRecord<L = LinkedValues> {
     /// Whether the build opens `app.ibc` of every update. Older records omit it.
     #[serde(default)]
     pub reads_script: bool,
+    /// Whether the installed carrier can bind `exact:http`. Older records omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_http: Option<bool>,
     pub links: L,
 }
 
@@ -185,6 +188,7 @@ impl<L> BuildRecord<L> {
             executable_sha256: digest(executable),
             bootstrap_sha256: bootstrap.map(digest),
             reads_script: false,
+            app_http: Some(false),
             links,
         }
     }
@@ -218,7 +222,7 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
-        for id in self.style_gaps(plan, None)?.missing {
+        for id in self.style_gaps(plan, || Ok(None))?.missing {
             let row = plan.binding(id);
             missing(
                 row.style_id().map_or("style", |id| id.name()),
@@ -233,14 +237,16 @@ impl BuildRecord {
     pub fn style_gaps(
         &self,
         plan: &exact_plan::Plan,
-        archived: Option<&exact_plan::Plan>,
+        archived: impl FnOnce() -> std::result::Result<Option<exact_plan::Plan>, String>,
     ) -> std::result::Result<StyleGaps, String> {
         let links = &self.links;
         let lengths = links.has_style(&length_reader_key(), None);
         let mut gaps = std::collections::BTreeMap::new();
         each_style(plan, |id, key, reader| {
             if links.has_style(&key, reader)
-                || (lengths && exact_core_link::reads_update_length(plan, &plan.binding(id)))
+                || (reader.is_none()
+                    && lengths
+                    && exact_core_link::reads_update_length(plan, &plan.binding(id)))
             {
                 return;
             }
@@ -251,10 +257,12 @@ impl BuildRecord {
                 unnamed.push(key);
             }
         })?;
-        let own = match archived.filter(|_| gaps.values().any(|(lacks, _)| !lacks)) {
-            Some(plan) => links.archived_readers(plan)?,
-            None => Default::default(),
-        };
+        let mut own = std::collections::BTreeSet::new();
+        if gaps.values().any(|(lacks, _)| !lacks) {
+            if let Some(plan) = archived()? {
+                own = links.archived_readers(&plan)?;
+            }
+        }
         let mut out = StyleGaps::default();
         for (id, (lacks, unnamed)) in gaps {
             if lacks {
@@ -342,7 +350,7 @@ pub(super) fn record_links(
     product: &Product,
     bootstrap: Option<&[u8]>,
     links: Option<&LinkedValues>,
-    reads_script: bool,
+    hooks: &swift_hooks::SwiftHooks,
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
     let Some(links) = links else {
@@ -353,7 +361,8 @@ pub(super) fn record_links(
     };
     let executable = fs::read(&product.executable)?;
     let record = BuildRecord {
-        reads_script,
+        reads_script: hooks.checks_script(),
+        app_http: Some(hooks.app_http),
         ..BuildRecord::new(&executable, bootstrap, links)
     };
     let dir = path.parent().unwrap();
@@ -635,10 +644,15 @@ pub fn check_ios_bytecode(
     }
     if let Some(plan) = script_plan {
         use exact_js_ibex::IbexAppCarrier;
-        let loaded = if manifest.linked_capabilities.contains(SECRET_STORE) {
-            IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[])
-        } else {
-            IbexAppCarrier::verify_sending(plan, bytes, &[])
+        // With a pinned build the record check has already admitted the HTTP grant.
+        let loaded = match (
+            super::app_http(Some(bytes)),
+            manifest.linked_capabilities.contains(SECRET_STORE),
+        ) {
+            (true, true) => IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[]),
+            (true, false) => IbexAppCarrier::verify_sending(plan, bytes, &[]),
+            (false, true) => IbexAppCarrier::verify_keeping(plan, bytes, &[]),
+            (false, false) => IbexAppCarrier::verify_plan_exports(plan, bytes),
         };
         loaded.map_err(|why| {
             format!(
@@ -1112,6 +1126,9 @@ fn archive_variant(
     let root = root();
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
+    // The account actor installs its own transport even in an app without compiled sources.
+    let http = account
+        .is_some_and(|a| a.app_http || (a.update_script && !a.origin.account_actor.is_empty()));
     let suffix: String = selected([
         (development, "-development"),
         (kept, "-kept"),
@@ -1260,10 +1277,7 @@ fn archive_variant(
             "-windows",
         ),
         (account.is_some_and(|a| a.app_code), "-app-code"),
-        (
-            account.is_some_and(|a| a.app_code && a.app_http),
-            "-app-http",
-        ),
+        (http, "-app-http"),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -1394,7 +1408,7 @@ fn archive_variant(
             (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
             (account.app_code, "exact_app_library"),
-            (account.app_code && account.app_http, "exact_app_http"),
+            (http, "exact_app_http"),
         ]));
         if account.app_code {
             flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));

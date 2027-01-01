@@ -544,11 +544,67 @@ fn the_full_evaluator_already_links_calls_in_style_conditions() {
         exact_core_link::each_appkit_style(&after, any, &mut |_, key| keys.push(key.to_owned()))
             .unwrap();
         let guard = exact_core_link::StyleReader::GuardCalls.name();
-        assert_eq!(
-            keys.iter()
-                .any(|key| key == guard),
-            !any,
-            "{keys:?}"
-        );
+        assert_eq!(keys.iter().any(|key| key == guard), !any, "{keys:?}");
     }
+}
+
+fn style_record(plan: &Plan) -> BuildRecord {
+    let links = LinkedValues::collect(plan, false, true).unwrap();
+    let record = BuildRecord::new(b"release", None, links);
+    serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
+}
+
+#[test]
+fn a_length_reader_does_not_supply_the_first_rectangle_edges() {
+    let source = r#"component App:
+  view:
+    svg width=100 height=100:
+      circle cx=5 cy=5 r=5
+"#;
+    let installed = contract::compile(source).unwrap();
+    let next = contract::compile(&format!("{source}      rect width=10 height=10\n")).unwrap();
+    let mut missing = Vec::new();
+    style_record(&installed)
+        .each_missing_style(&next, |name, _| missing.push(name))
+        .unwrap();
+    assert_eq!(missing, ["width", "height"]);
+    style_record(&next)
+        .each_missing_style(&next, |name, _| panic!("missing {name}"))
+        .unwrap();
+    let edges = |plan| {
+        let mut keys = Vec::new();
+        exact_core_link::each_appkit_style(plan, true, &mut |_, key| {
+            if key.starts_with("edge ") {
+                keys.push(key.to_owned());
+            }
+        })
+        .unwrap();
+        keys
+    };
+    assert!(edges(&installed).is_empty());
+    assert_eq!(edges(&next).len(), 2);
+}
+
+#[test]
+fn a_rotation_guard_can_start_reading_the_viewport_without_changing_angles() {
+    let source = r#"type Screen = { prefersReducedMotion: bool, width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  derive wide = screen.width >= 600
+  view:
+    text("A", rotate=wide ? "-90deg" : "90deg")
+"#;
+    let viewport = contract::compile(source).unwrap();
+    let state = contract::compile(
+        &source.replace("derive wide = screen.width >= 600", "state wide = false"),
+    )
+    .unwrap();
+    let mut missing = Vec::new();
+    style_record(&state)
+        .each_missing_style(&viewport, |name, _| missing.push(name))
+        .unwrap();
+    assert!(missing.contains(&"rotate"), "{missing:?}");
+    style_record(&viewport)
+        .each_missing_style(&state, |name, _| panic!("missing {name}"))
+        .unwrap();
 }

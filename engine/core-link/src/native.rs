@@ -327,8 +327,10 @@ pub fn each_appkit_style(
             covered =
                 any_expression && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
         }
-        if !covered && !(any_expression && reader == Some(StyleReader::GuardCalls)) {
-            visit(id, key);
+        match reader {
+            None if covered => {}
+            Some(StyleReader::GuardCalls) if any_expression => {}
+            _ => visit(id, key),
         }
     })
 }

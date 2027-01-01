@@ -1002,7 +1002,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
         )
         .map(|(own, admitted)| {
             assert!(!own.is_core());
-            admitted.origin.unwrap()
+            admitted
         })
         .map_err(|error| error.to_string())
     };
@@ -1010,19 +1010,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
         .err()
         .unwrap()
         .contains("dataActor"));
-    let origin = build(Options::development(true)).unwrap();
-    let account = &origin;
-    let archive =
-        origin_product::account_archive("rust", account.archive, account, &Default::default());
-    let (_, args) = delivery::archive_command(
-        catalogue::target(false),
-        "account-origin",
-        Some(archive),
-        true,
-    )
-    .unwrap();
-    assert!(args.iter().any(|arg| arg == "account-actor"));
-    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
+    build(Options::development(true)).unwrap();
     fs::write(
         app.path().join("app.ts"),
         r#"export const grants = "net.websocket wss://chat.example.com"
@@ -1043,7 +1031,33 @@ export async function welcome() {
 }"#,
     )
     .unwrap();
-    build(Options::development(true)).unwrap();
+    let admitted = build(Options::development(true)).unwrap();
+    let account = admitted.origin.as_ref().unwrap();
+    let hooks = swift_hooks::SwiftHooks {
+        delivery: delivery::hooks(&Some(Vec::new()), &admitted.origin, None),
+        ..Default::default()
+    };
+    let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
+    let (_, args) = delivery::archive_command(
+        catalogue::target(false),
+        "account-origin",
+        Some(archive),
+        true,
+    )
+    .unwrap();
+    assert!(args.iter().any(|arg| arg == "account-actor"));
+    assert!(args.iter().any(|arg| arg.contains("exact_update_script")));
+    let ((plan, _), ..) = admitted.compiled.unwrap();
+    let bytes = admitted.app_bytecode.unwrap();
+    assert!(app_http(Some(&bytes)));
+    use exact_js_ibex::IbexAppCarrier;
+    let loaded = if args.iter().any(|arg| arg.contains("exact_app_http")) {
+        IbexAppCarrier::verify_sending(&plan, &bytes, &[])
+    } else {
+        IbexAppCarrier::verify_partition(&plan, &bytes, &[])
+    };
+    loaded.unwrap();
+    assert!(args.contains(&"env.EXACT_DATA_ACTOR.value=\"welcome\"".into()));
     let script = app.path().join("app.ts");
     let http = fs::read_to_string(&script).unwrap();
     let keeps = r#"import { read } from "exact:secrets"

@@ -228,6 +228,7 @@ fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
     let compile = |source: &str| contract::compile(source).unwrap().encode();
     let installed = compile(panel);
     let other = compile(&wider);
+    let damaged = b"broken".to_vec();
     let location = "Text element 1, display at offset 11";
     for any in [true, false] {
         let record = record_without_reader_names(&installed, &bootstrap, any);
@@ -237,6 +238,7 @@ fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
             (panel, Some(&installed), None, None),
             (moved, Some(&installed), Some(location), bodies),
             (panel, None, Some("View element 0, display"), None),
+            (panel, Some(&damaged), Some("View element 0, display"), None),
             // A plan with values that the record lacks is not the plan of this build.
             (panel, Some(&other), Some("View element 0, display"), None),
             (&wider, Some(&installed), None, Some("padding-top")),
@@ -266,13 +268,26 @@ fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
                     let why = &out.findings[0].message;
                     assert!(why.contains(property), "{out:?}");
                     assert!(!why.contains("display at offset"), "{out:?}");
+                    if unrecorded.is_some() {
+                        assert!(!out.text.contains("The update can go on"), "{}", out.text);
+                        assert!(out.text.contains("unknown reader alone"), "{}", out.text);
+                    }
                     continue;
                 }
                 assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
                 assert_eq!(out.result["ios_styles"]["status"], "partial");
+                if archived == Some(&damaged) {
+                    assert!(
+                        out.text.contains("Cannot decode archived hello.plan"),
+                        "{}",
+                        out.text
+                    );
+                    assert!(out.result["ios_styles"]["archive_error"].is_string());
+                }
                 let noted = out.text.contains("too old to tell");
                 assert_eq!(noted, unrecorded.is_some(), "{}", out.text);
                 if let Some(location) = unrecorded {
+                    assert!(out.text.contains("The update can go on"), "{}", out.text);
                     assert!(out.text.contains(location), "{}", out.text);
                     let names = &out.result["ios_styles"]["unrecorded"];
                     assert!(names[0].as_str().unwrap().contains(location), "{names}");
@@ -380,4 +395,116 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
             assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
         }
     }
+}
+
+#[test]
+fn a_prepared_http_update_needs_the_installed_transport() {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let source = r#"import { fetch } from "exact:http"
+async function label() { return (await fetch("https://api.example.test", {})).text() }
+export { label };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let bindings = [("label".to_string(), "label".to_string())];
+    let input = BundleInput::admit(source, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let http = compile_bundle("app.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()])
+        .bytes;
+    let (f, bootstrap) = ios_fixture();
+    let plan = titled("label");
+    let plain = module(&["label"]);
+    let assets = |code| {
+        [
+            ("evolution.json", STATE),
+            ("hello.plan", &plan[..]),
+            ("app.ibc", code),
+        ]
+    };
+    let pair = Pair::signed(
+        &f,
+        f.root.issued_at + 15,
+        bootstrap.clone(),
+        [(1, &assets(&plain)), (2, &assets(&http))],
+    );
+    let mut record = release_record(&plan, &bootstrap, true);
+    record.reads_script = true;
+    for linked in [Some(false), Some(true), None] {
+        record.app_http = linked;
+        let raw = serde_json::to_vec(&record).unwrap();
+        let mut files = pair.inputs();
+        files.push(("App.app/App", b"release"));
+        files.push(("linked-expressions.json", &raw));
+        let (out, _) = run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+        if linked == Some(false) {
+            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+            assert!(out.findings[0].message.contains("exact:http"), "{out:?}");
+        } else {
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            assert_eq!(
+                out.text.contains("exact:http"),
+                linked.is_none(),
+                "{}",
+                out.text
+            );
+            if linked.is_none() {
+                assert_eq!(out.result["ios_http"]["status"], "not checked");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_archived_plan_must_be_regular_and_bounded_only_when_needed() {
+    use super::super::Scratch;
+    use std::{fs, os::unix::fs::symlink, process::Command, sync::mpsc, time::Duration};
+    let (_, bootstrap) = ios_fixture();
+    let source = r#"component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Today"
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let old = record_without_reader_names(&plan, &bootstrap, true);
+    let current = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
+    let dir = Scratch::new(&[
+        ("App.app/App", b"release"),
+        ("App.app/delivery.json", &bootstrap),
+        ("app.contract", source.as_bytes()),
+        ("saved", &plan),
+    ]);
+    let path = dir.0.join("App.app/hello.plan");
+    let root = dir.0.clone();
+    let check = move |record: &[u8]| {
+        fs::write(root.join("linked-expressions.json"), record).unwrap();
+        let selected = selected_build(record);
+        let build = selected.strip_prefix("--ios-build ").unwrap();
+        let args = ["push", "ios", "--check", "--against", build].map(String::from);
+        exact_cli::run(&args, &root)
+    };
+    symlink(dir.0.join("saved"), &path).unwrap();
+    assert_eq!(check(&current).verdict, Verdict::Pass);
+    let link = check(&old);
+    fs::remove_file(&path).unwrap();
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(exact_delivery::host::BUNDLE_JSON_LIMIT as u64 + 1)
+        .unwrap();
+    let large = check(&old);
+    fs::remove_file(&path).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || send.send(check(&old)).unwrap());
+    let pipe = receive.recv_timeout(Duration::from_secs(5));
+    assert_eq!(link.verdict, Verdict::Findings, "{}", link.text);
+    assert!(link.findings[0].message.contains("hello.plan"));
+    assert!(large.findings[0].message.contains("exceeds"));
+    assert!(pipe.unwrap().findings[0].message.contains("regular"));
 }

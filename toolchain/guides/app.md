@@ -646,9 +646,14 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-The check reads each plan in the manifest: `hello.plan`, or `origin.plan`
-for an app with an origin collection. If a manifest has both, `app.ibc`
-must supply the functions of both. The check refuses any other `.plan`
+If the updated `app.ibc` needs `exact:http`, the check refuses a build
+that lacks the HTTP transport. Remove the request or ship a new build.
+When the record predates this check, `ios_http.status` reads
+`not checked`. Test the signed update on that build before publication.
+
+The check reads `hello.plan` or, for an app with an origin collection,
+`origin.plan`. If a manifest has both, `app.ibc` must supply the functions
+of both. The check refuses any other `.plan`
 file, because no iOS app opens it. An app with a build record opens only
 `hello.plan`, so `--ios-build` also refuses `origin.plan`.
 
@@ -697,10 +702,13 @@ the update needs a reader that came later, the record cannot tell whether
 the build has it. The check then reads `hello.plan` in the archived app. A
 reader that this plan uses is in the build, so an unchanged app passes.
 Keep that file as the build wrote it, because the record holds no digest of
-it. For any other such reader the check still passes, and the text says
-that the record is too old to tell. `ios_styles.unrecorded` lists each
-element, property and offset. Test the update on that build, or make the
-build again with this version of Exact and check against the new record.
+it. The file must be a regular file of at most 64 MiB. The check refuses
+a symbolic link or a pipe. If the file cannot be decoded,
+`ios_styles.archive_error` gives the reason. A reader the check cannot
+confirm from either source does not by itself stop the update.
+`ios_styles.unrecorded` lists each element, property and offset. Test the
+update on that build, or make the build again with this version of Exact
+and check against the new record.
 
 Dynamic world products and separate Canvas archives have no fixed record.
 A build with [`"expressions": "any"`](#let-updates-use-new-expressions)

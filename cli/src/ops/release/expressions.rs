@@ -15,8 +15,14 @@ pub(super) struct Build {
     bundle: PathBuf,
     digest: [u8; 32],
     coverage: Cell<Coverage>,
-    /// Styles whose readers had no name yet when the build wrote its record.
-    unrecorded: RefCell<Vec<String>>,
+    notes: RefCell<Notes>,
+}
+
+#[derive(Default)]
+struct Notes {
+    unrecorded: Vec<String>,
+    archive_error: Option<String>,
+    unknown_http: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -70,7 +76,7 @@ impl Build {
             bundle: bundle.to_owned(),
             digest,
             coverage: Cell::default(),
-            unrecorded: RefCell::default(),
+            notes: RefCell::default(),
         })
     }
 
@@ -94,7 +100,7 @@ impl Build {
         };
         // Only a prepared update has a verified recovery plan for older records.
         // It also brings app.ibc, which the source check cannot see.
-        self.verify(&bootstrap, &[], ("hello.plan", &plan.encode()), true)?;
+        self.verify_plan(&bootstrap, &[], ("hello.plan", &plan.encode()))?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
         let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
@@ -170,7 +176,16 @@ impl Build {
         coverage["scope"] =
             json!("hello.plan generated UIKit style cases, display scope and paint readers");
         coverage["missing_bindings"] = json!(styles);
-        let unrecorded = self.unrecorded.borrow();
+        let notes = self.notes.borrow();
+        let unrecorded = &notes.unrecorded;
+        if let Some(error) = &notes.archive_error {
+            coverage["archive_error"] = json!(error);
+            out.text.push_str(&format!(" {error}"));
+        }
+        if notes.unknown_http {
+            out.result["ios_http"] = json!({"status":"not checked"});
+            out.text.push_str(" The record is too old to tell whether this build supports exact:http. Test the signed update on that build before publication.");
+        }
         if !unrecorded.is_empty() {
             coverage["unrecorded"] = json!(*unrecorded);
         }
@@ -178,7 +193,12 @@ impl Build {
         out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
         if !unrecorded.is_empty() {
             let app = self.bundle.display();
-            out.text.push_str(&format!(" The record of {app} is too old to tell whether that build reads {}. The update can go on. Test it on that build, or make the build again with this version of Exact and check against the new record.", unrecorded.join("; ")));
+            let advice = if out.findings.is_empty() {
+                "The update can go on."
+            } else {
+                "The unknown reader alone would not stop this update."
+            };
+            out.text.push_str(&format!(" The record of {app} is too old to tell whether that build reads {}. {advice} Test it on that build, or make the build again with this version of Exact and check against the new record.", unrecorded.join("; ")));
         }
         out
     }
@@ -193,11 +213,73 @@ impl PlanCheck for Build {
         &self,
         bootstrap_sha256: &str,
         prior: &[u8],
+        plan: (&str, &[u8]),
+        script: Option<&[u8]>,
+    ) -> Result<(), String> {
+        self.verify_plan(bootstrap_sha256, prior, plan)?;
+        if self.record.reads_script && script.is_none() {
+            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
+        }
+        if exact_apple_tool::build::app_http(script) {
+            match self.record.app_http {
+                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
+                None => self.notes.borrow_mut().unknown_http = true,
+                Some(true) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Build {
+    fn archived_plan(&self) -> Result<Option<exact_plan::Plan>, String> {
+        let path = self.bundle.join("hello.plan");
+        let file = match open_input(&path) {
+            Ok(file) => file,
+            Err(exact_delivery::Error::MissingAsset(_)) => return Ok(None),
+            Err(e) => {
+                return Err(format!(
+                    "Restore {} as a regular file from the release build ({e}).",
+                    path.display()
+                ))
+            }
+        };
+        let limit = exact_delivery::host::BUNDLE_JSON_LIMIT as u64;
+        let oversized = || {
+            format!("Archived hello.plan exceeds {limit} bytes. Restore the file from the release build.")
+        };
+        let unreadable = |e| {
+            format!(
+                "Cannot read archived hello.plan ({e}). Restore the file from the release build."
+            )
+        };
+        if file.metadata().map_err(unreadable)?.len() > limit {
+            return Err(oversized());
+        }
+        let mut bytes = Vec::new();
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        if bytes.len() as u64 > limit {
+            return Err(oversized());
+        }
+        match exact_plan::Plan::decode(&bytes) {
+            Ok(plan) => Ok(Some(plan)),
+            Err(e) => {
+                self.notes.borrow_mut().archive_error = Some(format!("Cannot decode archived hello.plan ({e:?}). Restore the file from the release build."));
+                Ok(None)
+            }
+        }
+    }
+
+    fn verify_plan(
+        &self,
+        bootstrap_sha256: &str,
+        prior: &[u8],
         (name, bytes): (&str, &[u8]),
-        script: bool,
     ) -> Result<(), String> {
         self.coverage.set(Coverage::Unchecked);
-        self.unrecorded.take();
+        self.notes.take();
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
@@ -206,9 +288,6 @@ impl PlanCheck for Build {
         // A build writes a record only for an app that opens hello.plan.
         if name != "hello.plan" {
             return Err(format!("The selected build does not open {name}. Remove it from the manifest, or check an app with an origin collection without --ios-build."));
-        }
-        if self.record.reads_script && !script {
-            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
         }
         let plan = exact_plan::Plan::decode(bytes)
             .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
@@ -229,13 +308,9 @@ impl PlanCheck for Build {
             }
         })?;
         use exact_core_plan::AdmissionSite;
-        let archived = || {
-            let bytes = std::fs::read(self.bundle.join(name)).ok()?;
-            exact_plan::Plan::decode(&bytes).ok()
-        };
         let gaps = self
             .record
-            .style_gaps(&plan, archived().as_ref())
+            .style_gaps(&plan, || self.archived_plan())
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
         let locations = |ids: Vec<exact_plan::BindingsId>| {
             let mut seen = std::collections::BTreeSet::new();
@@ -255,7 +330,7 @@ impl PlanCheck for Build {
             .iter()
             .map(|location| AdmissionSite::update_style_refusal(location))
             .collect();
-        self.unrecorded.replace(locations(gaps.unrecorded));
+        self.notes.borrow_mut().unrecorded = locations(gaps.unrecorded);
         self.coverage.set(Coverage::Compared {
             bodies: missing,
             styles: names.len(),
@@ -324,10 +399,10 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
         bundle: PathBuf::new(),
         digest: [0; 32],
         coverage: Cell::default(),
-        unrecorded: RefCell::default(),
+        notes: RefCell::default(),
     };
     let check =
-        |p: &exact_plan::Plan| build.verify(&bootstrap, &[], ("hello.plan", &p.encode()), true);
+        |p: &exact_plan::Plan| build.verify_plan(&bootstrap, &[], ("hello.plan", &p.encode()));
     check(&plan(r#""-21474836.47%""#)).unwrap();
     let mut refused = 0;
     for value in [r#""-33.333%""#, "-1e38", "1e38"] {

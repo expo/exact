@@ -145,7 +145,6 @@ fn check_release((mut journey, origin, [bad, good]): (Journey, Origin, [Release;
     first.screen("Embedded");
     journey.refused(1, None);
     let refusal = journey.logged(&first, "refused the update");
-    eprintln!("{refusal}");
     assert!(refusal.contains(kind), "{refusal}");
     journey.stop(&first);
     origin.serve(good.json());
@@ -312,9 +311,17 @@ fn a_script_must_supply_the_staged_sources_and_use_only_installed_services() {
     use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
     let dir = tempfile::tempdir().unwrap();
     let page = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title\n";
+    // The app links the transport. Neither staging nor the first launch sends the request.
+    let installed = page.replace(
+        "  view:",
+        "  mutation reply as shape string\n  action refresh:\n    send reply = request()\n  view:",
+    );
     fs::write(
         dir.path().join("app.ts"),
-        "export function label(): string { return 'Embedded' }",
+        r#"import { fetch } from "exact:http"
+export const grants = "net.fetch https://api.example.test"
+export function label(): string { return 'Embedded' }
+export function request(): string { return fetch("https://api.example.test") }"#,
     )
     .unwrap();
     let source = r#"import { read } from "exact:secrets"
@@ -329,14 +336,25 @@ export { label };"#;
         .unwrap()
         .with_secret_grants(&["secret.keep example".into()]);
     let staged = page.replace("label()", "heading()");
-    let good = compile_module("app.ts", "export function heading() { return 'Updated' }").unwrap();
+    let source = r#"import { fetch } from "exact:http"
+function heading() { return 'Updated' }
+function request() { return fetch("https://api.example.test") }
+export { heading, request };"#;
+    let range = source.find("export {").unwrap()..source.len();
+    let bindings = ["heading", "request"].map(|name| (name.to_owned(), name.to_owned()));
+    let input = BundleInput::admit(source, range.clone(), &bindings)
+        .unwrap()
+        .with_http();
+    let good = compile_bundle("app.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
     let other = compile_module("app.ts", "export function label() { return 'Wrong' }").unwrap();
     let plain = |text| format!("component App:\n  view:\n    text \"{text}\"\n");
     let (bare, last) = (plain("Bare"), plain("Last"));
     let (mut journey, origin, [wrong, secrets, bare, good, last]) = install(
         dir.path(),
         "f3-update-check-behaviour",
-        page,
+        &installed,
         [
             (&staged, Some(&other.bytes)),
             (page, Some(&kept.bytes)),
@@ -350,6 +368,7 @@ export { label };"#;
     let record = journey.app.bundle.with_file_name("linked-expressions.json");
     let record: Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
     assert_eq!(record["reads_script"], true);
+    assert_eq!(record["app_http"], true);
     let launch =
         |journey: &mut Journey, label: &str| journey.launch_with(&["--main-stall-probe", label]);
     for (count, release, reason) in [(1, wrong, "heading"), (2, secrets, "exact:secrets")] {
@@ -358,7 +377,6 @@ export { label };"#;
         running.screen("Embedded");
         journey.refused(count, None);
         let refusal = journey.logged(&running, "refused the update");
-        eprintln!("{refusal}");
         assert!(refusal.contains(reason), "{refusal}");
         journey.stop(&running);
     }
@@ -392,10 +410,6 @@ fn label_top(launch: &Launch, text: &str) -> f64 {
         .iter()
         .find(|n| n["text"] == text)
         .unwrap();
-    eprintln!(
-        "content area {}, label {}",
-        launch.tree["contentArea"], label["sceneFrame"]
-    );
     label["sceneFrame"][1].as_f64().unwrap()
 }
 
@@ -452,7 +466,6 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
         assert_eq!(label_top(&running, "Today"), 24.);
         journey.refused(count, None);
         let refusal = journey.logged(&running, "refused the update");
-        eprintln!("{refusal}");
         assert!(
             refusal.contains(&format!(
                 "The installed app cannot read View element 0, {property} at offset 24."
@@ -495,7 +508,7 @@ fn a_covering_scroll_credits_updated_padding_once() {
         .replace("Embedded", "Updated");
     let (mut journey, origin, [update]) = install(
         dir.path(),
-        "f3-update-lengths-scroll",
+        "f3-update-check-behaviour-scroll",
         installed,
         [(&next, None)],
         "exact_delivery_is_staged",
@@ -519,7 +532,6 @@ fn a_covering_scroll_credits_updated_padding_once() {
     loop {
         let bands = drawn(&journey.device, "delivery-scroll.png");
         if bands.first() == Some(&((top * scale).round() as usize, RED)) {
-            eprintln!("top inset {top} pt at {scale}x, painted bands {bands:?}");
             break;
         }
         assert!(
@@ -635,7 +647,6 @@ fn an_account_update_checks_the_exports_of_its_collection() {
     let first = journey.start(&[], &[]);
     journey.refused(1, None);
     let refusal = journey.logged_pid(first, "refused the update");
-    eprintln!("{refusal}");
     assert!(refusal.contains("export `heading` not found"), "{refusal}");
     journey.stop_pid(first);
     origin.serve(matching.json());
@@ -645,8 +656,9 @@ fn an_account_update_checks_the_exports_of_its_collection() {
     });
     journey.stop_pid(second);
     origin.serve(Vec::new());
-    journey.start(&[], &[]);
+    let last = journey.start(&[], &[]);
     journey.until("account update healthy", 60, |r| {
         sequence(&r["a"]) == Some(3) && blessed(r)
     });
+    journey.stop_pid(last);
 }
