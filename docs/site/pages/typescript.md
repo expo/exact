@@ -159,7 +159,7 @@ An answer that does not have the declared type fails the call too. The code is `
 
 An `async` function works on every host. An `async` function can `await` an operation imported from an app-owned `local/<slug>` module (see [Build an app-owned module](../../@main/modules/AUTHORING.md)). On Windows, an `app.ts` that does so cannot import `exact:http`.
 
-Some module operations need the press that sent the mutation, for example to ask for a permission on Android. Call them before the function's first `await`:
+Some module operations need the press that sent the mutation, for example to ask for a permission on Android. Call them before the function's first `await`, as in this example for Android, iOS and the web:
 
 ```ts
 import { getCurrentPosition } from "@exact/location";
