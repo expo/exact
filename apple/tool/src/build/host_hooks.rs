@@ -10,6 +10,7 @@ impl SwiftHooks {
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
         self.choice_keys = self.control_focus && (reloadable || selection::choice_keys(plan));
+        self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
             self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
         self.press_activation =
@@ -32,7 +33,26 @@ impl SwiftHooks {
         *header += selection::FOCUS_HEADER;
         files.swift(true, "scene/FocusGroup");
         files.swift(true, "keyboard/ControlFocus");
-        files.swift(self.grid_keys, "keyboard/GridKeys");
+        files.swift(self.grid_keys || self.toolbar_keys, "keyboard/GridKeys");
+        files.swift(self.toolbar_keys, "keyboard/ToolbarKeys");
+        if self.toolbar_keys && self.visual_effects {
+            files.swift(true, "keyboard/ToolbarGates");
+        } else if self.grid_keys || self.toolbar_keys {
+            swift.push_str("func changedToolbarEntries(_ scene: Snapshot, _ revision: Revision) -> [UInt32] { [] }\n");
+        }
+        if self.grid_keys && !self.toolbar_keys {
+            swift.push_str(
+                r#"extension SceneRole { var pageToolbar: Bool { false } }
+extension UIControl {
+  var canActivateToolbarItem: Bool { false }
+  func activateToolbarItem() {}
+}
+extension FocusGroup {
+  func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool) -> FocusStop? { nil }
+}
+"#,
+            );
+        }
         if self.choice_keys {
             if self.image_companion {
                 *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
@@ -81,7 +101,7 @@ impl SwiftHooks {
 "#,
                 );
             }
-            if self.grid_keys {
+            if self.grid_keys || self.toolbar_keys {
                 swift.push_str(
                     r#"extension SceneContent {
   override var keyCommands: [UIKeyCommand]? { host?.gridCommands ?? super.keyCommands }

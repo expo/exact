@@ -482,6 +482,7 @@ pub(super) struct SwiftHooks {
     pub control_focus: bool,
     pub grid_keys: bool,
     pub choice_keys: bool,
+    pub toolbar_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,

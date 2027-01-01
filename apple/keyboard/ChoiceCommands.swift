@@ -35,7 +35,7 @@ extension SessionView {
       guard let key = press.key,
         key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
         choiceLetter(key.characters), let scene = snapshot, let stop = focusedControl(scene),
-        let group = focusGrid(self, scene, stop.id), !group.grid
+        let group = focusGrid(self, scene, stop.id), scene.role(group.id).choiceGroup
       else { return true }
       if choiceMove(
         self, scene, group, stop, key.characters, ProcessInfo.processInfo.systemUptime,
