@@ -1,9 +1,8 @@
 //! One Tab stop and arrow keys in each keyboard group of a GTK window (LLP 1172.011 E6).
 use super::recovery::{mounted, read, Group};
 use super::*;
-use crate::focus_group::{Choices, Typed};
+use crate::focus_group::{Choices, Move, Typed};
 use exact_core_engine::recovery::{recovery_order, GroupKeys};
-use exact_scene::choices::Choice;
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
@@ -15,11 +14,13 @@ pub(super) fn seek(
     target: Target,
     text: &str,
     typing: bool,
-    reply: futures_channel::oneshot::Sender<Node>,
+    reply: Option<futures_channel::oneshot::Sender<Node>>,
 ) -> Option<u32> {
     let next = engine.seek_choice(target.node, text, typing, exact_scene::choices::starts);
-    let at = next.and_then(|id| Some((id, engine.node_generation(id)?)));
-    let _ = reply.send(at.unwrap_or_else(|| node(target)));
+    if let Some(reply) = reply {
+        let at = next.and_then(|id| Some((id, engine.node_generation(id)?)));
+        let _ = reply.send(at.unwrap_or_else(|| node(target)));
+    }
     next
 }
 
@@ -130,6 +131,10 @@ pub(super) struct Groups {
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
     pub(super) typed: RefCell<Typed>,
+    input: Option<Sender<Action>>,
+    /// What takes the focus to another row once an action of the app has heard the key. The row of
+    /// the focused item can leave then.
+    pub reach: RefCell<Option<Action>>,
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
@@ -261,14 +266,7 @@ impl Groups {
     }
 
     /// The keys of a listbox or a tree. None leaves the key to the other groups.
-    fn choose(
-        &self,
-        window: &Window,
-        name: &str,
-        held: gdk::ModifierType,
-        by: By<'_>,
-        input: &Sender<Action>,
-    ) -> Option<bool> {
+    fn choose(&self, window: &Window, name: &str, held: gdk::ModifierType, by: By) -> Option<bool> {
         let shift = held == gdk::ModifierType::SHIFT_MASK;
         let focus = GtkWindowExt::focus(window).filter(|_| shift || held.is_empty())?;
         let shown = self.shown.borrow();
@@ -276,20 +274,21 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
+        let request = |action| {
+            if !by.presses {
+                self.reach.replace(Some(action));
+            } else if let Some(tx) = &self.input {
+                let _ = tx.send(action);
+            }
+            window.set_focus_visible(true);
+            Some(true)
+        };
         let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
         if let Some((text, typing)) = seek {
-            let reply = if let Some(heard) = by.heard {
-                let (reply, result) = futures_channel::oneshot::channel();
-                heard.set(Some((result, typing)));
-                reply
-            } else {
-                self.typed.borrow_mut().seek()
-            };
-            let _ = input.send(Action::Choice(stops[at], text, typing, reply));
-            window.set_focus_visible(true);
-            return Some(true);
+            return request(Action::Choice(stops[at], text, typing, None));
         }
         let nodes = stops.iter().map(|&t| node(t));
+        let stop = stops[at].node;
         let choice = items.press(
             nodes,
             node(stops[at]),
@@ -298,13 +297,16 @@ impl Groups {
             &mut self.typed.borrow_mut(),
         );
         let next = match choice {
-            Choice::Ignore => return None,
-            Choice::Focus(next) => {
+            Move::Ignore => return None,
+            Move::Reach(stops, reach) => {
+                return request(Action::Reach(group.owner, stop, stops, reach));
+            }
+            Move::Focus(next) => {
                 let next = stops.iter().position(|t| t.node == next);
                 next.map(|i| group.stops[i].clone())
             }
-            Choice::Press if !by.presses => return Some(false),
-            Choice::Press => None,
+            Move::Press if !by.presses => return Some(false),
+            Move::Press => None,
         };
         // A move of the focus reads the groups again.
         drop(shown);
@@ -326,14 +328,13 @@ impl Groups {
         window: &Window,
         key: gdk::Key,
         mods: gdk::ModifierType,
-        by: By<'_>,
-        input: &Sender<Action>,
+        by: By,
     ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
         let held = mods & gtk4::accelerator_get_default_mod_mask();
-        if let Some(done) = self.choose(window, &name, held, by, input) {
+        if let Some(done) = self.choose(window, &name, held, by) {
             return done;
         }
         let Some(step) = crate::focus_group::step(&name) else {
@@ -409,13 +410,9 @@ impl Groups {
     }
 }
 
-type Destination = Cell<Option<(futures_channel::oneshot::Receiver<Node>, bool)>>;
-
 /// How a key comes to a group.
 #[derive(Clone, Copy)]
-pub(super) struct By<'a> {
-    /// A listener needs the destination even when the key ends a prefix.
-    pub heard: Option<&'a Destination>,
+pub(super) struct By {
     /// The key can press an item or a radio button. An action of the app can first prevent that.
     pub presses: bool,
     /// The key stays down.
@@ -433,7 +430,10 @@ pub(super) struct Keys {
 impl Keys {
     /// `page` is what holds the page and its dialog in the window.
     pub(super) fn attach(window: &Window, page: &impl IsA<Widget>, input: Sender<Action>) -> Self {
-        let groups = Rc::<Groups>::default();
+        let groups = Rc::new(Groups {
+            input: Some(input),
+            ..Groups::default()
+        });
         let keys = gtk4::EventControllerKey::new();
         // A scroller around a grid takes Control+Home and Control+End.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -449,11 +449,10 @@ impl Keys {
             let window = keys.widget().and_downcast::<Window>();
             let window = window.filter(|_| !arrows.heard.get());
             let by = By {
-                heard: None,
                 presses: true,
                 repeat: down.replace(Some(code)) == Some(code),
             };
-            match window.is_some_and(|w| arrows.press(&w, key, mods, by, &input)) {
+            match window.is_some_and(|w| arrows.press(&w, key, mods, by)) {
                 true => Stop,
                 false => Proceed,
             }
@@ -530,48 +529,7 @@ pub(super) const RADIOS: &str = r#"component App:
 /// Listboxes and trees. Each step has keys by their web names, or `@` and what takes a click,
 /// then what has the focus after them, and what shows or goes.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
-pub(super) mod choices {
-    pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
-    pub const FILES: &str = r#"component App:
-  state heard = ""
-  state picked = 0
-  action pick(i: number):
-    picked = i
-  action hear(key: string, event: KeyboardEvent):
-    heard = key + event.target
-  view:
-    column:
-      column keydown=hear:
-        text heard
-        list virtualized=true role="listbox" listStyle="none" height=120 estimated-item-height=40:
-          for i in range(500) key=i:
-            button (i == 401 ? "Zoom" : i == 420 ? "Zebra" : `File ${i}`) role="option" id=`file-${i}` height=40 disabled=(i == 499) press=pick(i)
-"#;
-    pub const MOVES: [(&str, &str); 6] = [
-        ("Page_Down", "File 2"),
-        ("Page_Up", "File 0"),
-        ("End", "File 498"),
-        ("Home", "File 0"),
-        ("z", "Zoom"),
-        ("e", "Zebra"),
-    ];
-
-    pub fn steps() -> Vec<Vec<String>> {
-        serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
-    }
-
-    /// The names that xdotool gives the keys.
-    pub fn keys(step: &[String]) -> Vec<&str> {
-        if step[0] == " " {
-            return vec!["space"];
-        }
-        let name = |key| match key {
-            "Enter" => "Return",
-            key => str::strip_prefix(key, "Arrow").unwrap_or(key),
-        };
-        step[0].split(' ').map(name).collect()
-    }
-}
+pub(super) mod choices;
 
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
@@ -741,6 +699,71 @@ mod tests {
                     hand.eventually(gone).await;
                 }
                 hand.focused(&step[1]).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    /// Whether the scrollers around the focused widget show all of it.
+    fn focus_in_view(window: &Window) -> bool {
+        let Some(focus) = GtkWindowExt::focus(window) else {
+            return false;
+        };
+        let above = |widget: &Widget| widget.parent();
+        let ports = std::iter::successors(focus.parent(), above);
+        let mut ports = ports.filter(|widget| widget.is::<gtk4::Viewport>());
+        ports.all(|port| {
+            let at = focus.compute_bounds(&port).unwrap();
+            at.y() >= -0.5 && at.y() + at.height() <= port.height() as f32 + 0.5
+        })
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn keys_reach_the_rows_that_are_not_mounted_on_gtk() {
+        let name = "groups::tests::keys_reach_the_rows_that_are_not_mounted_on_gtk";
+        in_window(name, contract::compile(choices::ROWS).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            for step in choices::row_steps() {
+                hand.run(&[&["key"], &*choices::keys(&step)].concat()).await;
+                hand.focused(&step[1]).await;
+                hand.eventually(focus_in_view).await;
+                if let Some(text) = step.get(2) {
+                    hand.shows(text).await;
+                }
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn an_app_hears_the_keys_that_reach_other_rows_on_gtk() {
+        let source = r#"component App:
+  state heard = ""
+  action hear(key: string):
+    heard = `${heard} ${key}`
+  view:
+    column keydown=hear:
+      button "Before"
+      list role="listbox" aria-label="Towns" virtualized=true height=100 estimated-item-height=24:
+        for n in range(300) key=n:
+          button (n == 200 ? "Edge" : `Town ${n}`) role="option" height=24
+      text `Heard${heard}`
+"#;
+        let name = "groups::tests::an_app_hears_the_keys_that_reach_other_rows_on_gtk";
+        in_window(name, contract::compile(source).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Town 0").await;
+            hand.focused("Town 0").await;
+            let mut heard = String::from("Heard");
+            for (key, name) in [("End", "Town 299"), ("e", "Edge"), ("Home", "Town 0")] {
+                hand.key(key).await;
+                hand.focused(name).await;
+                heard = format!("{heard} {key}");
+                hand.shows(&heard).await;
             }
             hand.0.close();
         });

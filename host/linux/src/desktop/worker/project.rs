@@ -1044,6 +1044,7 @@ pub(super) fn project<const MOTION: bool>(
                         node,
                         rtl,
                         host.engine.list_rows(node).is_some(),
+                        host.engine.group_rows(node),
                     )
                     .map(std::sync::Arc::new);
                     items.as_ref().map(|_| Column)

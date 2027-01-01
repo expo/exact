@@ -213,7 +213,6 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     }
                     // An action around a toolbar or a grid hears its keys after the focus has moved.
                     let repeat = stroke.repeat;
-                    let destination = Cell::new(None);
                     let moves = |presses| {
                         let key = event.downcast_ref::<gdk::KeyEvent>()?;
                         let window = weak.upgrade()?;
@@ -223,36 +222,39 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                                 &window,
                                 key.keyval(),
                                 event.modifier_state(),
-                                groups::By {
-                                    presses,
-                                    repeat,
-                                    heard: Some(&destination),
-                                },
-                                &input,
+                                groups::By { presses, repeat },
                             ),
                         )
                     };
                     let moved = moves(false) == Some(true);
+                    let reach = inside.reach.take();
                     let Some((visit, mut node, _)) = target().filter(|at| moved || *at == owner)
                     else {
                         continue;
                     };
-                    if moved {
-                        // A list seek can retire the widget before GTK receives the new frame.
-                        if let Some((seek, typing)) = destination.take() {
+                    // A seek can retire the widget before GTK receives the new frame.
+                    let reach = match reach {
+                        Some(Action::Choice(target, text, typing, _)) => {
+                            let (reply, seek) = oneshot::channel();
+                            let _ = input.send(Action::Choice(target, text, typing, Some(reply)));
                             let Ok(at) = seek.await else { continue };
                             if typing {
                                 inside.typed.borrow_mut().follow(at);
                             }
                             node = Some(at);
+                            None
                         }
-                    }
+                        other => other,
+                    };
                     let (answer, prevented) = oneshot::channel();
                     if input
                         .send(Action::Key(visit, node, stroke, answer))
                         .is_err()
                     {
                         break;
+                    }
+                    if let Some(reach) = reach {
+                        let _ = input.send(reach);
                     }
                     // The worker drops a press that no element can hear any more.
                     let Ok(prevented) = prevented.await else {
@@ -608,29 +610,18 @@ component App:
             start().await;
             let elsewhere = Window::builder().title("Elsewhere").build();
             elsewhere.present();
-            xdotool(&["search", "--sync", "--onlyvisible", "--name", "Elsewhere"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             assert!(field.grab_focus());
             xdotool(&["keydown", "alt"]).await;
             let held = "Log in:Alt field:Alt+alt page:Alt+alt";
             hand.shows(held).await;
             xdotool(&["key", "Caps_Lock"]).await;
             hand.shows("Locked").await;
-            let away = [
-                "search",
-                "--name",
-                "Elsewhere",
-                "windowfocus",
-                "--sync",
-                "%1",
-            ];
-            xdotool(&away).await;
+            focus::give(&elsewhere).await.unwrap();
             hand.shows(&format!("{held} FIELD:Alt+caps PAGE:Alt+caps"))
                 .await;
             xdotool(&["key", "Caps_Lock"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             xdotool(&["keyup", "alt"]).await;
             hand.key("d").await;
             hand.shows(&format!(

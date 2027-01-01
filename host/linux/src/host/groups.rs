@@ -2,9 +2,8 @@
 //! itself (LLP 1271.002 D9).
 use super::focus::Mount;
 use super::*;
-use crate::focus_group::{boundary, item_role, step, Choices, Group, Place, Typed};
+use crate::focus_group::{boundary, item_role, step, Choices, Group, Move, Place, Typed};
 use exact_core_engine::recovery::{recovery_order, GroupKeys};
-use exact_scene::choices::Choice;
 use exact_scene::{state, Authored, Role};
 use std::collections::HashSet;
 
@@ -113,6 +112,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 owner,
                 rtl,
                 self.engine.list_rows(owner).is_some(),
+                self.engine.group_rows(owner),
             );
             supplied = choices.is_none();
         }
@@ -214,14 +214,46 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let choice = choices.press(stops, at, key, held.shift, &mut typed);
         self.typed_label = Some(typed);
         match choice {
-            Choice::Ignore => return None,
-            Choice::Focus(next) if next == focus => {}
-            Choice::Focus(next) => self.focus_by_key(next),
+            Move::Ignore => return None,
+            Move::Focus(next) if next == focus => {}
+            Move::Focus(next) => self.focus_by_key(next),
             // A key that stays down opens a branch once.
-            Choice::Press if repeat => {}
-            Choice::Press => return Some(self.press(focus)),
+            Move::Press if repeat => {}
+            Move::Press => return Some(self.press(focus)),
+            Move::Reach(stops, reach) => {
+                let reached = self.engine.reach_item(owner, focus, &stops, &reach);
+                if let Some((next, list)) = reached.filter(|(next, _)| *next != focus) {
+                    let generation = self.engine.node_generation(next)?;
+                    self.aimed.push(Aim::Item((next, generation), list, false));
+                }
+            }
         }
         Some(Ok(()))
+    }
+
+    /// Focus the item that a key reached once the page has its row, and scroll to it. Its place can be
+    /// an estimate until its list has measured the rows around it, so the next revision corrects it.
+    pub(super) fn reach(&mut self, item: Mount, list: u32, focused: bool) {
+        let (node, generation) = item;
+        if self.mount(node) != Some(item) {
+            // A frame on display can hold back the revision that has the row.
+            if self.engine.node_generation(node) == Some(generation) {
+                self.aimed.push(Aim::Item(item, list, focused));
+            }
+            return;
+        }
+        let place = |host: &Self| (host.offset(list), host.offset_across(list));
+        let before = place(self);
+        if focused {
+            if self.focus == Some(node) {
+                self.reveal(node);
+            }
+        } else if self.enabled(node) && !self.inert(node) {
+            self.focus_by_key(node);
+            if place(self) != before {
+                self.aimed.push(Aim::Item(item, list, true));
+            }
+        }
     }
 
     /// Move the focus within its group. False leaves the key to the page.
