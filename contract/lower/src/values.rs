@@ -143,8 +143,12 @@ fn whole_i64(n: f64) -> bool {
 }
 /// A CSS-text row's refusal with the kernel's own reason (LLP 1077).
 fn named(e: &StyleValueError, v: &exact_kernel_style::StyleValue) -> Option<&'static str> {
-    if let (StyleValueError::OutOfRange { .. }, StyleValue::Percent(_)) = (e, v) {
-        return Some("this percentage is at most 21,474,836.47%");
+    if let (StyleValueError::OutOfRange { style }, Some(_)) = (e, crate::cx::percentage(v)) {
+        return Some(match style {
+            // A percentage of the font size, which ends where an `em` does.
+            StyleId::LineHeight => "this percentage is at most 209,715,187%",
+            _ => "this percentage is at most 21,474,836.47%",
+        });
     }
     let exact_kernel_style::StyleValue::Text(t) = v else {
         return None;

@@ -288,6 +288,16 @@ fn a_chosen_animation_without_keyframes_is_refused_where_its_name_is_written() {
             "animation=d",
             "\"pulse\"",
         ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"pulse\")",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(match kind { case One => \"breathe\", case Two => \"pulse\" })",
+            "\"pulse\"",
+        ),
     ] {
         let (source, place) = chosen(declared, attrs, written);
         let error = contract::compile(&source).expect_err(&source);
@@ -298,14 +308,17 @@ fn a_chosen_animation_without_keyframes_is_refused_where_its_name_is_written() {
         );
         assert!(error.message.contains("names `pulse`"), "{error}");
     }
-    // The composed attribute stands at the first longhand.
-    let attrs = "animation-duration=\"1s\" animation-name=(match kind { case One => \"breathe\", case Two => \"pulse\" })";
-    let (source, _) = chosen("", attrs, attrs);
-    let error = contract::compile(&source).expect_err(&source);
-    assert_eq!(error.id, "lower-animation-name", "{error}");
     for (declared, attrs) in [
         ("", "animation=timed(on ? \"breathe\" : \"none\")"),
         ("", "animation=plain(on ? \"still\" : \"breathe\")"),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"none\")",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"'breathe'\" : \"none\")",
+        ),
         (
             "  derive name = on ? \"breathe\" : \"none\"\n  derive d = timed(name)\n",
             "animation=d",

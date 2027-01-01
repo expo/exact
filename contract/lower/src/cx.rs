@@ -412,6 +412,24 @@ pub(crate) fn check_range(row: StyleId, probe: &StyleProps) -> Result<(), StyleV
     Ok(())
 }
 
+/// The number of a percentage, with or without space around it.
+pub(crate) fn percentage(value: &StyleValue) -> Option<f64> {
+    match value {
+        StyleValue::Percent(n) => Some(*n),
+        StyleValue::Text(text) => exact_num::css_f64(text.trim_ascii().strip_suffix('%')?),
+        _ => None,
+    }
+}
+
+fn check_percentage(row: StyleId, value: &StyleValue) -> Result<(), StyleValueError> {
+    match percentage(value) {
+        Some(n) if resolved_length(row) && n.abs() > PERCENT_END => {
+            Err(StyleValueError::OutOfRange { style: row })
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The fewest tracks of one axis that hold an item, however many of them the container's template
 /// gives.
 fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
@@ -477,15 +495,15 @@ impl StyleValidationCache {
                         None => probe.set_dynamic(row, value)?,
                     }
                     check_extent(row, text)?;
+                    check_percentage(row, value)?;
                     check_range(row, probe)?;
                     valid.insert(text.as_ref().into());
                 }
             }
-            StyleValue::Percent(n) => {
+            StyleValue::Percent(_) => {
                 probe.set_dynamic(row, value)?;
-                if resolved_length(row) && n.abs() > PERCENT_END {
-                    return Err(StyleValueError::OutOfRange { style: row });
-                }
+                check_percentage(row, value)?;
+                check_range(row, probe)?;
             }
             _ => probe.set_dynamic(row, value)?,
         }

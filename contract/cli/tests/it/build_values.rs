@@ -98,18 +98,39 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
                 "33554431",
                 "\"33554432px\"",
                 "\"3000000rem\"",
+                "\"2097152em\"",
                 "\"calc(33554430px + 9px)\"",
             ],
             length,
         ),
-        ("column-gap", &["33554430"], &["33554431"], length),
-        ("gap", &["33554430"], &["33554431"], length),
+        (
+            "column-gap",
+            &["33554430", "\"2097151em\""],
+            &["33554431", "\"2097152em\""],
+            length,
+        ),
+        (
+            "gap",
+            &["33554430", "\"2097151em\""],
+            &["33554431", "\"2097152em\""],
+            length,
+        ),
         ("border-width", &["33554430"], &["33554431"], length),
         (
             "line-height",
-            &["\"33554430px\""],
-            &["\"33554432px\""],
+            &["\"33554430px\"", "\"2097151em\""],
+            &[
+                "\"33554432px\"",
+                "\"2097152em\"",
+                "\"calc(3000000rem + 1px)\"",
+            ],
             length,
+        ),
+        (
+            "line-height",
+            &["\"209715187%\"", "\" 209715187% \""],
+            &["\"209715200%\"", "\" 209715200% \""],
+            "`: this percentage is at most 209,715,187%",
         ),
     ] {
         for value in held {
@@ -164,7 +185,7 @@ fn a_relative_length_outside_the_engines_range_is_refused_where_it_is_written() 
     ];
     let without_percent = ["letter-spacing", "scroll-margin"];
     let lengths = ["\"2097151rem\"", "\"2097151em\""];
-    let shares = ["\"21474836%\"", "\"50%\""];
+    let shares = ["\"21474836%\"", "\"50%\"", "\" 21474836% \""];
     let rows = (sizes.iter().map(|p| (p, false, true)))
         .chain(signed.iter().map(|p| (p, true, true)))
         .chain(without_percent.iter().map(|p| (p, true, false)));
@@ -180,7 +201,7 @@ fn a_relative_length_outside_the_engines_range_is_refused_where_it_is_written() 
             refusals.push(("\"-1e8rem\"", length));
         }
         if percent {
-            refusals.push(("\"1e8%\"", share));
+            refusals.extend([("\"1e8%\"", share), ("\" 1e8% \"", share)]);
         }
         if negative && percent {
             refusals.push(("\"-21474837%\"", share));

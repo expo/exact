@@ -622,8 +622,9 @@ impl Lowerer<'_> {
         style_results(&args[at]).map(call).collect()
     }
 
-    /// Check each text of a computed longhand as a literal one is checked. At run time the
-    /// longhands are one text, and a wrong part stops the whole animation.
+    /// Check each text of a computed longhand as a literal one is checked, and that its names have
+    /// `keyframes`. At run time the longhands are one text, and a wrong part stops the whole
+    /// animation.
     pub(crate) fn check_longhands(&self, attrs: &[Attr], scope: &Scope) -> Result<(), LowerError> {
         let computed = attrs.iter().filter(|a| {
             LONGHANDS.contains(&a.name.as_str())
@@ -631,13 +632,19 @@ impl Lowerer<'_> {
         });
         for a in computed {
             self.each_text(&a.value, scope, &mut |text, span| {
-                Animation::default()
-                    .set_longhand(&a.name, text)
-                    .map_err(|e| LowerError {
-                        id: "lower-animation-longhand",
-                        message: format!("`{}`: {e}", a.name),
-                        span,
-                    })
+                let mut part = Animation::default();
+                part.set_longhand(&a.name, text).map_err(|e| LowerError {
+                    id: "lower-animation-longhand",
+                    message: format!("`{}`: {e}", a.name),
+                    span,
+                })?;
+                if a.name == "animation-name"
+                    && part.name != "none"
+                    && !self.keyframes.contains_key(&part.name)
+                {
+                    return Err(undeclared(&a.name, &part.name, span));
+                }
+                Ok(())
             })?;
         }
         Ok(())
@@ -655,14 +662,7 @@ impl Lowerer<'_> {
             };
             for a in &list.0 {
                 let Some(properties) = self.keyframes.get(&a.name) else {
-                    return err(
-                        "lower-animation-name",
-                        format!(
-                            "`{}` names `{}`, and no `keyframes {}` is declared",
-                            attr.name, a.name, a.name
-                        ),
-                        span,
-                    );
+                    return Err(undeclared(&attr.name, &a.name, span));
                 };
                 // An SVG element's transform animates as CSS says (LLP
                 // 1055.000 D5); `r` is a circle's alone.
@@ -896,6 +896,14 @@ impl Lowerer<'_> {
             written: longs.iter().chain(short.iter()).any(|a| a.written),
         });
         Ok(Some(out))
+    }
+}
+
+fn undeclared(attr: &str, name: &str, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-animation-name",
+        message: format!("`{attr}` names `{name}`, and no `keyframes {name}` is declared"),
+        span,
     }
 }
 
