@@ -104,13 +104,14 @@ const lists = {
 const reading = page => page.evaluate(() => {
   const root = document.querySelector('#host')?.shadowRoot ?? document;
   const list = root.querySelector('[data-testid=rows]');
-  const rows = [...list.querySelectorAll('[data-testid=row]')].map(row => [row.textContent, row.getBoundingClientRect()])
+  const made = [...list.querySelectorAll('[data-testid=row]')];
+  const rows = made.map(row => [row.textContent, row.getBoundingClientRect()])
     .filter(([, box]) => box.bottom > 1 && box.top < innerHeight - 1);
   return {
     scroll: scrollY, prices: [...new Set(rows.map(([text]) => text.split(': ')[1]))],
     first: parseInt(rows[0]?.[0]), count: rows.length, whole: rows.every(([, box], i) => !i || Math.abs(box.top - rows[i - 1][1].bottom) < 1),
     sold: !rows.some(([text]) => text.startsWith('103:')), top: rows[0]?.[1].top, bottom: rows.at(-1)?.[1].bottom, height: innerHeight,
-    inert: !!list.closest('[inert]'), frames: list.windowRowWork?.frames,
+    inert: !!list.closest('[inert]'), mounted: made.map(row => parseInt(row.textContent)),
   };
 });
 const settle = page => page.evaluate(() => new Promise(done => {
@@ -136,11 +137,11 @@ export function modalLiveRows({publish, published, test}) {
       const before = await reading(page);
       filled(before);
       const shows = async (price, sold, inert) => {
-        const {prices, frames, ...now} = await reading(page);
+        const {prices, mounted, ...now} = await reading(page);
         expect(now).toEqual({...start, sold, inert});
         expect(prices).toEqual([`${price}`]);
       };
-      const {prices, frames, ...start} = before;
+      const {prices, mounted, ...start} = before;
       expect(start).toMatchObject({first: 100, whole: true, sold: false, inert: false});
       await press(page, 'Open Viewer');
       // A wheel over the modal does not move the page below it.
@@ -154,11 +155,11 @@ export function modalLiveRows({publish, published, test}) {
       await press(page, 'Sell');
       await shows(1, true, true);
       // A second modal hides the list, which catches up when it shows again under the first.
+      const {mounted: held} = await reading(page);
       await press(page, 'Open Second');
-      const hidden = await reading(page);
       await press(page, 'Reprice Below');
       await press(page, 'Restock Below');
-      expect((await reading(page)).frames).toBe(hidden.frames);
+      expect((await reading(page)).mounted).toEqual(held);
       await press(page, 'Close Second');
       await shows(2, false, true);
       await press(page, 'Close Viewer');
@@ -197,7 +198,7 @@ export function modalLiveRows({publish, published, test}) {
           expect([opened.scroll, opened.inert]).toEqual([5020, true]);
           filled(opened);
           await press(page, 'Reprice');
-          const {prices, frames, ...repriced} = await reading(page);
+          const {prices, mounted, ...repriced} = await reading(page);
           expect(prices).toEqual(['1']);
           expect(opened).toMatchObject(repriced);
           await page.evaluate(() => scrollTo(0, 12020));
