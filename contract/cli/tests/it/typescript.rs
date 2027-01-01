@@ -492,6 +492,11 @@ component Items():
         contract::compile_path(&app.join("app.contract"))
     };
     compile(source).unwrap();
+    let local = source.replace(
+        "  view:\n    main:",
+        "  derive target = localId(\"root\")\n  view:\n    main id=target:",
+    );
+    compile(&local).unwrap();
     let refuse = |text: String, route: &str| {
         let error = compile(&text)
             .err()
@@ -508,6 +513,7 @@ component Items():
         ),
         "home",
     );
+    refuse(local.replace("render=client", "render=build"), "feed");
     refuse(source.replace("render=client", "render=build"), "feed");
     refuse(source.replace("text \"Landing\"", "Items()"), "home");
     app.write(
@@ -534,4 +540,14 @@ component Items():
     app.write("app.ts", feed);
     let shell = source.replace("routes nav:", "routes nav shell=Frame:");
     refuse(format!("{shell}\ncomponent Frame():\n  slot\n  view:\n    column:\n      Items()\n      children\n"), "home");
+    app.write("app.rs", "exact_app::export!(App: publicTitle);");
+    refuse(
+        source
+            .replace(
+                "component Landing():",
+                "component Landing():\n  resource title = publicTitle() as shape string",
+            )
+            .replace("text \"Landing\"", "text title"),
+        "Route `home` reaches `publicTitle` in app.rs",
+    );
 }

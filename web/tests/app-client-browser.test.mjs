@@ -1398,14 +1398,18 @@ component App:
 test('a prerendered landing page leaves the session actor to the feed', async () => {
   const manifest = { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['loadFeed'] } };
   const result = build(app('static-landing', manifest, {
-    'app.ts': 'export async function loadFeed(): Promise<string> { return "actor reply" }',
+    'app.ts': 'let calls = 0; export async function loadFeed(n: number): Promise<string> { calls++; return "actor reply " + calls + "/" + n }',
     'app.contract': `routes nav:
   tab home "/" render=build Landing
   tab feed "/feed" render=client Feed
 
 component App():
+  action pick(name: string):
+    nav = select(nav, name)
   view:
     main:
+      button "Home" press=pick("home")
+      button "Feed" press=pick("feed")
       outlet
 
 component Landing():
@@ -1413,9 +1417,9 @@ component Landing():
     text "Static landing"
 
 component Feed():
-  resource feed = loadFeed() as shape string
+  resource feed = loadFeed(1 + 1) as shape string
   view:
-    text feed
+    text (pending(feed) ? "loading" : feed)
 `,
   }), '--json');
   expect(result.ok, result.text).toBe(true);
@@ -1429,9 +1433,14 @@ component Feed():
       expect(await home.text()).toContain('Static landing');
       const actorRequests = () => requests.filter(path => path.startsWith(url + 'exact-app-modules/'));
       expect(actorRequests()).toEqual([]);
-      await page.goto(url + 'feed');
-      await page.getByText('actor reply').waitFor({ timeout: 5000 });
+      const select = name => page.getByRole('button', { name }).dispatchEvent('click', {}, { timeout: 5000 });
+      await select('Feed');
+      await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
       expect(actorRequests().length).toBeGreaterThan(0);
+      await select('Home');
+      await page.getByText('Static landing').waitFor({ timeout: 5000 });
+      await select('Feed');
+      await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
     } finally {
       await page.close();
     }

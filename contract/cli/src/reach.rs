@@ -15,7 +15,13 @@ use std::path::Path;
 /// The source tree retains the component that owns each lifted route resource.
 /// Every branch and slot fill is possible. A provider's requests belong to
 /// its component even when a descendant reads the answers through inject.
-fn check_prerender(file: &File, plan: &Plan, actor: &[String]) -> Result<(), String> {
+fn check_prerender(
+    app_root: &Path,
+    file: &File,
+    plan: &Plan,
+    actor: &[String],
+) -> Result<(), String> {
+    use contract_syntax::inline::routes::{ROUTE_ENTRY_VAR, ROUTE_TAB_VAR};
     use contract_syntax::{Attr, Expr};
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,7 +56,10 @@ fn check_prerender(file: &File, plan: &Plan, actor: &[String]) -> Result<(), Str
     for (index, route) in built {
         let name = plan.str(route.name);
         let mut sources = BTreeSet::from([plan.str(route.pages).to_owned()]);
-        let mut pending = vec![file.components[0].name.as_str()];
+        let Some(root) = file.components.first() else {
+            return Err(format!("Cannot check route `{name}` for session source `{}` without an app root. Declare the root component.", actor.join("`, `")));
+        };
+        let mut pending = vec![root.name.as_str()];
         pending.extend(layouts(&routes.fields));
         let mut row = routes.rows.get(index).filter(|r| r.name == name);
         if row.is_none() {
@@ -71,20 +80,38 @@ fn check_prerender(file: &File, plan: &Plan, actor: &[String]) -> Result<(), Str
             sources.extend(contract_syntax::scope::component_sources(
                 &mut component.clone(),
             ));
-            pending.extend(
-                Node::walk_once(&component.view).filter_map(|node| match node {
-                    Node::Use { name, .. } => Some(name.as_str()),
-                    _ => None,
-                }),
-            );
+            // localId expands the outlet before admission. Its generated
+            // loops contain every screen. The route above selects the live ones.
+            let mut views = vec![component.view.as_slice()];
+            let mut seen = BTreeSet::new();
+            while let Some(view) = views.pop() {
+                if !seen.insert(view.as_ptr()) {
+                    continue;
+                }
+                for node in view {
+                    match node {
+                        Node::Each { var, .. }
+                            if matches!(var.as_str(), ROUTE_ENTRY_VAR | ROUTE_TAB_VAR) =>
+                        {
+                            continue
+                        }
+                        Node::Use { name, .. } => pending.push(name.as_str()),
+                        _ => {}
+                    }
+                    views.extend(node.child_lists());
+                }
+            }
         }
         if let Some(source) = actor.iter().find(|source| sources.contains(*source)) {
             return Err(format!("Route `{name}` reaches session source `{source}` during render=build. Use render=client or move the request to a client route."));
         }
-        // Loading any export can run the shared module initializer or call
-        // an actor export through an alias, callback or imported function.
+        // The web launcher can initialize app.ts alongside compiled exports.
         if let Some(source) = sources.iter().find(|s| app.contains(s.as_str())) {
-            return Err(format!("Route `{name}` reaches `{source}` in app.ts during render=build. It may call session source `{}`. Use render=client or move the request to a client route.", actor.join("`, `")));
+            let owner = exact_library_build::sources_by_language(app_root)?
+                .into_iter()
+                .find(|(_, names)| names.contains(source))
+                .map_or("app.ts", |(language, _)| language.file_name());
+            return Err(format!("Route `{name}` reaches `{source}` in {owner} during render=build. Loading the app module may run session source `{}`. Use render=client or move the request to a client route.", actor.join("`, `")));
         }
     }
     Ok(())
@@ -137,7 +164,7 @@ pub(crate) fn from_manifest(
         if !file.collections().is_empty() && !collection_actor {
             return Err(error("This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.".into()));
         }
-        check_prerender(file, plan, &actor).map_err(error)?;
+        check_prerender(app_root, file, plan, &actor).map_err(error)?;
         for name in actor {
             let runs_closed = |rows: &str, key: &str| {
                 let rows = manifest.json[rows].as_array();
