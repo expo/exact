@@ -380,12 +380,14 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
 
 #[test]
 fn only_a_fallible_address_pays_for_the_early_path_check() {
-    for (call, checked) in [
-        ("back(nav)", false),
-        (r#"select(nav, "settings")"#, false),
-        (r#"replace(nav, "/settings")"#, false),
-        ("replace(nav, url)", true),
-        (r#"replace(nav, url != "" ? url : "/settings")"#, true),
+    for (call, matches, caught) in [
+        ("back(nav)", false, false),
+        (r#"select(nav, "settings")"#, false, false),
+        (r#"replace(nav, "/settings")"#, false, false),
+        (r##"replace(nav, "/settings#top")"##, false, false),
+        (r#"replace(nav, "/settings?extra=true")"#, true, false),
+        ("replace(nav, url)", true, true),
+        (r#"replace(nav, url != "" ? url : "/settings")"#, true, true),
     ] {
         let page = crate::expr_tests::build(&format!(
             r#"routes nav:
@@ -406,8 +408,8 @@ component App:
         .unwrap();
         let (_, body) = page.split_once("function routeMove(").unwrap();
         let (before_capture, _) = body.split_once("routeCapture()").unwrap();
-        assert_eq!(before_capture.contains("routeURL(raw)"), checked, "{call}");
-        assert_eq!(page.contains("matchOnly"), checked, "{call}");
-        assert_eq!(page.contains("function $routeCall("), checked, "{call}");
+        assert_eq!(before_capture.contains("false,true)"), matches, "{call}");
+        assert_eq!(page.contains("matchOnly"), matches, "{call}");
+        assert_eq!(page.contains("function $routeCall("), caught, "{call}");
     }
 }

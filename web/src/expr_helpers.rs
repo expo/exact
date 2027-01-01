@@ -73,9 +73,9 @@ helpers! {
     RouteCall => concat!(
         "function $routeCall(move,op,router,arg,decode){",
         "try{return move(op,router,arg,decode?.(arg))}",
-        // Without a fallback, a path that does not start with one slash misses the table.
-        // A syntax error in the query of a matched path can still fail the whole turn.
-        r"catch(error){if(error.reason!=='UnknownRoute'&&(error.reason!=='Syntax'||/^\/(?!\/)/.test(arg)))throw error;",
+        // The router matches a path before commit checks its syntax. Without a fallback,
+        // a path that starts with two slashes misses the table.
+        "catch(error){if(error.reason!=='UnknownRoute'&&!(error.reason==='Syntax'&&arg.startsWith('//')))throw error;",
         "console.error(error);return router}}",
     ),
     DeriveWork => "const $wd=(i,d=$work.derives)=>d[i]=(d[i]||0)+1;",

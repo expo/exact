@@ -44,8 +44,8 @@ function routeURL(raw,external=false/*root-match{*/,matchOnly/*}else{*//*}root-m
   }
   const context=values.get('_context'),outlets=[...values].filter(([k])=>k.startsWith('_outlet.'));
   for(const [k]of outlets)if(!/^(?!\d)[\w$]+$/.test(k.slice(8)))urlRefuse('Syntax',k,'use a declared outlet name');
-  if(!/^\/(?!\/)[^?#\\]*$/.test(path))urlRefuse('Syntax','path','use an origin-relative path without a fragment or backslash');
-  let segments=path==='/'?[]:path.slice(1).split('/').map(urlDecode);
+  if(/*root-match{*/!matchOnly&&/*}else{*//*}root-match*/!/^\/(?!\/)[^?#\\]*$/.test(path))urlRefuse('Syntax','path','use an origin-relative path without a fragment or backslash');
+  let segments=path==='/'?[]:path.slice(1).split('/').map(/*root-match{*/matchOnly?s=>{try{return urlDecode(s)}catch{return s}}:/*}else{*//*}root-match*/urlDecode);
   /*redirects{*/let redirected=false,status;
   for(const [rParts,toRoute,pMap,rStatus]of routeRedirects){
     if(rParts.length!==segments.length)continue;

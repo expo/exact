@@ -38,7 +38,7 @@ pub(crate) struct CodecSpec {
     pub redirects: Vec<Json>,
     has_splits: bool,
     has_open_window: bool,
-    computed_replace: bool,
+    checks_root: bool,
 }
 
 #[derive(Clone, Default)]
@@ -204,7 +204,7 @@ impl CodecSpec {
             redirects: plan.redirects.iter().filter_map(redirect).collect(),
             has_splits: !plan.route_splits.is_empty(),
             has_open_window: crate::route_window::enabled(plan),
-            computed_replace: super::checks_root(plan),
+            checks_root: super::checks_root(plan),
         }
     }
 
@@ -487,7 +487,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
             ("keep-order", spec.options.preserve_query_order),
             ("redirects", has_redirects),
             ("opening", opening),
-            ("root-match", spec.computed_replace && !opening),
+            ("root-match", spec.checks_root && !opening),
             ("shared-contexts", share_contexts),
             ("contexts", has_tab_contexts),
             ("suffixed", has_queries || has_tab_contexts),

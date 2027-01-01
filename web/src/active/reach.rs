@@ -11,7 +11,8 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
-    pub(crate) computed_replace: bool,
+    /// A `replace` whose address can be refused when it runs.
+    pub(crate) unchecked_replace: bool,
     pub(crate) can_stack: bool,
     pub(crate) tab: bool,
     pub(crate) tabs: bool,
@@ -74,8 +75,14 @@ impl Reached {
             if op.op == O::Call {
                 match Stdlib::from_wire(id as u8) {
                     Some(Stdlib::Replace) => {
+                        let literal = ops[..at].last().filter(|v| v.op == O::Str);
+                        let valid = literal.is_some_and(|v| {
+                            let url = plan.str(exact_plan::StrId(v.args[0] as u32));
+                            let url = url.split('#').next().unwrap_or(url);
+                            crate::routes::address(plan, url).is_ok()
+                        });
                         // A second arm can jump over the literal just before this call.
-                        self.computed_replace |= ops[..at].last().is_none_or(|v| v.op != O::Str)
+                        self.unchecked_replace |= !valid
                             || ops[..at]
                                 .iter()
                                 .any(|v| v.op == O::Jump && v.args[0] == op.pc as u64);

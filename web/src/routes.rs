@@ -559,7 +559,7 @@ pub(crate) fn prelude(plan: &Plan, covered_in_head: bool, split: bool) -> String
 mod route_walk;
 
 pub(crate) fn checks_root(plan: &Plan) -> bool {
-    !plan.facts.tx_split && declared(plan).replace && crate::active::reached(plan).computed_replace
+    !plan.facts.tx_split && declared(plan).replace && crate::active::reached(plan).unchecked_replace
 }
 
 pub(crate) fn url_prelude(plan: &Plan) -> String {

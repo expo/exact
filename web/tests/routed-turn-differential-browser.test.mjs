@@ -89,6 +89,10 @@ component App:
     started = started + 1
     nav = replace(nav, url)
     finished = finished + 1
+  action changeItem:
+    started = started + 1
+    nav = replace(nav, "/items/x")
+    finished = finished + 1
   action show(url: string):
     started = started + 1
     nav = push(nav, url)
@@ -97,8 +101,13 @@ component App:
     main:
       text \`\${started}/\${finished}\` testId="writes"
       button "Change" press=change testId="change"
+      button "Change item" press=changeItem testId="change-item"
       button "Show" press=show("/items/x") testId="show"
       button "Bad path" press=show("//wrong") testId="bad-path"
+      button "Change bad path" press=changeTo("//wrong") testId="change-bad-path"
+      button "Change bad escape" press=changeTo("/items/%ZZ") testId="change-bad-escape"
+      button "Change no slash" press=changeTo("items/x") testId="change-no-slash"
+      button "No slash" press=show("items/x") testId="no-slash"
       button "Bad query" press=show("/items/1?path") testId="bad-query"
       button "Same root" press=changeTo("/?extra=true") testId="same"
 ${cases.map(([id, url]) => `      button "Change ${id}" press=changeTo("${url}") testId="change-${id}"`).join('\n')}
@@ -113,9 +122,11 @@ ${cases.map(([id, url]) => `      button "${id}" press=save(${id === 'root' ? 0 
     {fixture, entry:'/contact', steps:refusals(fixture)
       .map(([id,,report]) => ({op:'press',id,report}))},
     {fixture, entry:'/', steps:[
-      {op:'press',id:'change',report:root},
+      {op:'press',id:'change',report:root}, {op:'press',id:'change-item',report:root},
       ...refusals(fixture).map(([id,,report]) => ({op:'press',id:'change-'+id,report:id === 'missing' ? report : root})),
       {op:'press',id:'bad-path',report:fixture === 'plain' ? path : null},
+      {op:'press',id:'change-bad-path',report:fixture === 'plain' ? {...cases[0][2], detail:'//wrong'} : root},
+      {op:'press',id:'change-bad-escape',report:root}, {op:'press',id:'change-no-slash',report:root}, {op:'press',id:'no-slash'},
       {op:'press',id:'bad-query'}, {op:'press',id:'same'}, {op:'press',id:'show'},
     ]},
   ]);
@@ -130,10 +141,10 @@ ${cases.map(([id, url]) => `      button "${id}" press=save(${id === 'root' ? 0 
         const page = await browser.newPage();
         try {
           await page.goto(served.url);
-          const before = await page.evaluate(() => {
+          let before = await page.evaluate(() => {
             window.reports = [];
             console.error = error => reports.push(error);
-            return navigation.currentEntry.getState().router;
+            return navigation.currentEntry.getState();
           });
           let commits = 0;
           for (const [n, {id,report}] of journey.steps.entries()) {
@@ -147,13 +158,16 @@ ${cases.map(([id, url]) => `      button "${id}" press=save(${id === 'root' ? 0 
               url:location.pathname + location.search + location.hash,
               writes:document.querySelector('[data-testid=writes]').textContent,
               reports:reports.splice(0),
-              router:navigation.currentEntry.getState().router,
+              state:navigation.currentEntry.getState(),
             }));
-            expect(result.router).toEqual(before);
+            expect(result.state.router).toEqual(before.router);
             const key = [mode,journey.fixture,id];
-            actual.push([...key, result.url, result.writes, result.reports]);
+            actual.push([...key, result.url, result.writes, result.reports, result.state]);
             const reports = report ? [report] : mode === 'development' ? ['exact: refused turn, changes undone.'] : [];
-            expected.push([...key, engine.url, engine.nodes.writes.text, reports]);
+            expected.push([...key, engine.url, engine.nodes.writes.text, reports,
+              // A refused call is no departure, so it records no focus or scroll.
+              report ? before : result.state]);
+            before = result.state;
           }
         } finally {
           await page.close();
