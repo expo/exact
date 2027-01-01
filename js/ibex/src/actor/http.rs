@@ -397,7 +397,7 @@ impl CapabilityResolver for Resolver {
                             replies
                         };
                         let options = vm.root_at(options.index());
-                        (deadline, http_options(vm, options, Ok(upload::read), replies)?)
+                        (deadline, http_options(vm, options, Ok(upload::read), replies, true)?)
                     };
                     let (method, headers, body, to) = options;
                     let mut exchanges = exchanges.lock().unwrap();

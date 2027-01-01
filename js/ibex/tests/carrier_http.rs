@@ -105,7 +105,7 @@ function upload(url) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 31) & 255;
     const headers = { Authorization: "Bearer t", "Content-Type": "application/octet-stream", "x-trace": "abc", "x-tab": "a\tb" };
     try {
-        const r = request(url, { method: "PUT", headers, body: bytes, get exactTimeout() { throw new Error("actor only"); } });
+        const r = request(url, { method: "PUT", headers, body: bytes });
         if (!Object.isFrozen(r) || !Object.isFrozen(r.headers) || !Object.isFrozen(r.setCookies)) return "mutable response";
         return [r.status, r.headers["content-type"], r.headers["x-echo"], ...r.setCookies, new Uint8Array(r.body).join(",")].join("|");
     } catch (e) { return "refused:" + (e.reason || e.message); }
@@ -119,6 +119,8 @@ function parts(url) {
             throw new Error("sent an unreadable body");
         }
     }
+    try { fetch(url, { method: "POST", body: bytes, exactTimeout: 500 }); return "sent without its deadline"; }
+    catch (e) { if (!String(e.message).startsWith("exactTimeout needs a source")) throw e; }
     try {
         for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é", "語🌐"]) {
             fetch(url, { method: "POST", body });
