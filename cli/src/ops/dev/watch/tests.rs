@@ -707,6 +707,20 @@ fn the_walk_covers_only_what_it_would_report() {
 }
 
 #[test]
+fn dev_watch_finds_walked_inputs_without_extensions() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    let files = [app.join("src/file"), app.join("src-file")];
+    for path in &files {
+        fs::write(path, "value").unwrap();
+    }
+    let mut inputs = InputWatch::new(&app);
+    inputs.observe(SourceTarget::Web, files.to_vec(), true);
+    assert!(inputs.readers.is_empty());
+}
+
+#[test]
 fn a_build_learns_which_inputs_changed() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();

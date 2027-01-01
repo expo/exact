@@ -247,7 +247,10 @@ impl Snapshot {
     ) {
         self.files.clear();
         walk_app(root, &mut self.files, data_dir);
-        self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        // The walk produces a single spelling of each path. Direct comparison
+        // avoids parsing each path into components on every idle scan.
+        self.files
+            .sort_unstable_by(|(a, _), (b, _)| a.as_os_str().cmp(b.as_os_str()));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
         self.surface = probe(surface);
@@ -544,7 +547,7 @@ impl InputWatch {
                     || self
                         .seen
                         .files
-                        .binary_search_by(|(k, _)| k.cmp(&path))
+                        .binary_search_by(|(k, _)| k.as_os_str().cmp(path.as_os_str()))
                         .is_err())
             {
                 *self.readers.entry(path).or_default() |= target;
