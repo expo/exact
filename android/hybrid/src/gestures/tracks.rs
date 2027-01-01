@@ -82,7 +82,7 @@ impl HybridGestureSession {
                 .rev()
                 .filter(|p| p.animation.name == spec.name)
                 .nth(later)
-                .map_or(0., |play| play.local(now));
+                .map_or(0., |play| exact_motion::AnimationPlay::local(play, now));
             entry(&spec.name, animation.paused, animation.end_time(), elapsed);
         }
     }
