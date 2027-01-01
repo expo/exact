@@ -1430,6 +1430,23 @@ component App:
 range refinement `…..…` has lower bound greater than upper bound
 ```
 
+### `syntax-refresh-all`
+
+```contract
+source getName() -> string:
+  url "https://api.example.com/name"
+component App:
+  resource name = getName()
+  action reload:
+    refresh all name
+  view:
+    button name press=reload
+```
+
+```text
+6:5 [syntax-refresh-all] `refresh all` asks for every open visit of a route's screen, and no such screen declares `name`. Write `refresh name`, which asks for all of it.
+```
+
 ### `syntax-refused-idiom`
 
 ```contract
@@ -3532,7 +3549,7 @@ component Row(@footer: view):
 ### `type-model-argument`
 
 ```text
-`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`
+`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`, or `mutation shown as shape LoadedModel` to hear the model's animations too, in an app with no type of its own of that name
 `loadModel` takes the name of the game's canvas as a literal, the name of a place and the URL of a converted model: `send shown = loadModel("world", "stage", url)`
 `unloadModel` takes the name of the game's canvas as a literal and the name of a place: `send shown = unloadModel("world", "stage")`
 … names no canvas surface `…`
@@ -4966,7 +4983,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `LoadedModel`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `ModelClip`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -10554,7 +10571,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on Android, use an app without dataActor.
+To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
 To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
@@ -10634,7 +10651,7 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove delivery.json or dataActor. Apple updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
@@ -10780,7 +10797,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
+A confined dataActor needs bytecode alone for Android, iOS, Linux or macOS. Rebuild without --map.
 The installed exact-ts-build does not match this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
@@ -11636,6 +11653,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
+`android` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"`.
 `…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
 ```
 
