@@ -1109,7 +1109,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         };
         #[cfg(feature = "forms")]
         let event = match message {
-            WM_KEYDOWN | WM_SYSKEYDOWN => event.with_key(keys::code(wparam, lparam)),
+            WM_KEYDOWN | WM_SYSKEYDOWN => event.with_key(crate::key_code(wparam, lparam)),
             _ => event,
         };
         #[cfg(feature = "copy-text")]

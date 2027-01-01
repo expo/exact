@@ -73,12 +73,6 @@ pub fn before_field(key: u16, held: Held) -> Option<Value> {
     name(WM_KEYDOWN, key, Held { locks: 0, ..held }).map(Value::Name)
 }
 
-/// The physical key of a key message. The bit of an extended key tells Home from the 7 of the keypad.
-#[cfg(feature = "forms")]
-pub fn code(key: usize, l: isize) -> u16 {
-    key as u16 | (l >> 24 & 1) as u16 * 0x100
-}
-
 pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
     let navigation = held.alt && matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN);
     Some(match key {

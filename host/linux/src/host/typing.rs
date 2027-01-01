@@ -546,6 +546,11 @@ impl<
     ) -> Result<bool, String> {
         #[cfg(feature = "key-releases")]
         let focus = self.note_press(focus, name, held, repeat, locks)?;
+        // The release before a repeat can close the window.
+        #[cfg(feature = "key-releases")]
+        if self.closed {
+            return Ok(true);
+        }
         self.prevented = false;
         let dialog = self.top_dialog();
         self.engine.dispatch_display_key(

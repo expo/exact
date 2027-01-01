@@ -221,6 +221,8 @@ mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
 mod tests;
 mod viewport;
+#[cfg(feature = "forms")]
+pub use viewport::key_code;
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
 #[path = "win32/wheel.rs"]

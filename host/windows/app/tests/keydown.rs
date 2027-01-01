@@ -177,6 +177,7 @@ fn a_key_keeps_the_order_of_its_commands_beside_a_picker() {
 mod releases {
     use super::*;
     use exact_linux::keymap::Value::{Character, Name};
+    use exact_windows::key_code;
 
     const A: u16 = 0x41;
     const B: u16 = 0x42;
@@ -273,6 +274,80 @@ mod releases {
         send(&mut display, Release(A, Some(Character('a')), NONE));
         send(&mut display, Release(B, Some(Character('b')), NONE));
         assert_eq!(log(&display), "page:a@ page:b@ PAGE:a@ PAGE:b@");
+    }
+
+    /// Num Lock or Shift turns the 7 of the keypad into Home while it is down.
+    #[test]
+    fn a_keypad_key_that_changes_its_name_comes_up() {
+        // The keypad's 7 has the scan code of Home without the bit of an extended key.
+        const SEVEN: isize = 1 | 0x47 << 16;
+        const UP: isize = 3 << 30;
+        const EXTENDED: isize = 1 << 24;
+        let (numpad7, home) = (0x67, 0x24);
+        let mut display = open(PAGE);
+        down(
+            &mut display,
+            Typed('7', NONE, false),
+            key_code(numpad7, SEVEN),
+        );
+        let other = key_code(home, SEVEN | EXTENDED | UP);
+        send(&mut display, Release(other, Some(Name("Home")), NONE));
+        assert_eq!(log(&display), "page:7@");
+        let same = key_code(home, SEVEN | UP);
+        send(&mut display, Release(same, Some(Name("Home")), NONE));
+        assert_eq!(log(&display), "page:7@ PAGE:Home@");
+    }
+
+    /// A program that sends keys can leave out the scan code.
+    #[test]
+    fn keys_without_a_scan_code_come_up_each_for_itself() {
+        let mut display = open(PAGE);
+        down(&mut display, Typed('a', NONE, false), key_code(0x41, 1));
+        down(&mut display, Typed('b', NONE, false), key_code(0x42, 1));
+        let up = |key| key_code(key, 0xc000_0001);
+        send(&mut display, Release(up(0x41), Some(Character('a')), NONE));
+        send(&mut display, Release(up(0x42), Some(Character('b')), NONE));
+        assert_eq!(log(&display), "page:a@ page:b@ PAGE:a@ PAGE:b@");
+    }
+
+    /// A release that a repeat sends can open a dialog or close the window.
+    #[test]
+    fn a_repeat_goes_where_the_release_before_it_leads() {
+        let source = r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}@${e.target} `
+  action ask(k: string):
+    showModal("ask")
+  action leave(k: string):
+    close()
+  view:
+    column keydown=hear("page"):
+      button "Ask" testId="ask-me" keyup=ask
+      button "Leave" testId="leave" keyup=leave
+      button "Two" id="two" testId="two" keyup=hear("TWO")
+      text log testId="log"
+      dialog id="ask" aria-label="Ask" keydown=hear("dialog") keyup=hear("DIALOG"):
+        text "Sure?"
+"#;
+        let mut display = open(source);
+        focus(&mut display, "ask-me");
+        down(&mut display, Typed('a', NONE, false), A);
+        focus(&mut display, "two");
+        let mut before = log(&display);
+        down(&mut display, Typed('a', NONE, true), A);
+        send(&mut display, Release(A, Some(Character('a')), NONE));
+        assert_eq!(heard(&display, &mut before), "dialog:a@ DIALOG:a@");
+
+        let mut display = open(source);
+        focus(&mut display, "leave");
+        down(&mut display, Typed('a', NONE, false), A);
+        focus(&mut display, "two");
+        let before = log(&display);
+        let repeat = Typed('a', NONE, true);
+        let message = display.targets().capture(repeat).with_key(A);
+        assert!(!display.deliver(message, |frame, _| Ok(frame)).unwrap());
+        assert_eq!(log(&display), before);
     }
 
     /// As in a browser, no action hears the release of a key that came up elsewhere.

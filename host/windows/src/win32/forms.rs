@@ -457,7 +457,7 @@ impl Editor {
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
         let mut message = self
             .left(port, control.id, name, sample, repeat)
-            .with_key(keys::code(msg.wParam, msg.lParam));
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -513,7 +513,7 @@ impl Editor {
                 // It fails only when the window is gone.
                 let _ = unsafe { PostMessageW(Some(HWND(window as _)), ANSWER, answer, LPARAM(0)) };
             })
-            .with_key(keys::code(msg.wParam, msg.lParam));
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         #[cfg(feature = "copy-text")]
         if !repeat {
             message.press = Some(port.targets.copies.lock().unwrap().interval());
@@ -1130,7 +1130,7 @@ impl FieldHost for Window<'_> {
         let repeat = key.0 & (1 << 30) != 0;
         let message = (self.editor)
             .left(self.port, open.control.id, "Tab", held, repeat)
-            .with_key(keys::code(VK_TAB.0.into(), key.0));
+            .with_key(crate::key_code(VK_TAB.0.into(), key.0));
         self.port.post_field(message)
     }
 
