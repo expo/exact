@@ -1009,6 +1009,26 @@ struct MacVideoSeek {{
                 "for view in host.views.values { (view as? SurfaceView)?.turned() }";
         }
     }
+    swift_sources!(swift; selected.worlds => [r#"@MainActor func drainMacWorldCommands(_ host: SessionView) {
+  guard let s = host.session else { return }
+  turnMacSurfaces(host)
+"#, optional(selected.archive_plan.world_models, "  host.drainModelCalls()\n"), r#"  while true {
+    var tPtr: UnsafePointer<UInt8>?
+    var mPtr: UnsafePointer<UInt8>?
+    var tLen = 0
+    var mLen = 0
+    if !exact_session_take_surface_message(s, &tPtr, &tLen, &mPtr, &mLen) { break }
+    let target = tPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: tLen), as: UTF8.self) } ?? "world"
+    let msg = mPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: mLen), as: UTF8.self) } ?? ""
+    for v in host.views.values {
+      if let wv = v as? MacWorldView, wv.surfaceName == target {
+        wv.sendCommand(msg)
+      }
+    }
+  }
+  host.answerMotion()
+}
+"#] else "@inline(__always) func drainMacWorldCommands(_ host: SessionView) {}\n");
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
         @MainActor "makeMacWorldView(_ id: UInt32, _ snapshot: Snapshot) -> NSView" =>
@@ -1038,25 +1058,6 @@ struct MacVideoSeek {{
   if let testId { wv.setAccessibilityIdentifier(testId) }
   return true
 }"#], "false";
-        @MainActor "drainMacWorldCommands(_ host: SessionView)" => [r#"{
-  guard let s = host.session else { return }
-  turnMacSurfaces(host)
-"#, optional(selected.archive_plan.world_models, "  host.drainModelCalls()\n"), r#"  while true {
-    var tPtr: UnsafePointer<UInt8>?
-    var mPtr: UnsafePointer<UInt8>?
-    var tLen = 0
-    var mLen = 0
-    if !exact_session_take_surface_message(s, &tPtr, &tLen, &mPtr, &mLen) { break }
-    let target = tPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: tLen), as: UTF8.self) } ?? "world"
-    let msg = mPtr.map { String(decoding: UnsafeBufferPointer(start: $0, count: mLen), as: UTF8.self) } ?? ""
-    for v in host.views.values {
-      if let wv = v as? MacWorldView, wv.surfaceName == target {
-        wv.sendCommand(msg)
-      }
-    }
-  }
-  host.answerMotion()
-}"#];
         @MainActor "closeMacWorldViews(_ host: SessionView)" => [r#"{
   for v in host.views.values {
     (v as? MacWorldView)?.closeHandle()

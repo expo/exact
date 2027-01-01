@@ -26,3 +26,19 @@ fn a_game_without_surfaces_makes_its_view_on_the_main_actor() {
     let swift = links(r#"{"board": "game-board"}"#, "      canvas width=10\n");
     assert!(swift.contains("@MainActor func makeAppWorldView("));
 }
+
+#[test]
+fn only_products_with_model_sends_link_the_download_controller() {
+    let mut selected = exact_macos::build::SelectedPlan::default();
+    selected.worlds = true;
+    selected.archive_plan.worlds = true;
+    for enabled in [false, true] {
+        selected.archive_plan.world_models = enabled;
+        let (header, swift) = emit_links(&selected);
+        let flags = selected.archive_plan.product_rustflags();
+        assert_eq!(flags.contains(&"exact_world_models"), enabled);
+        assert_eq!(header.contains("exact_session_answer_model"), enabled);
+        assert_eq!(swift.contains("return ModelCanvas(frame:"), enabled);
+        assert_eq!(swift.contains("host.drainModelCalls()"), enabled);
+    }
+}

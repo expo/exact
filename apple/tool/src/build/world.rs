@@ -248,13 +248,7 @@ pub fn world_surface_selector(plan: &exact_plan::Plan, default: &str) -> String 
 }
 
 pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::SwiftHooks) {
-    let world_type = if selection.model_base.is_some() {
-        "ModelCanvas"
-    } else if selection.contact_surfaces.is_empty() {
-        "WorldView"
-    } else {
-        "TwoContactWorldView"
-    };
+    let world_type = selection.world_base();
     if selection.surfaces {
         out.push_str(&surface::swift_hooks(
             world_type,
@@ -269,6 +263,11 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
   "#,
         ));
     }
+    let world_type = if selection.world_models {
+        "ModelCanvas"
+    } else {
+        world_type
+    };
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
     let surface = if selection.surface_editor {
@@ -294,7 +293,7 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     );
     emit_hooks(
         out,
-        selection.model_base.is_some(),
+        selection.world_models,
         selection.worlds,
         &selection.world_selector,
         &selection.contact_surfaces,
@@ -1286,6 +1285,14 @@ fn public_exports(
 #[path = "world_tests.rs"]
 mod tests;
 
+/// The App Sandbox needs outgoing connections for a load. A clear is local.
+pub fn downloads_models(plan: &exact_plan::Plan, host: &str) -> bool {
+    matches!(
+        exact_plan_analysis::arguments::model_call(plan, host, |_, _| Ok(())),
+        Ok(Some(exact_plan::LOAD_MODEL_SEND))
+    )
+}
+
 /// Only reachable calls select the session bridge. Every named game must
 /// install places, including when the page also mounts other games or drawers.
 pub fn check_model_calls(
@@ -1327,23 +1334,20 @@ pub fn emit_model_calls(
     swift: &mut String,
 ) {
     let prefix = CapturedInputs::session_prefix(captured, false);
-    *header += &include_str!("../../../world/include/exact_world_models.h").replace(
-        "#include \"exact_world.h\"",
-        "typedef struct ExactWorldHandle ExactWorldHandle;",
-    );
+    *header += include_str!("../../../world/include/exact_world_models.h");
     *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
     *swift += &format!("typealias ModelCanvasBase = {base}\nlet takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n");
 }
 
-pub(super) fn model_base(enabled: bool, single: bool) -> Option<&'static str> {
-    enabled.then_some(if single {
-        "WorldView"
-    } else {
-        "TwoContactWorldView"
-    })
-}
-
 impl swift_hooks::SwiftHooks {
+    fn world_base(&self) -> &'static str {
+        if self.contact_surfaces.is_empty() {
+            "WorldView"
+        } else {
+            "TwoContactWorldView"
+        }
+    }
+
     pub(super) fn link_models(
         &self,
         inputs: Option<CapturedInputs>,
@@ -1351,13 +1355,14 @@ impl swift_hooks::SwiftHooks {
         header: &mut String,
         swift: &mut String,
     ) {
-        if let Some(base) = self.model_base {
-            emit_model_calls(inputs, base, header, swift);
+        if self.world_models {
+            emit_model_calls(inputs, self.world_base(), header, swift);
             sources.swift(true, "world/swift/WorldModels");
             sources.swift(true, "world/swift/ModelCanvas");
         }
     }
 }
+
 #[test]
 fn select_only_reachable_model_calls_to_games_with_places() {
     let app = root().join("apps/hello");
@@ -1378,10 +1383,36 @@ component App:
 "#;
     let plan = contract::compile(source).unwrap();
     let mut rows = BTreeMap::from([("first".into(), "exact-game-model-preview".into())]);
-    let check = |rows, host| check_model_calls(&app, &plan, rows, host);
-    assert!(check(&rows, "ios").unwrap());
-    assert!(check(&rows, "macos").unwrap_err().contains("worlds.second"));
+    assert!(check_model_calls(&app, &plan, &rows, "ios").unwrap());
+    assert!(check_model_calls(&app, &plan, &rows, "macos")
+        .unwrap_err()
+        .contains("worlds.second"));
     rows.insert("second".into(), "exact-game-plant-life".into());
-    assert!(check(&rows, "macos").unwrap_err().contains("models = true"));
-    assert!(!check(&rows, "tvos").unwrap());
+    assert!(check_model_calls(&app, &plan, &rows, "macos")
+        .unwrap_err()
+        .contains("models = true"));
+    assert!(!check_model_calls(&app, &plan, &rows, "tvos").unwrap());
+}
+
+#[test]
+fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
+    for enabled in [false, true] {
+        let hooks = swift_hooks::SwiftHooks {
+            worlds: true,
+            surfaces: true,
+            world_models: enabled,
+            contact_surfaces: vec![("game".into(), 2)],
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        let mut header = String::new();
+        let mut swift = String::new();
+        hooks.link_models(None, &mut sources, &mut header, &mut swift);
+        emit_view_hooks(&mut swift, &hooks);
+        assert!(swift.contains("typealias SurfaceBase = TwoContactWorldView"));
+        assert_eq!(swift.contains("ModelCanvas.self"), enabled);
+        assert_eq!(swift.contains("drainModelCalls()"), enabled);
+        assert_eq!(header.contains("exact_session_take_model"), enabled);
+        assert_eq!(sources.len(), if enabled { 2 } else { 0 });
+    }
 }

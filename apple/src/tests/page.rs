@@ -218,7 +218,12 @@ fn model_calls_keep_their_canvas_and_mutation_until_the_worker_answers() {
     presented(&mut session);
     let take = |s: &mut Session, action: &str| {
         assert_eq!(pressed(s, action), Verdict::Accepted);
-        assert!(text(s).contains("waiting"));
+        if action == "clear" {
+            // Replacing a pending load leaves the same label on screen.
+            assert!(s.take().is_none());
+        } else {
+            assert!(text(s).contains("waiting"));
+        }
         let (mut node, mut generation, mut place, mut count, mut url, mut len) =
             (0, 0, ptr::null(), 0, ptr::null(), 0);
         // SAFETY: Each request owns the strings until its answer below.
@@ -258,6 +263,7 @@ fn model_calls_keep_their_canvas_and_mutation_until_the_worker_answers() {
     assert!(text(&mut session).contains("loaded"));
     let last = take(&mut session, "load");
     assert_eq!(pressed(&mut session, "leave"), Verdict::Accepted);
+    presented(&mut session);
     assert!(answer(&mut session, last, true));
     assert!(text(&mut session).contains("failed"));
 }

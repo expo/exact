@@ -724,7 +724,7 @@ pub(super) fn link(
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
-            model_base: world::model_base(own.config.world_models, contact_surfaces.is_empty()),
+            world_models: own.config.world_models,
             development,
             ibex_carrier,
             app_code,

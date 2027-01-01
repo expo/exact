@@ -719,7 +719,7 @@ pub(super) struct SwiftHooks {
     pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
-    pub model_base: Option<&'static str>,
+    pub world_models: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,

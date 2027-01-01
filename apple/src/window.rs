@@ -455,8 +455,6 @@ fn prepare_window(
 
 #[doc(hidden)]
 pub use exact_core_engine::HostCommand;
-#[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
-pub use exact_core_engine::ModelSend;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
 #[cfg(any(
@@ -949,7 +947,7 @@ macro_rules! window_entries {
         pub unsafe extern "C" fn exact_session_answer_model(
             raw: *mut c_void, request: *mut c_void, shown: bool, error: *const u8, len: usize,
         ) -> bool {
-            let send = Box::from_raw(request.cast::<$crate::window::ModelSend>());
+            let send = Box::from_raw(request.cast());
             if raw.is_null() {
                 return false;
             }

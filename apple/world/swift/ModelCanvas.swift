@@ -34,9 +34,9 @@
       super.didMoveToWindow()
     }
 
-    override func fail(_ reason: String) {
-      cancelModels()
-      super.fail(reason)
+    override func drainWorldOutputs() {
+      super.drainWorldOutputs()
+      if handle == nil { cancelModels() }
     }
   #endif
 

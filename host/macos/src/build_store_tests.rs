@@ -56,6 +56,19 @@ fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
         "{plain}"
     );
     assert_eq!(plain.matches("<key>").count(), 1);
+    for (call, downloads) in [
+        (
+            r#"loadModel("world", "stage", "https://example.org/fox.glb")"#,
+            true,
+        ),
+        (r#"unloadModel("world", "stage")"#, false),
+    ] {
+        let action =
+            format!("  mutation shown as shape bool\n  action preview:\n    send shown = {call}\n");
+        let keys = plan(vec![], &action, r#"button "Preview" press=preview"#);
+        assert_eq!(keys.contains("network.client"), downloads, "{keys}");
+        assert!(!keys.contains("network.server"), "{keys}");
+    }
     let files = plan(vec![], "", "input type=\"file\" aria-label=\"Open\"");
     assert!(files.contains("files.user-selected.read-write"));
     assert_eq!(files.matches("<key>").count(), 2);
