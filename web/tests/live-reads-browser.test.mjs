@@ -670,20 +670,23 @@ test('a page out of sight holds nothing',()=>open(async app=>{
   expect((await app.next(2)).tag).toBe('"1"');
 }),30000);
 
-// Two reads of one source, each of a server of its own.
+// Two reads of one source, first on different servers and then on the same one.
 const chosen=`source watch(server: string) -> string:
   url "{server}/watch"
   live
 component App:
-  state both = false
+  state next = ""
   resource first = watch("https://rooms.example/a") else empty()
-  resource second = watch("https://rooms.example:8443") when both else empty()
+  resource second = watch(next) when next != "" else empty()
   action open:
-    both = true
+    next = "https://rooms.example:8443"
+  action move:
+    next = "https://Rooms.example:443/b"
   view:
     column:
       text \`\${first} \${second}\` testId="title"
       button "Open" press=open
+      button "Move" press=move
 `;
 test('each server that an argument names has waits and holds of its own',async()=>{
   const dir=join(root,'chosen');
@@ -714,6 +717,12 @@ test('each server that an argument names has waits and holds of its own',async()
       await app.reply(6,'"two"',200,{ETag:'"2"'});
       await app.wait(1000);
       expect([app.asked[7].path,app.asked[7].tag]).toEqual(['/watch','"2"']);
+      // The first answer on the original server ends its wait at once.
+      await app.click('Move');
+      expect((await app.next(8)).path).toBe('/b/watch');
+      await app.reply(8,'"back"');
+      await app.page.clock.runFor(0);
+      expect((await app.next(9)).path).toBe('/a/watch');
     },server);
   }finally{
     server.stop(true);

@@ -57,7 +57,7 @@ function feedAsks(){
     if(row.active){
       if(f?.open===row.active)return/*writes{*/ f.stale||=settled/*}else{*//*}writes*/;
       clearTimeout(f?.timer);
-      feeds.set(index,{index,open:row.active,failures:0});
+      feeds.set(index,{index,open:row.active,/*servers{*/server:feedServer(row.active.request),/*}else{*//*}servers*/failures:0});
     }else if(!f){
       // The page was built with this answer.
       const built={index,failures:0};
@@ -95,7 +95,7 @@ function feedRefused(entry){
 function feedAnswer(entry,reply){
   const f=/*writes{*/entry.mutation===undefined&&/*}else{*//*}writes*/feeds.get(entry.resource),
     row=resources[entry.resource],quiet=f?.entry===entry,{kind,status}=reply,ok=!kind&&status>=200&&status<300,
-    /*servers{*/server=row&&feedServer(entry.request),/*}else{*//*}servers*/passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
+    /*servers{*/server=f?f.server:row&&feedServer(entry.request),/*}else{*//*}servers*/passing=kind?kind!=='Refused':ok||status>=500||status===408||status===429;
   // Reads that wait two seconds or more for this server ask now. An ask that follows an
   // answer comes every second and says nothing new about them.
   if(ok&&(!quiet||f.failures))for(const other of feeds.values()){
@@ -104,7 +104,6 @@ function feedAnswer(entry,reply){
     feedWait(other,0);
   }
   if(!f)return decodeReply(entry,reply);
-  /*servers{*/f.server=server;/*}else{*//*}servers*/
   f.entry=null;
   // The server holds the ask that follows a plain one at once.
   const plain=f.plain&&reply.etag;

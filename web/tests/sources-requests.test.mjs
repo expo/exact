@@ -597,3 +597,51 @@ component App:
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+test('an invalid server fails only the kept write', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-kept-server-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.orders","name":"Orders"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `source buy(server: string) -> string:
+  method "POST"
+  url "{server}/orders/{operation}"
+component App:
+  state note = ""
+  state code = ""
+  mutation bought as shape string
+    keep 5m
+    on failed(e):
+      code = e.code
+  action buyNow:
+    note = "ordered"
+    send bought = buy("nowhere")
+  view:
+    column:
+      button "Buy" press=buyNow testId="buy"
+      text note testId="note"
+      text code testId="code"
+      text pending(bought) ? "pending" : "idle" testId="status"
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser, {init: () => {
+      window.saves = 0;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === 'records') window.saves++;
+        return put.apply(this, args);
+      };
+    }});
+    const requests = [];
+    page.on('request', request => requests.push(request.url()));
+    await page.getByTestId('buy').click();
+    expect(await page.getByTestId('note').textContent()).toBe('ordered');
+    await until(() => page.getByTestId('code').textContent(), 'error');
+    await until(() => page.getByTestId('status').textContent(), 'idle');
+    expect(await page.evaluate(() => window.saves)).toBe(0);
+    expect(requests).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);

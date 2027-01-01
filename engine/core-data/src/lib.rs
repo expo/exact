@@ -171,11 +171,19 @@ impl Failure {
         Self(Cause::Report(Value::record(fields)), self.1)
     }
 
-    pub fn message(&self) -> Option<&str> {
-        match &self.0 {
-            Cause::Report(Value::Record(fields)) => fields.get(1).and_then(Value::as_str),
+    fn field(&self, index: usize) -> Option<&str> {
+        match self.report()? {
+            Value::Record(fields) => fields.get(index).and_then(Value::as_str),
             _ => None,
         }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.field(0)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.field(1)
     }
 }
 

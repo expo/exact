@@ -646,6 +646,8 @@ component App:
   resource written = fixed() when asks == "fixed" else empty()
   action ask(which: string):
     asks = which
+  action clear:
+    server = ""
   action again:
     server = "https://One.example:443/b"
   action move:
@@ -656,6 +658,7 @@ component App:
       button "same" press=ask("same") testId="same"
       button "other" press=ask("other") testId="other"
       button "fixed" press=ask("fixed") testId="fixed"
+      button "clear" press=clear testId="clear"
       button "again" press=again testId="again"
       button "move" press=move testId="move"
 "#;
@@ -693,6 +696,8 @@ fn a_hold_refusal_follows_the_origin_across_spellings() {
     let plain = app.wait(0.).remove(0);
     answer_over(&mut app, &plain, None);
     assert!(hold(&app.asks_after(1000.)).is_empty());
+    app.press("clear");
+    assert!(app.engine.take_work().is_empty());
     app.press("again");
     let again = app.engine.take_work().remove(0);
     answer_over(&mut app, &again, None);

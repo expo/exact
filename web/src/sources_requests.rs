@@ -155,7 +155,7 @@ pub(crate) fn request_helpers_js(plan: &Plan) -> String {
 
 /// `exact_plan::server_address`, which throws `why` where that returns nothing. The browser
 /// completes an address such as `192.168.1`, so the host must come out as it was written.
-const SERVER_HELPER: &str = r"function $server(v,why){const at=v.replace(/\/$/,''),host=/^https:\/\/((?!xn--)[a-z\d-]+(?:\.(?!xn--)[a-z\d-]+)*\.?|\[[a-f\d:.]+])(:\d{1,5})?(\/(?!(?:\.|%2e){1,2}(\/|$))[\w.~%!$&'()*+,;=:@-]+)*$/i.exec(at)?.[1];if(!host||!/^https/.test(at)||!URL.canParse(at)||host[0]!='['&&new URL(at).hostname!=host.toLowerCase())throw Error(why,{cause:'error'});return at}";
+const SERVER_HELPER: &str = r"function $server(v,why){const at=v.replace(/\/$/,''),host=/^https:\/\/((?!xn--)[a-z\d-]+(?:\.(?!xn--)[a-z\d-]+)*\.?|\[[a-f\d:.]+])(?::(?!0+(?:\/|$))\d{1,5})?(\/(?!(?:\.|%2e){1,2}(\/|$))(?:%[a-f\d]{2}|[\w.~!$&'()*+,;=:@-])+)*$/i.exec(at)?.[1];if(!host||!/^https/.test(at)||!URL.canParse(at)||host[0]!='['&&new URL(at).hostname!=host.toLowerCase())throw Error(why,{cause:'error'});return at}";
 
 pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
 

@@ -1492,11 +1492,11 @@ component App:
           text `Reading from ${server}`
 ```
 
-- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels or `xn--` labels, or an IP address. Enclose an IPv6 address in brackets. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels or `xn--` labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
 - `body json` leaves the parameter out, as it does one that only a `header` names.
 - The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
 - On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
-- A picture or a video on Linux, or a video on Windows, whose address comes from data needs a source that writes its server in its URL. `exact check` names what is missing.
+- On Linux, a picture or video whose address comes from data needs a source with a fixed server. On Windows, a source with a server argument gives no permission to play videos. To allow videos from any HTTPS server, grant `net.fetch https:` in `app.json`.
 - In a Linux app with an [account partition](sign-in.md), write the server in the URL of each source. `exact check linux` refuses any other.
 - Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
 

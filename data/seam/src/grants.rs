@@ -153,12 +153,19 @@ pub fn admitting<'a>(spec: &'a str, scope: Option<&'a str>, url: &str) -> Option
     let own = |line: &str| {
         let lines = || parsed_spec.lines().iter().copied();
         lines().find(|l| *l == line).or_else(|| {
-            let scheme = lines().find(|l| *l == "net.fetch https:")?;
+            use exact_grants::Grant;
             let grant = GrantSet::parse(line).ok()?;
-            let exact_grants::Grant::Fetch(origin) = grant.iter().next()? else {
+            let Grant::Fetch(origin) = grant.iter().next()? else {
                 return None;
             };
-            (origin.scheme == "https").then_some(scheme)
+            if origin.scheme != "https" {
+                return None;
+            }
+            lines().find(|line| {
+                GrantSet::parse(line).is_ok_and(
+                    |set| matches!(set.iter().next(), Some(Grant::FetchScheme(s)) if s == "https"),
+                )
+            })
         })
     };
     if let Some(ref narrowed) = parsed_scope {

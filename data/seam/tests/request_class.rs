@@ -258,3 +258,15 @@ fn a_scope_cannot_choose_one_host_of_a_wildcard() {
     assert_eq!(admits(wildcard, Some(wildcard), url), Some(wildcard));
     assert_eq!(admits("net.fetch https:", Some(wildcard), url), None);
 }
+
+#[test]
+fn a_concrete_scope_keeps_the_apps_scheme_spelling() {
+    let admits = exact_data_seam::grants::admitting;
+    let url = "https://one.example/items";
+    let app = "net.fetch HTTPS:";
+    assert_eq!(admits(app, None, url), Some(app));
+    assert_eq!(
+        admits(app, Some("net.fetch https://one.example"), url),
+        Some(app)
+    );
+}

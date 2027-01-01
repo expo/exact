@@ -1025,7 +1025,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Ok(value)
                 } else {
                     let row = self.plan.fetch_named(source).expect("declared HTTP source");
+                    #[cfg(exact_servers)]
                     let origin = self.plan.fetch_place(row);
+                    #[cfg(not(exact_servers))]
+                    let origin = self.plan.str(row.origin);
                     let reason = self
                         .admitted
                         .links()

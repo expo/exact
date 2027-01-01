@@ -21,13 +21,26 @@ pub fn server_address(text: &str) -> Option<&str> {
         Some(port) => {
             port.len() <= 5
                 && port.bytes().all(|b| b.is_ascii_digit())
-                && port.parse::<u16>().is_ok()
+                && port.parse::<core::num::NonZeroU16>().is_ok()
         }
         None => port.is_empty(),
     };
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=:@".contains(&b);
-    let segment = |s: &str| !s.is_empty() && !dot_segment(s) && s.bytes().all(plain);
+    let segment = |s: &str| !s.is_empty() && !dot_segment(s) && path_chars(s);
     (host && port && (path.is_empty() || path[1..].split('/').all(segment))).then_some(text)
+}
+
+fn path_chars(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            if !(0..2).all(|_| bytes.next().is_some_and(|b| b.is_ascii_hexdigit())) {
+                return false;
+            }
+        } else if !b.is_ascii_alphanumeric() && !b"-._~!$&'()*+,;=:@".contains(&b) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Browsers remove whole path segments of one or two dots, even when encoded.

@@ -77,12 +77,13 @@ fn origin(url: &str) -> (alloc::borrow::Cow<'_, str>, Option<u16>) {
 }
 
 #[cfg(exact_servers)]
-fn selected<'a>(plan: &Plan, row: &FetchesRow, resource: &'a Resource) -> Option<&'a str> {
+fn selected<'a>(plan: &Plan, row: &FetchesRow, args: Option<&'a [Value]>) -> Option<&'a str> {
     let server = plan.fetch_server(row)?;
-    plan.server_value(row, server, resource.held.asked.as_ref()?)
+    plan.server_value(row, server, args?)
 }
 
-/// Compare before the new arguments replace the previous ask.
+/// The last answer tells us which server accepted or refused a hold. An invalid edit
+/// replaces the arguments of the ask without reaching a server.
 #[cfg(exact_servers)]
 pub(super) fn changed_server(plan: &Plan, resource: &Resource, question: &Question) -> bool {
     let Question::Ask {
@@ -97,14 +98,16 @@ pub(super) fn changed_server(plan: &Plan, resource: &Resource, question: &Questi
     };
     plan.str(row.origin) == Plan::ANY_HTTPS_ORIGIN
         && plan.is_live(row.source)
-        && selected(plan, row, resource).is_none_or(|old| origin(old) != origin(&work.request.url))
+        && selected(plan, row, resource.held.answered.as_deref())
+            .is_none_or(|old| origin(old) != origin(&work.request.url))
 }
 
 pub(super) fn same_server(plan: &Plan, resources: &[Resource], a: usize, b: usize) -> bool {
     let fetch = |i: usize| resources[i].fetch.as_ref().map(|(row, _)| row);
     #[cfg(exact_servers)]
     {
-        let server = |i| fetch(i).and_then(|row| selected(plan, row, &resources[i]));
+        let server =
+            |i| fetch(i).and_then(|row| selected(plan, row, resources[i].held.asked.as_deref()));
         let (left, right) = (server(a), server(b));
         if left.is_some() || right.is_some() {
             let fixed = |i| fetch(i).map(|row| plan.str(row.origin));
