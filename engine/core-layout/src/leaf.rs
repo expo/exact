@@ -241,12 +241,17 @@ impl CoreLeaf {
     fn native_fit(&self, width: Option<LayoutUnit>) -> Option<Measurement> {
         let width = width.filter(|w| w.raw() > 0)?;
         if let Some((_, fit)) = self.at_width.get().filter(|(w, _)| *w == width.raw()) {
-            return Some(fit);
+            // A declined offer has no positive width. Keep using the reported size.
+            return (fit.width > 0).then_some(fit);
         }
         let measure = self.measurer.borrow().native_measure?;
         let tag = self.reservation()?;
         self.asked.host.set(self.asked.host.get() + 1);
-        let (height, baseline) = measure(tag, &self.text, width.to_f64() as f32)?;
+        let Some((height, baseline)) = measure(tag, &self.text, width.to_f64() as f32) else {
+            self.at_width
+                .set(Some((width.raw(), Measurement::default())));
+            return None;
+        };
         let units = |p: f32| {
             LayoutUnit::from_f64(f64::from(p), Rounding::NearestAway)
                 .ok()

@@ -883,21 +883,12 @@ fn selectable_paragraph_survives_a_text_update_without_affecting_other_labels() 
 }
 
 #[cfg(exact_native_measure)]
-#[test]
-fn native_view_fits_the_offer_before_the_first_placement() {
+fn measured_field(source: &str) -> CoreEngine {
     let plan = compile_app(
         r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["native-toggle"]}"#,
-        r#"component App:
-  view:
-    column align-items="flex-start":
-      row align-items="baseline":
-        native-toggle testId="field" width=130 note="Wrap"
-        text "suffix" testId="suffix"
-      native-toggle testId="next" width="100%" note="Wrap"
-      native-toggle testId="fixed" width=260 height=40 note="Wrap"
-"#,
+        source,
     ).unwrap();
-    let mut engine = CoreEngine::new(
+    CoreEngine::new(
         plan,
         1,
         HostInputs {
@@ -909,7 +900,23 @@ fn native_view_fits_the_offer_before_the_first_placement() {
             column: StyleColumn::Ios,
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_fits_the_offer_before_the_first_placement() {
+    let mut engine = measured_field(
+        r#"component App:
+  view:
+    column align-items="flex-start":
+      row align-items="baseline":
+        native-toggle testId="field" width=130 note="Wrap"
+        text "suffix" testId="suffix"
+      native-toggle testId="next" width="100%" note="Wrap"
+      native-toggle testId="fixed" width=260 height=40 note="Wrap"
+"#,
+    );
     engine.set_native_view_measure(|tag, props, width| {
         assert_eq!(tag, "native-toggle");
         props.contains("Wrap").then_some((8320. / width, Some(25.)))
@@ -936,6 +943,65 @@ fn native_view_fits_the_offer_before_the_first_placement() {
     assert_eq!(rect("suffix"), (10., 20.));
     assert_eq!(rect("next"), (64., 32.));
     assert_eq!(rect("fixed"), (96., 40.));
+}
+
+#[cfg(exact_native_measure)]
+#[test]
+fn native_view_reuses_fits_and_declines_until_props_or_fonts_change() {
+    let mut engine = measured_field(
+        r#"component App:
+  state note = "Wrap"
+  action edit(value: string):
+    note = value
+  view:
+    column:
+      native-toggle testId="field" width=130 note=note message=edit min-height=1
+"#,
+    );
+    engine.set_native_view_measure(|_, props, width| {
+        assert_eq!(width, 130.);
+        if props.contains("Async") {
+            return None;
+        }
+        Some((if props.contains("Wrap") { 64. } else { 32. }, None))
+    });
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut scene);
+    let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+        test_id: "field".into(),
+    }) else {
+        panic!("missing native field")
+    };
+    assert_eq!(scene.item(id).unwrap().node.height, 64.);
+    assert_eq!(engine.work().unwrap().1.host_measurements, 1);
+    for (note, height) in [("Short", 32.), ("Async", 1.)] {
+        let target = Target::new(
+            scene.header.revision,
+            id,
+            scene.item(id).unwrap().node.generation,
+        );
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::Message,
+                request: 0,
+                value: note.into()
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.item(id).unwrap().node.height, height);
+        assert_eq!(engine.work().unwrap().1.host_measurements, 1, "{note}");
+        assert!(engine.fonts_changed(exact_core_layout::refresh_fonts));
+        assert_eq!(
+            engine.work().unwrap().1.host_measurements,
+            1,
+            "refresh {note}"
+        );
+        apply_next(&mut engine, &mut scene);
+    }
 }
 
 #[test]

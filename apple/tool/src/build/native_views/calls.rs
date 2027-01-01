@@ -563,12 +563,24 @@ fn swift_code(text: &str, path: Option<&Path>) -> String {
 }
 
 pub(super) fn declares_history(text: &str) -> bool {
-    mentions(text, "ExactNavigationHistory")
+    const NAME: &str = "ExactNavigationHistory";
+    text.contains(NAME)
+        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == NAME)
 }
 
-pub(super) fn mentions(text: &str, name: &str) -> bool {
-    text.contains(name)
-        && swift_words(&swift_code(text, None)).any(|word| word.trim_matches('`') == name)
+pub(super) fn supplies_measurement(text: &str) -> bool {
+    const LABEL: &str = "measureAtWidth";
+    if !text.contains(LABEL) {
+        return false;
+    }
+    let code = swift_code(text, None);
+    let mut words = swift_words(&code).peekable();
+    while let Some(word) = words.next() {
+        if word.trim_matches('`') == LABEL && words.peek() == Some(&":") {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn declares_controller(text: &str) -> bool {

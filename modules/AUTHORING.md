@@ -6629,7 +6629,10 @@ The main actor can ask at several widths before creating or updating the
 widget. Use the current props and a detached sizing control. Leave the live
 editor, selection and marked text alone. On macOS, constrain the sizing
 control to the proposed width and read `fittingSize.height`. A Mac app with
-this hook runs layout on the main thread.
+this hook runs layout on the main thread. The build looks for the
+`measureAtWidth:` label in provider code. It also selects the main thread
+when a view can come from a Swift package or framework whose implementation
+the build cannot inspect.
 
 Return a positive finite height in points and, optionally, the distance from
 the top to the first baseline within that height. Explicit dimensions still

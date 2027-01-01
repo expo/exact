@@ -27,7 +27,7 @@ impl Packages {
     }
 
     pub fn measures_native_views(&self) -> bool {
-        self.may_supply(|source| super::super::calls::mentions(source, "measureAtWidth"))
+        self.may_supply(super::super::calls::supplies_measurement)
     }
 
     pub fn can_reuse_host(&self) -> bool {

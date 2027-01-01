@@ -484,11 +484,13 @@ func exactMeasureNative(
   do {
     guard let size = try fit(CGFloat(width), values) else { return 0 }
     let height = Float(size.height)
-    guard height.isFinite, height > 0,
+    // Layout stores points in signed 32-bit units of 1/64. Check the value on the wire.
+    let units = (Double(height) * 64).rounded()
+    guard (1...Double(Int32.max)).contains(units),
       size.firstBaseline.map({ (0...size.height).contains($0) }) ?? true
     else {
       NSLog(
-        "Exact ignored a measurement for %@. Supply a positive finite height and a first baseline within it.",
+        "Exact ignored a measurement for %@. Supply a height from 1/128 to under 33554432 points and a first baseline within it.",
         name)
       return 0
     }

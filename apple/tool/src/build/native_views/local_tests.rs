@@ -609,6 +609,7 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
         // extension Page: ExactNavigationHistory {}
         // factory(measureAtWidth: fit)
         let measureAtWidthHint = "measureAtWidth"
+        func measureAtWidth(_ width: CGFloat) -> CGFloat { width }
         let info = "ExactNavigationHistory"
         /* outer /* nested */ var viewController */
         let log = "var viewController"
@@ -649,6 +650,7 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     fs::create_dir_all(&binary).unwrap();
     let framework = resolve(&plan, root, Target::Ios).unwrap();
     assert!(framework.may_embed_controller() && framework.may_supply_history());
+    assert!(framework.measures_native_views());
     fs::rename(
         root.join("modules/first/ios/Frameworks"),
         root.join("saved"),
@@ -660,6 +662,7 @@ fn only_reachable_providers_supply_views_on_the_selected_host() {
     let packaged = resolve(&plan, root, Target::Ios).unwrap();
     assert!(packaged.has_swift_packages() && packaged.may_embed_controller());
     assert!(packaged.may_supply_history());
+    assert!(packaged.measures_native_views());
     assert!(providers.providers[0].bindings.contains("FirstModule.self"));
     assert!(providers.providers[1].bindings.contains("OtherModule.self"));
     assert!(resolve(&plan, root, Target::Macos).is_err());

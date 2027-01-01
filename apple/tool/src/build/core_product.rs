@@ -242,6 +242,13 @@ impl Selected {
         self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
+    pub(super) fn supports_worker(&self) -> bool {
+        self.is_core()
+            && !self.has_companions()
+            && !self.packages.selected()
+            && !self.config.native_measure
+    }
+
     /// Whether the product links only its plan's record.
     pub(super) fn is_record(&self) -> bool {
         self.own == Some(Own::Core) && !self.module_host

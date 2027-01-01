@@ -93,8 +93,11 @@ public enum ExactSlotted: Identifiable {
     measureAtWidth: (@MainActor (CGFloat, Props) -> ExactNativeFactory.Measurement?)? = nil,
     _ make: @escaping ({provider_type}, ExactNativeEvents) -> {class}
   ) -> ExactNativeFactory {{
-    let measure: ExactNativeFactory.Measure? = measureAtWidth.map {{ fit in
-      {{ width, raw in fit(width, try decodeProps(raw)) }}
+    let measure: ExactNativeFactory.Measure?
+    if let fit = measureAtWidth {{
+      measure = {{ width, raw in fit(width, try decodeProps(raw)) }}
+    }} else {{
+      measure = nil
     }}
     return ExactNativeFactory(for: {provider_type}.self, firstFrame: true, measureAtWidth: measure) {{ module, props, events in
       let instance = make(module,events)
