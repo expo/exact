@@ -205,9 +205,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
 
@@ -215,12 +215,17 @@ An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
-`app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
-Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
-there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
-`sensitive`, `expiresIn` and `localOnly` are Contract options.
+`app.ts` reports `contract-module-kind`. Views also stay in Contract. On Linux and
+Windows, call `writeText` in Contract because the host handles plain text
+as a foreground command. Set the number on the icon in Contract on those
+hosts too. On iOS and macOS, start an audio recording from a Contract action.
+Ask for permission to notify from a press.
+
+`app.ts` and [compiled code](../docs/site/pages/rust.md) take the same
+package options. Pass `tapUrl`, `actions` and either `at` or `daily` to
+[`scheduleLocal`](#exactnotifications). For clipboard writes, choose
+[`sensitive`, `expiresIn` and `localOnly`](#exactclipboard) according to
+the protections the host can provide.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -3592,7 +3597,7 @@ what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux, Windows and Android from app code), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
@@ -3989,9 +3994,15 @@ Read `e.action` and `e.reply` in the root handler. On iOS and macOS a reply can
 open the app after it ends. Use `textInputButtonTitle=none` to repeat the action title.
 For a button without a field, write `placeholder=none` and
 `textInputButtonTitle=none`. A submit title needs a field and cannot be
-blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
+blank. In Contract, omit `at`, `daily` and `tapUrl` when adding buttons.
 `actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
-Android and the web do not accept local reminder buttons.
+
+In `app.ts` and compiled code on iOS and Android, a scheduled reminder
+can have both a destination and buttons. Bind `notificationclick` on the
+root component to receive the action ID. The [Rust example](packages/notifications/tests/compiled/app.rs)
+sets a daily reminder. Android buttons open the activity with an immutable
+intent, so open a page to collect text. The web provider cannot receive
+button responses or guarantee an alarm after the page closes.
 
 A button on Linux has no text field, so `exact check` refuses a
 `placeholder` there. Open a page with a field from the button instead.
