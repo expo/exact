@@ -27,7 +27,8 @@ struct Entry {
     /// The sign-out that the request for this window came after.
     epoch: u64,
     url: String,
-    /// An address to go to, which another window asked for.
+    /// An address that this window was asked to show and has not taken yet. It can be the one that
+    /// it shows already, because a window that closes first leaves it to a new one.
     asked: Option<(u64, String)>,
     /// The app closes its windows, and this one cannot hear it yet.
     closes: bool,
@@ -143,6 +144,7 @@ impl AppWindows {
     }
 
     fn request(&self, state: &mut State, epoch: u64, url: String, target: Option<String>) {
+        // Every app launches at `/`: it has a page there or a `notfound` route.
         let routes = (exact_core_plan::ROUTES.launch)(self.0.app.plan(), "/");
         if let (Some(target), Ok((routes, _))) = (target, routes) {
             let found = state.live.values_mut().find(|entry| {
@@ -150,12 +152,9 @@ impl AppWindows {
                 owns(&routes, goes, &target)
             });
             if let Some(entry) = found {
-                let goes = entry.asked.as_ref().map_or(&entry.url, |(_, url)| url);
-                if *goes != url {
-                    match entry.started {
-                        true => entry.asked = Some((epoch, url)),
-                        false => entry.url = url,
-                    }
+                match entry.started {
+                    true => entry.asked = Some((epoch, url)),
+                    false => (entry.epoch, entry.url) = (epoch, url),
                 }
                 if let Some(reach) = &entry.reach {
                     reach.turn();
@@ -225,7 +224,8 @@ impl Seat {
         let asked = {
             let mut state = self.windows.0.state.lock().unwrap();
             let entry = state.live.get_mut(&self.id).expect("an open window");
-            entry.asked.take()
+            let shows = &entry.url;
+            entry.asked.take().filter(|(_, url)| url != shows)
         };
         if let Some((_, url)) = asked.filter(|(epoch, _)| self.windows.current(*epoch)) {
             if let Err(why) = host.show_address(&url) {

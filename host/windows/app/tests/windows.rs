@@ -39,6 +39,9 @@ component Home:
   action leave:
     openWindow(path("note", "9"))
     close()
+  action again:
+    openWindow(path("home"), reuse=true)
+    close()
   view:
     column:
       button "Add" press=add testId="add"
@@ -46,6 +49,7 @@ component Home:
       button "Done" press=done testId="done"
       button "Filter" press=filter testId="filter"
       button "Open and close" press=leave testId="leave"
+      button "Start again" press=again testId="again"
       link "Open" href=path("note", "2") target="_blank" testId="blank"
       text `${count}` testId="count"
 component Note(id: string, filter: string):
@@ -305,8 +309,13 @@ fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
     desktop.press(1, "blank");
     desktop.see(Shown::Opened(2, 1, "/note/2".into()));
     desktop.page(2, "/note/2", 0);
+    desktop.press(1, "add");
+    desktop.page(1, "/", 1);
     desktop.press(2, "home");
     desktop.see(Shown::Front(1));
+    // It already shows that page, so the page keeps its state.
+    desktop.press(1, "add");
+    desktop.page(1, "/", 2);
     // The window of a note also shows that note at another address.
     desktop.press(1, "filter");
     desktop.see(Shown::Front(2));
@@ -319,6 +328,33 @@ fn a_blank_link_opens_a_window_and_a_reused_page_comes_to_the_front() {
     closed.sort();
     assert_eq!(closed, [1, 2]);
     desktop.ends();
+}
+
+#[test]
+fn a_page_asked_of_a_closing_window_opens_again() {
+    let desktop = Desktop::launched(2);
+    desktop.press(1, "again");
+    desktop.see(Shown::Front(1));
+    let mut rest = [(); 2].map(|()| desktop.shown.recv_timeout(WAIT).unwrap());
+    rest.sort_by_key(|shown| matches!(shown, Shown::Closed(_)));
+    assert_eq!(rest, [Shown::Opened(2, 0, "/".into()), Shown::Closed(1)]);
+    desktop.page(2, "/", 0);
+    desktop.press(2, "done");
+    desktop.see(Shown::Closed(2));
+    desktop.ends();
+}
+
+#[test]
+fn a_window_without_others_says_that_its_page_asked_for_one() {
+    let packed = Packed::new(NOTES);
+    let size = (400, 300);
+    let targets = Targets::default();
+    let mut display = Display::start(&packed.2, packed.page(), size, 96, targets, || {}).unwrap();
+    for (id, opens) in [("add", false), ("another", true), ("blank", true)] {
+        let node = display.host.find(id).expect(id);
+        display.host.press(node).unwrap();
+        assert_eq!(display.host.opens_window(), opens, "{id}");
+    }
 }
 
 #[test]
