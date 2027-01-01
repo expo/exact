@@ -61,10 +61,76 @@ fn signed_pictures_in_native_icons_need_more_than_the_page_reader() {
 }
 
 #[test]
+fn signed_pictures_use_only_the_icons_passed_to_native_tabs() {
+    let tabs = include_str!("../../tests/test_identifiers/app.contract");
+    let shared = tabs
+        .replace(
+            "  state phase",
+            "  derive icon = \"symbol:layers\"\n  state phase",
+        )
+        .replace(
+            "      main ",
+            "      Icon(path=\"assets/mark.png\")\n      main ",
+        )
+        .replace(
+            "button role=\"tab\"",
+            "button appearance=\"none\" role=\"tab\"",
+        )
+        .replace("image \"symbol:layers\"", "Icon(path=icon)")
+        + "\ncomponent Icon(path: string):\n  view:\n    image (path) alt=\"\"\n";
+    let nested = tabs.replace(
+        "text \"Other tab\"",
+        "text \"Other tab\"\n          column:\n            image \"assets/mark.png\" alt=\"\"",
+    );
+    let local = shared.replace("symbol:layers", "assets/tab.png");
+    let remote = shared.replace(r#""symbol:layers""#, "`https://example.com/${value}.png`");
+    for (source, uses, local_tab) in [
+        (nested, 0, false),
+        (shared, 2, false),
+        (local, 2, true),
+        (remote, 2, false),
+    ] {
+        let (plan, mut update) = drawing(&source);
+        assert_eq!(plan.component_uses.len(), uses);
+        assert!(exact_core_link::native_tabs(&plan, true).bar);
+        assert!(update.linked_capabilities.contains(PICTURES));
+        let cap = "host.ios.v1.release_icons";
+        assert_eq!(update.linked_capabilities.remove(cap), local_tab);
+        update
+            .assets
+            .insert("assets/mark.png".into(), blob(b"page"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        if local_tab {
+            update.assets.insert("assets/tab.png".into(), blob(b"tab"));
+            let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+            assert!(why.contains("assets/tab.png") && why.contains(cap), "{why}");
+        }
+    }
+}
+
+#[test]
+fn signed_pictures_ignore_remote_icon_prefixes() {
+    let menu = MENU.replace(r#""symbol:star""#, "`https://example.com/${picked}.png`");
+    let tabs = include_str!("../../tests/test_identifiers/app.contract")
+        .replace(r#""symbol:layers""#, "`https://example.com/${value}.png`");
+    for source in [menu, tabs] {
+        let (plan, mut update) = drawing(&source);
+        assert!(!update
+            .linked_capabilities
+            .contains("host.ios.v1.release_icons"));
+        update
+            .assets
+            .insert("assets/mark.png".into(), blob(b"page"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+    }
+}
+
+#[test]
 fn signed_pictures_follow_only_the_icons_in_atom_faces() {
     for (icon, needs, other) in [
         (r#""symbol:star""#, false, false),
         (r#""assets/mark.png""#, true, false),
+        ("`https://example.com/${name}.png`", false, false),
         ("name", true, true),
     ] {
         let (plan, mut update) = drawing(&format!(

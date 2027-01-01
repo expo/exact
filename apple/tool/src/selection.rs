@@ -756,24 +756,18 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 /// A menu and a picture elsewhere on the page need no thumbnail reader.
 pub fn menu_pictures(plan: &Plan) -> bool {
     let mut found = false;
-    visit_picture_icons(plan, false, |_, _| found = true);
+    visit_menu_pictures(plan, |_, _| found = true);
     found
 }
 
-/// A file read by a native control can also be shown by an ordinary image.
-pub(crate) fn visit_picture_icons(
+pub(crate) fn visit_menu_pictures(
     plan: &Plan,
-    tabs: bool,
-    mut visit: impl FnMut(exact_plan::BindingsRow, bool),
+    mut visit: impl FnMut(exact_plan::BindingsRow, Option<exact_plan::ArmsId>),
 ) {
     use exact_apple_stamp::popovers::{all_closed_words, last_prop};
     let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
-    let mut bars = Vec::new();
-    if tabs {
-        exact_core_plan::visit_native_tab_bars(&mounts, true, |_| true, |id, _| bars.push(id));
-    }
     for node in plan
         .nodes
         .iter()
@@ -790,9 +784,7 @@ pub(crate) fn visit_picture_icons(
             last_prop(plan, &plan.node(id), PropId::AccessibilityRole)
                 .is_some_and(|b| access::may_name_role(plan, &b, &roles))
         }) {
-            visit(binding, false);
-        } else if parents.iter().any(|id| bars.contains(id)) {
-            visit(binding, true);
+            visit(binding, node.arm);
         }
     }
 }

@@ -522,7 +522,9 @@ public func exactSwiftVerifyDelivery(
     (try? read()?.0) == Data("swift-v2".utf8),
     (try? releaseIcon(mounted, "assets/mark.png")) == Data("swift-v2".utf8) else { return -90 }
   guard let icon = menuPicture(mounted, "assets/icon.png", pixels: 32),
-    icon.width == 32, icon.height == 8 else { return -97 }
+    icon.width == 32, icon.height == 8,
+    menuPicture(mounted, "./assets/icon.png", pixels: 32) == nil,
+    menuPicture(mounted, "assets//icon.png", pixels: 32) == nil else { return -97 }
   guard releasePictureReader(loader, "assets/../app.plan") == nil,
     let relative = try? releasePictureReader(loader, ".//assets/./mark.png")?(),
     relative.0 == Data("swift-v2".utf8),

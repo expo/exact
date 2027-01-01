@@ -1,6 +1,8 @@
 import AppKit
 
-@inline(__always) private func releaseIcon(_: some AnyObject, _: String) throws -> Data? { nil }
+@inline(__always) private func macReleasePicture(_: some StringProtocol)
+  -> (() throws -> (Data, CGFloat)?)?
+{ nil }
 
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
@@ -192,7 +194,7 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
         ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
     guard
-      let image = try? releaseIcon(host as AnyObject, name).map(NSImage.init(data:))
+      let image = try? macReleasePicture(name)?().map({ NSImage(data: $0.0) })
         ?? Bundle.main.resourceURL.flatMap({
           NSImage(contentsOf: $0.appendingPathComponent(name))
         }), image.size.width > 0, image.size.height > 0

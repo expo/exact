@@ -318,7 +318,12 @@ fn mac_update_signs_only_the_pictures_its_plan_can_display() {
         fs::write(root.join(name), png).unwrap();
     }
     fs::write(root.join("assets/notes"), "notes").unwrap();
-    for (source, all) in [(r#"".//assets/mark.svg""#, false), ("(name)", true)] {
+    for (source, local, all) in [
+        (r#"".//assets/mark.svg""#, true, false),
+        ("(name)", true, true),
+        ("`https://example.com/${name}.png`", false, false),
+        ("`assets/${name}.png`", true, true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state name = ""
@@ -343,7 +348,10 @@ fn mac_update_signs_only_the_pictures_its_plan_can_display() {
         .unwrap();
         let files: serde_json::Value =
             serde_json::from_slice(&fs::read(root.join("delivery-assets.json")).unwrap()).unwrap();
-        assert_eq!(files[baked]["bytes"], png.len());
+        let config = crate::build::MacosAppConfig::defaults_for("Pictures");
+        let selected = crate::build::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.release_pictures, local, "{source}: {files}");
+        assert_eq!(files[baked].is_object(), local);
         assert_eq!(files["assets/cover"].is_object(), all);
         assert_eq!(files["assets/other.png"].is_object(), all);
         assert!(files["assets/notes"].is_null());

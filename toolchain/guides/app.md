@@ -666,7 +666,8 @@ every earlier one, and waits for a higher sequence.
 
 An iOS app or a standalone Mac app can replace a picture without changing
 its name. Put a PNG in `assets/mark.png` and use the same file on the page
-and in a menu.
+and in a menu. Use the exact `assets/mark.png` spelling in native menus
+and tabs. Page images also accept `./assets/mark.png` or repeated slashes.
 
 ```contract
 component App:
@@ -694,8 +695,9 @@ from the candidate app.
 
 Run the publication check against the shipped build. If it names the
 picture and a missing reader, ship a new binary with that reader first.
-A computed source can name a file without an extension. The check looks
-at the first bytes of those files.
+If a computed source can name a local picture without an extension, the
+check looks at the file’s first bytes. An address that always starts
+with `https://` needs no local picture reader.
 
 The running release supplies each picture it lists. Leave out a name
 to use the file in the installed app. A failed read of a listed file

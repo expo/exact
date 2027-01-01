@@ -25,6 +25,8 @@ component App
         ("assets/icons/home.png", true),
         ("assets/icons/home.jpg", false),
         ("assets/../home.png", false),
+        ("./assets/home.png", false),
+        ("assets//home.png", false),
         ("https://example.org/home.png?v=4&s=64", true),
         ("http://example.org/home.png", false),
     ] {

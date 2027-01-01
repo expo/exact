@@ -34,66 +34,70 @@ pub fn needs_network_source(plan: &Plan) -> bool {
     })
 }
 
-fn uses_source(
-    plan: &Plan,
-    include_media: bool,
-    mut matches: impl FnMut(&str, Part) -> bool,
-) -> bool {
+fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool) -> bool {
     plan.bindings.iter().enumerate().any(|(index, b)| {
-        let faces = b.is_prop(PropId::AtomFaces);
-        let image = [
-            PropId::ImageSource,
-            PropId::Poster,
-            PropId::ImagePlaceholder,
-        ]
-        .iter()
-        .any(|&prop| b.is_prop(prop));
-        let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
-        if !(faces || image || media) {
-            return false;
-        }
-        let mut found = false;
-        if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
-            return found;
-        }
-        let part = if faces { Part::Faces } else { Part::Source };
-        binding_matches(plan, index, b.expr, part, &mut matches)
+        let arm = || {
+            let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
+            plan.nodes.iter().find(holds).and_then(|n| n.arm)
+        };
+        source_matches(plan, b, arm, include_media, matches)
     })
 }
 
-/// Visit the icon strings of inline atoms. Return false when a record or an icon
-/// can come from an open expression. Labels and other fields never name pictures.
-pub fn closed_atom_icons(plan: &Plan, mut word: impl FnMut(&str)) -> bool {
-    let mut closed = true;
-    for (index, b) in plan.bindings.iter().enumerate() {
-        if b.is_prop(PropId::AtomFaces) {
-            closed &= !binding_matches(plan, index, b.expr, Part::Faces, &mut |s, part| {
-                if part == Part::Start {
-                    return true;
-                }
-                word(s);
-                false
-            });
-        }
-    }
-    closed
+/// Visit the complete names in an image binding, including the icons of
+/// inline atoms. Return whether an open source could match the prefix test.
+pub fn visit_image_source(
+    plan: &Plan,
+    binding: exact_plan::BindingsRow,
+    arm: Option<ArmsId>,
+    mut name: impl FnMut(&str),
+    prefix: impl Fn(&str) -> bool,
+) -> bool {
+    source_matches(
+        plan,
+        binding,
+        || arm,
+        false,
+        |text, part| {
+            if part == Part::Start {
+                return prefix(text);
+            }
+            name(text);
+            false
+        },
+    )
 }
 
-fn binding_matches(
+fn source_matches(
     plan: &Plan,
-    index: usize,
-    code: Code,
-    part: Part,
-    matches: &mut dyn FnMut(&str, Part) -> bool,
+    b: exact_plan::BindingsRow,
+    arm: impl FnOnce() -> Option<ArmsId>,
+    include_media: bool,
+    mut matches: impl FnMut(&str, Part) -> bool,
 ) -> bool {
-    let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
-    let arm = plan.nodes.iter().find(holds).and_then(|n| n.arm);
+    let faces = b.is_prop(PropId::AtomFaces);
+    let image = [
+        PropId::ImageSource,
+        PropId::Poster,
+        PropId::ImagePlaceholder,
+    ]
+    .iter()
+    .any(|&prop| b.is_prop(prop));
+    let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
+    if !(faces || image || media) {
+        return false;
+    }
+    let mut found = false;
+    if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
+        return found;
+    }
+    let part = if faces { Part::Faces } else { Part::Source };
     Sources {
         plan,
-        matches,
+        matches: &mut matches,
         seen: BTreeSet::new(),
     }
-    .can_match(code, arm, part)
+    .can_match(b.expr, arm(), part)
 }
 
 /// A host skips the spaces before a URL and ignores the case of its header.

@@ -281,21 +281,29 @@ struct Pictures {
     computed_tab: bool,
 }
 
+fn picture_path(source: &str) -> String {
+    source
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn local_prefix(start: &str) -> bool {
+    "assets/".starts_with(start) || start.starts_with("assets/")
+}
+
 fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
-    use exact_schema::PropId;
     let mut pictures = Pictures::default();
-    pictures.computed = !contract::closed_atom_icons(plan, |s| pictures.add(s));
-    for binding in plan.bindings.iter() {
-        if [
-            PropId::ImageSource,
-            PropId::ImagePlaceholder,
-            PropId::Poster,
-        ]
-        .iter()
-        .any(|&id| binding.is_prop(id))
-        {
-            let closed = exact_core_plan::closed_string_words(plan, &binding, |s| pictures.add(s));
-            pictures.computed |= !closed;
+    for node in plan.nodes.iter() {
+        for binding in exact_core_plan::node_bindings(plan, &node) {
+            pictures.computed |= contract::visit_image_source(
+                plan,
+                binding,
+                node.arm,
+                |s| pictures.add(&picture_path(s)),
+                |start| local_prefix(&picture_path(start)),
+            );
         }
     }
     pictures
@@ -304,28 +312,43 @@ fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
 fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
     use exact_core_plan::native_tables::bundled_tab_icon;
     let mut pictures = Pictures::default();
-    selection::visit_picture_icons(plan, true, |binding, tab| {
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |s| {
-            if !tab || bundled_tab_icon(s) {
-                pictures.add(s);
-            }
-        });
-        if tab {
-            pictures.computed_tab |= !closed;
+    selection::visit_menu_pictures(plan, |binding, arm| {
+        pictures.computed |= contract::visit_image_source(
+            plan,
+            binding,
+            arm,
+            |s| {
+                if !s.contains(['%', '\\']) && !s.split('/').any(|part| matches!(part, "" | ".")) {
+                    pictures.add(s);
+                }
+            },
+            local_prefix,
+        );
+    });
+    let mut cache = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    mounts.visit_native_tab_icons(|binding, arm, source| {
+        if let Some(path) = source {
+            pictures.add(path);
         } else {
-            pictures.computed |= !closed;
+            pictures.computed_tab |= contract::visit_image_source(
+                plan,
+                binding,
+                arm,
+                |s| {
+                    if bundled_tab_icon(s) {
+                        pictures.add(s);
+                    }
+                },
+                local_prefix,
+            );
         }
     });
     pictures
 }
 
 impl Pictures {
-    fn add(&mut self, source: &str) {
-        let path = source
-            .split('/')
-            .filter(|part| !matches!(*part, "" | "."))
-            .collect::<Vec<_>>()
-            .join("/");
+    fn add(&mut self, path: &str) {
         if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
             return;
         }
@@ -334,7 +357,7 @@ impl Pictures {
                 self.names.insert(format!("ExactImages/{path}{suffix}"));
             }
         }
-        self.names.insert(path);
+        self.names.insert(path.to_owned());
     }
 
     fn needed(&self) -> bool {

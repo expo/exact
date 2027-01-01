@@ -68,7 +68,17 @@ pub fn visit_native_tab_bars<const SELECT: u32>(
     mounts: &crate::Mounts<'_, SELECT>,
     photos: bool,
     include: impl Fn(NodesId) -> bool,
+    visit: impl FnMut(NodesId, bool),
+) {
+    tab_bars(mounts, photos, include, visit, |_, _, _, _| {});
+}
+
+fn tab_bars<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
+    photos: bool,
+    include: impl Fn(NodesId) -> bool,
     mut visit: impl FnMut(NodesId, bool),
+    mut icon: impl FnMut(NodesId, BindingsRow, Option<ArmsId>, Option<&str>),
 ) {
     use crate::native_tables::{bundled_tab_icon, remote_tab_icon};
     use crate::vocab::{NodeType, StyleId};
@@ -108,7 +118,8 @@ pub fn visit_native_tab_bars<const SELECT: u32>(
                 }
                 let (mut local, mut remote) = (false, false);
                 for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-                    mounts.visit_sources(id, b, |word| {
+                    mounts.visit_sources(id, b, image.arm, |binding, arm, word| {
+                        icon(bar, binding, arm, word);
                         local |=
                             word.is_none_or(|s| s.starts_with("symbol:") || bundled_tab_icon(s));
                         remote |= photos && word.is_none_or(remote_tab_icon);
@@ -131,6 +142,34 @@ pub fn visit_native_tab_bars<const SELECT: u32>(
 }
 
 impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
+    /// Only a list with enough eligible tabs becomes a native bar. Keep
+    /// its own component arguments when collecting the icons for publication.
+    pub fn visit_native_tab_icons(
+        &self,
+        mut visit: impl FnMut(BindingsRow, Option<ArmsId>, Option<&str>),
+    ) {
+        let mut bars = BTreeSet::new();
+        let mut icons = Vec::new();
+        tab_bars(
+            self,
+            true,
+            |_| true,
+            |bar, _| {
+                bars.insert(bar);
+            },
+            |bar, source, arm, word| {
+                if word.is_none_or(crate::native_tables::bundled_tab_icon) {
+                    icons.push((bar, source, arm, word.map(alloc::string::String::from)));
+                }
+            },
+        );
+        for (bar, source, arm, icon) in icons {
+            if bars.contains(&bar) {
+                visit(source, arm, icon.as_deref());
+            }
+        }
+    }
+
     fn nearest(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> Vec<NodesId> {
         self.ancestors_until(parent, arm, None, |_, _, _| true)
     }
@@ -142,12 +181,14 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
         &self,
         tab: NodesId,
         binding: BindingsRow,
-        mut visit: impl FnMut(Option<&str>),
+        arm: Option<ArmsId>,
+        mut visit: impl FnMut(BindingsRow, Option<ArmsId>, Option<&str>),
     ) {
         let p = self.plan;
         let mut seen = BTreeSet::new();
-        let mut pending = Vec::from([binding]);
-        while let Some(binding) = pending.pop() {
+        let mut pending = Vec::from([(binding.expr, arm)]);
+        while let Some((expr, arm)) = pending.pop() {
+            let binding = BindingsRow { expr, ..binding };
             let (mut props, mut closed) = (Vec::new(), false);
             if SELECT & crate::COMPONENTS != 0 {
                 let results = crate::code::results::<true>(p, binding.expr, |id| {
@@ -156,12 +197,13 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
                 });
                 closed = results.iter().all(Option::is_some);
                 let words = results.iter().flatten().filter_map(|v| v.as_str());
-                words.for_each(|s| visit(Some(s)));
+                words.for_each(|s| visit(binding, arm, Some(s)));
             }
             // The values of a state slot are known where the whole binding reads it.
-            closed = closed || props.is_empty() && closed_words(p, &binding, |s| visit(Some(s)));
+            closed = closed
+                || props.is_empty() && closed_words(p, &binding, |s| visit(binding, arm, Some(s)));
             if !closed {
-                visit(None);
+                visit(binding, arm, None);
             }
             for (id, (def, prop)) in props {
                 if !seen.insert(id) {
@@ -172,11 +214,8 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
                         continue;
                     }
                     match call.args.iter().nth(prop as usize) {
-                        Some(arg) => pending.push(BindingsRow {
-                            expr: p.arg(arg).expr,
-                            ..binding
-                        }),
-                        None => visit(None),
+                        Some(arg) => pending.push((p.arg(arg).expr, call.arm)),
+                        None => visit(binding, arm, None),
                     }
                 }
             }
