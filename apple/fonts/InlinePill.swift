@@ -27,9 +27,13 @@ final class InlinePill: NSObject {
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, in outer: NSObject?
   ) -> NSObject? {
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else { return outer }
-    let color = host.packedColour(p.background_light, p.background_dark)
+    let pair = platformPair(host, snapshot, id, false)
+    let color =
+      pair.map { host.dynamicColor($0.0, $0.1) }
+      ?? host.packedColour(p.background_light, p.background_dark)
+    let visible = pair.map { ($0.0 | $0.1) & 255 != 0 } ?? (color.cgColor.alpha > 0)
     let widths = [p.top, p.right, p.bottom, p.left].map { CGFloat(max(0, $0)) }
-    guard color.cgColor.alpha > 0 || widths.contains(where: { $0 > 0 }) else { return outer }
+    guard visible || widths.contains(where: { $0 > 0 }) else { return outer }
     let edges = [
       (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
       (p.left_light, p.left_dark),

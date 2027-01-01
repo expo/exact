@@ -51,3 +51,8 @@ extension SessionView {
     if !retired { refreshAllAppearances() }
   }
 }
+
+// A button keeps its title in the cell. Invalidating just the box leaves that title in place.
+@MainActor func needsCaptionRefresh(_ box: SceneBoxView) -> Bool {
+  (box as? SceneControlView)?.face != nil
+}

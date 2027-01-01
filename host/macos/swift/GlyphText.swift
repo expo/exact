@@ -246,6 +246,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
     guard draws, !decodedLines.isEmpty, host?.session != nil else { return }
     let dark = macAppearanceIsDark(drawing)
+    drawGlyphBackgrounds(self, ctx, dark)
     if selectedRange != nil || textMark.range != nil {
       ctx.saveGState()
       drawing.performAsCurrentDrawingAppearance {
@@ -415,3 +416,6 @@ extension MacGlyphTextView: MacReadingText {
 @inline(__always) private func drawnMacFont<T>(_: T, _: UInt32, _: UInt32) -> UnsafeRawPointer? {
   nil
 }
+
+@inline(__always) func syncGlyphBackgrounds<T, S>(_: T, _: SessionView, _: S, _: UInt32) {}
+@inline(__always) private func drawGlyphBackgrounds<T>(_: T, _: CGContext, _: Bool) {}

@@ -55,6 +55,8 @@ extension SessionView {
     let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour)
   {
     label.textColor = host.labelInk(ink)
+  } else if view is UIButton {
+    host.controlFace(id)
   } else {
     host.glyphTextFace(id)
   }

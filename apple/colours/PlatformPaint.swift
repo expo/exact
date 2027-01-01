@@ -20,3 +20,12 @@ private func paintRGBA(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -
   func byte(_ c: CGFloat) -> UInt32 { UInt32((min(max(c, 0), 1) * 255).rounded()) }
   return byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a)
 }
+
+// Resolve before comparing the title and subtitle or looking up a cached face.
+@MainActor func platformCaption(
+  _ host: SessionView, _ snapshot: Snapshot, _ ink: ExactSceneTextColour?
+) -> ExactSceneTextColour? {
+  guard var ink, let pair = platformPair(host, snapshot, ink.node, true) else { return ink }
+  (ink.light, ink.dark) = pair
+  return ink
+}

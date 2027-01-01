@@ -18,9 +18,11 @@ extension ExactMacAppDelegate {
       return (dark ? paint.background_dark : paint.background_light) >> 8
     }
     // The backing bitmap contains the glyphs. The layer paints the background separately.
-    func glyphInks(_ view: NSView) -> Set<UInt32> {
+    func pixels(_ view: NSView) -> [UInt32: Int] {
       view.updateLayer()
-      let image = view.layer!.contents as! CGImage
+      let layer = (view as? SceneTextView)?.trimInk ?? view.layer!
+      guard let contents = layer.contents else { return [:] }
+      let image = contents as! CGImage
       let (w, h) = (image.width, image.height)
       let context = CGContext(
         data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
@@ -28,10 +30,12 @@ extension ExactMacAppDelegate {
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
       context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
       let pixels = context.data!.assumingMemoryBound(to: UInt32.self)
-      var colours = Set<UInt32>()
-      for i in 0..<(w * h) {
+      var colours = [UInt32: Int]()
+      // In the symbol buttons, sample the title to the right of the star.
+      let start = (view as? MacButtonFace)?.cell.image == nil ? 0 : w / 2
+      for i in 0..<(w * h) where i % w >= start {
         let rgba = UInt32(bigEndian: pixels[i])
-        if rgba & 255 == 255 { colours.insert(rgba >> 8) }
+        if rgba & 255 == 255 { colours[rgba >> 8, default: 0] += 1 }
       }
       return colours
     }
@@ -39,29 +43,61 @@ extension ExactMacAppDelegate {
     func near(_ a: UInt32, _ b: UInt32) -> Bool {
       [0, 8, 16].allSatisfy { abs(Int(a >> $0 & 255) - Int(b >> $0 & 255)) <= 2 }
     }
+    func face(_ key: String) -> MacButtonFace {
+      (host.views[id(key)] as! SceneControlView).face!
+    }
     var mismatches = [String]()
+    var appearances: [NSAppearance.Name] = [
+      .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ]
     for swap in [false, true] {
       if swap {
+        appearances.reverse()
         guard host.performAccessiblePress(id("flip")) else { fatalError("press") }
       }
       let revision = host.snapshot!.header.revision
-      for name in [
-        NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua,
-        .accessibilityHighContrastDarkAqua,
-      ] {
+      for name in appearances {
         let appearance = NSAppearance(named: name)!
-        window.appearance = appearance
-        NotificationCenter.default.post(
-          name: NSColor.systemColorsDidChangeNotification, object: nil)
+        // The first check after the press must depend only on the new names.
+        if !swap || name != appearances.first {
+          window.appearance = appearance
+          NotificationCenter.default.post(
+            name: NSColor.systemColorsDidChangeNotification, object: nil)
+        }
         window.layoutIfNeeded()
         appearance.performAsCurrentDrawingAppearance {
           let dark = macAppearanceIsDark(appearance)
           let teal = rgb(.systemTeal)
           let orange = rgb(.systemOrange)
+          @MainActor func check(_ label: String, _ view: NSView, _ expected: [UInt32]) {
+            let bitmap = pixels(view)
+            for colour in expected {
+              let count = bitmap.filter { near($0.key, colour) }.values.reduce(0, +)
+              print(name.rawValue, swap, label, String(colour, radix: 16), count)
+              if count < 4 {
+                let most = bitmap.sorted { $0.value > $1.value }.prefix(5).map {
+                  String($0.key, radix: 16)
+                }
+                mismatches.append("\(label) \(name.rawValue) \(swap) \(most)")
+              }
+            }
+          }
+          let words = host.views[id("words")]!
+          check("words", words, swap ? [orange] : [teal, orange])
+          if swap && pixels(words).keys.contains(where: { near($0, teal) }) {
+            mismatches.append("old word background")
+          }
+          check("stack", face("stack"), [teal, orange])
+          check("accent", face("accentTitle"), [rgb(.controlAccentColor)])
+          for i in 0..<12 {
+            let button = face("style\(i)")
+            precondition(button.cell.image != nil)
+            check("style\(i)", button, [swap ? orange : teal])
+          }
           let direct = host.views[id("direct")]!
           if isMacGlyphTextView(direct) {
-            let title = glyphInks(direct)
-            let runs = glyphInks(host.views[id("runs")]!)
+            let title = pixels(direct).keys
+            let runs = pixels(host.views[id("runs")]!).keys
             let background = rgb(NSColor(cgColor: direct.layer!.backgroundColor!)!)
             if !title.contains(where: { near($0, teal) }) || background != orange {
               mismatches.append(
@@ -86,9 +122,13 @@ extension ExactMacAppDelegate {
     }
     let box = host.views[id("fill")] as! SceneBoxView
     // AppKit itself can mark the layer dirty. Only the session restores its paint.
+    let accent = face("accentTitle")
+    let original = accent.titleInk!.light
+    accent.titleInk!.light = 0
     box.paint!.background_light = 0
     NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
     precondition(box.paint!.background_light != 0)
+    precondition(accent.titleInk!.light == original && original != 0)
     host.retireWindow()
     box.paint!.background_light = 0
     NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
