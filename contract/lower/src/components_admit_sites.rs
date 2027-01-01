@@ -200,8 +200,9 @@ pub(crate) type Selection = (contract_syntax::Expanded, Vec<Component>);
 /// Whether at least half of the calls of the checked view are repeats. Only then are passes that
 /// share nodes worth the expansion of every place that has to follow them.
 pub(crate) fn mostly_repeats(ex: &contract_syntax::Expanded) -> bool {
-    let held = ex.instances.len();
-    let places: usize = (0..held).map(|at| ex.times(at)).sum();
+    // The first instance is the page itself.
+    let held = ex.instances.len() - 1;
+    let places: usize = (1..=held).map(|at| ex.times(at)).sum();
     ex.repeats && places >= 2 * held
 }
 
@@ -277,6 +278,42 @@ pub(crate) fn prune_elements(
     ex.decided_arms = false;
     ex.owning_arms = false;
     Some((ex, called))
+}
+
+#[test]
+fn half_of_the_calls_being_repeats_is_enough() {
+    for (others, shares) in [(0, true), (1, false)] {
+        let others = "      Leaf()\n".repeat(others);
+        let source = format!(
+            "component App
+  state n = 0
+  view
+    column
+      Three(n=n)
+        Leaf()
+{others}component Three(n: number)
+  slot
+  view
+    if n > 0
+      if n == 1
+        children
+      else
+        children
+    else
+      children
+component Leaf
+  view
+    text \"leaf\"
+"
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let none = BTreeSet::new();
+        let (checked, errors) =
+            contract_syntax::inline::expand_checked_selective(&file, true, &none, true);
+        assert!(errors.is_empty() && checked.repeats, "{errors:?}");
+        // Four calls with two repeats, then five.
+        assert_eq!(mostly_repeats(&checked), shares);
+    }
 }
 
 #[test]

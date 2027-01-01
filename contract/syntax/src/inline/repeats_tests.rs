@@ -107,6 +107,36 @@ fn places_that_repeat_a_fill_read_the_same_nodes() {
     }
 }
 
+/// `Both` draws its fill inside the fills of two `Two`s. The draw in the second holds the nodes
+/// of the one in the first, so a repeat of the second stands for instances older than itself.
+#[test]
+fn a_repeat_counts_the_instances_of_an_earlier_draw() {
+    let both = "component Both(b: bool)
+  slot
+  view
+    if b
+      Two(a=b)
+        children
+    else
+      Two(a=b)
+        children
+";
+    let source = page("      Both(b=true)\n        Count()\n") + both;
+    let [(copies, _), (shared, _)] = expand(&source);
+    assert!(shared.repeats);
+    let uses = |ex: &Expanded, name: &str| -> usize {
+        let instances = ex.instances.iter().enumerate();
+        let named = instances.filter(|(_, i)| i.component == name);
+        named.map(|(at, _)| ex.times(at)).sum()
+    };
+    for (name, count) in [("Both", 1), ("Two", 2), ("Count", 4)] {
+        assert_eq!(uses(&copies, name), count, "{name}");
+        assert_eq!(uses(&shared, name), count, "{name}");
+    }
+    let counts = shared.instances.iter().filter(|i| i.component == "Count");
+    assert_eq!(counts.count(), 1);
+}
+
 #[test]
 fn a_place_that_differs_for_the_fill_expands_it() {
     for view in [

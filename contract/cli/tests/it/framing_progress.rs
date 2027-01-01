@@ -505,6 +505,56 @@ component Row(label: string):
     assert!(five.1 > 200 && seven.1 > 3 * five.1, "{five:?} {seven:?}");
 }
 
+/// A compile that leaves out a constant arm takes the selection of the compile before it. A large
+/// one is freed before the warnings and made again.
+#[test]
+fn only_a_small_selection_stays_for_the_next_compile() {
+    // A `Tile` with a `role` is never shared, so its 200 lines stand in each place.
+    let lines = "      text name\n".repeat(200);
+    for (tiles, stays) in [(2, true), (90, false)] {
+        let calls = "      Tile(name=\"a\")\n".repeat(tiles);
+        let source = format!(
+            "component App:
+  view:
+    column:
+      Badge(label=\"one\")
+      Badge(label=\"two\")
+      Choice(on=false)
+{calls}component Badge(label: string):
+  view:
+    column:
+      text label
+      text label
+component Choice(on: bool):
+  view:
+    column role=\"group\" aria-label=\"choice\":
+      if on:
+        text \"On\"
+      else:
+        text \"Off\"
+component Tile(name: string):
+  view:
+    column role=\"group\" aria-label=name:
+{lines}"
+        );
+        let app = App::new();
+        app.write("app.contract", &source);
+        let output = contract(&app.0, &["build", "app.contract", "--target", "web"])
+            .args(["--json", "-o", "app.plan", "--progress"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let prune = records.iter().position(|r| r["phase"] == "prune").unwrap();
+        let (first, second) = records.split_at(prune);
+        let selects = |part: &[Value]| part.iter().filter(|r| r["phase"] == "select").count();
+        assert!(selects(first) > 0);
+        assert_eq!(selects(second) == 0, stays, "{tiles}: {second:?}");
+        let warnings = first.iter().find(|r| r["phase"] == "warnings").unwrap();
+        assert_eq!(warnings["kept"].as_u64() > Some(0), stays, "{warnings}");
+    }
+}
+
 #[test]
 fn progress_covers_the_output_of_an_entry() {
     let app = Folder::app(&[

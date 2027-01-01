@@ -821,7 +821,9 @@ fn lower_expanded<'a>(
     let prepared = selective.filter(|p| {
         !needs_chrome && !needs_a11y && !carried && reusable && retry.is_some() && p.keeps()
     });
-    let phase = progress::phase("warnings", || []);
+    let phase = progress::phase("warnings", || {
+        [("kept", prepared.as_ref().map_or(0, |p| p.nodes()))]
+    });
     let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG

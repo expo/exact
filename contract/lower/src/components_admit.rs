@@ -550,6 +550,10 @@ impl Prepared {
         keeps(&self.expanded)
     }
 
+    pub(crate) fn nodes(&self) -> usize {
+        Node::walk(&self.expanded.root.view).count()
+    }
+
     /// A shared body reads a parameter where the full expansion saw a literal.
     pub(crate) fn has_constant_condition(&self) -> bool {
         has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)

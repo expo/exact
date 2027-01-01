@@ -12,7 +12,6 @@ use super::{arms::Places, Ctx, Expanded, Gate, Owner};
 use crate::{Node, Span};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ops::Range;
 use std::rc::Rc;
 
 /// The draws of one call's fill, by the slot's name.
@@ -42,9 +41,9 @@ pub(super) struct Drawn {
     tags: u32,
     names: u32,
     sites: usize,
-    instances: Range<usize>,
-    /// How often each of these instances stands in this draw.
-    times: Vec<usize>,
+    /// How often each instance stands in this draw. A fill drawn in it can hold the nodes, and so
+    /// the instances, of a draw before it.
+    times: Vec<(usize, usize)>,
     /// [`Expanded::use_parents`] of the calls that these nodes retain.
     use_parents: Vec<u32>,
     copies: BTreeMap<Span, usize>,
@@ -59,6 +58,8 @@ pub(super) struct Drawing {
     sites: usize,
     /// The first instance that this draw makes.
     instance: usize,
+    /// How often this draw repeats each instance before that one.
+    older: BTreeMap<usize, usize>,
     /// The first call that it retains.
     call: usize,
     /// How many copies of each fill another such draw would add.
@@ -175,11 +176,11 @@ impl Ctx<'_> {
         self.next_tag += drawn.tags;
         *self.counter += drawn.names;
         self.times.resize(self.instances.len(), 1);
-        for (times, more) in self.times[drawn.instances.clone()]
-            .iter_mut()
-            .zip(&drawn.times)
-        {
-            *times += more;
+        for &(at, more) in &drawn.times {
+            self.times[at] += more;
+            for draw in self.drawing.iter_mut().filter(|draw| at < draw.instance) {
+                *draw.older.entry(at).or_default() += more;
+            }
         }
         self.use_parents.extend_from_slice(&drawn.use_parents);
         out.extend_from_slice(&drawn.nodes);
@@ -195,6 +196,7 @@ impl Ctx<'_> {
             names: *self.counter,
             sites: self.sites,
             instance: self.instances.len(),
+            older: BTreeMap::new(),
             call: self.use_parents.len(),
             copies: BTreeMap::new(),
         };
@@ -208,8 +210,8 @@ impl Ctx<'_> {
         if self.copies.over || draw.work != self.work() {
             return None;
         }
-        let instances = draw.instance..self.instances.len();
         self.times.resize(self.instances.len(), 1);
+        let own = (draw.instance..self.instances.len()).map(|at| (at, self.times[at]));
         Some(Rc::new(Drawn {
             place: draw.place,
             paths: RefCell::new(vec![self.path_of_arms()]),
@@ -218,8 +220,7 @@ impl Ctx<'_> {
             tags: self.next_tag - draw.tags,
             names: *self.counter - draw.names,
             sites: self.sites - draw.sites,
-            times: self.times[instances.clone()].to_vec(),
-            instances,
+            times: draw.older.into_iter().chain(own).collect(),
             use_parents: self.use_parents[draw.call..].to_vec(),
             copies: draw.copies,
         }))
