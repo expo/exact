@@ -29,7 +29,13 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
+    let mut seen = errors.len();
     'request: for (resource, r) in root.resources.iter().enumerate() {
+        // A second source follows the first one and has its gate, so one refusal stands for both.
+        let refused = errors.len() > std::mem::replace(&mut seen, errors.len());
+        if refused && r.name.contains("@else") {
+            continue;
+        }
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
@@ -101,6 +107,7 @@ pub(in crate::inline) fn visit_inputs(
 /// `refresh all` names a resource that each visit of a route's screen has for itself.
 pub(in crate::inline) fn shared_refreshes(
     body: &[crate::Stmt],
+    resources: &[crate::ast::ResourceDecl],
     visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
     errors: &mut Vec<super::SyntaxError>,
 ) {
@@ -111,7 +118,7 @@ pub(in crate::inline) fn shared_refreshes(
                 all: true,
                 span,
                 ..
-            } if !visits.contains_key(target) => {
+            } if !visits.contains_key(target) && resources.iter().any(|r| r.name == *target) => {
                 let name = target.split('#').next().unwrap();
                 errors.push(super::SyntaxError {
                     id: "syntax-refresh-all",
@@ -125,7 +132,7 @@ pub(in crate::inline) fn shared_refreshes(
             _ => {}
         }
         for block in stmt.blocks() {
-            shared_refreshes(block, visits, errors);
+            shared_refreshes(block, resources, visits, errors);
         }
     }
 }

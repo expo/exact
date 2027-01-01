@@ -116,6 +116,9 @@ component Detail:
       button "Retry" press=repeat testId=\`retry-\${visitId}\`
       button "Again"`)
     .replace('  action toggle:', '  action repeat:\n    retry hits\n  action toggle:');
+  const seconded = text => linked(text)
+    .replace('source lookup', 'source standby() -> string:\n  url "https://requests.example/hits?q=standby"\n\nsource lookup')
+    .replace('lookup(term) when ready as shape string', 'lookup(term) when ready as shape string else standby()');
   // The same screen with a source in TypeScript, which never answers the second token.
   const script = variant('status-script', text => token(text)
     .replace(/source lookup[^]*?\n\n/, ''));
@@ -150,6 +153,7 @@ component Home:
     'status-pages-context': variant('status-pages-context', text => pages(token(text))),
     'status-peers': variant('status-peers', peers), 'status-chained': variant('status-chained', chained),
     'status-linked': variant('status-linked', linked),
+    'status-seconded': variant('status-seconded', seconded),
     'status-script': script, 'status-message': variant('status-message', message),
   });
   for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
@@ -554,6 +558,35 @@ each('status-linked', '/search?q=one', 'a request reads the status of an earlier
   await until(() => app.terms().length >= 11);
   await settle(app.page);
   expect(app.terms().slice(8)).toEqual(['second', 'one', 'second']);
+});
+each('status-seconded', '/search?q=one', 'a request waits for the first source of its own visit', async app => {
+  const asked = ['one', 'standby'];
+  const asks = async (...terms) => {
+    asked.push(...terms);
+    await until(() => app.terms().length >= asked.length);
+    await settle(app.page);
+    expect(app.terms().toSorted()).toEqual(asked.toSorted());
+  };
+  const answer = (term, text) => app.answer(app.terms().lastIndexOf(term), text);
+  await asks();
+  await app.click('push-1');
+  await asks('second', 'standby');
+  // The second source's answer shows, and ends no wait.
+  await answer('standby', 'Cached');
+  await app.text('hits-2', 'Cached');
+  await asks();
+  await answer('second', 'B');
+  await asks('detail second');
+  await answer('detail second', 'More');
+  await app.text('detail-2', 'More');
+  await answer('one', 'A');
+  await asks('detail one');
+  await app.click('again-2');
+  await asks('second');
+  await answer('second', 'B');
+  await asks('detail second');
+  await app.click('all-2');
+  await asks('one', 'second');
 });
 each('status-message', '/search?q=one', 'a page reads why its own request failed', async app => {
   await app.asks('one');

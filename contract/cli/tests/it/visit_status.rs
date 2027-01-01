@@ -64,6 +64,16 @@ fn a_screen_cannot_name_another_visit() {
     assert!(contract::compile(&screen).is_err());
 }
 
+/// The same screen with a second source for `hits`, whose status is that of the first source.
+fn seconded(source: &str) -> String {
+    source
+        .replace("as shape string\n", "as shape string else standby()\n")
+        .replace(
+            "routes nav",
+            "source standby() -> string:\n  url \"https://notes.example/standby\"\n\nroutes nav",
+        )
+}
+
 /// [`SCREEN`] with a second request, `next`, that reads the first one.
 fn chained(next: &str) -> String {
     SCREEN
@@ -92,6 +102,7 @@ fn a_request_of_a_screen_reads_the_status_of_an_earlier_one() {
         ),
     ] {
         assert_eq!(slots(&chained(next)), declared, "{next}");
+        assert_eq!(slots(&seconded(&chained(next))), declared, "{next}");
     }
 }
 
@@ -121,8 +132,10 @@ fn only_a_screen_asks_for_all_its_visits() {
             )
             .replace("text hits", "text hits\n      button \"Again\" press=again")
     };
-    assert_eq!(slots(&action("refresh hits")), [VisitStatus::Asks]);
-    assert_eq!(slots(&action("refresh all hits")), []);
+    for second in [str::to_owned, seconded] {
+        assert_eq!(slots(&second(&action("refresh hits"))), [VisitStatus::Asks]);
+        assert_eq!(slots(&second(&action("refresh all hits"))), []);
+    }
     assert_eq!(
         slots(&action("retry hits")),
         [VisitStatus::Asks, VisitStatus::Failed]
@@ -143,4 +156,12 @@ component App:
 "#;
     let refused = contract::compile(root).unwrap_err().to_string();
     assert!(refused.contains("Write `refresh hits`"), "{refused}");
+    // What is no resource gets the message of `refresh`, as `refresh` of it does not work either.
+    for name in ["word", "missing"] {
+        let app = root
+            .replace("  resource", "  state word = \"\"\n  resource")
+            .replace("refresh all hits", &format!("refresh all {name}"));
+        let refused = contract::compile(&app).unwrap_err();
+        assert_eq!(refused.id, "type-refresh-not-resource", "{refused}");
+    }
 }

@@ -82,3 +82,48 @@ fn asked(plan: &Plan, row: &exact_plan::ResourcesRow) -> String {
         "r.signature".into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::regressions_tests::fixture;
+
+    /// The page takes the visit from the store itself, so its script holds no variable for it.
+    #[test]
+    fn asking_for_one_visit_adds_no_state_to_the_page() {
+        let states = |refresh: &str| {
+            let (_temp, mut request) = fixture(&format!(
+                r#"source lookup(term: string) -> string:
+  url "https://notes.example/search?q={{term}}"
+
+routes nav:
+  search "/" ?q: string = "" Search
+
+component App:
+  view:
+    main:
+      outlet
+
+component Search:
+  props:
+    q: string
+  state draft = ""
+  resource hits = lookup(q) as shape string
+  action again:
+    {refresh} hits
+  view:
+    column:
+      input bind=draft aria-label="Draft"
+      text hits
+      button "Again" press=again
+"#
+            ));
+            request.development = false;
+            let site = crate::prepare(&request).unwrap();
+            let page = String::from_utf8(site.files["index.html"].to_vec()).unwrap();
+            assert!(page.contains("forced.add("), "{page}");
+            let held = page.split("const read=()=>[").nth(1).unwrap();
+            held.split(']').next().unwrap().to_owned()
+        };
+        assert_eq!(states("refresh"), states("refresh all"));
+    }
+}
