@@ -7,7 +7,7 @@ fn clear_sheet_titles(selected: &SelectedPlan) -> bool {
     selected.nav_chrome
         && selected.native_hints
         && selected.clear_bars
-        && selected.scene_admission
+        && selected.document_head
         && route_toolbars(selected)
 }
 

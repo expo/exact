@@ -497,11 +497,12 @@ selection_flags! {
             || selection::native_property(plan, &[PropId::Popover])),
         native_hints: true,
         native_events: true,
-        scene_admission: true [hint] => "macosHasSceneAdmission" from selection::native(plan, "Head")
+        document_head: true from selection::native(plan, "Head"),
+        scene_admission: true [hint] => "macosHasSceneAdmission" derived(base.document_head
             || selection::landmarks(plan)
             || selection::colour_scopes(plan)
             || has_style(plan, StyleId::FontSmoothing)
-            || exact_core_link::plan_uses_set_scheme(plan),
+            || exact_core_link::plan_uses_set_scheme(plan)),
         caret_color: true derived(base.field && has_style(plan, StyleId::CaretColor)),
         appearance: true from selection::appearance(plan),
         visual_effects: true [hint] => "macosHasVisualEffects" from selection::visual_effects(plan),

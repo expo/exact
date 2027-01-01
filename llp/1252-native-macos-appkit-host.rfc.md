@@ -1059,10 +1059,15 @@ In a window that reserves space for the buttons with `hiddenTitle`, a clear
 bar with a text heading shows the native title. Leave the title hidden for
 a wordmark, a tab list or a page without a heading. Release the heading
 before a returning wordmark saves the window title. Set visibility after
-the wordmark has restored its settings. When a sheet names the document,
-read the title of the visit beneath it for the parent window. Keep the same
-toolbar and content inset. Check a push, a title change, a sheet and Back with a
-second window open in `clear_toolbar_shows_the_detail_title`.
+the wordmark has restored its settings. Keep the same toolbar and content
+inset. Check a push, a title change, a sheet and Back with a second window
+open in `clear_toolbar_shows_the_detail_title`.
+
+When a sheet covers a clear bar, the parent window takes the presenting
+page’s document title, then the app’s title from `head`, then the heading.
+Only link this document lookup for an app with `head`, clear bars and route
+sheets. Check the app title, a loaded and a broken wordmark, tabs and a
+header without a heading in `clear_toolbar_respects_the_document_and_title_items`.
 
 #### Back in a native header
 

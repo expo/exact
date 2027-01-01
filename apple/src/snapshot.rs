@@ -966,6 +966,21 @@ pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut us
     title.map_or(ptr::null(), str::as_ptr)
 }
 
+/// # Safety
+/// Consumer and count are live. The title is borrowed until apply. Null means absent.
+#[cfg(exact_scene_admission)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_presenter_title(
+    raw: *const c_void,
+    page: u32,
+    count: *mut usize,
+) -> *const u8 {
+    let h = &*raw.cast::<Held>();
+    let title = h.scene.presenter_title(page, || h.ensure_all());
+    *count = title.map_or(0, str::len);
+    title.map_or(ptr::null(), str::as_ptr)
+}
+
 #[cfg(not(exact_text_root))]
 #[test]
 fn reading_orders_survive_moves_but_follow_inert_nodes_and_roots() {

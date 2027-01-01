@@ -295,6 +295,17 @@ fn clear_toolbar_shows_the_detail_title() {
 }
 
 #[test]
+#[ignore = "checks which clear pages show the window title in AppKit"]
+fn clear_toolbar_respects_the_document_and_title_items() {
+    exercise_list_fixture(
+        false,
+        "Title",
+        include_str!("title.contract"),
+        include_str!("TitleWindow.swift"),
+    );
+}
+
+#[test]
 fn only_a_possible_clear_bar_links_the_window_appearance() {
     let config = exact_macos::MacosAppConfig::defaults_for("Paper");
     for (bar, linked) in [
@@ -309,17 +320,25 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         let (_, swift) = exact_macos::build::emit_links(&selected);
         assert_eq!(swift.contains("applyClearToolbar"), linked, "{bar}");
         assert_eq!(
-            swift.contains("exact_snapshot_visit_titles"),
+            swift.contains("exact_snapshot_presenter_title"),
             linked,
             "{bar}"
         );
     }
     let source = include_str!("paper.contract").replace("      head title=\"Notes\"\n", "");
-    let plan = contract::compile(&source).unwrap();
-    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
-    let (_, swift) = exact_macos::build::emit_links(&selected);
-    assert!(swift.contains("applyClearToolbar"));
-    assert!(!swift.contains("exact_snapshot_visit_titles"));
+    for smoothing in ["", r#" -webkit-font-smoothing="auto""#] {
+        let page = source.replace(
+            "testId=\"scroll\"",
+            &format!("testId=\"scroll\"{smoothing}"),
+        );
+        let plan = contract::compile(&page).unwrap();
+        let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.scene_admission, !smoothing.is_empty());
+        let (_, swift) = exact_macos::build::emit_links(&selected);
+        assert!(swift.contains("applyClearToolbar"));
+        assert!(!swift.contains("macClearToolbarTitle"));
+        assert!(!swift.contains("exact_snapshot_presenter_title"));
+    }
 }
 
 #[test]
