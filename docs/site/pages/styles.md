@@ -426,6 +426,17 @@ component App:
 
 Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
 
+With `box-sizing="border-box"`, the minimum height includes the padding and border. On all four sides, percentage padding uses the width of the containing block. For a grid item, that width is the width of its grid area.
+
+```contract
+component App:
+  view:
+    view width=120:
+      text "a\nb\nc\nd" white-space="pre-wrap" line-height=1 font-size=24 text-fit="shrink 75%" min-height=96 box-sizing="border-box" padding="10% 0"
+```
+
+The 12 points of padding above and below leave 72 points for four lines. Each line fits at 18 points. If the parent is 180 points wide, each edge takes 18 points. The text stays at its 18-point limit and the box grows to 108 points.
+
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
@@ -1075,7 +1086,7 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
-The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
+Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
 `text-underline-offset` moves an underline away from the letters. It takes a length, a percentage of the font size, or a calculation of both, such as `max(2px, 10%)`. A negative one moves the line up:
 
@@ -1086,11 +1097,11 @@ component Terms:
       text "Read the terms" font-size=20 line-height=1.6 text-decoration="underline #245c46" text-underline-offset="4px"
 ```
 
-The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web, iOS, macOS and Android draw the offset on each line when text wraps. `exact check` refuses it on Linux and Windows. Omit it there, and the line stays where the font puts it.
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. All hosts draw the offset on each line when text wraps.
 
 Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
-On iOS, macOS and Android each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On the three native hosts, `exact check` refuses an offset that reads `env()`.
+On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 
@@ -1442,6 +1453,21 @@ component App:
 `align-self="center"` centers a child of a `column` or a grid. A `scroll` and a `view` are `display: block`, where [CSS gives `align-self` no effect](https://www.w3.org/TR/css-align-3/#align-self-property), so the box stays at the start. `exact check` warns about that with `lower-align-self-on-block`.
 
 ## Calculated sizes, padding and offsets
+
+Most styles that take a number can read one that changes. Write the state or the calculation in its place:
+
+```contract
+component App:
+  state level = 1
+  action fade:
+    level = level / 2
+  view:
+    column gap=12:
+      button "Fade" press=fade
+      text "Hello" opacity=level letter-spacing=(level * 2)
+```
+
+On the web, a number that the style refuses as a literal, such as a negative `padding-top` or a fraction for `z-index`, undoes the action that set it. The last valid style stays.
 
 `space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 

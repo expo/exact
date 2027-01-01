@@ -67,7 +67,7 @@ impl Parser<'_> {
                     }
                 }
                 self.expect_punct("]")?;
-                Expr::List(items, span)
+                Expr::List(items.into(), span)
             }
             TokenKind::Str(_) => self.primary()?,
             TokenKind::Ident(word) if matches!(word.as_ref(), "true" | "false" | "none") => {
@@ -475,7 +475,7 @@ impl Parser<'_> {
         // (@ref LLP 1116.015 D2).
         Ok(if field == "length" {
             self.methods.push((field.clone(), span, self.in_block));
-            Expr::Call(field, vec![e], span)
+            Expr::Call(field, vec![e].into(), span)
         } else {
             Expr::Member(Box::new(e), field, span)
         })
@@ -489,7 +489,7 @@ impl Parser<'_> {
         self.built(below.max(self.last), span)?;
         Ok(Expr::RecordUpdate {
             base: Box::new(base),
-            fields,
+            fields: fields.into(),
             span,
         })
     }
@@ -512,7 +512,7 @@ impl Parser<'_> {
         Ok(Expr::EnumVariant {
             enum_name,
             variant,
-            args,
+            args: args.into(),
             span,
         })
     }
@@ -523,7 +523,7 @@ impl Parser<'_> {
         self.bump();
         let args = self.call_args()?;
         self.built(below.max(self.last), span)?;
-        Ok(Expr::Call(name, args, span))
+        Ok(Expr::Call(name, args.into(), span))
     }
 
     #[inline(never)]
@@ -534,7 +534,7 @@ impl Parser<'_> {
         args.insert(0, subject);
         self.built(below.max(self.last), span)?;
         self.methods.push((name.clone(), span, self.in_block));
-        Ok(Expr::Call(name, args, span))
+        Ok(Expr::Call(name, args.into(), span))
     }
 
     #[inline(never)]
@@ -563,7 +563,7 @@ impl Parser<'_> {
         }
         self.bump();
         self.built(below.max(self.last), span)?;
-        Ok(Expr::Call(ARRAY_FROM_LENGTH.into(), args, span))
+        Ok(Expr::Call(ARRAY_FROM_LENGTH.into(), args.into(), span))
     }
 
     #[inline(never)]
@@ -678,7 +678,7 @@ impl Parser<'_> {
             );
         }
         self.built(deepest, span)?;
-        Ok(Expr::List(items, span))
+        Ok(Expr::List(items.into(), span))
     }
 
     /// Parse `{ field: expr, ... }` for postfix record updates (`LLP 1249` D1).
@@ -856,7 +856,7 @@ impl Parser<'_> {
             ));
         }
         self.built(self.last, span)?;
-        Ok(Expr::Call(name, args, span))
+        Ok(Expr::Call(name, args.into(), span))
     }
 
     /// Whether an arrow function starts here: `x =>`, `() =>`, `(x) =>` or
