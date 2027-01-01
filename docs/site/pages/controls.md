@@ -1205,9 +1205,9 @@ For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. 
 
 With this row structure, Home and End reach the first and last available choices. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
 
-For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. Each letter checks at most 4,096 rows and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
+For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
 
-On Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. Use one virtualized list in the group, without sections.
+On Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. Use one virtualized list in the group, without sections. The search for nested items can check the whole list. It also handles a second letter that arrives before the window shows the first match.
 
 ```contract
 component App:
