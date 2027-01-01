@@ -1008,9 +1008,15 @@ let answer = request::render_interactive(&server, target, limits, fetch);
 ```
 
 The server tries `de-AT`, then `de`, then `en`, and falls back to the base table.
+The browser starts in the language the server selected. Without a picker,
+the base table keeps the document language set by `app.json`.
+
 A path alone uses the base table on the server and leaves the choice to the browser.
-Publish the server and its static files together. The browser starts with the
-language the server selected and accepts only the translations of that build.
+If the browser chooses another language, the page hides the base text until the
+translation arrives. Otherwise the answer stays visible while the file loads.
+
+Publish the server and its static files together. The browser accepts only
+translations from the build that produced the page.
 If the opening translation file is missing or belongs to a different build,
 the page keeps its server-rendered text visible. Reload to try the current build.
 

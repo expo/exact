@@ -192,6 +192,11 @@ fn an_unchanged_language_sends_no_body_on_reload() {
     let (code, headers, text) = read(&header);
     assert_eq!((code, text.as_str()), (304, ""));
     assert!(!headers.contains("Content-Length:"));
+    let repeated = format!("{header}If-None-Match: \"older\"\r\n");
+    for headers in [&header, &repeated] {
+        let (code, _, text) = request(&server, "GET", "/exact-texts/de.json?v=1", headers);
+        assert_eq!((code, text.as_str()), (304, ""), "{headers}");
+    }
     fs::write(path, "other").unwrap();
     let (code, _, text) = read(&header);
     assert_eq!((code, text.as_str()), (200, "other"));

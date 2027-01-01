@@ -258,3 +258,18 @@ fn deferred_request_regions_keep_their_base_in_the_script_only() {
     assert_eq!(names(&files), BTreeSet::from(["de.json"]));
     assert!(!files["exact-texts/de.json"].contains("EN v2 1 "));
 }
+
+#[test]
+fn a_linked_site_prepares_only_sparse_whole_language_files() {
+    let (_temp, request) = app(&source("build"), &english(" and some more words"));
+    let (compiled, _) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let mut census = crate::census::Census::default();
+    census.tx_split = true;
+    assert!(super::heavy(&plan));
+    let mut files = BTreeMap::new();
+    crate::texts::assets(&plan, &census, &mut files);
+    let german: Value = serde_json::from_slice(&files["exact-texts/de.json"]).unwrap();
+    assert!(german.get("v2.1").is_none());
+    assert!(!files.contains_key("exact-texts/en.json"));
+}

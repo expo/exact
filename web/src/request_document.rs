@@ -195,7 +195,7 @@ impl Shell {
             .map_err(Answer::refused)?;
         let [title, images, metadata, markup, scripts] = &self.parts;
         let localized;
-        let title = if let Some(tag) = language {
+        let title = if let Some(tag) = non_base_language(settled.plan(), language) {
             let dir = pick(settled.plan().direction_in(tag) == "rtl", r#" dir="rtl""#);
             let (_, rest) = title
                 .split_once("><head>")

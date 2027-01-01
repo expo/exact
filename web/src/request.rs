@@ -199,6 +199,16 @@ fn compile(
     Ok(*prepared.server.expect("request preparation selected"))
 }
 
+// The published head already has the base direction and the manifest's
+// language override, if the page allows one. Keep the table tag for activation.
+fn non_base_language<'a>(plan: &exact_plan::Plan, language: Option<&'a str>) -> Option<&'a str> {
+    language.filter(|&tag| {
+        plan.locales
+            .first()
+            .is_some_and(|base| plan.str(base.name) != tag)
+    })
+}
+
 /// The encoded path and query, with the reader's language tags in preference order.
 /// A path alone uses the app's base table.
 pub struct Target<'a> {
@@ -629,7 +639,7 @@ impl Server {
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.pages.title,
-            language.map_or_else(
+            non_base_language(&source, language).map_or_else(
                 || crate::texts::document(&source, self.lang.as_deref()),
                 |tag| (tag, source.direction_in(tag) == "rtl"),
             ),

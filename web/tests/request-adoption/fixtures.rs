@@ -5,10 +5,15 @@ use std::{fs, path::Path};
 /// Both views must repay the transactional loader.
 pub(super) fn linked() -> String {
     let prices = "        text item.price.toString()\n".repeat(50);
-    super::split().replace(
-        "        text item.name",
-        &format!("{prices}        text item.name"),
-    )
+    super::split()
+        .replace(
+            r#"        text "Offer 0""#,
+            r#"        text t("label") testId="label""#,
+        )
+        .replace(
+            "        text item.name",
+            &format!("{prices}        text item.name"),
+        )
 }
 
 pub(super) fn translate(app: &Path, source: &str) -> String {

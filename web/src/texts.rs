@@ -212,7 +212,7 @@ pub(crate) fn separate(plan: &Plan, census: &Census) -> bool {
         && if census.development {
             census.dev_previews
         } else {
-            crate::view_texts::heavy(plan) && (!plan.facts.tx_split || requested(plan))
+            crate::view_texts::heavy(plan) && (!census.tx_split || requested(plan))
         }
 }
 
@@ -229,7 +229,13 @@ pub(crate) fn opening_choice(plan: &Plan, census: &Census) -> Result<String, Str
         choice = format!("of((()=>{{try{{return sessionStorage.getItem({key})??localStorage.getItem({key})}}catch{{}}}})())");
     }
     if requested(plan) {
-        choice = format!("document.querySelector('script[data-exact-answers][data-exact-plan=\"{}\"]')?.dataset.exactLanguage??{choice}", crate::web_keep::plan_digest12(plan));
+        // A path-only answer has base markup. Show it during the fetch only
+        // when the browser also chose the base table.
+        let base = quote(plan.str(plan.locales[0].name));
+        let digest = crate::web_keep::plan_digest12(plan);
+        choice = format!(
+            r#"(()=>{{const a=document.querySelector('script[data-exact-answers][data-exact-plan="{digest}"]'),l=a?.dataset.exactLanguage??{choice};if(a&&l==={base})document.querySelector('style[data-exact-texts]')?.remove();return l}})()"#
+        );
     }
     Ok(choice)
 }

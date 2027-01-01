@@ -766,6 +766,9 @@ pub(crate) fn script(
         && !sheet
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
+        // Only a routed, unsplit cold patch can compare the markup again after a
+        // different language loads. Other pages need the ordinary first patch.
+        && (routed && !plan.facts.tx_split || !crate::texts::separate(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
     let cold_patch = cold_rows
         && cold_writer

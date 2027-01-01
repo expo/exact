@@ -906,7 +906,11 @@ fn parse_request(
             allow_range &= range.is_none();
             range = Some(val.to_owned());
         } else if k.eq_ignore_ascii_case("if-none-match") {
-            if_none_match = Some(val.to_owned());
+            let tags = if_none_match.get_or_insert_with(String::new);
+            if !tags.is_empty() {
+                tags.push(',');
+            }
+            tags.push_str(val);
         } else if k.eq_ignore_ascii_case("if-range") {
             allow_range = false;
         }

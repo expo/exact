@@ -79,7 +79,7 @@ async function publish(name, form, { edit, renamed, contract = source(form, rena
   if (form === 'whole') {
     const files = JSON.parse(text).result.files.map(row => row.file);
     expect(files.filter(name => name.endsWith('.js'))).toHaveLength(1);
-  } else expect(JSON.parse(text).result.route_loading.separate).toEqual(expect.arrayContaining(views.map(v => 'v' + v)));
+  } else if (forms.includes(form)) expect(JSON.parse(text).result.route_loading.separate).toEqual(expect.arrayContaining(views.map(v => 'v' + v)));
   return staticPublication(out);
 }
 
@@ -87,6 +87,15 @@ beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'exact-view-texts-'));
   const whole = source('client').replace('derive page = top(nav).name', 'state page = "v1"')
     .replace(/^  v[2-7] .*\n/gm, '').replace(/^        link .*\n/gm, '');
+  const plain = `component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column:
+      button press=more aria-label=t("menu_1") testId="more":
+        text t("menu_0")
+${views.map(v => lines.map(i => `      text t("v${v}_${i}"${i ? '' : ', count=count.toString()'})\n`).join('')).join('')}`;
   const rename = table => {
     for (const i of lines) table['new_v3_' + i] = table['v3_' + i].replace('v3', 'new v3');
     for (const i of lines) delete table['v3_' + i];
@@ -94,6 +103,7 @@ beforeAll(async () => {
   const correct = table => { table.v3_1 += ' corrected'; };
   await Promise.all([
     Promise.all(engines.map(engine => suiteBrowser(engine))).then(all => { browsers = all; }),
+    publish('plain-now', 'plain', { contract: plain }).then(site => { sites['plain now'] = site; }),
     publish('whole-now', 'whole', { contract: whole }).then(site => { sites['whole now'] = site; }),
     publish('live-now', 'client', { contract: live }).then(site => { sites['live now'] = site; }),
     ...forms.flatMap(form => [
@@ -364,3 +374,13 @@ test('a shell keeps its published label when the opening file is gone', () =>
     expect(await page.getByTestId('view').isVisible()).toBe(true);
     await shows('en', 1);
   }), 60000);
+
+test('a page without routes redraws the opening text in the browser language', () =>
+  each('plain', 'de', async ({ page, origin, asked }) => {
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    expect(asked).toContain('/exact-texts/de.json');
+    expect(await page.locator('html').getAttribute('lang')).toBe('de');
+    const button = page.getByTestId('more');
+    expect(await button.innerText()).toBe(word('de', 'menu 0'));
+    expect(await button.getAttribute('aria-label')).toBe(word('de', 'menu 1'));
+  }), 30000);

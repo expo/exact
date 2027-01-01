@@ -890,3 +890,27 @@ test('a path-only answer stays visible on a language version mismatch', () => vi
   assert.ok(await page.getByTestId('label').isVisible());
   assert.deepEqual(asked, ['/exact-texts/en.json']);
 }, {session: 'words', page: 'bare', seed: text => text.startsWith('{') ? '{}' : text}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  for (const tag of ['en', 'de']) {
+    test(session + ' shows a path-only answer during a language fetch only if it matches ' + tag, () => visit(async page => {
+      await page.waitForFunction(() => window.waiting);
+      assert.equal(await page.getByTestId('label').isVisible(), tag === 'en');
+    }, {session, page: 'bare', setup: context => context.addInitScript(tag => {
+      Object.defineProperty(navigator, 'languages', {value: [tag]});
+      const fetch = window.fetch;
+      window.fetch = (...args) => {
+        if (!String(args[0]).startsWith('/exact-texts/')) return fetch(...args);
+        window.waiting = true;
+        return new Promise(() => {});
+      };
+    }, tag)}), 30000);
+  }
+}
+
+test('a linked home page adopts the browser language', () => visit(async page => {
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+  assert.equal(await page.getByTestId('label').innerText(), 'Deutscher Text');
+}, {session: 'linked-words', address: '/', setup: context => context.addInitScript(() => {
+  Object.defineProperty(navigator, 'languages', {value: ['de']});
+})}), 30000);
