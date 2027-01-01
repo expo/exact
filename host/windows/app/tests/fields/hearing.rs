@@ -28,6 +28,13 @@ impl Window {
         self.deliver(message);
     }
 
+    /// The key that the editor left and no action has heard.
+    fn unheard(&mut self, name: &'static str, held: Held) {
+        let field = self.active().face.field;
+        let message = self.display.targets().field_key(field, name, held, false);
+        self.deliver(message);
+    }
+
     fn log(&mut self) -> String {
         self.send(Input::Expose);
         let log = self.display.host.text("log").unwrap_or_default();
@@ -132,11 +139,8 @@ fn a_key_that_the_field_leaves_is_not_heard_again() {
     assert_eq!(window.display.host.focus(), Some(secret));
 }
 
-/// The hint opens while the window waits for the page.
-#[test]
-fn an_escape_that_the_page_heard_closes_a_hint_before_the_dialog() {
-    let mut window = Window::open(
-        r#"component App:
+/// A dialog whose field is inside a `keycapture`, beside a button with a hint.
+const HINT: &str = r#"component App:
   state log = ""
   action capture(k: string):
     log = `${log}${k} `
@@ -150,28 +154,72 @@ fn an_escape_that_the_page_heard_closes_a_hint_before_the_dialog() {
         input testId="note" aria-label="Note" width=200 height=32
         button "Inside" testId="inside" height=32 press=act interestfor="tip"
         text "About" id="tip" popover="hint"
-"#,
-    );
-    let hint = |window: &mut Window, seconds| {
+"#;
+
+impl Window {
+    /// The page of [`HINT`] with the focus in its dialog's field.
+    fn in_dialog() -> Self {
+        let mut window = Self::open(HINT);
+        window.click("ask");
+        window.click("note");
+        window
+    }
+
+    fn in_open_dialog(&self) -> bool {
+        self.display.host.focused_field().is_some()
+    }
+
+    fn hint(&mut self, seconds: u64) -> bool {
         let now = std::time::Duration::from_secs(seconds);
-        window.display.hint(now, true, true).is_some()
-    };
-    let open = |window: &Window| window.display.host.focused_field().is_some();
+        self.display.hint(now, true, true).is_some()
+    }
+
+    fn open_hint(&mut self) {
+        let (x, y) = self.place("inside");
+        self.send(Input::Move(x, y));
+        assert!(!self.hint(1));
+        assert!(self.hint(2));
+    }
+}
+
+#[test]
+fn an_escape_that_closes_an_open_hint_is_heard_by_no_action() {
+    let mut window = Window::in_dialog();
+    window.open_hint();
     let bare = Held::default();
-    window.click("ask");
-    window.click("note");
+    let (tell, told) = mpsc::channel();
+    let field = window.active().face.field;
+    let message = (window.display.targets()).field_offer(
+        field,
+        Name("Escape"),
+        bare,
+        false,
+        move |offered| {
+            let _ = tell.send(offered);
+        },
+    );
+    window.deliver(message);
+    assert_eq!(told.try_recv(), Ok(Offered::Unheard));
+    window.unheard("Escape", bare);
+    assert!(!window.hint(3));
+    assert!(window.in_open_dialog());
+    assert_eq!(window.log(), "");
+}
+
+/// The hint opens while the window waits for the page.
+#[test]
+fn an_escape_that_the_page_heard_closes_a_hint_before_the_dialog() {
+    let mut window = Window::in_dialog();
+    let bare = Held::default();
     assert_eq!(window.offer(Name("Escape"), bare), Offered::Heard);
-    let (x, y) = window.place("inside");
-    window.send(Input::Move(x, y));
-    assert!(!hint(&mut window, 1));
-    assert!(hint(&mut window, 2));
+    window.open_hint();
     window.left("Escape", bare);
-    assert!(!hint(&mut window, 3));
-    assert!(open(&window));
+    assert!(!window.hint(3));
+    assert!(window.in_open_dialog());
     // The next one closes the dialog.
     assert_eq!(window.offer(Name("Escape"), bare), Offered::Heard);
     window.left("Escape", bare);
-    assert!(!open(&window));
+    assert!(!window.in_open_dialog());
     assert_eq!(window.log(), "Escape Escape");
 }
 
@@ -184,9 +232,19 @@ fn a_shortcut_keeps_its_key_from_a_capture() {
         ..Held::default()
     };
     assert_eq!(window.offer(Character('s'), held), Offered::Unheard);
-    let field = window.active().face.field;
-    let message = (window.display.targets()).field_key(field, "s", held, false);
-    window.deliver(message);
+    window.unheard("s", held);
+    assert_eq!(window.log(), "saved");
+}
+
+/// F5 types nothing, so a button can have it as its shortcut while a field has the focus.
+#[cfg(feature = "pull-refresh")]
+#[test]
+fn a_shortcut_keeps_f5_from_a_capture() {
+    let mut window = Window::open(&CAPTURE.replace("Control+S", "F5"));
+    window.click("name");
+    let bare = Held::default();
+    assert_eq!(window.offer(Name("F5"), bare), Offered::Unheard);
+    window.unheard("F5", bare);
     assert_eq!(window.log(), "saved");
 }
 

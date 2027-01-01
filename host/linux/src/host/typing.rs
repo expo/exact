@@ -37,6 +37,15 @@ fn steps_back(name: &str, held: Held) -> bool {
     name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control)
 }
 
+fn refreshes(name: &str, held: Held) -> bool {
+    cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default()
+}
+
+/// Whether a focused field keeps this key from the shortcuts.
+fn types_in_field(name: &str, held: Held) -> bool {
+    name != "Escape" && !refreshes(name, held) && !(held.control || held.meta)
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -570,7 +579,7 @@ impl<
         repeat: bool,
     ) -> Result<Offered, String> {
         let locks = std::mem::take(&mut held.locks);
-        let typed = name != "Escape" && !(held.control || held.meta);
+        let typed = types_in_field(name, held);
         let menu = (name == "Escape" || steps_back(name, held)) && self.last_automatic().is_some();
         if menu || self.answers(name, held, typed).is_some() {
             return Ok(Offered::Unheard);
@@ -642,9 +651,7 @@ impl<
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
-        let refresh = cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default();
-        let typed =
-            field(self).is_some() && name != "Escape" && !refresh && !(held.control || held.meta);
+        let typed = field(self).is_some() && types_in_field(name, held);
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
@@ -683,7 +690,7 @@ impl<
             return Ok(self.after());
         }
         #[cfg(feature = "pull-refresh")]
-        if refresh && !repeat {
+        if refreshes(name, held) && !repeat {
             self.refresh_by_key()?;
             self.settle()?;
             return Ok(self.after());

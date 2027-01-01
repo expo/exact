@@ -69,7 +69,8 @@ pub fn before_field(key: u16, held: Held) -> Option<Value> {
             Some(Value::Name(_)) => return None,
         }
     }
-    name(WM_KEYDOWN, key, held).map(Value::Name)
+    // Num Lock is on when the keypad types digits.
+    name(WM_KEYDOWN, key, Held { locks: 0, ..held }).map(Value::Name)
 }
 
 pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {

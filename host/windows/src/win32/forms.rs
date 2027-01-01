@@ -515,8 +515,9 @@ impl Editor {
         if !repeat {
             message.press = Some(port.targets.copies.lock().unwrap().interval());
         }
-        self.waits.set(Some(*msg));
+        // A message that cannot be sent answers as well, and that answer must find no key.
         port.post_field(message)?;
+        self.waits.set(Some(*msg));
         Ok(true)
     }
 
