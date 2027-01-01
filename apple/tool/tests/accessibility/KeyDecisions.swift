@@ -4,21 +4,23 @@ import UIKit
 struct FocusStop: Equatable { let id, generation: UInt32 }
 enum UIKeyboardHIDUsage { case keyboardSpacebar, keyboardReturnOrEnter, keypadEnter }
 enum Modifier { case shift, control, alternate, command }
-struct Key {
+struct UIKey {
   let keyCode: UIKeyboardHIDUsage
   var modifierFlags: Set<Modifier> = []
+  var payload = "drop"
 }
-struct HeldKey {
-  struct Focus { var activation: ControlKey? }
-  let key: Key
-  var focus = Focus()
+struct HeldKeyFocus {
+  let id: UInt32?
+  var activation: ControlKey?
 }
+let sendsKeyTarget = false
+func keyboardPayload(_ key: UIKey, repeated: Bool, composing: Bool) -> String { key.payload }
 class UIEvent: NSObject {}
 class UIPressesEvent: UIEvent {
   struct Press {
     enum Phase { case began }
     var phase = Phase.began
-    var key: Key?
+    var key: UIKey?
   }
   var allPresses: [Press] = []
 }
@@ -30,6 +32,7 @@ class UIKeyCommand: NSObject {
   init(input: String, modifierFlags: Set<Modifier>, action: Selector) { self.input = input }
 }
 struct Snapshot {
+  func nativeTarget(_ id: UInt32) -> NativeTarget? { NativeTarget() }
   func isPressLink(_ id: UInt32) -> Bool { id == 2 }
 }
 enum Kind { case key }
@@ -41,7 +44,7 @@ struct ExactSceneNativeDecision {
   var allowed = 1
 }
 
-@MainActor func exact_clock_shown_take_key_decision(
+@MainActor func exact_session_take_key_decision(
   _ host: SessionView, _ request: UInt64, _ answer: inout ExactSceneNativeDecision
 ) -> Bool {
   guard let result = host.answers.removeValue(forKey: request) else { return false }
@@ -66,17 +69,17 @@ struct ExactSceneNativeDecision {
 
   func postNativeInput(_ target: NativeTarget, _ kind: Kind, request: UInt64, value: String) -> Bool
   {
+    if value == "drop" { return false }
     precondition(request != 0 && answers[request] == nil)
     answers[request] = ExactSceneNativeDecision(request: request, allowed: value == "deny" ? 0 : 1)
     return true
   }
+  func nativeInput(_ target: NativeTarget, _ kind: Kind, value: String) -> Bool { true }
+  func releaseKey(_ id: UInt32, _ generation: UInt32, _ value: String) { fatalError() }
   func runPosted(shown: Bool, completion: @escaping (Bool) -> Void) { runs.append(completion) }
   func down(_ code: UIKeyboardHIDUsage, _ value: String, _ modifiers: Set<Modifier> = []) {
-    var held = HeldKey(key: Key(keyCode: code, modifierFlags: modifiers))
-    if let old = heldKeys[code] { held.focus = old.focus }
-    let posted = postControlKey(self, &held, NativeTarget(), value)
-    precondition(modifiers.isEmpty ? posted == true : posted == nil)
-    heldKeys[code] = held
+    let key = UIKey(keyCode: code, modifierFlags: modifiers, payload: value)
+    receiveKey(key, 7, Snapshot(), focus: stop.id, composing: false)
   }
 }
 
@@ -89,6 +92,16 @@ struct ExactSceneNativeDecision {
     let link = host.activationKeys(Snapshot(), FocusStop(id: 2, generation: 1))
     precondition(link.map(\.input) == ["\r"])
 
+    for (key, command) in zip([UIKeyboardHIDUsage.keyboardSpacebar, .keyboardReturnOrEnter], keys) {
+      let down = UIKey(keyCode: key)
+      host.receiveKey(down, 7, Snapshot(), focus: 1, composing: false)
+      host.activateControl(command, forEvent: nil)
+      host.down(key, "allow")
+      host.activateControl(command, forEvent: nil)
+      precondition(host.count == 0 && host.runs.isEmpty, "a dropped key activated the control")
+      if let held = host.heldKeys.removeValue(forKey: key) { host.releaseKey(held, down) }
+    }
+
     host.down(.keyboardSpacebar, "deny", [.shift])
     host.down(.keyboardSpacebar, "allow")
     host.activateControl(keys[0], forEvent: nil)
@@ -96,7 +109,7 @@ struct ExactSceneNativeDecision {
     host.activateControl(keys[1], forEvent: nil)
     host.down(.keypadEnter, "allow")
     let pad = UIPressesEvent()
-    pad.allPresses = [.init(key: Key(keyCode: .keypadEnter))]
+    pad.allPresses = [.init(key: UIKey(keyCode: .keypadEnter))]
     host.activateControl(keys[1], forEvent: pad)
     precondition(host.count == 0)
     for expected in [1, 1, 2] {

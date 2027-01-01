@@ -8,11 +8,15 @@ fn control_commands_wait_for_their_own_decision() -> Result<()> {
     let end = commands
         .find("  override var preferredFocusEnvironments")
         .unwrap();
+    let fields = include_str!("../../../keyboard/FieldKeys.swift");
+    let held = &fields[..fields.find("// Observe one hardware press").unwrap()];
+    let receive = &fields[fields.find("extension SessionView {").unwrap()
+        ..fields.find("private func postControlKey").unwrap()];
     let source = dir.path().join("Commands.swift");
     fs::write(
         &source,
         format!(
-            "import UIKit\nextension SessionView {{\n{}\n}}",
+            "{held}\n{receive}\nextension SessionView {{\n{}\n}}",
             &commands[start..end]
         ),
     )?;

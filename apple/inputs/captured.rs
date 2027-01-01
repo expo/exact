@@ -666,27 +666,6 @@ host!(shown, "exact_clock_shown_", false, true; shown);
 type ShownSession = Session<Selected<{ !cfg!(feature = "shown-archive") }, true>>;
 
 /// # Safety
-/// The session is live and exclusive. The output holds one decision.
-#[cfg(all(exact_native, exact_key_routes, not(exact_host_appkit)))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_clock_shown_take_key_decision(
-    raw: *mut c_void,
-    request: u64,
-    out: *mut exact_scene::NativeDecision,
-) -> bool {
-    let session = &mut *raw.cast::<ShownSession>();
-    let Some(decision) = session
-        .engine()
-        .ok()
-        .and_then(|e| e.engine.take_key_decision(request))
-    else {
-        return false;
-    };
-    *out = decision;
-    true
-}
-
-/// # Safety
 /// Session is live and exclusive.
 #[no_mangle]
 pub unsafe extern "C" fn exact_clock_shown_field_edit_queued(

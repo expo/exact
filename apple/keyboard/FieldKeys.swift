@@ -3,6 +3,7 @@ import UIKit
 struct HeldKey {
   let node: UInt32, generation: UInt32, key: UIKey
   var focus: HeldKeyFocus
+  var rejected = false
 
   var prefix: String {
     guard sendsKeyTarget && focus.id != node else { return "" }
@@ -169,6 +170,7 @@ extension SessionView {
   ) {
     guard let target = scene.nativeTarget(id) else { return }
     let old = heldKeys[key.keyCode]
+    if old?.rejected == true { return }
     let repeated = old?.node == id && old?.generation == target.target.generation
     var held = HeldKey(
       node: id, generation: target.target.generation, key: key, focus: HeldKeyFocus(id: focus))
@@ -185,12 +187,13 @@ extension SessionView {
     if pressed {
       let posted =
         postControlKey(self, &held, target, value) ?? nativeInput(target, .key, value: value)
-      guard posted else { return }
+      guard posted || held.rejected else { return }
     }
     heldKeys[key.keyCode] = held
   }
 
   func releaseKey(_ held: HeldKey, _ key: UIKey) {
+    guard !held.rejected else { return }
     releaseKey(
       held.node, held.generation,
       held.prefix + keyboardPayload(key, repeated: false, composing: false))

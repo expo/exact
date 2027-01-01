@@ -35,7 +35,7 @@ extension ControlEnvironment {
   }
 }
 
-@MainActor private func editorHasKeys<T>(_: T) -> Bool { false }
+@MainActor private func editorHasKeys<T>(_: T, _: UIControl) -> Bool { false }
 @MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
 @MainActor private func showKeyboardLook<T>(_: T) {}
 
@@ -122,7 +122,7 @@ extension SessionView: ControlEnvironment {
   func focusedControl(_ scene: Snapshot) -> FocusStop? {
     guard let window = controlWindow, window.isKeyWindow,
       let view = window.windowScene?.focusSystem?.focusedItem as? UIControl,
-      let id = UInt32(exactly: view.tag), views[id] === view, !editorHasKeys(window)
+      let id = UInt32(exactly: view.tag), views[id] === view, !editorHasKeys(window, view)
     else { return nil }
     return scene.controlStop(id)
   }

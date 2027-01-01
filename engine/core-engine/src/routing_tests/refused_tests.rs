@@ -491,3 +491,35 @@ fn a_drain_preserves_each_control_key_decision() {
         }
     }
 }
+
+#[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn unread_key_decisions_apply_backpressure_before_delivery() {
+    let mut h = controls();
+    let field = target(&mut h, "field");
+    let send = |h: &mut Host, request| {
+        post(
+            h,
+            field,
+            Event::Native {
+                target: field,
+                kind: Key,
+                request,
+                value: "Enter\nEnter\nfalse\nfalse".into(),
+            },
+        );
+        h.engine.run()
+    };
+    for request in 1..=crate::QUEUE_BOUND {
+        assert_eq!(send(&mut h, request as u64), Verdict::Accepted);
+    }
+    assert_eq!(send(&mut h, 0), Verdict::Accepted);
+    assert_eq!(send(&mut h, 100), Verdict::QueueFull);
+    assert_eq!(
+        trace(&h),
+        format!("!{}", "I".repeat(crate::QUEUE_BOUND + 1))
+    );
+    assert!(h.engine.take_key_decision(1).is_some());
+    assert!(h.engine.take_key_decision(100).is_none());
+    assert_eq!(send(&mut h, 100), Verdict::Accepted);
+}

@@ -69,6 +69,6 @@ component App:
         button "Options" id="o" popovertarget="options"
         column popover="auto" id="options" padding=16:
           button "Dismiss" popovertarget="options" popovertargetaction="hide"
-        input id="f" placeholder="Editor" aria-label="Editor" bind=word height=44
+        input id="f" placeholder="Editor" aria-label="Editor" bind=word keydown=hear height=44
         if shortcuts:
           button "Fallback" aria-keyshortcuts="Space Enter" press=record("S")

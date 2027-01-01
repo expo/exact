@@ -64,12 +64,17 @@ import UIKit
   else { return nil }
   let key = ControlKey(host, stop)
   held.focus.activation = key
-  guard host.postNativeInput(target, .key, request: key.request, value: value) else { return false }
+  guard host.postNativeInput(target, .key, request: key.request, value: value) else {
+    // UIKit will still dispatch the command. Refuse it until this key comes up.
+    key.decide(false)
+    held.rejected = true
+    return false
+  }
   let listener = target.target
   host.runPosted(shown: true) { [weak host] _ in
     var answer = ExactSceneNativeDecision()
     guard let host, host.session == session,
-      exact_clock_shown_take_key_decision(session, key.request, &answer),
+      exact_session_take_key_decision(session, key.request, &answer),
       answer.node == listener.node, answer.generation == listener.generation
     else { return key.decide(false) }
     if answer.allowed != 0 && host.acknowledgement != nil {

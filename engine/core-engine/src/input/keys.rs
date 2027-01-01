@@ -49,6 +49,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(id) = self.key_slot(target, up) else {
             return Verdict::Dropped;
         };
+        // Reserve the answer before a listener can change the app.
+        #[cfg(all(exact_key_routes, not(any(exact_host_appkit, exact_android_canvas))))]
+        if request != 0
+            && self
+                .view
+                .key_receiver
+                .as_ref()
+                .is_some_and(|receiver| receiver.decisions.len() >= QUEUE_BOUND)
+        {
+            return Verdict::QueueFull;
+        }
         let record = released.unwrap_or(value);
         // The listener can be a page or an ancestor of the focused control.
         let mut focus = Some(target.node);

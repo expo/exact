@@ -98,7 +98,7 @@ final class Observe: XCTestCase {
       try send(key)
       XCTAssertTrue(app.buttons["Plain"].wait(for: \.hasFocus, toEqual: true, timeout: 4))
       try send(.keyboardZ)
-      XCTAssertEqual(status.label, before + "MZ")
+      XCTAssertTrue(status.wait(for: \.label, toEqual: before + "MZ", timeout: 4))
     }
     try check(.keyboardB, app.links["Browse"], "", "B")
     try check(.keyboardU, app.links["Both"], "", "U/detail")
@@ -132,6 +132,7 @@ final class Observe: XCTestCase {
     try send(.keyboardSpacebar)
     try send(.keyboardReturnOrEnter)
     XCTAssertEqual(editor.value as? String, " ")
-    XCTAssertEqual(status.label, log)
+    try send(.keyboardZ)
+    XCTAssertTrue(status.wait(for: \.label, toEqual: log + "Z", timeout: 4), status.label)
   }
 }
