@@ -274,8 +274,9 @@ than the beta still needs that reason answered.
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
-  Development APKs add WebSockets and secrets protected by Android Keystore.
-  Release APKs refuse both grants by name.
+  The owner released WebSockets and secrets protected by Android Keystore
+  under the same waiver, including beside host sign-in and compiled app
+  code. Release APKs require secure WebSockets.
   Under the same waiver the owner released a session actor beside a device-local
   Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS and iOS account apps, each window can keep an actor with

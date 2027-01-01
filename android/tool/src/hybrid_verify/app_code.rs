@@ -54,7 +54,8 @@ pub(super) fn check(
             if let Some(leaked) = android_exports.iter().find(|&&sym| {
                 sym.starts_with(JNI_EXPORT_PREFIX)
                     || sym.starts_with("Java_exact_android_LibraryServicesNative_")
-                    || sym.starts_with("Java_exact_android_LibrarySocketsNative_")
+                    || (sym.starts_with("Java_exact_android_LibrarySocketsNative_")
+                        && !(actor_sockets && crate::data_actor::CALLBACKS.contains(&sym)))
             }) {
                 bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
             }
@@ -184,6 +185,11 @@ mod tests {
             check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
             None
         );
+
+        let sockets = HashSet::from(crate::data_actor::CALLBACKS);
+        let socket_dex = HashSet::from(["exact.android.LibrarySocketsNative".to_owned()]);
+        assert!(check(&options, true, &plan, &empty, &socket_dex, &sockets, &tools).is_ok());
+        assert!(check(&options, false, &plan, &empty, &no_dex, &sockets, &tools).is_err());
 
         let leaked_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
         assert!(check(

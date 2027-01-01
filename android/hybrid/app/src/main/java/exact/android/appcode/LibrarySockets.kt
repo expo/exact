@@ -95,7 +95,8 @@ internal class NioLibrarySocketsPool(
     sslContextProvider: () -> SSLContext = { SSLContext.getInstance("TLS").apply { init(null, null, null) } },
     private val connectTimeoutMs: Long = 30_000L,
     private val closeTimeoutMs: Long = 5_000L,
-    private val messageLimit: Int = if (ACTOR_SOCKETS) 1 shl 20 else 64 shl 20,
+    private val messageLimit: Int = 64 shl 20,
+    private val actor: Boolean = false,
     private val proxySelectorProvider: () -> ProxySelector? = { ProxySelector.getDefault() },
 ) : LibrarySocketsPool {
     private val sslContext by lazy(sslContextProvider)
@@ -505,7 +506,7 @@ internal class NioLibrarySocketsPool(
                         }
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
-                        val ordered = if (ACTOR_SOCKETS) {
+                        val ordered = if (ACTOR_SOCKETS && actor) {
                             actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef)
                         } else {
                             interleaveHappyEyeballs(InetAddress.getAllByName(host)).map { InetSocketAddress(it, port) }

@@ -1,6 +1,12 @@
 package exact.android
 
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 interface AuthFenceWaker
 
@@ -28,5 +34,28 @@ object DataActorTest {
         // No JNI library is loaded. Even a failed lookup must give the pool back.
         check(lookup(true) is UnsatisfiedLinkError)
         check(releases == 1)
+        compiledSocketBesideActor()
+    }
+
+    // The compiled library has its own pool and no actor route, even with DataActorNative linked.
+    private fun compiledSocketBesideActor() {
+        val done = CountDownLatch(1)
+        val pool = LibrarySocketsFactory({ _, _, _, _, _, _, _ -> }, { done.countDown() }).open(1)
+        try {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 5000
+                val url = "ws://127.0.0.1:${server.localPort}/compiled".toByteArray()
+                val spec = ByteBuffer.allocate(url.size + 12).order(ByteOrder.LITTLE_ENDIAN)
+                spec.putInt(url.size).put(url).putInt(0).putInt(0).flip()
+                pool.connect(1, spec)
+                server.accept().use { peer ->
+                    peer.soTimeout = 5000
+                    check(peer.getInputStream().bufferedReader().readLine() == "GET /compiled HTTP/1.1")
+                }
+            }
+        } finally {
+            pool.close()
+            check(done.await(5, TimeUnit.SECONDS))
+        }
     }
 }
