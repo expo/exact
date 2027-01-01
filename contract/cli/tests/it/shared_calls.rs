@@ -28,7 +28,8 @@ fn a_finding_at_an_argument_is_reported_at_each_call() {
     );
 }
 
-/// Each instance has its own state in the plan, although the checks read one declaration.
+/// Each instance has its own state in the plan, although the checks read one declaration. The
+/// `role` reads the place of the component, so its calls cannot share a body there.
 #[test]
 fn shared_calls_keep_a_state_for_each_instance() {
     let calls = "      Flip()\n".repeat(3);
@@ -37,14 +38,15 @@ fn shared_calls_keep_a_state_for_each_instance() {
   action flip
     on = !on
   view
-    button appearance=\"none\" press=flip aria-label=\"flip\"
-      if on
-        text \"on\"
+    column role=\"group\" aria-label=\"switch\"
+      button appearance=\"none\" press=flip aria-label=\"flip\"
+        if on
+          text \"on\"
 ";
     let (plan, warnings) = contract::compile_warned(&page(&calls, flip));
     let plan = plan.unwrap();
     assert_eq!(warnings, []);
+    assert!(plan.component_uses.is_empty());
     let names = plan.slots.iter().map(|slot| plan.str(slot.name));
-    let states = names.filter(|name| name.starts_with("on#")).count();
-    assert_eq!(states + plan.component_uses.len(), 3);
+    assert_eq!(names.filter(|name| name.starts_with("on#")).count(), 3);
 }
