@@ -804,12 +804,12 @@ impl<'a> NodeContext<'a> {
             let brings_style = census.development && census.data_regions;
             if census.inspector.is_none() || brings_style {
                 if editable_button {
-                    site.patch.button_layout = Some(layout);
+                    site.patch().button_layout = Some(layout);
                 }
                 if let Some(tuple) = folded.filter(|_| !tokens.is_empty() && retained_modes) {
-                    site.patch.tuple = Some(crate::mode::words(plan, tuple).join(" "));
+                    site.patch().tuple = Some(crate::mode::words(plan, tuple).join(" "));
                 }
-                site.patch.tokens = Some(tokens.into_iter().collect());
+                site.patch().tokens = Some(tokens.into_iter().collect());
                 let mut parts = Vec::new();
                 let mut paint_parts = paint_parts.into_iter().peekable();
                 for (index, part) in styles.iter().enumerate() {
@@ -888,6 +888,9 @@ impl<'a> NodeContext<'a> {
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
+            if h.event == EventKind::Beforeunload {
+                body.insert_str(0, &crate::reports::snapshot(plan, census, &site));
+            }
             let routed_input =
                 scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
             // A lowered input runs as a press. Its action still takes the control's value.

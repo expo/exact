@@ -439,7 +439,6 @@ impl Parser<'_> {
             transient,
             keep,
             gate,
-            tests_idle: false,
             span,
         })
     }
