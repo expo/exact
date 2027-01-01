@@ -151,6 +151,36 @@ object TextLineInkTest {
         )
     }
 
+    private fun boxes() {
+        val box = text(41, "", 0, LineInks(GREEN, 0, 4f)).apply { kind = KIND_BOX }
+        val label = text(42, "sale now", 0, LineInks(BLUE, 0, 10f, again = true)).apply { parentId = box.id }
+        val painter = primitives()
+        fun bands(width: Float) = drawn { painter.drawTextFast(it, label, width, BLACK, scene) }.filter { ".." in it }
+        same(listOf("green 0..80 at 20", "blue 0..80 at 26"), bands(200f), "a column and a label")
+        label.singleLineState = 0
+        same(
+            listOf("green 0..40 at 20", "green 0..30 at 40", "blue 0..40 at 26", "blue 0..30 at 46"),
+            bands(50f), "both lines follow each wrap",
+        )
+        box.kind = KIND_BUTTON
+        box.children = intArrayOf(label.id)
+        val caption = drawn { painter.drawButtonCaption(it, scene, box, 100f, 40f, ExactSymbolRenderer(), BLACK) }
+        same(listOf("green 10..90 at 30", "blue 10..90 at 36"), caption.filter { ".." in it }, "caption")
+        box.lineInks = null
+        box.textFlags = 20
+        box.textColor = GREEN
+        box.fontSize = 48f
+        label.lineInks = LineInks(0, 0, again = true)
+        label.textFlags = 20
+        val lines = scene.lineInksOf(label, BLACK, 1f) { it.fontSize / 10 to it.fontSize / 16 }
+        same(listOf(OuterLine(GREEN, 4.8f, 3f)), lines?.around, "the button sets the size of its line")
+        label.lineInks = null
+        scene.invalidateUnderlines(box)
+        same(listOf("green 0..40 at 18", "green 0..30 at 38"), bands(50f), "inherited underline")
+        label.lineInks = LineInks(0, 0, apart = true)
+        same(emptyList<OuterLine>(), scene.lineInksOf(label, BLACK, 1f) { error("out of flow") }?.around, "absolute text")
+    }
+
     private fun label() {
         val label = text(5, "sale", 8, LineInks(GREEN, 0))
         val node = drawn { primitives().drawTextFast(it, label, 400f, BLACK, scene) }
@@ -219,6 +249,7 @@ object TextLineInkTest {
         decoded()
         paragraph()
         nested()
+        boxes()
         highlighted()
         label()
         wrapped()
