@@ -414,6 +414,29 @@ pub(super) fn exact_root() -> PathBuf {
         .unwrap_or_else(|_| fallback.to_path_buf())
 }
 
+#[test]
+fn module_build_directories_include_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut paths = Vec::new();
+    for scope in ["modules", "packages"] {
+        let app = root.join(scope).join("deck");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        paths.push(library_dir(root, &app, Language::C));
+    }
+    assert_ne!(paths[0], paths[1]);
+}
+
+fn library_dir(root_app: &Path, app: &Path, lang: Language) -> PathBuf {
+    let source = app.join(lang.file_name());
+    work_dir(root_app).join(exact_library_build::library_work(root_app, &source))
+}
+
 fn work_dir(app: &Path) -> PathBuf {
     for apps in app.ancestors().filter(|path| path.ends_with("apps")) {
         let Some(root) = apps.parent() else { continue };
@@ -528,10 +551,7 @@ pub(crate) fn compile_code_file(
             let _ = resolve(&file);
         }
     }
-    let mut work = work_dir(root_app);
-    if root_app != app {
-        work = work.join("modules").join(app.file_name().unwrap());
-    }
+    let work = library_dir(root_app, app, lang);
     let lock = exact_library_build::lock_work(&work)?;
     let began = SystemTime::now();
     let built = Package {
