@@ -2008,7 +2008,21 @@ test "A keyed jump keeps the left edge clear":
 
 For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
 
-On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
+In a vertical list, the same offset counts down from the top of the row’s space. On the web, use `display="block" max-height="none"` to scroll the page. Use `height=300` instead to scroll inside the list on any host. In either case, **Restore** moves 7 points into row 40. With a 6-point top margin, the first point of the row is above the visible area. If the saved position is past the end of the scroll range, the list stops at the end.
+
+```contract
+component App:
+  state h = 100
+  action restore:
+    scrollIntoView("rows", 40, offset=7, behavior="instant")
+  view:
+    column width=390:
+      button "Restore" press=restore
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=106:
+        for i in range(80) key=i:
+          view height=h margin-top=6:
+            text `Row ${i}`
+```
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
@@ -3233,7 +3247,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 
 ### Take files, text and links on Windows
 
-Drag pictures or tables from File Explorer, or text or a link from a browser, onto this column:
+Drag pictures or tables from File Explorer or a mail app, or a picture, text or a link from a browser, onto this column:
 
 ```contract
 component App:
@@ -3264,7 +3278,9 @@ component App:
 - Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
 - If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
 - While files are copied, the element keeps its highlight, and the window takes no other drag.
-- Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
+- An attachment dragged from a mail app or a picture dragged from a browser works like a file from File Explorer, also before anyone has saved it. Its bytes are copied while the drop is open, and the window does not respond for up to four seconds of a long copy. A name that Windows does not allow, such as `NUL.png`, shows the no-entry sign.
+- A whole message dragged from some mail apps is not a file but an OLE storage. The element hears `error`. Save the message first.
+- A browser describes a dragged link as a shortcut file too. Windows takes it as a link, so list `text/uri-list` to receive it.
 - `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.
 
 ## Gestures and pointer events
