@@ -616,3 +616,45 @@ fn inherited_platform_ink_resolves_in_the_childs_mode() {
     #[cfg(any(exact_native, exact_platform_paint))]
     assert_ne!(before, session.reader_extended(label));
 }
+
+#[cfg(all(
+    exact_decoration_ink,
+    any(not(exact_core_product), exact_platform_paint)
+))]
+#[test]
+fn a_line_repaints_when_only_its_platform_name_changes() {
+    use crate::layout_seam::LayoutKind;
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(alloc::boxed::Box::new(
+        crate::layout_seam::tests::MockDriver::default(),
+    )));
+    let colour = |key| {
+        Some(StyleOperand::Value(StyleValue::PlatformColor(
+            key,
+            [0xff00ffff; 2],
+        )))
+    };
+    let label = session
+        .turn(|turn| {
+            let label = turn.layout_node(
+                "Grid",
+                None,
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            turn.set_style_value(
+                label,
+                StylePropId::TEXT_DECORATION,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )?;
+            turn.set_style_value(label, StylePropId::TEXT_DECORATION_COLOR, colour(1))?;
+            Ok(label)
+        })
+        .unwrap();
+    let before = session.reader_extended(label);
+    session
+        .turn(|turn| turn.set_style_value(label, StylePropId::TEXT_DECORATION_COLOR, colour(2)))
+        .unwrap();
+    assert_ne!(before, session.reader_extended(label));
+}

@@ -334,6 +334,26 @@ component Board:
         (r#"text "Dot" color="dot""#, true, false),
         (r#"box background-color="dot""#, true, false),
         (
+            r#"text "Grid" text-decoration-line="underline" text-decoration-color="dot""#,
+            true,
+            false,
+        ),
+        (
+            r#"box background-image="linear-gradient(dot, transparent)""#,
+            true,
+            false,
+        ),
+        (
+            r#"box background-image="radial-gradient(red, blue)""#,
+            false,
+            false,
+        ),
+        (
+            r#"box background-image="radial-gradient(-exact-platform-color(macos systemTealColor, red), blue)""#,
+            false,
+            true,
+        ),
+        (
             r#"box background-color="-exact-platform-color(macos systemOrangeColor, #ff00ff)""#,
             false,
             true,

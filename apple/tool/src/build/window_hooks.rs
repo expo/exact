@@ -1318,6 +1318,7 @@ pub(crate) fn attach_effect_hosts(
     }
     if enabled(exact_core_link::plan_uses_gradient) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
+        sources.swift(hooks.platform_paint, "colours/GradientPaint");
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));

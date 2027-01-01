@@ -1220,7 +1220,7 @@ extension SessionView {
         tightening: tightens(clampInfo.numeric),
         whitespace: clampInfo.whitespace,
         paint: paint, runs: runs, insets: macFieldInsets(snapshot, id),
-        smoothing: MacSmoothing(snapshot, id), lineInk: TextLineInk(snapshot, id),
+        smoothing: MacSmoothing(snapshot, id), lineInk: readLineInk(self, snapshot, id),
         language: textLanguage(snapshot, id))
       guard let linkText else {
         textView.syncMacIdentifier(identifier ?? "")
@@ -1243,7 +1243,7 @@ extension SessionView {
     if let box = view as? SceneBoxView {
       let hadReusable = box.canReusePaint
       let previous = hadReusable ? box.paint : nil
-      NativeGradient.configure(box, snapshot, id)
+      configureGradient(self, box, snapshot, id)
       box.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
       bindMotionFill(self, node.node, box.backgroundTransition)
       let paint = platformFill(self, snapshot, id, snapshot.row(id, .paint))
@@ -1374,6 +1374,10 @@ extension SessionView {
   }
 }
 
+@MainActor func configureGradient<T>(_: T, _ view: AnyObject, _ scene: Snapshot, _ id: UInt32) {
+  NativeGradient.configure(view, scene, id)
+}
+
 func macTextAlignment(_ style: ExactSceneTextStyle?) -> NSTextAlignment {
   guard let raw = style?.alignment, raw != 0 else { return .natural }
   return textAlignment(raw - 1)
@@ -1485,3 +1489,8 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}
+
+@inline(__always) private func readLineInk<T>(_: T, _ scene: Snapshot, _ id: UInt32) -> TextLineInk
+{
+  TextLineInk(scene, id)
+}

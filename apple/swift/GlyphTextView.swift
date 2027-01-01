@@ -93,7 +93,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     var highlights: [ExglWire.Ink] = []
     var inks: [ExglWire.Ink] = []
     #if APPEARANCE
-      snapshot.visitGlyphTexts(id) { child, bytes in
+      inks = snapshot.glyphInks(host, id) { child, bytes in
         if let paint: ExactScenePaint = snapshot.row(child, .paint),
           (paint.background_light | paint.background_dark) & 255 != 0
         {
@@ -101,11 +101,9 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
           highlights.append(
             .init(bytes: bytes, light: pair.0, dark: pair.1))
         }
-        if let ink: ExactSceneTextColour = snapshot.row(child, .textcolour) {
-          let pair =
-            platformPair(host, snapshot, child, true) ?? systemPair(host, ink.light, ink.dark)
-          inks.add(bytes, pair.0, pair.1)
-        }
+        let ink: ExactSceneTextColour? = snapshot.row(child, .textcolour)
+        return platformPair(host, snapshot, child, true)
+          ?? ink.map { ink in systemPair(host, ink.light, ink.dark) }
       }
     #endif
     return (highlights, inks)

@@ -208,6 +208,7 @@ fn wide_gradient_keeps_interior_colours_and_hard_stops() {
     let parse = |css| {
         paint_values::gradient(
             &exact_kernel_style::gradient::BackgroundImage::parse(css)?,
+            Roles::Scene,
             || 0,
         )
     };

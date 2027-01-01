@@ -645,6 +645,7 @@ extension SceneLinkTextView {
     ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
         include_str!("../../../apple/gradient/NativeGradient.swift"),
+        optional(selected.archive_plan.platform_paint, include_str!("../../../apple/colours/GradientPaint.swift")),
         optional(selected.archive_plan.background_layers, include_str!("../../../apple/gradient/BackgroundLayers.swift"))
     ]
         else r#"

@@ -1,4 +1,4 @@
-@MainActor private func resolvedPaint(
+@MainActor func resolvedPaint(
   _ host: SessionView, _ snapshot: Snapshot, _ node: UInt32, _ name: String
 ) -> (UInt32, UInt32)? {
   let owner = host.views[node] ?? host.placement(node)?.0 ?? host
@@ -49,7 +49,7 @@ extension SessionView {
 // Paragraphs store the ink of their runs in the attributed text or glyph ranges.
 @MainActor func refreshPlatformText(_ host: SessionView, _ id: UInt32) {
   guard let view = host.views[id] else { return }
-  if let label = view as? UILabel, paragraphOwner(host, id) {
+  if let label = view as? UILabel, paragraphOwner(host, id) || !unchangedLines(host, id, label) {
     host.applyLabel(label, id)
   } else if let label = controlLabel(view),
     let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour)
@@ -60,5 +60,6 @@ extension SessionView {
   }
 }
 
+@inline(__always) private func unchangedLines<T>(_: T, _: UInt32, _: UILabel) -> Bool { true }
 @MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
 @inline(__always) private func paragraphOwner<T>(_: T, _: UInt32) -> Bool { false }

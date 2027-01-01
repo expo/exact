@@ -28,6 +28,7 @@ uniform-text = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-te
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
+exact-color = { path = "../color" }
 exact-service-http = { path = "../services/http", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../js/value", optional = true }

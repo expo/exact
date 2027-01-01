@@ -94,6 +94,23 @@ column color="board.dot":
 
 The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
 
+Use the same token for an underline or a gradient stop. Add a second token to the theme for the letters and the far end of the gradient.
+
+```text
+  board.edge = -exact-platform-color(ios systemOrangeColor, macos systemOrangeColor, light-dark(#ff9500, #ff9f0a))
+```
+
+```text
+component Board:
+  view:
+    column gap=12:
+      text "Grid colour" color="board.edge" text-decoration-line="underline" text-decoration-color="board.dot"
+      box height=48 background-image="linear-gradient(to right, board.dot, board.edge)"
+      box height=80 background-image="radial-gradient(circle, board.dot, transparent)"
+```
+
+On iOS and macOS the underline is system teal even though the letters are system orange. Each stop takes its colour before the gradient is mixed, so the radial gradient fades from teal to transparent. On Android these tokens use their light or dark fallback.
+
 Choose a fallback that also works for native button captions and backgrounds behind individual words. Those can still show the fallback on Apple devices.
 
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
