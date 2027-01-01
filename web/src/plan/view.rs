@@ -43,6 +43,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) pane_presentations: OnceLock<Box<[(usize, Code)]>>,
     pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
@@ -64,14 +65,12 @@ pub(crate) struct ViewIndex {
     pub(crate) commands: SharedCommands,
     pub(crate) press_surroundings: OnceLock<crate::control::large_presses::Surroundings>,
     pub(crate) recorded_buttons: OnceLock<Vec<usize>>,
-    pub(crate) overlay_sites: OnceLock<Vec<usize>>,
     pub(crate) fixed_ancestors: OnceLock<BTreeSet<NodesId>>,
     /// See `state_paint::dims_alike`.
     pub(crate) dims_alike: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
     pub(super) baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
+    pub(crate) row_labels: OnceLock<BTreeMap<NodesId, crate::resource::range_rows::ButtonLabel>>,
 }
 
 impl Plan<'_> {

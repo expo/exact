@@ -1,6 +1,6 @@
 //! What `exact check` asks of Linux and of Windows to choose the boxes that become scroll views.
-use exact_kernel_style::NodeType;
 use exact_plan::Plan;
+use exact_schema::NodeType;
 use std::cell::Cell;
 
 /// Boxes that scroll by `overflow-y`. With `refused`, a condition chooses the `display` of every

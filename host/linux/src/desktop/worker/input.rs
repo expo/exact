@@ -268,6 +268,9 @@ pub(in crate::desktop) enum Action {
     /// Assistive technology asks for this value of the app's own spinbutton.
     Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
+    /// Open the page of a link in a new window.
+    #[cfg(feature = "commands")]
+    Apart(Target),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
@@ -287,6 +290,13 @@ pub(in crate::desktop) enum Action {
     ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
+    /// The focused row and a key or typed prefix for the whole list.
+    Choice(
+        Target,
+        String,
+        bool,
+        Option<futures_channel::oneshot::Sender<(u32, u32)>>,
+    ),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

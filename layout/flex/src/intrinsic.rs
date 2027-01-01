@@ -932,10 +932,7 @@ fn simple_flex_intrinsic(
         // An automatic minimum is at most the item's own size (CSS Flexbox 1 §4.5), which a flex
         // basis can go below.
         let sized = !auto_min || cbasis.is_none();
-        let can_skip = csize.is_some()
-            && sized
-            && !cinfo.has_leaf
-            && cinfo.hints.intrinsic_depends_on_block == 0;
+        let can_skip = csize.is_some() && sized && !cinfo.has_leaf;
         let clamp_c = |v: U| v.min(cmax.unwrap_or(U::MAX)).max(cmin);
 
         // Without a flex basis below it, such an item takes its max-content width for both.
@@ -976,7 +973,7 @@ fn simple_flex_intrinsic(
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
                     let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
-                    let [width, _] = measure_image(cs, src.as_ref(), known)?;
+                    let [width, _] = measure_image(cs, src.as_ref(), known, [cedges, edges])?;
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);

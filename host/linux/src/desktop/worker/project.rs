@@ -72,6 +72,8 @@ pub(super) struct Pictures<'a> {
     pub nests: bool,
     /// Whether an element of the app has `aria-actions`.
     pub acts: bool,
+    /// Whether the app opens other windows.
+    pub apart: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     #[cfg(feature = "videos")]
@@ -191,6 +193,7 @@ pub(super) fn project<const MOTION: bool>(
         observed,
         nests,
         acts,
+        apart,
         mut drawings,
         mut photos,
         #[cfg(feature = "videos")]
@@ -327,11 +330,7 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
-        let named = match role {
-            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
-            _ => scene.name(node),
-        };
-        let mut name = named.unwrap_or_default();
+        let mut name = scene.name(node).unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }
@@ -1038,9 +1037,15 @@ pub(super) fn project<const MOTION: bool>(
                 Role::Grid => Some(Grid),
                 Role::Listbox | Role::Tree => {
                     let rtl = host.engine.is_rtl(node);
-                    let rows = host.engine.group_rows(node);
-                    items =
-                        Choices::read(scene, companion, node, rtl, rows).map(std::sync::Arc::new);
+                    items = Choices::read(
+                        scene,
+                        companion,
+                        node,
+                        rtl,
+                        host.engine.list_rows(node).is_some(),
+                        host.engine.group_rows(node),
+                    )
+                    .map(std::sync::Arc::new);
                     items.as_ref().map(|_| Column)
                 }
                 _ => None,
@@ -1137,6 +1142,7 @@ pub(super) fn project<const MOTION: bool>(
             acts: acts
                 && matches!(kind, Kind::Button | Kind::Pressable)
                 && companion.names_actions(host.engine, node),
+            apart: apart && meta.href.is_some(),
             multiline,
             state: authored.state,
             value: authored.value,
