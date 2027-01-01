@@ -311,7 +311,9 @@ impl MacosAppConfig {
         map: Option<&contract::SourceMap>,
     ) -> Result<Self, MacosAdmissionRefusal> {
         let mut config = Self::load_manifest(app_dir, map)?;
-        config.app_code = exact_apple_tool::build::app_code::file(app_dir).is_some();
+        config.app_code =
+            exact_apple_tool::build::app_code::file(app_dir, exact_library_build::Host::Macos)
+                .is_some();
         Ok(config)
     }
 

@@ -73,8 +73,8 @@ impl DesktopAppCode {
 }
 
 /// Whether `app`'s compiled code answers any source or direct function for `plan_sources`.
-pub fn uses_any(app: &Path, plan_sources: &[String]) -> bool {
-    let Ok(own) = sources(app) else {
+pub fn uses_any(app: &Path, host: Host, plan_sources: &[String]) -> bool {
+    let Ok(own) = sources(app, host) else {
         return false;
     };
     if plan_sources
@@ -83,7 +83,7 @@ pub fn uses_any(app: &Path, plan_sources: &[String]) -> bool {
     {
         return true;
     }
-    !plan_sources.is_empty() && uses_direct(app)
+    !plan_sources.is_empty() && uses_direct(app, host)
 }
 
 /// Checks compiled app code beside `app.contract` for Linux or Windows. Returns `Ok(None)` when
@@ -101,7 +101,7 @@ pub fn check_desktop(
     let file = language.file_name();
 
     grants(manifest)?;
-    crate::check_service_grants(app, manifest, Some(host))?;
+    crate::check_service_grants(app, manifest, host)?;
     let store_sources: Vec<String> = if host == Host::Linux {
         manifest
             .pointer("/host/linux/store/sources")
@@ -118,7 +118,7 @@ pub fn check_desktop(
         .filter(|name| !store_sources.iter().any(|s| s == *name))
         .cloned()
         .collect();
-    let by_lang = check_all_sources(app, &app_plan_sources)?;
+    let by_lang = check_all_sources(app, host, &app_plan_sources)?;
     let exported: Vec<String> = by_lang
         .iter()
         .flat_map(|(_, srcs)| srcs.iter().cloned())
@@ -156,13 +156,13 @@ pub fn check_desktop(
     {
         return Err(format!("Export `{missing}` from {file} or add app.ts."));
     }
-    let direct = langs.iter().any(|(l, _)| l.supports_direct()) && uses_direct(app);
+    let direct = langs.iter().any(|(l, _)| l.supports_direct()) && uses_direct(app, host);
     let used = !owned.is_empty()
         || (!app_plan_sources.is_empty() && direct)
         || !crate::direct::image_decoders(app, host)?.is_empty();
     let sends_http = sends(manifest) || crate::opens_sockets(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
-    let services = crate::services_need(app, manifest);
+    let services = crate::services_need(app, manifest, host);
     Ok(Some(DesktopAppCode {
         language,
         exported,

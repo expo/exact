@@ -133,13 +133,14 @@ pub(super) fn build_with_entries(
 
 /// Inspects `app.rs` direct functions and Contract table schemas for `app.ts` compilation.
 pub(super) fn direct_surface(
+    host: exact_library_build::Host,
     root: &Path,
     uses_direct: bool,
 ) -> Result<Option<exact_js_ts_build::direct::DirectSurface>, String> {
     if !uses_direct {
         return Ok(None);
     }
-    let inspected = exact_library_build::direct::inspect(root)?;
+    let inspected = exact_library_build::direct::inspect(root, host)?;
     Ok(Some(exact_js_ts_build::direct::DirectSurface {
         tables: inspected.tables,
         functions: inspected.functions,
@@ -147,10 +148,10 @@ pub(super) fn direct_surface(
 }
 
 /// Adds compiled app-code entry file (and C headers) to watched desktop inputs.
-pub(super) fn watch_app_code_files(app: &Path) -> Vec<PathBuf> {
+pub(super) fn watch_app_code_files(host: exact_library_build::Host, app: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let sdk = exact_apple_tool::root();
-    if let Ok(found) = exact_library_build::detect_all(app) {
+    if let Ok(found) = exact_library_build::detect_all_for(app, host) {
         for (lang, path) in found {
             files.push(path);
             if lang == exact_library_build::Language::C {

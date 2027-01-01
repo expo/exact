@@ -126,7 +126,7 @@ pub(crate) enum RuleTarget {
 }
 
 pub(crate) fn has_app_rs(app: &Path) -> bool {
-    exact_library_build::file(app).is_some()
+    exact_library_build::file(app, exact_library_build::Host::Web).is_some()
 }
 
 pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, PathBuf, Vec<u8>)>, String> {

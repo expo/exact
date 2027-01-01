@@ -6,7 +6,7 @@
 use crate::Result;
 use exact_grants::PlainHttp;
 pub use exact_library_build::{
-    check_kotlin_tools, detect_all, detect_all_for, direct, Host, KotlinDevCompiler, Language,
+    check_kotlin_tools, detect_all_for, direct, Host, KotlinDevCompiler, Language,
 };
 use exact_library_build::{CrateType, Package};
 use exact_plan::Plan;
@@ -29,7 +29,7 @@ pub const JNI_EXPORTS: [&str; 2] = [
 pub const JNI_EXPORT_PREFIX: &str = "Java_exact_android_AppCodeNative_";
 
 pub fn present(app: &Path) -> bool {
-    exact_library_build::file(app).is_some()
+    exact_library_build::file(app, exact_library_build::Host::Android).is_some()
 }
 
 pub fn uses_any(app: &Path, plan: &Plan) -> bool {
@@ -39,11 +39,12 @@ pub fn uses_any(app: &Path, plan: &Plan) -> bool {
     if exact_core_plan::app_source_names(plan).any(|name| exported.iter().any(|own| own == name)) {
         return true;
     }
-    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
+    exact_core_plan::has_app_sources(plan)
+        && exact_library_build::uses_direct(app, exact_library_build::Host::Android)
 }
 
 pub fn sources(app: &Path) -> Result<Vec<String>> {
-    exact_library_build::sources(app)
+    exact_library_build::sources(app, exact_library_build::Host::Android)
 }
 
 /// Collects extra Android manifest permissions, features, queries, and optional
@@ -142,12 +143,16 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     } else {
         serde_json::Value::Null
     };
-    exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
+    exact_library_build::check_service_grants(app, &manifest_json, Host::Android)?;
     let contract_sources = exact_core_plan::app_sources(plan);
-    let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
-        .into_iter()
-        .flat_map(|(_, srcs)| srcs)
-        .collect();
+    let exported: Vec<String> = exact_library_build::check_all_sources(
+        app,
+        exact_library_build::Host::Android,
+        &contract_sources,
+    )?
+    .into_iter()
+    .flat_map(|(_, srcs)| srcs)
+    .collect();
     if langs.iter().any(|(l, _)| *l == Language::Kotlin) {
         check_kotlin_tools()?;
     }
@@ -210,13 +215,14 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     let exported = sources(app)?;
     let has_app_code = exact_core_plan::app_source_names(plan)
         .any(|name| exported.iter().any(|own| own == name))
-        || (exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app));
+        || (exact_core_plan::has_app_sources(plan)
+            && exact_library_build::uses_direct(app, exact_library_build::Host::Android));
     let has_remaining =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
     let needs_ts =
         has_remaining && (app.join("app.ts").is_file() || !has_rust_module_queries(app)?);
     let services = if has_app_code {
-        exact_library_build::services_need(app, &config)
+        exact_library_build::services_need(app, &config, exact_library_build::Host::Android)
     } else {
         exact_library_build::ServicesNeed::default()
     };
@@ -637,7 +643,7 @@ mod tests {
         let selected = info(root, &plan, false, false).unwrap();
         assert_eq!(
             selected.kotlin.as_deref(),
-            Some(Path::new("modules/hand/kotlin"))
+            Some(Path::new("modules/local/hand/kotlin"))
         );
         fs::write(
             root.join("app.kt"),

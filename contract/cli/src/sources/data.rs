@@ -112,8 +112,10 @@ impl Loader<'_, '_> {
         &mut self,
         target: Option<&str>,
     ) -> Result<(), Vec<crate::CompileError>> {
-        let scanned =
-            exact_library_build::codegen_packages::scan_compiled_package_refs(self.app_root);
+        let scanned = exact_library_build::codegen_packages::scan_compiled_package_refs(
+            self.app_root,
+            exact_library_build::Host::for_target(target),
+        );
         if scanned.is_empty() {
             return Ok(());
         }

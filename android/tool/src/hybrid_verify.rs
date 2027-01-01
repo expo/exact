@@ -604,7 +604,12 @@ fn verify_folder(
     let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
         (Some(manifest), Some(app)) => {
             crate::app_code::present(app)
-                && exact_library_build::services_need(app, &manifest.json).files
+                && exact_library_build::services_need(
+                    app,
+                    &manifest.json,
+                    exact_library_build::Host::Android,
+                )
+                .files
         }
         _ => false,
     };

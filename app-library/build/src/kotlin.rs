@@ -275,7 +275,7 @@ pub(crate) fn render_used_kotlin_packages(
     app: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Option<String>, String> {
-    let used = codegen_packages::used_packages(app, plans);
+    let used = codegen_packages::used_packages(app, crate::Language::Kotlin, plans);
     if used.is_empty() {
         return Ok(None);
     }

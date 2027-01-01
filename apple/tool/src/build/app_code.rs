@@ -7,9 +7,9 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all,
-    detect_all_for, direct, drawing_only_module, file, sends, services_need, sources, Host,
-    KotlinNativeDevCompiler, Language,
+    capabilities, check_all_sources, check_service_grants, delivery_digest, detect_all_for, direct,
+    drawing_only_module, file, sends, services_need, sources, Host, KotlinNativeDevCompiler,
+    Language,
 };
 use std::{process::Command, result::Result};
 
@@ -32,13 +32,14 @@ pub fn ios_standalone(file: &str) -> String {
 }
 
 pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
-    let Ok(own) = sources(app) else {
+    let Ok(own) = sources(app, Host::Ios) else {
         return false;
     };
     if exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name)) {
         return true;
     }
-    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
+    exact_core_plan::has_app_sources(plan)
+        && exact_library_build::uses_direct(app, exact_library_build::Host::Ios)
 }
 
 pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
@@ -48,7 +49,7 @@ pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
     if !activities.iter().any(|a| a.press.is_some()) {
         return false;
     }
-    let Ok(exported) = sources(app) else {
+    let Ok(exported) = sources(app, Host::Ios) else {
         return false;
     };
     activities.iter().any(|a| {
@@ -83,7 +84,7 @@ pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {
 }
 
 pub fn file_name_in(app: &Path) -> &'static str {
-    detect_all(app)
+    detect_all_for(app, Host::Ios)
         .ok()
         .and_then(|v| v.into_iter().next())
         .map_or("app.rs", |(lang, _)| lang.file_name())
@@ -204,8 +205,8 @@ pub fn check_ios(
         }
     }
     grants(&manifest.json)?;
-    check_service_grants(app, &manifest.json, Some(Host::Ios))?;
-    let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
+    check_service_grants(app, &manifest.json, Host::Ios)?;
+    let by_lang = check_all_sources(app, Host::Ios, &exact_core_plan::app_sources(plan))?;
     for name in manifest.data_actor() {
         if let Some((lang, _)) = by_lang
             .iter()
@@ -305,7 +306,7 @@ impl<'a> Build<'a> {
     ) -> Result<Built, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
-        let expected = sources(self.app)?;
+        let expected = sources(self.app, Host::from_triple(self.target))?;
         let built_all = self.compile_all(&langs, false, &lock, compiler)?;
         let symbols = exact_library_build::entry_symbols(&langs);
         let entry = write_entry(&self.work, self.manifest, &symbols, &expected)?;
@@ -527,7 +528,7 @@ impl<'a> Build<'a> {
     ) -> Result<Linked, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
-        let expected = sources(self.app)?;
+        let expected = sources(self.app, Host::from_triple(self.target))?;
         let built_all = self.compile_all(&langs, release, &lock, None)?;
         let symbols = exact_library_build::entry_symbols(&langs);
         let entry = self.work.join("entry.o");

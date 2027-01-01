@@ -417,10 +417,10 @@ pub fn compile(
             exact_library_build::check_service_grants(
                 app,
                 &manifest.json,
-                Some(app_code::Host::Watchos),
+                app_code::Host::Watchos,
             )?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
+            let exported: Vec<String> = app_code::check_all_sources(app,exact_library_build::Host::Watchos, &needed)?
                 .into_iter()
                 .flat_map(|(_, srcs)| srcs)
                 .collect();
@@ -431,7 +431,7 @@ pub fn compile(
             }
             app_code = true;
             app_http = app_code::sends(&manifest.json);
-            services = exact_library_build::services_need(app, &manifest.json);
+            services = exact_library_build::services_need(app, &manifest.json,exact_library_build::Host::Watchos);
             Ok(())
         },
         |plan, id| modules.select(app, plan, id),

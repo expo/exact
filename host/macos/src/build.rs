@@ -401,7 +401,7 @@ fn compile_presentation(
                 "macos",
                 &plan,
                 &actor,
-                &app_code::sources(app_dir)?,
+                &app_code::sources(app_dir, exact_library_build::Host::Macos)?,
                 provider.ibc.as_deref(),
             )
             .map_err(BuildError::Admission)?;
@@ -619,7 +619,7 @@ fn select_session(
 ) -> SelectedPlan {
     let services = config
         .app_code
-        .then(|| app_code::services_need(dir, manifest))
+        .then(|| app_code::services_need(dir, manifest, exact_library_build::Host::Macos))
         .unwrap_or_default();
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
@@ -1184,7 +1184,12 @@ fn build_compiled(
         false => delivery::NO_VECTORS.to_vec(),
     };
     let app_code_digest = if selected.archive_plan.app_code {
-        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+        app_code::delivery_digest(
+            app_dir,
+            exact_library_build::Host::Macos,
+            plan,
+            &manifest.json,
+        )?
     } else {
         None
     };

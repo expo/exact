@@ -150,7 +150,7 @@ impl AndroidRunner {
             Ok(_) => return None,
             Err(why) => return Some(Err(why)),
         }
-        match direct_fingerprint(&self.app) {
+        match direct_fingerprint(&self.app, exact_library_build::Host::Android) {
             Ok(direct) if direct == installed.direct => {}
             Ok(_) => return None,
             Err(why) => return Some(Err(why)),
@@ -274,7 +274,8 @@ impl AndroidRunner {
                 minimum,
                 languages,
                 sources: app_code::sources(&self.app).map_err(refusal)?,
-                direct: direct_fingerprint(&self.app).map_err(refusal)?,
+                direct: direct_fingerprint(&self.app, exact_library_build::Host::Android)
+                    .map_err(refusal)?,
             });
         } else {
             self.kotlin_compiler = None;

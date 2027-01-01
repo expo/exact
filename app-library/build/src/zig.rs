@@ -213,7 +213,8 @@ impl Package<'_> {
             &entry_zig.replace(crate::Language::Zig.entry_symbol(), symbol),
         )?;
 
-        let used = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let used =
+            crate::codegen_packages::used_packages(self.app, crate::Language::Zig, Some(plans));
         let pkg_zig = crate::codegen_packages::render_packages_zig(&used)?;
         let packages_zig_path = gen_dir.join("exact_packages.zig");
         write_changed(&packages_zig_path, &pkg_zig)?;

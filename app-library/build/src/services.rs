@@ -682,14 +682,18 @@ fn schedules_background_tasks(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
-fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value) -> bool {
+fn exports_manifest_background_handler(
+    app: &Path,
+    manifest: &serde_json::Value,
+    host: Host,
+) -> bool {
     let Some(rows) = manifest["background_tasks"].as_array() else {
         return false;
     };
     if rows.is_empty() {
         return false;
     }
-    let Ok(exported) = sources(app) else {
+    let Ok(exported) = sources(app, host) else {
         return false;
     };
     rows.iter().any(|row| {
@@ -781,15 +785,15 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
-pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let code = compiled_code(app);
+pub fn services_need(app: &Path, manifest: &serde_json::Value, host: Host) -> ServicesNeed {
+    let code = compiled_code(app, host);
     if code.is_empty() {
         return ServicesNeed::default();
     }
     let background =
-        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
-    let packages = uses_packages_code(&code)
-        || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
+        uses_background_api(&code) || exports_manifest_background_handler(app, manifest, host);
+    let packages =
+        uses_packages_code(&code) || !crate::codegen_packages::package_refs(&code).is_empty();
     ServicesNeed {
         timers: uses_timers_code(&code),
         life: uses_life_code(&code),
@@ -810,9 +814,9 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
 pub fn check_service_grants(
     app: &Path,
     manifest: &serde_json::Value,
-    host: Option<Host>,
+    host: Host,
 ) -> Result<(), String> {
-    let code = compiled_code(app);
+    let code = compiled_code(app, host);
 
     if uses_http_code(&code) && !sends(manifest) {
         return Err(
@@ -838,7 +842,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Ios)
+        if host == Host::Ios
             && uses_biometric_unlock(&code)
             && !has_non_empty_string(manifest, "/apple/permissions/NSFaceIDUsageDescription")
         {
@@ -847,7 +851,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Ios)
+        if host == Host::Ios
             && uses_keychain_access_group(&code)
             && !has_non_empty_array(manifest, "/host/ios/keychainGroups")
         {
@@ -859,13 +863,13 @@ pub fn check_service_grants(
     }
 
     if uses_shared_app_group_dir(&code) {
-        if host == Some(Host::Ios) && !has_non_empty_array(manifest, "/host/ios/appGroups") {
+        if host == Host::Ios && !has_non_empty_array(manifest, "/host/ios/appGroups") {
             return Err(
                 "Compiled app code reads `dirs.shared` on iOS, which requires `host.ios.appGroups` in app.json."
                     .into(),
             );
         }
-        if host == Some(Host::Macos) && !has_non_empty_array(manifest, "/host/macos/appGroups") {
+        if host == Host::Macos && !has_non_empty_array(manifest, "/host/macos/appGroups") {
             return Err(
                 "Compiled app code reads `dirs.shared` on macOS, which requires `host.macos.appGroups` in app.json."
                     .into(),
@@ -881,7 +885,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if matches!(host, Some(Host::Ios | Host::Android))
+        if matches!(host, Host::Ios | Host::Android)
             && schedules_background_tasks(&code)
             && !has_non_empty_array(manifest, "/background_tasks")
         {

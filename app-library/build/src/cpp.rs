@@ -200,7 +200,8 @@ impl Package<'_> {
             format!("#define exact_library_cpp {symbol}\n{header}")
         };
         write_changed(&types_dir.join("exact_types.hpp"), &header)?;
-        let used = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let used =
+            crate::codegen_packages::used_packages(self.app, crate::Language::Cpp, Some(plans));
         let pkg_c = crate::codegen_packages::render_packages_c(&used)?;
         let pkg_cpp = crate::codegen_packages::render_packages_cpp(&used)?;
         write_changed(&types_dir.join("exact_packages.h"), &pkg_c)?;

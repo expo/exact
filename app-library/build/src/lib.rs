@@ -310,8 +310,8 @@ pub(crate) fn is_ident(arg: &str) -> bool {
 }
 
 mod providers;
-pub use providers::{detect_all, provider_roots, provider_roots_for};
 use providers::{detect_for_target, provider_package};
+pub use providers::{provider_conflict, provider_roots_for};
 
 /// Each static archive has one entry. The matching host and compiler walk the
 /// libraries in manifest order. A standalone dynamic library keeps the SDK name.
@@ -331,20 +331,12 @@ pub fn entry_symbols(langs: &[Language]) -> Vec<String> {
 }
 
 pub(crate) fn entry_path(app: &Path, lang: Language) -> PathBuf {
-    let file = app.join(lang.file_name());
-    if file.is_file() {
-        return file;
-    }
-    provider_roots(app)
-        .into_iter()
-        .map(|(_, dir)| dir.join(lang.file_name()))
-        .find(|path| path.is_file())
-        .unwrap_or(file)
+    app.join(lang.file_name())
 }
 
 /// Finds every compiled app code file in `app` and checks that `host` supports each one.
 pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
-    let found = providers::detect(app, Some(host.id()))?;
+    let found = providers::detect(app, host)?;
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
@@ -369,16 +361,19 @@ pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>
 pub(crate) const WASM_STACK: [&str; 2] = ["-zstack-size=1048576", "--stack-first"];
 
 /// Any compiled code file the app selects.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    Language::ALL
-        .into_iter()
-        .map(|lang| app.join(lang.file_name()))
-        .find(|path| path.is_file())
-        .or_else(|| {
-            provider_roots(app)
+pub fn file(app: &Path, host: Host) -> Option<PathBuf> {
+    std::iter::once(app.to_owned())
+        .chain(
+            provider_roots_for(app, host)
                 .into_iter()
-                .find_map(|(_, dir)| file(&dir))
+                .map(|(_, dir)| dir),
+        )
+        .flat_map(|dir| {
+            Language::ALL
+                .into_iter()
+                .map(move |lang| dir.join(lang.file_name()))
         })
+        .find(|path| path.is_file())
 }
 
 /// The package is part of the wire name. Each library still implements its local method.
@@ -404,8 +399,8 @@ fn source_names(
 }
 
 /// Exported source names grouped by compiled language in `app`.
-pub fn sources_by_language(app: &Path) -> Result<Vec<(Language, Vec<String>)>, String> {
-    let langs = detect_all(app)?;
+pub fn sources_by_language(app: &Path, host: Host) -> Result<Vec<(Language, Vec<String>)>, String> {
+    let langs = providers::detect(app, host)?;
     let mut out = Vec::with_capacity(langs.len());
     for (lang, file) in langs {
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -415,8 +410,8 @@ pub fn sources_by_language(app: &Path) -> Result<Vec<(Language, Vec<String>)>, S
 }
 
 /// All sources named across every compiled code file in `app`. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let by_lang = sources_by_language(app)?;
+pub fn sources(app: &Path, host: Host) -> Result<Vec<String>, String> {
+    let by_lang = sources_by_language(app, host)?;
     let mut seen: BTreeMap<String, Language> = BTreeMap::new();
     let mut all = Vec::new();
     for (lang, list) in by_lang {
@@ -460,13 +455,13 @@ pub fn ts_imports_direct(app: &Path) -> Result<bool, String> {
 }
 
 /// Whether `app` has any compiled file exporting direct functions imported by `app.ts`.
-pub fn uses_direct(app: &Path) -> bool {
-    let Ok(langs) = detect_all(app) else {
+pub fn uses_direct(app: &Path, host: Host) -> bool {
+    let Ok(langs) = providers::detect(app, host) else {
         return false;
     };
     langs.iter().any(|(l, _)| l.supports_direct())
         && ts_imports_direct(app).unwrap_or(false)
-        && direct::inspect(app).is_ok_and(|surface| !surface.functions.is_empty())
+        && direct::inspect(app, host).is_ok_and(|surface| !surface.functions.is_empty())
 }
 
 pub(crate) fn refuse_non_direct_lang(lang: Language) -> String {
@@ -600,9 +595,10 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
 /// file and `app.ts`, and validates direct function uniqueness.
 pub fn check_all_sources(
     app: &Path,
+    host: Host,
     plan_sources: &[String],
 ) -> Result<Vec<(Language, Vec<String>)>, String> {
-    let langs = detect_all(app)?;
+    let langs = providers::detect(app, host)?;
     if langs.is_empty() {
         return Ok(Vec::new());
     }
@@ -644,7 +640,7 @@ pub fn check_all_sources(
         by_lang.push((lang, exported));
     }
     // Validate no duplicate direct function names across compiled files.
-    let _ = direct::inspect(app)?;
+    let _ = direct::inspect(app, host)?;
     Ok(by_lang)
 }
 
@@ -984,8 +980,8 @@ pub fn library_work(root: &Path, source: &Path) -> PathBuf {
     if folder == root {
         return PathBuf::new();
     }
-    let module = providers::module_folder(folder).unwrap_or(folder);
-    Path::new("modules").join(module.file_name().unwrap())
+    let package = provider_package(source).expect("a module library has a declaration");
+    Path::new("modules").join(package)
 }
 
 impl Package<'_> {
@@ -1013,7 +1009,10 @@ impl Package<'_> {
         release: bool,
         _lock: &WorkLock,
     ) -> Result<Built, String> {
-        let source = entry_path(self.app, lang);
+        let source = detect_for_target(self.app, self.target)?
+            .into_iter()
+            .find_map(|(language, file)| (language == lang).then_some(file))
+            .unwrap_or_else(|| entry_path(self.app, lang));
         if !source.is_file() {
             return Err(format!(
                 "{} is missing in {}",
@@ -1084,6 +1083,13 @@ impl Package<'_> {
                 }
                 _ => pkg.build_entry(lang, &source, release, entry),
             })?;
+            delivery::record(
+                self.app,
+                Host::from_triple(self.target),
+                &source,
+                lang,
+                &built.files,
+            )?;
             out.push((lang, built));
         }
         Ok(out)

@@ -44,11 +44,37 @@ fn sdk_root() -> PathBuf {
         })
 }
 
-pub fn provider_roots(app: &Path) -> Vec<(String, PathBuf)> {
-    provider_roots_for(app, None)
+impl Host {
+    pub fn for_target(target: Option<&str>) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|host| Some(host.id()) == target)
+            .unwrap_or(Self::Hostless)
+    }
+
+    pub fn from_triple(target: &str) -> Self {
+        if target.contains("windows") {
+            Self::Windows
+        } else if target.contains("android") {
+            Self::Android
+        } else if target.contains("linux") {
+            Self::Linux
+        } else if target.contains("darwin") {
+            Self::Macos
+        } else if target.contains("watchos") {
+            Self::Watchos
+        } else if target.contains("ios") {
+            Self::Ios
+        } else if target.starts_with("wasm") {
+            Self::Web
+        } else {
+            Self::Hostless
+        }
+    }
 }
 
-pub fn provider_roots_for(app: &Path, target: Option<&str>) -> Vec<(String, PathBuf)> {
+pub fn provider_roots_for(app: &Path, host: Host) -> Vec<(String, PathBuf)> {
     let Some(manifest) = fs::read(app.join("app.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -87,39 +113,67 @@ pub fn provider_roots_for(app: &Path, target: Option<&str>) -> Vec<(String, Path
         };
         if has_code(&root) {
             roots.push((name.to_owned(), root));
-        } else {
-            for host in ["linux", "windows"] {
-                let folder = root.join(host);
-                if target.is_none_or(|t| t == host) && has_code(&folder) {
-                    roots.push((name.to_owned(), folder));
-                }
-            }
+        } else if matches!(host, Host::Linux | Host::Windows) && has_code(&root.join(host.id())) {
+            roots.push((name.to_owned(), root.join(host.id())));
         }
     }
     roots
 }
 
-pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
-    detect(app, None)
+/// An adapter and a compiled entry would both own the same operations.
+pub fn provider_conflict(root: &Path, host: Host) -> Option<String> {
+    let entry = Language::ALL
+        .into_iter()
+        .map(|l| l.file_name())
+        .find(|f| root.join(f).is_file())?;
+    let mut folders = vec![host.id()];
+    if matches!(host, Host::Ios | Host::Macos) {
+        folders.push("apple");
+    }
+    for folder in folders {
+        for file in fs::read_dir(root.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = file.path();
+            let name = path.file_name()?.to_str()?;
+            let adapter = match host {
+                Host::Web => matches!(name, "index.js" | "index.mjs" | "index.ts"),
+                Host::Ios | Host::Macos | Host::Watchos => name.ends_with(".swift"),
+                Host::Android => name.ends_with(".kt"),
+                Host::Windows | Host::Linux => {
+                    name == "lib.rs" || Language::ALL.iter().any(|l| name == l.file_name())
+                }
+                _ => false,
+            };
+            if adapter && path.is_file() {
+                return Some(format!(
+                    "{} contains both {entry} and {folder}/{name}. Keep one provider for {}.",
+                    root.display(),
+                    host.id()
+                ));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn detect_for_target(
     app: &Path,
     target: &str,
 ) -> Result<Vec<(Language, PathBuf)>, String> {
-    let host = if target.contains("windows") {
-        "windows"
-    } else if target.contains("linux") && !target.contains("android") {
-        "linux"
-    } else {
-        "other"
-    };
-    detect(app, Some(host))
+    detect(app, Host::from_triple(target))
 }
 
-pub(super) fn detect(app: &Path, target: Option<&str>) -> Result<Vec<(Language, PathBuf)>, String> {
+pub(super) fn detect(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
     let mut found = Vec::new();
-    let providers = provider_roots_for(app, target);
+    let providers = provider_roots_for(app, host);
+    for (_, root) in &providers {
+        if let Some(reason) = provider_conflict(root, host) {
+            return Err(reason);
+        }
+    }
     for folder in std::iter::once(app).chain(providers.iter().map(|(_, dir)| dir.as_path())) {
         for lang in Language::ALL {
             let path = folder.join(lang.file_name());
@@ -154,5 +208,86 @@ mod tests {
         );
         assert!(detect_all_for(root, Host::Macos).unwrap().is_empty());
         assert!(detect_all_for(root, Host::Web).unwrap().is_empty());
+    }
+
+    fn stock(app: &Path, host: &str, code: &str) {
+        fs::write(app.join("app.json"), r#"{"packages":["local/stock"]}"#).unwrap();
+        let root = app.join("modules/stock");
+        fs::create_dir_all(root.join(host)).unwrap();
+        fs::write(
+            root.join("module.contract"),
+            "module:\n  async tally() -> number\n",
+        )
+        .unwrap();
+        fs::write(root.join(host).join("app.rs"), code).unwrap();
+    }
+
+    #[test]
+    fn one_provider_per_host_owns_the_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        for target in ["linux", "windows"] {
+            stock(app, target, "exact_app::export!(Count: tally);");
+        }
+        for host in [Host::Linux, Host::Windows] {
+            let code = desktop::check_desktop(
+                app,
+                host,
+                &serde_json::Value::Null,
+                &["local/stock.tally".into()],
+            )
+            .unwrap();
+            assert!(code.is_some());
+        }
+    }
+
+    #[test]
+    fn a_desktop_entry_contributes_no_exports_or_services_to_mobile() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        fs::write(app.join("app.c"), "EXACT_EXPORT(App, value);").unwrap();
+        stock(
+            app,
+            "windows",
+            "exact_app::export!(Count: tally);\nfn read() { exact_app::files::dirs(); }",
+        );
+        assert_eq!(sources(app, Host::Ios).unwrap(), ["value"]);
+        assert!(!services_need(app, &serde_json::Value::Null, Host::Android).files);
+    }
+
+    #[test]
+    fn a_platform_adapter_cannot_be_shadowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        stock(app, "", "exact_app::export!(Count: tally);");
+        let root = app.join("modules/stock");
+        for (host, file) in [
+            (Host::Web, "index.ts"),
+            (Host::Macos, "Provider.swift"),
+            (Host::Android, "Provider.kt"),
+        ] {
+            let folder = root.join(host.id());
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(file), "").unwrap();
+            let reason = detect_all_for(app, host).unwrap_err();
+            assert!(
+                reason.contains(file) && reason.contains("app.rs"),
+                "{reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_folders_include_the_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        stock(app, "", "");
+        let other = app.join("sdk/modules/packages/stock");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("module.contract"), "").unwrap();
+        assert_ne!(
+            library_work(app, &app.join("modules/stock/app.rs")),
+            library_work(app, &other.join("app.rs"))
+        );
     }
 }

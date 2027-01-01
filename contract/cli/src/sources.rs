@@ -416,7 +416,7 @@ impl Loader<'_, '_> {
                 let target = self.cx.page_target.as_deref();
                 let providers = exact_library_build::provider_roots_for(
                     self.app_root,
-                    self.cx.page_target.as_deref(),
+                    exact_library_build::Host::for_target(target),
                 );
                 for m in &mut file.modules {
                     m.compiled_provider = providers.iter().any(|(pkg, _)| pkg == &m.package);

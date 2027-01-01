@@ -20,6 +20,7 @@ pub(crate) fn from_manifest(
     plan: &mut Plan,
     manifest: &Manifest,
     sources: &crate::sources::Sources,
+    host: exact_library_build::Host,
     collection_actor: bool,
 ) -> Result<(), Vec<CompileError>> {
     let refused = |id: &str, message: String| {
@@ -80,10 +81,10 @@ pub(crate) fn from_manifest(
             if !exact_core_plan::app_source_names(plan).any(|s| s == name)
                 || !app_root.join("app.ts").is_file()
             {
-                if exact_library_build::file(app_root).is_some()
+                if exact_library_build::file(app_root, host).is_some()
                     && !app_root.join("app.ts").is_file()
                 {
-                    let files = exact_library_build::detect_all(app_root)
+                    let files = exact_library_build::detect_all_for(app_root, host)
                         .ok()
                         .filter(|v| !v.is_empty())
                         .map(|v| {

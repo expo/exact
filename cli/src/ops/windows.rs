@@ -211,7 +211,8 @@ pub(super) fn check(
                 .map_or(&[][..], |c| c.owned.as_slice());
             let direct_flag = app_code.as_ref().is_some_and(|c| c.used && c.uses_direct);
             let script = script.then(|| {
-                let direct = stage::direct_surface(root, direct_flag)?;
+                let direct =
+                    stage::direct_surface(exact_library_build::Host::Windows, root, direct_flag)?;
                 functions(map, plan, native, direct.as_ref(), false).map(|bytes| app.module = bytes)
             });
             let errors = script
@@ -430,6 +431,7 @@ fn compile_in(
             .filter(|c| c.used)
             .map_or(&[][..], |c| c.owned.as_slice());
         let direct = stage::direct_surface(
+            exact_library_build::Host::Windows,
             root,
             app_code.as_ref().is_some_and(|c| c.used && c.uses_direct),
         )?;
@@ -1042,7 +1044,10 @@ fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
     inputs.watch_data(|app| {
-        let mut files: BTreeSet<PathBuf> = stage::watch_app_code_files(app).into_iter().collect();
+        let mut files: BTreeSet<PathBuf> =
+            stage::watch_app_code_files(exact_library_build::Host::Windows, app)
+                .into_iter()
+                .collect();
         if app.join("data").is_dir() {
             files.extend(super::providers::query_files(app)?);
             files.extend([app.join("logic"), app.join("data")]);

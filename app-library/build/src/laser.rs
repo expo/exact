@@ -109,7 +109,8 @@ fn render_laser_all(
     let decl = direct_laser::parse_laser_export_header(&text)?.for_entry(&lsr_path);
     let hooks = direct_laser::scan_laser_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Laser)?;
-    let used_pkgs = crate::codegen_packages::used_packages(app, Some(plans));
+    let used_pkgs =
+        crate::codegen_packages::used_packages(app, crate::Language::Laser, Some(plans));
     let pkgs_c = crate::codegen_packages::render_laser_packages_c(&used_pkgs)?;
     let gen = codegen_laser::generate_laser_files(plans, &decl, &direct_surface, hooks, &pkgs_c)?;
     Ok((gen, used_pkgs))

@@ -557,9 +557,9 @@ pub fn image_decoders(
     Ok(result)
 }
 
-pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
+pub fn inspect(app: &Path, host: crate::Host) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
-    let langs = crate::detect_all(app)?;
+    let langs = crate::providers::detect(app, host)?;
     if langs.is_empty() {
         return Ok(AppDirectSurface {
             tables: shapes.tables,

@@ -62,7 +62,7 @@ fn a_compiled_module_uses_the_library_source_and_keeps_its_declared_types() {
     assert!(generated.contains("struct LookupOptions"));
     assert!(generated.contains("struct Card"));
     assert_eq!(
-        exact_library_build::sources(&app.0).unwrap(),
+        exact_library_build::sources(&app.0, exact_library_build::Host::Hostless).unwrap(),
         ["local/cards.lookup"]
     );
 }
@@ -86,7 +86,7 @@ fn two_rust_providers_link_beside_the_apps_own_library() {
         );
     }
     assert_eq!(
-        exact_library_build::sources(&app.0).unwrap(),
+        exact_library_build::sources(&app.0, exact_library_build::Host::Hostless).unwrap(),
         ["player", "local/deck.deal", "local/score.points"]
     );
 }
@@ -215,7 +215,7 @@ fn the_same_operation_in_two_packages_keeps_two_owners() {
     }
     let entry = app.write("app.contract", "use deal as left from \"local/deck\"\nuse deal as right from \"local/hand\"\ncomponent App:\n  resource first = left() as shape number\n  resource second = right() as shape number\n  view:\n    text first + second\n");
     let plan = contract::compile_path(&entry).unwrap();
-    let names = exact_library_build::sources(&app.0).unwrap();
+    let names = exact_library_build::sources(&app.0, exact_library_build::Host::Hostless).unwrap();
     assert_eq!(names, ["local/deck.deal", "local/hand.deal"]);
     let plans = contract::app_code_plans(&app.0, Some(&plan), None).unwrap();
     for name in names {

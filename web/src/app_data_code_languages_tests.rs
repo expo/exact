@@ -1006,7 +1006,7 @@ fn only_blocking_libraries_without_direct_calls_load_a_worker() {
             Turns::select(
                 app,
                 Language::Rust,
-                !exact_library_build::direct::inspect(app)
+                !exact_library_build::direct::inspect(app, exact_library_build::Host::Web)
                     .unwrap()
                     .functions
                     .is_empty(),

@@ -198,7 +198,8 @@ fn render_blood_all(
     let decl = direct_blood::parse_blood_export_header(&text)?.for_entry(&bld_path);
     let hooks = direct_blood::scan_blood_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Blood)?;
-    let used_pkgs = crate::codegen_packages::used_packages(app, Some(plans));
+    let used_pkgs =
+        crate::codegen_packages::used_packages(app, crate::Language::Blood, Some(plans));
     let pkgs_c = crate::codegen_packages::render_blood_packages_c(&used_pkgs)?;
     let gen = codegen_blood::generate_blood_files(plans, &decl, &direct_surface, &hooks, &pkgs_c)?;
     Ok((gen, used_pkgs))

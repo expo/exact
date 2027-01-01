@@ -595,7 +595,12 @@ pub(super) fn check_report(
                         }
                         if key == "NSFaceIDUsageDescription"
                             && map.admitted_manifest().is_some_and(|(m, _)| {
-                                exact_library_build::services_need(app_dir, &m.json).secrets
+                                exact_library_build::services_need(
+                                    app_dir,
+                                    &m.json,
+                                    exact_library_build::Host::for_target(Some(host)),
+                                )
+                                .secrets
                             })
                         {
                             continue;
@@ -773,11 +778,14 @@ pub(super) fn check_report(
                     map.collection_source().is_some(),
                     has_pack,
                 ) {
-                    let key = exact_android_tool::app_code::detect_all(app_dir)
-                        .ok()
-                        .and_then(|v| v.into_iter().next())
-                        .map(|(lang, _)| lang.file_name().to_owned())
-                        .unwrap_or_else(|| "app.rs".into());
+                    let key = exact_android_tool::app_code::detect_all_for(
+                        app_dir,
+                        exact_library_build::Host::Android,
+                    )
+                    .ok()
+                    .and_then(|v| v.into_iter().next())
+                    .map(|(lang, _)| lang.file_name().to_owned())
+                    .unwrap_or_else(|| "app.rs".into());
                     refuse(message, Some(key), None, Default::default());
                 }
             }
@@ -942,7 +950,13 @@ pub(super) fn check_report(
         }
         findings.append(&mut in_app_module);
         admit::join_rotations(&mut findings);
-        if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
+        if (release
+            || host == "ios"
+                && exact_apple_tool::build::app_code::file(
+                    app_dir,
+                    exact_library_build::Host::for_target(Some(host)),
+                )
+                .is_some())
             && !findings.iter().any(is_error)
         {
             findings.extend(admit::release_inputs(&ctx, is_origin, android_queries));
@@ -1043,9 +1057,11 @@ pub(super) fn check_report(
                 .ok()
                 .map(|m| m.json)
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(message) =
-                exact_library_build::check_service_grants(app_dir, &manifest_json, None)
-            {
+            if let Err(message) = exact_library_build::check_service_grants(
+                app_dir,
+                &manifest_json,
+                exact_library_build::Host::Hostless,
+            ) {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
                 for warning in crate::ops::release::service_probes::app_machine_service_warnings(
@@ -1107,7 +1123,8 @@ fn check_rust_app_code(
     host: Option<&str>,
     release: bool,
 ) -> Result<(), String> {
-    let langs = exact_library_build::detect_all(app)?;
+    let langs =
+        exact_library_build::detect_all_for(app, exact_library_build::Host::for_target(host))?;
     if !langs.iter().any(|(l, _)| l.needs_plans()) {
         return Ok(());
     }

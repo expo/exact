@@ -194,7 +194,7 @@ fn build_with_products(
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
     let mut app_services = if app_code_present {
-        exact_library_build::services_need(app_dir, &manifest.json)
+        exact_library_build::services_need(app_dir, &manifest.json, exact_library_build::Host::Ios)
     } else {
         Default::default()
     };

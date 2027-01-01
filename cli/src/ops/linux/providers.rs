@@ -401,6 +401,7 @@ fn compile_script(
         return super::actor::compile(map, plan, actor, app_code, release);
     }
     let direct = crate::ops::stage::direct_surface(
+        exact_library_build::Host::Linux,
         map.compiled_app_root(),
         app_code.is_some_and(|c| c.uses_direct),
     )?;

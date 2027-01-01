@@ -194,7 +194,7 @@ fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
             "exact_app::export!(direct: count);\nfn count(e: Rows<'_, Event>) -> f64 { let _ = e; 0.0 }\n",
         )
         .unwrap();
-    let err = inspect(app.path()).unwrap_err();
+    let err = inspect(app.path(), crate::Host::Hostless).unwrap_err();
     assert!(err.contains("unit") && err.contains("Event"), "{err}");
 
     // 2.9 reserved JS / exact:app direct function names refused naming the function.
@@ -205,7 +205,7 @@ fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
             format!("exact_app::export!(direct: {bad});\nfn {bad}() -> f64 {{ 0.0 }}\n"),
         )
         .unwrap();
-        let err = inspect(app.path()).unwrap_err();
+        let err = inspect(app.path(), crate::Host::Hostless).unwrap_err();
         assert!(err.contains(bad) && err.contains("reserved"), "{err}");
     }
 
@@ -220,7 +220,7 @@ fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
         "exact_app::export!(direct: ok);\nfn ok() -> f64 { 0.0 }\n",
     )
     .unwrap();
-    let err = inspect(app.path()).unwrap_err();
+    let err = inspect(app.path(), crate::Host::Hostless).unwrap_err();
     assert!(
         err.contains("unitPrice") && err.contains("unit_price") && err.contains("unit_price"),
         "{err}"
@@ -243,7 +243,7 @@ fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
             "exact_app::export!(direct: score);\nfn score(o: Rows<'_, Order>) -> f64 { let _ = o; 0.0 }\n",
         )
         .unwrap();
-    let surface1 = inspect(used_dir.path()).unwrap();
+    let surface1 = inspect(used_dir.path(), crate::Host::Hostless).unwrap();
     assert_eq!(surface1.tables.len(), 1);
     assert_eq!(surface1.tables[0].name, "Order");
     assert_eq!(
@@ -258,7 +258,7 @@ fn refuses_unit_columns_reserved_names_and_resolves_used_contract_files() {
         "type Order = { price: number, state: enum<\"draft\", \"live\"> }\n",
     )
     .unwrap();
-    let surface2 = inspect(used_dir.path()).unwrap();
+    let surface2 = inspect(used_dir.path(), crate::Host::Hostless).unwrap();
     assert_eq!(
         surface1.tables[0].schema_id(),
         surface2.tables[0].schema_id()
@@ -310,13 +310,13 @@ fn direct_accepted_for_rust_c_swift_and_kotlin() {
                 "export function score() { return 1; }\n",
             )
             .unwrap();
-            assert!(!crate::uses_direct(dir.path()), "{file}");
+            assert!(!crate::uses_direct(dir.path(),crate::Host::Hostless), "{file}");
             fs::write(
                 dir.path().join("app.ts"),
                 "import { best } from \"exact:app\";\nexport function score() { return best(); }\n",
             )
             .unwrap();
-            assert!(crate::uses_direct(dir.path()), "{file}");
+            assert!(crate::uses_direct(dir.path(),crate::Host::Hostless), "{file}");
         }
 
     // Duplicate direct function across app.rs and app.c is refused naming both files.
@@ -331,7 +331,7 @@ fn direct_accepted_for_rust_c_swift_and_kotlin() {
         "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 2.0; }\n",
     )
     .unwrap();
-    let dup_err = inspect(dup.path()).unwrap_err();
+    let dup_err = inspect(dup.path(), crate::Host::Hostless).unwrap_err();
     assert!(
         dup_err.contains("app.rs") && dup_err.contains("app.c") && dup_err.contains("best"),
         "{dup_err}"
@@ -607,7 +607,7 @@ fn direct_owners_distinguish_two_libraries_in_the_same_language() {
         )
         .unwrap();
     }
-    let surface = inspect(app).unwrap();
+    let surface = inspect(app, crate::Host::Hostless).unwrap();
     assert_eq!(surface.functions.len(), 2);
     assert_ne!(surface.owners[0], surface.owners[1]);
 }
@@ -635,5 +635,8 @@ fn picture_decoders_are_private_to_each_library() {
             "decodeImage"
         );
     }
-    assert!(inspect(app).unwrap().functions.is_empty());
+    assert!(inspect(app, crate::Host::Hostless)
+        .unwrap()
+        .functions
+        .is_empty());
 }

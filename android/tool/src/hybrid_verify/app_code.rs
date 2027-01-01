@@ -312,7 +312,7 @@ pub(super) fn check_services(
 ) -> Result<String> {
     let need = match (manifest, app) {
         (Some(manifest), Some(app)) => Some(if app_code::present(app) {
-            exact_library_build::services_need(app, manifest)
+            exact_library_build::services_need(app, manifest, exact_library_build::Host::Android)
         } else {
             Default::default()
         }),

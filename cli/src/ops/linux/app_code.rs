@@ -49,7 +49,11 @@ pub(super) fn collection_inputs(
     let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
         .with_services(code.service_names());
     let module = if script {
-        let direct = crate::ops::stage::direct_surface(root, code.uses_direct)?;
+        let direct = crate::ops::stage::direct_surface(
+            exact_library_build::Host::Linux,
+            root,
+            code.uses_direct,
+        )?;
         Some(super::compile_script_with_direct(
             exact_js_ts_build::calls::compile_with_direct,
             map,

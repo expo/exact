@@ -2,7 +2,7 @@
 //! entry files, the files beside them and the files that these include, without comments and
 //! strings, and with the names that the code gave to the kit's modules written out.
 
-use crate::{detect_all, Language};
+use crate::{providers, Host, Language};
 use std::{
     collections::BTreeSet,
     fs,
@@ -16,8 +16,8 @@ pub(crate) struct CodeText {
 
 /// One text for each language that the app has code in. C and C++ files beside another language
 /// form a text of their own.
-pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
-    detect_all(app)
+pub(crate) fn compiled_code(app: &Path, host: Host) -> Vec<CodeText> {
+    providers::detect(app, host)
         .unwrap_or_default()
         .into_iter()
         .flat_map(|(language, entry)| library_code(&entry, language))

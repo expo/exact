@@ -820,20 +820,41 @@ impl ModuleRequirements {
                 return;
             }
         }
-        // The app library builder checks language support on the selected host.
-        // A compiled operation has no second platform adapter to find.
         let browser = name == local::webview::PACKAGE_ID
             && package.operations.contains_key(local::webview::VIEW);
-        let compiled = |target: &str| {
-            exact_library_build::provider_roots_for(app, Some(target))
+        // A compiled entry supplies the implementation, but cannot waive a
+        // host restriction such as the inability to launch child processes.
+        let missing = |target: &str, reason: &str| {
+            reason.starts_with(&format!("{name} needs a {target} implementation under "))
+                && exact_library_build::provider_roots_for(
+                    app,
+                    exact_library_build::Host::for_target(Some(target)),
+                )
                 .iter()
                 .any(|(package, _)| package == name)
         };
         for target in targets {
+            let host = exact_library_build::Host::for_target(Some(target));
+            if let Some(reason) = exact_library_build::provider_roots_for(app, host)
+                .iter()
+                .find(|(package, _)| package == name)
+                .and_then(|(_, dir)| exact_library_build::provider_conflict(dir, host))
+            {
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy: reason,
+                    name: Some(name.into()),
+                    call: None,
+                    span: None,
+                });
+                continue;
+            }
             if let Some(reason) = self
                 .target_refusals
                 .get(*target)
-                .filter(|_| !compiled(target))
+                .filter(|reason| !missing(target, reason))
             {
                 let mut remedy = if browser {
                     crate::module_targets::browser_refusal(target)
@@ -917,14 +938,16 @@ impl ModuleRequirements {
             if let Some(slice) = self.slices.get(&operation.slice) {
                 if first_visit {
                     let refused = |target: &str| {
-                        self.target_refusals.contains_key(target)
-                            || slice.target_refusals.contains_key(target)
+                        self.target_refusals
+                            .get(target)
+                            .or_else(|| slice.target_refusals.get(target))
+                            .is_some_and(|reason| !missing(target, reason))
                     };
                     for target in targets {
                         if let Some(reason) = slice
                             .target_refusals
                             .get(*target)
-                            .filter(|_| !compiled(target))
+                            .filter(|reason| !missing(target, reason))
                         {
                             let op = &operation.operation.name;
                             if crate::module_targets::call_refusal(name, op, target).is_some() {
@@ -954,11 +977,7 @@ impl ModuleRequirements {
                             });
                         }
                     }
-                    if !targets.is_empty()
-                        && targets
-                            .iter()
-                            .all(|target| !compiled(target) && refused(target))
-                    {
+                    if !targets.is_empty() && targets.iter().all(|target| refused(target)) {
                         refused_slices.insert(slice_name);
                     }
                 }

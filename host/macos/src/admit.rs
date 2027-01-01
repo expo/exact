@@ -120,7 +120,8 @@ pub(crate) fn collection_product(
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
-        let own = exact_apple_tool::build::app_code::sources(dir)?;
+        let own =
+            exact_apple_tool::build::app_code::sources(dir, exact_library_build::Host::Macos)?;
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier

@@ -203,7 +203,8 @@ impl Package<'_> {
             format!("#define exact_library_c {symbol}\n{header}")
         };
         write_changed(&types_dir.join("exact_types.h"), &header)?;
-        let used_pkgs = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let used_pkgs =
+            crate::codegen_packages::used_packages(self.app, crate::Language::C, Some(plans));
         let pkg_header = crate::codegen_packages::render_packages_c(&used_pkgs)?;
         write_changed(&types_dir.join("exact_packages.h"), &pkg_header)?;
         Ok(types_dir)

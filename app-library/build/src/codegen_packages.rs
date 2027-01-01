@@ -119,7 +119,11 @@ pub(crate) fn upper_camel_name(name: &str) -> String {
 
 /// Collects the set of shipped `@exact/*` packages used by `app` (from Contract `plans`,
 /// `app.json`, and references in compiled source code) so codegen emits only used packages (P9).
-pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<String> {
+pub(crate) fn used_packages(
+    app: &Path,
+    language: Language,
+    plans: Option<&ContractPlans>,
+) -> BTreeSet<String> {
     let mut used = BTreeSet::new();
 
     if let Some(plans) = plans {
@@ -151,7 +155,10 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
         }
     }
 
-    for (pkg, _) in scan_compiled_package_refs(app) {
+    for (pkg, _) in package_refs(&crate::code_text::library_code(
+        &app.join(language.file_name()),
+        language,
+    )) {
         used.insert(pkg);
     }
 
@@ -165,20 +172,27 @@ const WHOLE_PACKAGE: &str = "*";
 /// and the files beside them) for references to generated package bindings, returning
 /// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
 /// was referenced.
-pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
+pub fn scan_compiled_package_refs(
+    app: &Path,
+    host: crate::Host,
+) -> BTreeMap<String, BTreeSet<String>> {
+    package_refs(&compiled_code(app, host))
+}
+
+pub(crate) fn package_refs(code: &[CodeText]) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for CodeText { language, text } in compiled_code(app) {
+    for CodeText { language, text } in code {
         match language {
-            Language::Rust => scan_rust_exact_packages(&text, &mut out),
+            Language::Rust => scan_rust_exact_packages(text, &mut out),
             Language::C | Language::Cpp => {
-                scan_c_exact_packages(&text, &mut out);
-                langs::scan_cpp_exact_packages(&text, &mut out);
+                scan_c_exact_packages(text, &mut out);
+                langs::scan_cpp_exact_packages(text, &mut out);
             }
-            Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
-            Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
-            Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
-            Language::Swift => scan_swift_exact_packages(&text, &mut out),
-            Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
+            Language::Zig => langs::scan_zig_exact_packages(text, &mut out),
+            Language::Laser => langs::scan_prefixed_packages(text, "pkg_", &mut out),
+            Language::Blood => langs::scan_prefixed_packages(text, "exact_packages.", &mut out),
+            Language::Swift => scan_swift_exact_packages(text, &mut out),
+            Language::Kotlin => scan_kotlin_exact_packages(text, &mut out),
         }
     }
     for names in out.values_mut() {
@@ -1142,7 +1156,7 @@ pub(crate) fn prepare_rust_crate(
     sdk_path: &Path,
     plans: &ContractPlans,
 ) -> Result<(), String> {
-    let used = used_packages(app, Some(plans));
+    let used = used_packages(app, crate::Language::Rust, Some(plans));
     let pkg_dir = package.join("packages");
     fs::create_dir_all(pkg_dir.join("src")).map_err(|e| e.to_string())?;
     let sdk_toml = toml::Value::try_from(sdk_path).map_err(|e| e.to_string())?;

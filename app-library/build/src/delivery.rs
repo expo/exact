@@ -7,7 +7,7 @@
 //! digest and refuses the update until a new binary ships.
 
 use crate::{
-    capabilities, cargo_toml, code_config, detect_all, direct, grants, kotlin, kotlin_maven, swift,
+    capabilities, cargo_toml, code_config, direct, grants, kotlin, kotlin_maven, providers, swift,
     swift_pkg, Language,
 };
 use exact_plan::{Plan, TypeKind, TypesId, Value};
@@ -18,25 +18,44 @@ use std::path::{Path, PathBuf};
 
 const DOMAIN: &[u8] = b"exact.app-code.v2\0";
 
-const CONFIG_TARGETS: [&str; 8] = [
-    "",
-    "aarch64-apple-darwin",
-    "aarch64-apple-ios",
-    "aarch64-apple-watchos",
-    "aarch64-linux-android",
-    "x86_64-unknown-linux-gnu",
-    "x86_64-pc-windows-msvc",
-    "wasm32-unknown-unknown",
-];
+use crate::Host;
+mod inputs;
+pub(super) use inputs::record;
+
+fn config_target(host: Host) -> &'static str {
+    match host {
+        Host::Macos => "aarch64-apple-darwin",
+        Host::Ios => "aarch64-apple-ios",
+        Host::Watchos => "aarch64-apple-watchos",
+        Host::Android => "aarch64-linux-android",
+        Host::Linux => "x86_64-unknown-linux-gnu",
+        Host::Windows => "x86_64-pc-windows-msvc",
+        Host::Web => "wasm32-unknown-unknown",
+        Host::Hostless => "",
+    }
+}
+
+fn settings(manifest: &serde_json::Value, lang: &str, host: Host) -> serde_json::Value {
+    let mut code = manifest["code"][lang].clone();
+    if let Some(map) = code.as_object_mut() {
+        for other in Host::ALL {
+            if *other != host {
+                map.remove(other.id());
+            }
+        }
+    }
+    code
+}
 
 /// Returns a 64-hex SHA-256 digest pinning every compiled app code file in `app` and its ABI
 /// boundary with `plan`, or `Ok(None)` if `app` has no compiled app code file.
 pub fn delivery_digest(
     app: &Path,
+    host: crate::Host,
     plan: &Plan,
     manifest: &serde_json::Value,
 ) -> Result<Option<String>, String> {
-    let found = detect_all(app)?;
+    let found = providers::detect(app, host)?;
     if found.is_empty() {
         return Ok(None);
     }
@@ -53,7 +72,6 @@ pub fn delivery_digest(
     feed(grants(manifest)?.as_bytes());
     feed(&(found.len() as u64).to_le_bytes());
 
-    let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
     let mut all_exported = BTreeSet::new();
     let mut any_direct = false;
 
@@ -61,18 +79,24 @@ pub fn delivery_digest(
         let text =
             fs::read_to_string(main_file).map_err(|e| format!("{}: {e}", main_file.display()))?;
         let folder = main_file.parent().unwrap_or(app);
-        let settings;
+        let module = providers::module_folder(folder);
+        let root = module.unwrap_or(app);
+        let app_canon = root.canonicalize().map_err(|e| e.to_string())?;
+        if let Some(id) = crate::provider_package(main_file) {
+            feed(id.as_bytes());
+        }
+        let local;
         let manifest = if folder == app {
             manifest
         } else {
             let path = code_config::manifest_path(folder);
-            settings = match fs::read(&path) {
+            local = match fs::read(&path) {
                 Ok(bytes) => serde_json::from_slice(&bytes)
                     .map_err(|e| format!("{}: {e}", path.display()))?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             };
-            &settings
+            &local
         };
         let mut exported = crate::source_names(app, main_file, *lang, &text)?;
         exported.sort();
@@ -87,64 +111,51 @@ pub fn delivery_digest(
             feed(name.as_bytes());
         }
 
+        let mut files = BTreeMap::new();
+        for path in inputs::reported(app, host, main_file, *lang, &app_canon)? {
+            insert_input(&app_canon, &path, &mut files)?;
+        }
         match lang {
             Language::Rust => {
-                let mut rust_files = BTreeMap::new();
-                collect_rust_modules(&app_canon, main_file, &mut rust_files)?;
-                feed(&(rust_files.len() as u64).to_le_bytes());
-                for (rel, bytes) in &rust_files {
-                    feed(rel.as_bytes());
-                    feed(bytes);
-                }
+                collect_rust_modules(&app_canon, main_file, &mut files)?;
                 let author = cargo_toml::load(main_file.parent().unwrap_or(app))?;
                 feed(&[u8::from(author.present)]);
                 if author.present {
-                    let mut cargo_files = BTreeMap::new();
                     for path in &author.files {
                         if path.is_file() {
                             let key = display_rel(&app_canon, path);
                             let bytes =
                                 fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-                            cargo_files.insert(key, bytes);
+                            files.insert(key, bytes);
                         }
                         if path.file_name().and_then(|n| n.to_str()) == Some("Cargo.toml")
-                            && path.parent().is_some_and(|p| p != app && p != app_canon)
+                            && path.parent().is_some_and(|p| p != folder && p != app_canon)
                         {
                             if let Some(dep_root) = path.parent() {
                                 let prefix = display_rel(&app_canon, dep_root);
-                                collect_dir_ext(
-                                    &prefix,
-                                    dep_root,
-                                    dep_root,
-                                    "rs",
-                                    &mut cargo_files,
-                                )?;
+                                collect_dir_ext(&prefix, dep_root, dep_root, "rs", &mut files)?;
                             }
                         }
-                    }
-                    feed(&(cargo_files.len() as u64).to_le_bytes());
-                    for (key, bytes) in &cargo_files {
-                        feed(key.as_bytes());
-                        feed(bytes);
                     }
                 }
             }
             Language::C | Language::Cpp => {
-                let mut files = BTreeMap::new();
                 collect_c_includes(&app_canon, main_file, &mut files)?;
-                let cfg_json =
-                    collect_code_config(folder, &app_canon, manifest, lang.id(), true, &mut files)?;
+                let cfg_json = collect_code_config(
+                    host,
+                    folder,
+                    &app_canon,
+                    manifest,
+                    lang.id(),
+                    true,
+                    &mut files,
+                )?;
                 feed(cfg_json.as_bytes());
-                feed(&(files.len() as u64).to_le_bytes());
-                for (rel, bytes) in &files {
-                    feed(rel.as_bytes());
-                    feed(bytes);
-                }
             }
             Language::Zig => {
-                let mut files = BTreeMap::new();
                 collect_zig_imports(&app_canon, main_file, &mut files)?;
                 let cfg_json = collect_code_config(
+                    host,
                     folder,
                     &app_canon,
                     manifest,
@@ -153,14 +164,8 @@ pub fn delivery_digest(
                     &mut files,
                 )?;
                 feed(cfg_json.as_bytes());
-                feed(&(files.len() as u64).to_le_bytes());
-                for (rel, bytes) in &files {
-                    feed(rel.as_bytes());
-                    feed(bytes);
-                }
             }
             Language::Laser | Language::Blood => {
-                let mut files = BTreeMap::new();
                 files.insert(display_rel(&app_canon, main_file), text.into_bytes());
                 let siblings =
                     fs::read_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -175,6 +180,7 @@ pub fn delivery_digest(
                     }
                 }
                 let cfg_json = collect_code_config(
+                    host,
                     folder,
                     &app_canon,
                     manifest,
@@ -183,39 +189,26 @@ pub fn delivery_digest(
                     &mut files,
                 )?;
                 feed(cfg_json.as_bytes());
-                feed(&(files.len() as u64).to_le_bytes());
-                for (rel, bytes) in &files {
-                    feed(rel.as_bytes());
-                    feed(bytes);
-                }
             }
             Language::Swift | Language::Kotlin => {
-                let mut files = BTreeMap::new();
-                let settings = if *lang == Language::Swift {
-                    collect_swift_inputs(folder, &app_canon, main_file, &mut files)?;
-                    manifest.pointer("/code/swift")
+                if *lang == Language::Swift {
+                    collect_swift_inputs(host, folder, &app_canon, main_file, &mut files)?;
                 } else {
-                    collect_kotlin_inputs(folder, &app_canon, main_file, &mut files)?;
-                    manifest.pointer("/code/kotlin")
-                };
-                feed(
-                    settings
-                        .map(ToString::to_string)
-                        .unwrap_or_default()
-                        .as_bytes(),
-                );
-                feed(&(files.len() as u64).to_le_bytes());
-                for (rel, bytes) in &files {
-                    feed(rel.as_bytes());
-                    feed(bytes);
+                    collect_kotlin_inputs(host, folder, &app_canon, main_file, &mut files)?;
                 }
+                feed(settings(manifest, lang.id(), host).to_string().as_bytes());
             }
+        }
+        feed(&(files.len() as u64).to_le_bytes());
+        for (key, bytes) in files {
+            feed(key.as_bytes());
+            feed(&bytes);
         }
     }
 
     feed(&[u8::from(any_direct)]);
     if any_direct {
-        let surface = direct::inspect(app)?;
+        let surface = direct::inspect(app, host)?;
         feed(format!("{surface:?}").as_bytes());
     }
 
@@ -253,12 +246,14 @@ pub fn delivery_digest(
 /// Helper files, `Package.swift`, its lock file and every file of a local package. A remote
 /// package is pinned by its settings and the lock file.
 fn collect_swift_inputs(
+    host: Host,
     app: &Path,
     app_canon: &Path,
     main_file: &Path,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    for target in CONFIG_TARGETS {
+    {
+        let target = config_target(host);
         let cfg = swift_pkg::load_swift_config(app, target)?;
         for path in swift::collect_swift_sources(app, main_file, &cfg)?
             .iter()
@@ -277,12 +272,14 @@ fn collect_swift_inputs(
 
 /// Helper files, local archives and the lock file, which pins every downloaded package.
 fn collect_kotlin_inputs(
+    host: Host,
     app: &Path,
     app_canon: &Path,
     main_file: &Path,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    for target in CONFIG_TARGETS {
+    {
+        let target = config_target(host);
         let cfg = kotlin_maven::load_kotlin_config(app, target)?;
         for path in kotlin::collect_kotlin_sources(app, main_file, &cfg)?
             .iter()
@@ -316,6 +313,7 @@ fn insert_input(
 }
 
 fn collect_code_config(
+    host: Host,
     app: &Path,
     app_canon: &Path,
     manifest: &serde_json::Value,
@@ -323,15 +321,13 @@ fn collect_code_config(
     scan_c_includes: bool,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, String> {
-    let section = manifest
-        .pointer(&format!("/code/{lang_id}"))
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
+    let section = settings(manifest, lang_id, host);
     let canonical = serde_json::to_string(&section).unwrap_or_default();
     if section.is_null() {
         return Ok(canonical);
     }
-    for target in CONFIG_TARGETS {
+    {
+        let target = config_target(host);
         let cfg = code_config::load(app, lang_id, target)?;
         for src in &cfg.sources {
             if scan_c_includes {
@@ -488,6 +484,13 @@ fn collect_rust_modules(
     } else {
         dir.join(stem)
     };
+    for path in inputs::includes(&parsed, dir) {
+        if path.extension().is_some_and(|e| e == "rs") {
+            collect_rust_modules(app_root, &path, out)?;
+        } else {
+            insert_file(app_root, &path, out)?;
+        }
+    }
     for item in parsed.items {
         let syn::Item::Mod(m) = item else {
             continue;
@@ -676,7 +679,9 @@ mod tests {
         .unwrap();
 
         let p1 = plan_with_source("greeting", exact_plan::TypeKind::String, Some("label"));
-        let d1 = delivery_digest(app, &p1, &manifest).unwrap().unwrap();
+        let d1 = delivery_digest(app, crate::Host::Ios, &p1, &manifest)
+            .unwrap()
+            .unwrap();
         assert_eq!(d1.len(), 64);
 
         // Editing app.ts or adding another app.ts source leaves the compiled digest identical.
@@ -686,7 +691,7 @@ mod tests {
         )
         .unwrap();
         let p_ts_edit = plan_with_source("greeting", exact_plan::TypeKind::String, Some("otherTs"));
-        let d_ts = delivery_digest(app, &p_ts_edit, &manifest)
+        let d_ts = delivery_digest(app, crate::Host::Ios, &p_ts_edit, &manifest)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -696,13 +701,17 @@ mod tests {
 
         // Editing app.rs changes the digest.
         fs::write(app.join("app.rs"), rs.replace("v1", "v2")).unwrap();
-        let d_rs = delivery_digest(app, &p1, &manifest).unwrap().unwrap();
+        let d_rs = delivery_digest(app, crate::Host::Ios, &p1, &manifest)
+            .unwrap()
+            .unwrap();
         assert_ne!(d1, d_rs, "app.rs edit must change compiled app code digest");
         fs::write(app.join("app.rs"), rs).unwrap();
 
         // Changing the Contract return type of an exported source changes the digest.
         let p_num = plan_with_source("greeting", exact_plan::TypeKind::Number, None);
-        let d_type = delivery_digest(app, &p_num, &manifest).unwrap().unwrap();
+        let d_type = delivery_digest(app, crate::Host::Ios, &p_num, &manifest)
+            .unwrap()
+            .unwrap();
         assert_ne!(
             d1, d_type,
             "exported source signature change must change digest"
@@ -713,7 +722,9 @@ mod tests {
             "app": { "id": "dev.exact.pin", "name": "Pin" },
             "grants": ["net.fetch https://example.com"]
         });
-        let d_grant = delivery_digest(app, &p1, &manifest_grant).unwrap().unwrap();
+        let d_grant = delivery_digest(app, crate::Host::Ios, &p1, &manifest_grant)
+            .unwrap()
+            .unwrap();
         assert_ne!(d1, d_grant, "grant change must change digest");
     }
 
@@ -744,14 +755,20 @@ mod tests {
         b.source("fromZig", &[], s);
         let plan = b.finish().unwrap();
 
-        let d0 = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        let d0 = delivery_digest(app, crate::Host::Ios, &plan, &manifest)
+            .unwrap()
+            .unwrap();
         fs::write(app.join("app.cpp"), cpp.replace("c1", "c2")).unwrap();
-        let d_cpp = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        let d_cpp = delivery_digest(app, crate::Host::Ios, &plan, &manifest)
+            .unwrap()
+            .unwrap();
         assert_ne!(d0, d_cpp, "editing app.cpp in mixed app must change digest");
         fs::write(app.join("app.cpp"), cpp).unwrap();
 
         fs::write(app.join("app.zig"), zig.replace("z1", "z2")).unwrap();
-        let d_zig = delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        let d_zig = delivery_digest(app, crate::Host::Ios, &plan, &manifest)
+            .unwrap()
+            .unwrap();
         assert_ne!(d0, d_zig, "editing app.zig in mixed app must change digest");
     }
 
@@ -792,7 +809,11 @@ mod tests {
             let manifest = json!({ "app": { "id": "dev.exact.h", "name": "H" }, "code": setting });
             write("app.json", &manifest.to_string());
             let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
-            let digest = |m: &serde_json::Value| delivery_digest(app, &plan, m).unwrap().unwrap();
+            let digest = |m: &serde_json::Value| {
+                delivery_digest(app, crate::Host::Ios, &plan, m)
+                    .unwrap()
+                    .unwrap()
+            };
 
             let first = digest(&manifest);
             write(helper, "// two\n");
@@ -814,7 +835,6 @@ mod tests {
         for (ext, code) in [
             ("swift", r#"let exactApp = exactExport(N.self, "f")"#),
             ("kt", r#"val exactApp = exactExport(::N, "f")"#),
-            ("aln", r#"(def exact-sources () -> str "f")"#),
             ("lsr", r#"const EXACT_SOURCES = "f""#),
             ("blood", r#"pub const EXACT_SOURCES: str = "f""#),
         ] {
@@ -833,7 +853,11 @@ mod tests {
             let helper = format!("Help.{ext}");
             fs::write(module.join(&helper), "// first").unwrap();
             let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
-            let digest = || delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+            let digest = || {
+                delivery_digest(app, crate::Host::Ios, &plan, &manifest)
+                    .unwrap()
+                    .unwrap()
+            };
             let initial = digest();
             fs::write(module.join(&helper), "// second").unwrap();
             if initial == digest() {
@@ -859,7 +883,11 @@ mod tests {
         fs::write(module.join("app.c"), "EXACT_EXPORT(App, f);\n").unwrap();
         let settings = module.join("module.json");
         let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
-        let digest = || delivery_digest(app, &plan, &manifest).unwrap().unwrap();
+        let digest = || {
+            delivery_digest(app, crate::Host::Ios, &plan, &manifest)
+                .unwrap()
+                .unwrap()
+        };
         let first = digest();
         fs::write(&settings, r#"{"code":{"c":{"libraries":["z"]}}}"#).unwrap();
         let config = crate::code_config::load(&module, "c", "aarch64-apple-darwin").unwrap();
@@ -885,9 +913,45 @@ mod tests {
             .unwrap();
             let manifest = json!({ "app": { "id": "dev.exact.s", "name": "S" } });
             let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
-            delivery_digest(&app, &plan, &manifest).unwrap().unwrap()
+            delivery_digest(&app, crate::Host::Ios, &plan, &manifest)
+                .unwrap()
+                .unwrap()
         };
         assert_eq!(digest("// one\n"), digest("// one\n"));
         assert_ne!(digest("// one\n"), digest("// two\n"));
+    }
+
+    #[test]
+    fn updates_pin_included_bytes_and_only_this_hosts_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let module = app.join("modules/deck");
+        let manifest = json!({"packages":["local/deck"]});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        fs::write(app.join("app.c"), "EXACT_EXPORT(App, f);").unwrap();
+        fs::create_dir_all(module.join("linux")).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        let plan = plan_with_source("f", exact_plan::TypeKind::String, None);
+        let digest = |host: crate::Host| {
+            delivery_digest(app, host, &plan, &manifest)
+                .unwrap()
+                .unwrap()
+        };
+        let ios = digest(crate::Host::Ios);
+        fs::write(
+            module.join("linux/app.rs"),
+            "exact_app::export!(Deck: deal);\nconst TEXT: &str = include_str!(\"t.txt\");\n",
+        )
+        .unwrap();
+        let data = module.join("linux/t.txt");
+        fs::write(&data, "first").unwrap();
+        let linux = digest(crate::Host::Linux);
+        fs::write(&data, "second").unwrap();
+        assert_ne!(linux, digest(crate::Host::Linux));
+        assert_eq!(ios, digest(crate::Host::Ios));
     }
 }

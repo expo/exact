@@ -772,8 +772,12 @@ pub fn app_code_plans(
     }
 
     // An export in another library must not satisfy this package's declaration.
-    for (package, root) in exact_library_build::provider_roots_for(&app_root, target) {
-        let exports = exact_library_build::sources(&root)?;
+    for (package, root) in exact_library_build::provider_roots_for(
+        &app_root,
+        exact_library_build::Host::for_target(target),
+    ) {
+        let exports =
+            exact_library_build::sources(&root, exact_library_build::Host::for_target(target))?;
         for member in file.modules.iter().filter(|m| m.package == package) {
             if whole
                 .app_sources()

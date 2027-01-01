@@ -122,7 +122,7 @@ pub(crate) fn render_swift_generated_for(
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
     let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);
-    let used = codegen_packages::used_packages(app, Some(plans));
+    let used = codegen_packages::used_packages(app, crate::Language::Swift, Some(plans));
     let packages_src = if used.is_empty() {
         None
     } else {
