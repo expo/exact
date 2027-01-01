@@ -58,8 +58,16 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     );
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"]}));
-    std::fs::create_dir_all(app.0.join("modules/lens/rust")).unwrap();
-    app.write("modules/lens/rust/lib.rs", "");
+    for (host, entry) in [
+        ("apple", "Lens.swift"),
+        ("android", "Lens.kt"),
+        ("linux", "lib.rs"),
+        ("windows", "lib.rs"),
+    ] {
+        let folder = format!("modules/lens/{host}");
+        std::fs::create_dir_all(app.0.join(&folder)).unwrap();
+        app.write(&format!("{folder}/{entry}"), "");
+    }
     std::fs::create_dir_all(app.0.join("modules/lens/web")).unwrap();
     app.write(
         "modules/lens/web/index.mjs",
@@ -82,8 +90,13 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
     for host in ["ios", "macos", "android"] {
         let error = refusal(&app, host).expect(host);
+        let remedy = if host == "android" {
+            "remove dataActor"
+        } else {
+            "without dataActor"
+        };
         assert!(
-            error.contains("`frames`") && error.contains("without dataActor"),
+            error.contains("`frames`") && error.contains(remedy),
             "{error}"
         );
     }

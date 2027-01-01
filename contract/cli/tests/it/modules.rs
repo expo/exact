@@ -1412,7 +1412,7 @@ fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
         "app.json",
         r#"{"app":{"id":"sample.lens","name":"Lens"},"packages":["local/lens"]}"#,
     );
-    app.write("modules/lens/rust/lib.rs", "");
+    app.write("modules/lens/linux/lib.rs", "");
     app.write(
         "modules/lens/module.contract",
         "type Frame = { pixels: bytes, width: number }
