@@ -473,7 +473,14 @@ fn collecting(source: &str) -> String {
 }
 
 fn blocked(r: &mut Runner<Items>) -> bool {
-    r.act("before", vec![]).unwrap();
+    let event = exact_plan::EventKind::Beforeunload;
+    let target = *r
+        .handlers()
+        .iter()
+        .find(|(_, events)| events.contains(&event))
+        .unwrap()
+        .0;
+    r.dispatch(target, Event::Custom(event, vec![])).unwrap();
     r.slot("blocked") == Some(&Value::Bool(true))
 }
 
@@ -624,4 +631,75 @@ fn mounted_reports_skip_unrelated_writes_and_a_send_that_pops_its_owner() {
     assert_eq!(r.take_requests().len(), 1);
     assert!(texts(&r, "status-one").is_empty());
     assert!(!blocked(&mut r));
+}
+
+#[test]
+fn mounted_reports_repeated() {
+    for (count, child) in [(8, "Editor(report=true)"), (2, "Card()")] {
+        let mut source = PANELS.replace(
+            "      Editor(report=false)\n      if open:\n        Editor(report=true)\n",
+            &("      Label()\n".repeat(8) + &format!("      {child}\n").repeat(count)),
+        );
+        source.push_str("component Label:\n  view:\n    text \"Label\"\n");
+        if child == "Card()" {
+            source.push_str("component Card:\n  view:\n    column:\n      Editor(report=true)\n");
+        }
+        let mut r = boot(&source);
+        // The eight labels still share one body beside the reporting editors.
+        assert_eq!(r.plan().component_uses.len(), 8);
+        assert_eq!(
+            r.plan()
+                .actions
+                .iter()
+                .filter(|a| r.plan().str(a.name).starts_with("@read:"))
+                .count(),
+            count
+        );
+        assert!(blocked(&mut r));
+    }
+}
+
+#[test]
+fn mounted_reports_listener_bindings() {
+    assert!(blocked(&mut boot(
+        &PANELS.replace("=before:", "=before():")
+    )));
+    let twice = PANELS.replace(
+        "      Editor(report=false)",
+        "      column beforeunload=before:\n        Editor(report=false)",
+    );
+    let plan = contract::compile(&twice).unwrap();
+    assert_eq!(plan.handlers.len(), 2);
+}
+
+#[test]
+fn mounted_reports_members() {
+    let dir = crate::folder::Folder::new();
+    std::fs::write(
+        dir.join("before.contract"),
+        "members App\n  action before:\n    blocked = saving\n",
+    )
+    .unwrap();
+    let src = PANELS.replace(
+        "  action before:\n    blocked = saving",
+        "  members \"./before.contract\"",
+    );
+    let path = dir.join("app.contract");
+    std::fs::write(&path, src).unwrap();
+    assert!(blocked(&mut boot_plan(
+        contract::compile_path(&path).unwrap()
+    )));
+}
+
+#[test]
+fn mounted_reports_only_on_close() {
+    let mut r = boot(&PANELS.replace(
+        "      Editor(report=false)",
+        r#"      button "Try" press=before testId="try""#,
+    ));
+    press(&mut r, "try").unwrap();
+    assert_eq!(r.slot("blocked"), Some(&Value::Bool(false)));
+    r.act("before", vec![]).unwrap();
+    assert_eq!(r.slot("blocked"), Some(&Value::Bool(false)));
+    assert!(blocked(&mut r));
 }

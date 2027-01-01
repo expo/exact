@@ -131,6 +131,10 @@ component Editor:
     button "Save" press=commit
 ```
 
+Only a `beforeunload` event collects reports. Calling the same action from a button reads the default, false. Windows supports the guard when the host enables `before-unload`.
+
+Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly. Use `items.some(…)` in the owner's report.
+
 With no reports, `saving` is false. Visits to the same address count separately. A sheet covering an editor or a switch to another tab keeps the editor's report while it stays mounted. Popping the page removes its report as soon as navigation commits. If a write must block Quit after the page is gone, let the app own the write.
 
 On macOS, put the listener in a standalone app with one window: `exact check macos` refuses it in an app with a collection, an account or a `workspace`, and in one that can open another window or calls `restartSession`. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.

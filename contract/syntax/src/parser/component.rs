@@ -463,29 +463,8 @@ impl Parser<'_> {
         if let Some((value, edit, span)) = binding {
             c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
-        for slot in &c.states {
-            let Some(name) = slot.name.strip_prefix("@collect:") else {
-                continue;
-            };
-            for node in Node::walk(&c.view) {
-                let Node::Element { attrs, .. } = node else {
-                    continue;
-                };
-                for attr in attrs.iter().filter(|a| a.name == "beforeunload") {
-                    if let Expr::Ident(handler, _) = &attr.value {
-                        if let Some(a) = c.actions.iter_mut().find(|a| &a.name == handler) {
-                            a.body.insert(
-                                0,
-                                crate::Stmt::Let {
-                                    name: name.into(),
-                                    expr: Expr::Ident(slot.name.clone(), slot.span),
-                                    span: slot.span,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
+        if c.members.lines.is_empty() {
+            c.bind_collectors();
         }
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)

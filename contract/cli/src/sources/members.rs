@@ -297,6 +297,7 @@ impl Loader<'_, '_> {
                 let at = c.members.lines[part.line].at;
                 splice(c, at, block);
             }
+            self.units[host].file.components[component].bind_collectors();
         }
         // Decide each deferred refusal with the actions from every file of a
         // component: a call in a block, its component's; any other call in a

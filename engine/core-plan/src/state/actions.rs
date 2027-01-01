@@ -3,11 +3,7 @@ use super::*;
 
 // Only the close guard reads a reduction. At dispatch the previous turn has
 // installed its frames, including covered visits, and detached departing ones.
-#[cfg(any(
-    not(exact_core_product),
-    exact_mac_before_unload,
-    feature = "before-unload"
-))]
+#[cfg(any(not(exact_core_product), exact_mac_reports))]
 fn reports<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
     state: &State,
@@ -275,7 +271,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             args.extend(extra_args.iter().take(remaining).cloned());
             #[cfg(exact_host_appkit)]
             let before = s.commands().len();
-            let changed = s.invoke_input(action, &args, context)?;
+            let changed = s.invoke_from(action, &args, context, |_, _| Ok(()), true, Some(kind))?;
             #[cfg(exact_host_appkit)]
             if kind == EventKind::Wheel
                 || (crate::PARAGRAPH_MENUS && kind == EventKind::Contextmenu)
@@ -298,7 +294,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, before_settlement, false)
+        self.invoke_from(id, params, context, before_settlement, false, None)
     }
 
     pub(super) fn invoke_input(
@@ -307,30 +303,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         params: &[Value],
         context: Context<Value>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.invoke_from(id, params, context, |_, _| Ok(()), true)
+        self.invoke_from(id, params, context, |_, _| Ok(()), true, None)
     }
 
-    fn invoke_from(
+    pub(super) fn invoke_from(
         &mut self,
         id: ActionsId,
         params: &[Value],
         context: Context<Value>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         _user_move: bool,
+        _event: Option<EventKind>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let input = Call::new(&self.plan, id, params)?;
         let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
-            #[cfg(any(
-                not(exact_core_product),
-                exact_mac_before_unload,
-                feature = "before-unload"
-            ))]
-            let snapshot = if plan
-                .handlers
-                .iter()
-                .any(|h| h.action == id && h.event == EventKind::Beforeunload)
-            {
+            #[cfg(any(not(exact_core_product), exact_mac_reports))]
+            let snapshot = if _event == Some(EventKind::Beforeunload) {
                 reports::<DATA, SELECT>(plan, state)?
             } else {
                 snapshot

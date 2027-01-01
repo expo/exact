@@ -132,3 +132,41 @@ pub fn splice(host: &mut Component, at: Splice, block: Component) {
     put(&mut host.tasks, at.tasks, block.tasks);
     put(&mut host.sequences, at.sequences, block.sequences);
 }
+
+impl Component {
+    /// Bind each collector once in each close action after all its members are present.
+    pub fn bind_collectors(&mut self) {
+        use crate::{Expr, Node, Stmt};
+        if !self.states.iter().any(|s| s.name.starts_with("@collect:")) {
+            return;
+        }
+        let mut handlers = std::collections::BTreeSet::new();
+        for node in Node::walk(&self.view) {
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            for attr in attrs.iter().filter(|a| a.name == "beforeunload") {
+                if let Expr::Ident(name, _) | Expr::Call(name, _, _) = &attr.value {
+                    handlers.insert(name);
+                }
+            }
+        }
+        for action in &mut self.actions {
+            if !handlers.contains(&action.name) {
+                continue;
+            }
+            for slot in &self.states {
+                if let Some(name) = slot.name.strip_prefix("@collect:") {
+                    action.body.insert(
+                        0,
+                        Stmt::Let {
+                            name: name.into(),
+                            expr: Expr::Ident(slot.name.clone(), slot.span),
+                            span: slot.span,
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
