@@ -3,14 +3,17 @@
 //! clock.
 use super::*;
 use exact_core::layout_seam::LayoutOutput;
-use exact_core_plan::vocab::StyleId;
+use exact_core::scene_delta::columns::Value as Column;
+use exact_core_plan::vocab::{PropId, StyleId};
 use exact_core_plan::{node_bindings, presentation, BindingKey};
+use exact_kernel_style::svg::path::parse_d_motion;
 use exact_motion::engine::{LayoutCause, TransformTrack};
 use exact_motion::transform::TransformList;
 use exact_motion::{
-    Animations, Change, Engine as Player, Property, TransitionProperty, Transitions,
+    Animations, Change, Engine as Player, PathValue, Property, TransitionProperty, Transitions,
     Value as Target,
 };
+use exact_schema::NodeType;
 
 /// Clock steps are sums of milliseconds, so two that name one instant can differ by rounding.
 const SAME_MS: f64 = 1e-6;
@@ -52,8 +55,14 @@ struct Named {
 enum Track {
     Value(Property, Target),
     List(TransformList),
-    Animation(String),
+    Path(Arc<PathValue>),
+    /// The place counts from the last entry of the name, as the player pairs the entries of an
+    /// old list with those of a new one.
+    Animation(String, usize),
 }
+
+/// What an element plays, each with its end in the session's milliseconds.
+type Tracks = Vec<(Track, f64)>;
 
 #[derive(Clone)]
 struct Wait {
@@ -82,8 +91,8 @@ impl Motions {
         *self = Self::new(self.browser);
     }
 
-    /// What the element still plays, each with its end in the session's milliseconds.
-    fn tracks(&self, named: &Named) -> Vec<(Track, f64)> {
+    /// What the element plays that ends by itself. An animation that has ended stays in its list.
+    fn tracks(&self, named: &Named) -> Tracks {
         if self.player.is_still() {
             return Vec::new();
         }
@@ -99,27 +108,44 @@ impl Motions {
         });
         let list = named.list.as_ref();
         let list = list.and_then(|list| Some((Track::List(list.underway()?.clone()), list.end()?)));
-        let plays = player.animation_plays(named.key).iter();
-        let plays = plays.filter(|play| play.hold.is_none()).map(|play| {
-            let name = Track::Animation(play.animation.name.clone());
-            (name, play.end_at(player.now()))
+        let path = player.path_ends(named.key).and_then(|(_, to)| {
+            let end = player.transition_end(named.key, Property::D)?;
+            Some((Track::Path(to), end))
         });
-        let now = player.now() * 1000. + SAME_MS;
-        let tracks = values.chain(list).chain(plays);
+        let plays = player.animation_plays(named.key);
+        let clocked = plays.iter().enumerate();
+        let clocked = clocked.filter(|(_, play)| play.hold.is_none());
+        let animations = clocked.map(|(at, play)| {
+            let name = &play.animation.name;
+            let later = plays[at + 1..].iter();
+            let later = later.filter(|play| play.animation.name == *name).count();
+            let track = Track::Animation(name.clone(), later);
+            (track, play.end_at(player.now()))
+        });
+        let tracks = values.chain(list).chain(path).chain(animations);
         let tracks = tracks.map(|(track, end)| (track, end * 1000.));
-        tracks
-            .filter(|(_, end)| end.is_finite() && *end > now)
-            .collect()
+        tracks.filter(|(_, end)| end.is_finite()).collect()
     }
 
-    fn all_tracks(&self) -> BTreeMap<u64, Vec<(Track, f64)>> {
+    fn all_tracks(&self) -> BTreeMap<u64, Tracks> {
         let boxes = self.boxes.values();
         boxes.map(|named| (named.key, self.tracks(named))).collect()
     }
 
-    /// Follow the ends of the awaited tracks. New timing can move them. Returns the tickets of
-    /// those that a later change took over.
-    fn retime(&mut self, tracks: &BTreeMap<u64, Vec<(Track, f64)>>) -> Vec<u32> {
+    /// The tracks that have yet to end.
+    fn under_way<'a>(
+        &self,
+        tracks: &'a BTreeMap<u64, Tracks>,
+        key: u64,
+    ) -> impl Iterator<Item = &'a (Track, f64)> + Clone {
+        let now = self.player.now() * 1000. + SAME_MS;
+        let tracks = tracks.get(&key).map_or(&[][..], Vec::as_slice);
+        tracks.iter().filter(move |(_, end)| *end > now)
+    }
+
+    /// Follow the ends of the awaited tracks. New timing can move them, also to an instant that
+    /// has passed. Returns the tickets of those that a later change took over.
+    fn retime(&mut self, tracks: &BTreeMap<u64, Tracks>) -> Vec<u32> {
         let mut cut = Vec::new();
         self.waits.retain_mut(|wait| {
             let Left::Tracks(key, left) = &wait.left else {
@@ -178,6 +204,15 @@ fn transitions(text: &str) -> Transitions {
         }
     }
     list
+}
+
+/// The `d` of an SVG path, unless its data has an error.
+fn path(row: &TextNode) -> Option<PathValue> {
+    let columns = row.properties.carried()?;
+    match columns.get(PropId::D as u16)? {
+        Column::Str(d) => d.with_str(parse_d_motion),
+        _ => None,
+    }
 }
 
 fn frame(layout: &LayoutOutput) -> Target {
@@ -264,12 +299,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // What has ended by now ended before this turn's changes.
         motions.player.set_still(reduced && !motions.browser);
         let before = motions.all_tracks();
-        for wait in &mut motions.waits {
+        let mut waits = std::mem::take(&mut motions.waits);
+        for wait in &mut waits {
             match &mut wait.left {
                 Left::Tracks(key, left) => {
-                    let playing = before.get(key).map_or(&[][..], Vec::as_slice);
+                    let playing = motions.under_way(&before, *key);
                     let played = !left.is_empty();
-                    left.retain(|track| playing.iter().any(|(t, _)| t == track));
+                    left.retain(|track| playing.clone().any(|(t, _)| t == track));
                     if played && left.is_empty() {
                         wait.end = wait.end.min(now);
                     }
@@ -278,6 +314,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Left::Exit { .. } => {}
             }
         }
+        motions.waits = waits;
 
         let viewport = Some(self.current_viewport());
         let cause = if motions.viewport == viewport {
@@ -295,7 +332,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let Ok(Some(id)) = row.properties.owned(StringProperty::Id) else {
                 continue;
             };
-            let displayed = self.judge_wake(&reader, &shown, slot);
+            let displayed = self.judge_wake(&reader, &shown, self.drawn_by(slot));
             // As in CSS, motion starts afresh when a hidden element is shown.
             if !displayed.is_some_and(|row| row.eligible) {
                 continue;
@@ -353,9 +390,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             let (end, left) = match self.awaited(motions, id) {
                 Some(key) => {
-                    let had = before.get(&key).map_or(&[][..], Vec::as_slice);
-                    let new = after[&key].iter();
-                    let new = new.filter(|(track, _)| !had.iter().any(|(t, _)| t == track));
+                    let had = motions.under_way(&before, key);
+                    let new = motions.under_way(&after, key);
+                    let new = new.filter(|(track, _)| !had.clone().any(|(t, _)| t == track));
                     let new: Vec<_> = new.cloned().collect();
                     let ends = new.iter().map(|track| track.1);
                     let end = ends.reduce(f64::max).unwrap_or(at_once);
@@ -389,12 +426,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         stopped
     }
 
+    /// The element that shows this one: the `svg` around a shape, which has no layout of its own.
+    fn drawn_by(&self, slot: SlotId) -> SlotId {
+        let core = self.session.as_ref().expect("open test").core();
+        let reader = core.reader();
+        let mut at = slot;
+        while let Some((_, site)) = self.view.sites.site(core, at) {
+            let kind = NodeType::from_wire(site.node_type);
+            let drawn = kind.is_some_and(|k| k == NodeType::SvgGroup || k.is_svg_shape());
+            let row = reader.get(at).filter(|_| drawn);
+            match row.and_then(|row| row.layout?.parent) {
+                Some(parent) => at = parent,
+                None => break,
+            }
+        }
+        at
+    }
+
     /// The only displayed element with this id, or the only one of the page in front.
     fn awaited(&self, motions: &Motions, id: &str) -> Option<u64> {
         let named = || motions.boxes.iter().filter(|(_, named)| named.id == id);
         let only = |mut found: Vec<u64>| found.pop().filter(|_| found.is_empty());
         only(named().map(|(_, named)| named.key).collect()).or_else(|| {
-            let front = named().filter(|((slot, _), _)| self.visible_mount(*slot).is_some());
+            let front =
+                named().filter(|((slot, _), _)| self.visible_mount(self.drawn_by(*slot)).is_some());
             only(front.map(|(_, named)| named.key).collect())
         })
     }
@@ -436,6 +491,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None => Transitions::initial(),
         };
         let _ = player.set_transitions(key, list);
+        player.observe_path(key, path(row));
         let [_, _, width, height] = row.frame();
         let paint = session.style_reader();
         let paint = paint.paint(site.declaration, row, [width, height]);
@@ -504,7 +560,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         if let Some(timing) = text(StyleId::LayoutTransition) {
-            let timing = Transitions::parse(&timing).unwrap_or(Transitions::NONE);
+            let timing = match skip {
+                true => Transitions::initial(),
+                false => Transitions::parse(&timing).unwrap_or(Transitions::NONE),
+            };
             let _ = player.set_layout_transition(key, &timing);
             if let Some(layout) = session.core().layout_output(row.id) {
                 let change = Change {

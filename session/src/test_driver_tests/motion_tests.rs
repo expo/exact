@@ -425,6 +425,193 @@ test "each other":
     );
 }
 
+/// A timer starts a fade, and a later one reads whether its answer has arrived.
+const TIMED: &str = r#"component App:
+  state faded = false
+  state ready = false
+  state seen = "unread"
+  action fade:
+    faded = true
+    motion("card", then=done)
+  action done:
+    ready = true
+  action read:
+    seen = ready ? "ready" : "early"
+  task start mount:
+    after(100, fade)
+  task check mount:
+    after(400, read)
+  view:
+    box id="card" width=40 height=40 opacity=(faded ? 0.5 : 1) transition="opacity 200ms linear"
+"#;
+
+#[test]
+fn a_motion_that_a_timer_starts_ends_before_a_later_timer() {
+    passes(
+        TIMED,
+        r#"test "in one step":
+  clock +500
+  expect state seen == "ready"
+"#,
+    );
+}
+
+/// Updates that skip a layout transition, move a path, and time a running animation again.
+const CHANGES: &str = r#"component App:
+  state wide = false
+  state far = false
+  state round = false
+  state playing = ""
+  state ends = 0
+  action done:
+    ends = ends + 1
+  action widen:
+    wide = !wide
+    motion("next", then=done)
+  action jump:
+    wide = !wide
+    motion(transition="none")
+    motion("next", then=done)
+  action draw:
+    far = !far
+    motion("line", then=done)
+  action swell:
+    round = true
+    motion("dot", then=done)
+  action play:
+    playing = "show 1s"
+    motion("card", then=done)
+  action hurry:
+    playing = "show 200ms"
+  action slow:
+    playing = "show 2s"
+  action stop:
+    playing = ""
+  action pulse:
+    playing = "show 1s"
+  action again:
+    playing = "show 200ms, show 1s"
+    motion("card", then=done)
+  view:
+    column:
+      row:
+        box width=(wide ? 100 : 40) height=20
+        box id="next" width=20 height=20 -exact-layout-transition="180ms linear"
+      svg width=10 height=10:
+        circle id="dot" r=(round ? 4 : 2) transition="r 150ms linear"
+        path id="line" d=(far ? "M0 0 L9 9" : "M0 0 L5 5") stroke="black" transition="d 400ms linear"
+      box id="card" width=40 height=40 animation=(playing == "" ? "none" : playing)
+      button "Widen" testId="widen" press=widen
+      button "Jump" testId="jump" press=jump
+      button "Draw" testId="draw" press=draw
+      button "Swell" testId="swell" press=swell
+      button "Play" testId="play" press=play
+      button "Hurry" testId="hurry" press=hurry
+      button "Slow" testId="slow" press=slow
+      button "Stop" testId="stop" press=stop
+      button "Pulse" testId="pulse" press=pulse
+      button "Again" testId="again" press=again
+keyframes show:
+  from opacity=0
+  to opacity=1
+"#;
+
+#[test]
+fn an_update_that_skips_transitions_moves_a_box_at_once() {
+    passes(
+        CHANGES,
+        r#"test "a new place":
+  tap "jump"
+  clock settle
+  expect state ends == 1
+test "the next update plays":
+  tap "jump"
+  clock settle
+  tap "widen"
+  clock +179
+  expect state ends == 1
+  clock +1
+  expect state ends == 2
+"#,
+    );
+}
+
+#[test]
+fn an_action_awaits_the_shapes_of_a_drawing() {
+    passes(
+        CHANGES,
+        r#"test "a radius":
+  tap "swell"
+  clock +149
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "a new path":
+  tap "draw"
+  clock +399
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "turned around":
+  tap "draw"
+  clock +200
+  tap "draw"
+  clock +199
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+  clock +1000
+  expect state ends == 1
+"#,
+    );
+}
+
+#[test]
+fn new_timing_moves_the_end_of_an_awaited_animation() {
+    passes(
+        CHANGES,
+        r#"test "to an instant that has passed":
+  tap "play"
+  clock +300
+  tap "hurry"
+  clock settle
+  expect state ends == 1
+  clock +2000
+  expect state ends == 1
+test "to a later one":
+  tap "play"
+  clock +300
+  tap "slow"
+  clock +1699
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "but not once it has left":
+  tap "play"
+  clock +300
+  tap "stop"
+  clock +2000
+  expect state ends == 0
+"#,
+    );
+}
+
+#[test]
+fn a_second_animation_of_one_name_has_its_own_end() {
+    passes(
+        CHANGES,
+        r#"test "beside the first":
+  tap "pulse"
+  clock +300
+  tap "again"
+  clock +199
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+"#,
+    );
+}
+
 fn entering(client: &Client) -> bool {
     match call(client, Op::TestValue("entering".into())).unwrap() {
         Answer::TestValue(Ok(TestValue::Bool(value))) => value,
