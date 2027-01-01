@@ -499,7 +499,7 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
     let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(
         app,
-        exact_library_build::Host::Macos,
+        exact_apple_tool::build::app_code::Host::Macos,
         &plan_v1,
         &manifest_v1,
     )
@@ -551,7 +551,7 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
     let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(
         app,
-        exact_library_build::Host::Macos,
+        exact_apple_tool::build::app_code::Host::Macos,
         &plan_v2,
         &manifest_v1,
     )
@@ -570,7 +570,7 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     );
     let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(
         app,
-        exact_library_build::Host::Macos,
+        exact_apple_tool::build::app_code::Host::Macos,
         &plan_v2,
         &manifest_v1,
     )

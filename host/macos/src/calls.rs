@@ -140,8 +140,11 @@ pub(crate) fn compile_mapped(
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
         app_code::check_service_grants(dir, &manifest_json, app_code::Host::Macos)?;
-        let by_lang =
-            app_code::check_all_sources(dir, exact_library_build::Host::Macos, &all_sources)?;
+        let by_lang = app_code::check_all_sources(
+            dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            &all_sources,
+        )?;
         if config.store {
             if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
                 by_lang
@@ -272,7 +275,8 @@ pub(crate) fn compile_mapped(
         headers: exact_core_plan::secret_header_names(plan),
     };
     let direct_surface = if config.app_code {
-        let inspected = app_code::direct::inspect(dir, exact_library_build::Host::Macos)?;
+        let inspected =
+            app_code::direct::inspect(dir, exact_apple_tool::build::app_code::Host::Macos)?;
         Some(exact_js_ts_build::direct::DirectSurface {
             tables: inspected.tables,
             functions: inspected.functions,
