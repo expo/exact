@@ -105,7 +105,7 @@ impl Build {
         );
         if let Ok((_, root)) = exact_trust::parse_root(installed.root_text.as_bytes()) {
             out.findings
-                .extend(crate::ops::signing::expiry_warning(&root));
+                .extend(crate::ops::signing::archive_warning(&root));
         }
         Ok(out)
     }

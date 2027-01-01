@@ -175,24 +175,28 @@ impl Roots {
     }
 }
 
-/// What to do about a root that has run out or has less than 30 days left.
-pub(crate) fn notice(root: &RootMetadata, now: u64) -> Option<String> {
+/// Time left on a root within the 30-day warning period.
+pub(crate) fn expiry(root: &RootMetadata, now: u64) -> Option<String> {
     let left = root.expires_at.saturating_sub(now);
-    let when = match left / DAY {
+    Some(match left / DAY {
         _ if left >= WARN_SECS => return None,
-        _ if left == 0 => "has run out. Installed apps take no update until it is renewed".into(),
+        _ if left == 0 => "has run out".into(),
         0 => "runs out in less than a day".into(),
         1 => "runs out in 1 day".into(),
         days => format!("runs out in {days} days"),
-    };
-    Some(format!("Root {} {when}. Renew it with `exact keys renew delivery.json --keys <folder with the root key>`, then copy the new delivery.json into the app and publish a release.", root.version))
+    })
+}
+
+pub(crate) fn notice(root: &RootMetadata, now: u64, file: &str) -> Option<String> {
+    let when = expiry(root, now)?;
+    Some(format!("Root {} {when}. Renew it with `exact keys renew {file} --keys <folder with the root key>`, then replace {file} in the app with the file from the keys folder and publish a release.", root.version))
 }
 
 /// Refuses a root that an installed app would refuse now.
 pub(crate) fn check_current(roots: &Roots, now: u64) -> Result<()> {
     let (text, root) = roots.0.newest();
     if now >= root.expires_at {
-        return Err(notice(root, now).unwrap().into());
+        return Err(notice(root, now, "delivery.json").unwrap().into());
     }
     verify_root_self_signature(
         text.as_bytes(),
@@ -363,13 +367,16 @@ fn renew_with(
     let output = dir.join("delivery.json");
     if output.try_exists()? {
         let (last, _) = DeliveryBootstrap::parse_for_launch(&fs::read(&output)?)?;
-        if last.domain != prior.domain || last.channel != prior.channel {
-            return Err("the delivery.json beside the root key has a different domain or channel. Move it to the keys folder of its app before renewing".into());
-        }
-        // The record can have forgotten an older root, and then that file is out of date.
-        if last.root_version >= roots.0.roots()[0].1.version
-            && roots.0.position(&last.root_text).is_none()
+        // A build can change the target. Once the list drops a root, we can no
+        // longer use its signature to recognize a build of the same app.
+        let forgotten = last.root_version < roots.0.roots()[0].1.version;
+        if last.domain != prior.domain
+            || last.channel != prior.channel
+            || (forgotten && last.target != app.target)
         {
+            return Err("the delivery.json beside the root key has a different domain, channel or target. Move it to the keys folder of its app before renewing".into());
+        }
+        if !forgotten && roots.0.position(&last.root_text).is_none() {
             return Err(format!(
                 "the delivery.json beside the root key has root {}, which {RECORD} does not list. The list ends at root {}. Restore the {RECORD} that lists the published root. If this one does, move that delivery.json away",
                 last.root_version,
