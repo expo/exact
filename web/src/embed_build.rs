@@ -692,7 +692,11 @@ function __faces(doc,signal){{\n\
     let svg = crate::svg_refs::local_references(plan);
     let drawing = crate::control_emission::pick(
         svg,
-        r##"const __named=id=>r.querySelector('#'+CSS.escape(instId+'-'+id))?instId+'-'+id:id;
+        r##"const __named=id=>{
+  const own=id.startsWith(instId+'-')?id.slice(instId.length+1):id,held=instId+'-'+own;
+  return r.querySelector('#'+CSS.escape(held))?held:own;
+};
+const __url=id=>'url("#'+CSS.escape(__named(id))+'")';
 const __drawing=el=>{
   const href=el.ownerSVGElement&&el.getAttribute('href');
   if(href?.startsWith('#')){
@@ -701,16 +705,20 @@ const __drawing=el=>{
   }
   const css=el.getAttribute('style');
   if(css?.includes('url(')){
-    const next=css.replace(/(url\(\s*["']?#)([^\s"')]+)/g,(_,start,id)=>start+__named(id));
+    const next=css.replace(/url\(\s*(["']?)#((?:\\[^]|[^\\])*?)\1\s*\)/g,(url,_,text)=>{
+      const id=text.replace(/\\(?:([\da-f]{1,6})\s?|([^]))/gi,(_,hex,char)=>hex?String.fromCodePoint('0x'+hex):char);
+      return __named(id)===id?url:__url(id);
+    });
     if(next!==css)el.setAttribute('style',next);
   }
 };
 "##,
     );
-    let drawings = crate::control_emission::pick(
-        svg,
-        "for(const el of root.querySelectorAll('[style*=\"url(\"],svg [href]'))__drawing(el);\n",
-    );
+    let drawings = crate::control_emission::optional(svg, || {
+        format!(
+            "for(const el of root.querySelectorAll('[style*=\"url(\"],svg [href]'))__drawing(el);\n{urls}"
+        )
+    });
     let changes = crate::control_emission::choose(
         svg,
         "records=>{for(const {attributeName:name,target} of records){\
@@ -761,7 +769,7 @@ export function mount(host,opts={{}}){{\n\
     container=document.createElement('div');\n\
     container.dataset.exactApp=__APP_HASH;\n\
     container.dataset.exactInst=instId;\n\
-    {urls}host.appendChild(container);{anchors}\n\
+    host.appendChild(container);{anchors}\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\

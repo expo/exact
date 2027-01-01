@@ -596,6 +596,16 @@ fn only_a_reader_inside_a_dialog_or_popover_waits_for_it() {
             true,
         ),
         ("Preview(draft=draft)", "Preview(draft=draft)", true),
+        (
+            "Preview(draft=draft)\n      Preview(draft=draft)",
+            r#"text "About""#,
+            false,
+        ),
+        (
+            "Panel:\n        text draft markup=\"markdown\"\n      Panel:\n        text \"Help\"",
+            r#"text "About""#,
+            true,
+        ),
     ] {
         for panel in ["dialog", r#"column popover="auto""#] {
             let html = live_markdown_page(&format!(
@@ -614,6 +624,10 @@ component Preview:
     draft: string
   view:
     text draft markup="markdown"
+component Panel:
+  view:
+    dialog id="other" aria-label="Other":
+      children
 "#
             ));
             assert!(html.contains("ensureReader"), "{outside} {inside}");

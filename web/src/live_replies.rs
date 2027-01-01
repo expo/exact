@@ -607,25 +607,19 @@ pub(crate) fn opens(
 /// Whether a dialog or a popover can hide a text or a field that the reader in the browser works on.
 fn waits_for_panel(plan: &Plan) -> bool {
     let replies = &plan.facts.replies;
-    let panel = |site: usize| crate::routes::dialog_or_popover(plan, site);
-    if !plan.view_nodes().any(|(site, _)| panel(site)) {
-        return false;
-    }
-    plan.view_nodes().any(|(site, node)| {
-        let field = || {
-            nodes::textarea(plan, &node)
-                && [PropId::Atoms, PropId::Markup]
-                    .into_iter()
-                    .any(|prop| props::has_prop(plan, site, prop))
-        };
-        // The callers of a shared component can stand anywhere in the document.
-        let inside = || {
-            crate::svg_refs::body(plan, &props::idref::arms(plan, site))
-                || crate::mode::ancestry(plan, Some(exact_plan::NodesId(site as u32)))
-                    .any(|id| panel(id.0 as usize))
-        };
-        (replies.sites.contains(&site) || replies.editor && field()) && inside()
-    })
+    let field = |site, node: &_| {
+        nodes::textarea(plan, node)
+            && [PropId::Atoms, PropId::Markup]
+                .into_iter()
+                .any(|prop| props::has_prop(plan, site, prop))
+    };
+    let readers = plan.view_nodes().filter(|(site, node)| {
+        replies.sites.contains(site) || replies.editor && field(*site, node)
+    });
+    let places = readers.map(|(site, _)| (Some(exact_plan::NodesId(site as u32)), None));
+    plan.ancestors_of(places)
+        .into_iter()
+        .any(|id| crate::routes::dialog_or_popover(plan, id.0 as usize))
 }
 
 /// Asks for the shared reader in the head of a document whose page in view needs it, because its

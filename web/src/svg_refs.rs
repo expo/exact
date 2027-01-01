@@ -242,8 +242,7 @@ fn common<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
-/// Whether the outermost of `arms` is the body of a shared component or of content that a call gives.
-pub(crate) fn body(plan: &Plan, arms: &[ArmsId]) -> bool {
+fn body(plan: &Plan, arms: &[ArmsId]) -> bool {
     let root = arms.first();
     root.is_some_and(|&arm| {
         plan.fill_call(arm).is_some() || plan.component_defs.iter().any(|def| def.arm == arm)
@@ -289,30 +288,32 @@ pub(crate) fn local_references(plan: &Plan) -> bool {
 }
 
 /// The sheet that several light DOM mounts share, with a custom property in place of each URL of a
-/// local definition, and the JavaScript that gives one mount its own value for each.
+/// local definition, and the JavaScript that gives the mount `r` its own value for each.
 pub(crate) fn shared_sheet(plan: &Plan, css: &str) -> (String, String) {
-    let (mut sheet, mut values) = (String::new(), String::new());
-    let (mut end, mut seen) = (0, Vec::new());
+    let (mut sheet, mut names) = (String::new(), Vec::new());
+    let mut end = 0;
     let local = &definitions(plan).named;
     for (range, name) in urls(css) {
         if !local.contains_key(&name) {
             continue;
         }
-        let index = seen.iter().position(|n| *n == name).unwrap_or_else(|| {
-            let id = Token::QuotedString(name.as_str().into()).to_css_string();
-            values.push_str(&format!(
-                "container.style.setProperty('--exact-url-{}','url(\"#'+instId+{});",
-                seen.len(),
-                quote(&format!("-{})", &id[1..])),
-            ));
-            seen.push(name);
-            seen.len() - 1
+        let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name);
+            names.len() - 1
         });
         sheet.push_str(&css[end..range.start]);
         sheet.push_str(&format!("var(--exact-url-{index})"));
         end = range.end;
     }
     sheet.push_str(&css[end..]);
+    let values = crate::control_emission::optional(!names.is_empty(), || {
+        let names: Vec<_> = names.iter().map(|name| quote(name)).collect();
+        format!(
+            "[{}].forEach((id,n)=>{{const name='--exact-url-'+n,url=__url(id);\
+             if(r.style.getPropertyValue(name)!==url)r.style.setProperty(name,url);}});\n",
+            names.join(",")
+        )
+    });
     (sheet, values)
 }
 

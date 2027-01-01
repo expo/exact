@@ -447,3 +447,69 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     });
   }, 30000);
 }
+
+// The sheet names the definitions of both badges, and the last shape can outlive its own. A row
+// key and two names hold characters that end a URL.
+const namesApp = `type Window = {pointer: string}
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  state held = true
+  action drop:
+    held = false
+  view:
+    column:
+      button "Drop" press=drop
+      Badge(ink="red")
+      Badge(ink="blue")
+      svg width=40 height=40:
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset=0 stop-color="red"
+          linearGradient id="soft shade":
+            stop offset=0 stop-color="blue"
+        rect width=40 height=40 fill="url('#edge(ink)')" stroke=(held ? "url('#soft shade')" : "url('#edge(ink)')")
+      for name in ["d')", "a b"] key=name:
+        svg width=40 height=40:
+          defs:
+            linearGradient id="wash":
+              stop offset=0 stop-color=(name == "a b" ? "red" : "blue")
+          rect width=40 height=40 fill=(held ? "url(#wash)" : "none") stroke="url(#wash)"
+      svg width=40 height=40:
+        if held:
+          linearGradient id="page":
+            stop offset=0 stop-color="red"
+        circle r=9 fill=(viewport.pointer == "coarse" ? "none" : "url(#page)") stroke="url(#page)"
+component Badge(ink: string):
+  resource viewport = exactViewport() as shape Window
+  view:
+    svg width=40 height=40:
+      defs:
+        linearGradient id="ink":
+          stop offset=0 stop-color=ink
+      rect width=40 height=40 fill=(viewport.pointer == "coarse" ? "none" : "url(#ink)"):
+        @media (min-width: 600px):
+          stroke="url(#ink)"
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`light DOM mounts tell apart every form of a reference in ${engine}`, async () => {
+    const app = publish('names-' + engine, namesApp, '--embed');
+    await mounted(app, {shadow: false, engine}, async (second, page) => {
+      // For each shape, whether its fill and stroke name a gradient of its own drawing.
+      const own = host => host.evaluate(root => [...root.querySelectorAll('svg')].map(svg => {
+        const shape = svg.querySelector(':scope>rect,:scope>circle'), style = getComputedStyle(shape);
+        return [style.fill, style.stroke].map(value => {
+          if (!value.startsWith('url(')) return value;
+          const id = /^url\((["']?)#(.*?)\1\)/.exec(value)[2].replace(/\\(.)/g, '$1');
+          return svg.contains(document.getElementById(id)) || id;
+        });
+      }));
+      const none = 'none';
+      const before = [[true, true], [true, true], [true, true], [true, true], [true, true], [true, true]];
+      for (const host of [second, page.locator('#a')]) expect(await own(host)).toEqual(before);
+      await second.getByRole('button').click();
+      expect(await own(second)).toEqual([[true, true], [true, true], [true, true], [none, true], [none, true], ['page', 'page']]);
+      expect(await own(page.locator('#a'))).toEqual(before);
+    });
+  }, 30000);
+}
