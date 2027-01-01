@@ -746,6 +746,7 @@ impl Census {
                             } else if d.message.starts_with("value needs finite constant alternatives")
                                 || d.message.starts_with("choose between literal strings")
                                 || d.message.starts_with("Style(")
+                                || d.message.starts_with("StyleKind {")
                             {
                                 d.message = format!("`{name}`: {}", d.message);
                                 d.fixes[0].title = format!("Choose between valid literal values for `{name}` with a condition");
