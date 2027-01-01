@@ -155,3 +155,20 @@ fn seeded_raw_router_entry_is_refused_by_the_comparison() {
         expected.unwrap()
     );
 }
+
+#[test]
+fn secondary_peer_returns_to_first_tab() {
+    let plan = contract::compile(
+        r#"routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer
+component App:
+  view:
+    text top(nav).url
+"#,
+    )
+    .unwrap();
+    let (routes, value) = exact_core_route::Routes::from_launch(&plan, "/feed/new").unwrap();
+    assert_eq!(routes.tab_return(&value), Some((2, "home")));
+}

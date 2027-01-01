@@ -208,18 +208,18 @@ component App:
   action pop:
     nav = back(nav)
   view:
-    text `${nav.tab} ${depth(nav)} ${top(nav).url}` testId="where"
+    text `${nav.tab} ${depth(nav)} ${top(nav).url} #${top(nav).id}` testId="where"
 "#;
     let mut r = boot(source, Launch::NONE, "/deals");
     for (action, arg, expected) in [
-        ("pick", "feed", "feed 1 /feed"),
-        ("change", "/feed/new", "feed 1 /feed/new"),
-        ("change", "/feed/following", "feed 1 /feed/following"),
-        ("change", "/feed/topic", "feed 1 /feed/following"),
-        ("change", "/", "feed 1 /feed/following"),
-        ("pick", "home", "home 2 /deals"),
-        ("pick", "feed", "feed 1 /feed/following"),
-        ("change", "/feed", "feed 1 /feed"),
+        ("pick", "feed", "feed 1 /feed #1"),
+        ("change", "/feed/new", "feed 1 /feed/new #3"),
+        ("change", "/feed/following", "feed 1 /feed/following #4"),
+        ("change", "/feed/topic", "feed 1 /feed/following #4"),
+        ("change", "/", "feed 1 /feed/following #4"),
+        ("pick", "home", "home 2 /deals #2"),
+        ("pick", "feed", "feed 1 /feed/following #4"),
+        ("change", "/feed", "feed 1 /feed #5"),
     ] {
         r.act(action, vec![Value::str(arg)]).unwrap();
         assert_eq!(text(&r, "where"), expected);
@@ -227,7 +227,7 @@ component App:
     for url in ["/feed/new", "/feed/new/detail"] {
         let mut r = boot(source, Launch::NONE, url);
         r.act("pop", vec![]).unwrap();
-        assert_eq!(text(&r, "where"), "feed 1 /feed/new");
+        assert_eq!(text(&r, "where"), "feed 1 /feed/new #2");
     }
     for invalid in [
         "tab home \"/\" peer",

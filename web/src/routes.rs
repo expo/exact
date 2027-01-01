@@ -778,8 +778,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let hash =
         "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});";
     let own_location = || ["", "", "", hash].map(String::from);
-    let [open, fragment, stamp, follow] =
-        own.map_or_else(own_location, crate::route_embed::own_address);
+    let [open, fragment, stamp, follow] = own.map_or_else(own_location, |mode| {
+        crate::route_embed::own_address(mode, has_peers(plan))
+    });
     let reads_depth = reached(plan).depth;
     let choices = [
         ("own", own.is_none()),
@@ -974,12 +975,22 @@ pub(crate) fn stacks<'p>(
     (plan.routes.iter().enumerate()).filter(move |(_, r)| !r.notfound && parent(r).is_none())
 }
 
+pub(crate) fn tab_entries(plan: &Plan) -> String {
+    crate::resource::comma(
+        stacks(plan)
+            .enumerate()
+            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name)))),
+    )
+}
+
 /// Whether a guard can refuse the first page of a tab beside other tabs, which resets the router.
 pub(crate) fn refusable_tabs(plan: &Plan) -> bool {
     let parent = stack_parent(plan);
-    let guarded =
-        |g: &exact_plan::RouteGuardsRow| parent(&plan.routes[g.route.0 as usize]).is_none();
-    stacks(plan).nth(1).is_some() && plan.route_guards.iter().any(|g| guarded(&g))
+    stacks(plan).nth(1).is_some()
+        && plan.route_guards.iter().any(|g| {
+            let row = &plan.routes[g.route.0 as usize];
+            parent(row).is_none() || peer_tab(row).is_some()
+        })
 }
 
 /// Whether a request that runs at a sign-out can change what a guard's source answers.
@@ -1001,7 +1012,17 @@ fn record_key(plan: &Plan) -> serde_json::Value {
     // sensitive publication become foreign.
     const SAVED_PATH_RULE_VERSION: u32 = 1;
     let version = private_paths(plan).then_some(SAVED_PATH_RULE_VERSION);
-    json!([routes, query, expanded(plan), version])
+    let peers: Vec<_> = plan
+        .routes
+        .iter()
+        .filter(|r| peer_tab(r).is_some())
+        .map(|r| text(r.name))
+        .collect();
+    if peers.is_empty() {
+        json!([routes, query, expanded(plan), version])
+    } else {
+        json!([routes, query, expanded(plan), version, {"peers": peers}])
+    }
 }
 
 pub(crate) use kept::scope_key;
@@ -1057,10 +1078,12 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
     plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
 }
 
+pub(crate) fn peer_tab(row: &RoutesRow) -> Option<usize> {
+    (row.presentation == exact_plan::RoutePresentation::Peer).then_some(row.parent?.0 as usize)
+}
+
 fn has_peers(plan: &Plan) -> bool {
-    plan.routes
-        .iter()
-        .any(|r| r.presentation == exact_plan::RoutePresentation::Peer)
+    plan.routes.iter().any(|r| peer_tab(r).is_some())
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {

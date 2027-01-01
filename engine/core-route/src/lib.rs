@@ -924,7 +924,9 @@ impl Routes {
         let [id, name, _, tab, ..] = fields(only)? else {
             return None;
         };
-        (name.as_str()? == tab.as_str()? && tab.as_str()? != first).then_some((integer(id)?, first))
+        let tab = tab.as_str()?;
+        (tab != first && self.table.is_tab_root(tab, name.as_str()?))
+            .then_some((integer(id)?, first))
     }
 
     fn current_stack(value: &Value) -> Option<&[Value]> {
