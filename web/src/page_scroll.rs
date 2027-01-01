@@ -75,9 +75,10 @@ const DIALOG_FIXED: &str = concat!(
     page!(),
     ") dialog:modal{position:fixed!important}",
 );
-// The window belongs to the presenter while a modal visit is open.
+// The window belongs to the presenter while a modal visit is open. WebKit does not notice a mark that
+// an ancestor inside `:has()` gains, so the mark has a `:has()` of its own.
 const MODAL_LOCK: &str = concat!(
-    "html:has([data-route-presenter] ",
+    "html:has([data-route-presenter]):has(",
     page!(),
     "){overflow:hidden}"
 );
