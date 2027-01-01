@@ -792,6 +792,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("tab-contexts", crate::native_route::page_contexts(plan)),
+        ("context-query", codec::declares_queries(plan)),
         ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
@@ -1215,7 +1217,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "stacked", split::stacked_sheets(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
-    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
+    let tabs = tab_contexts(plan);
+    let source = select_template(&source, "tab-contexts", tabs);
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
@@ -1236,6 +1239,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
+    let source = select_template(&source, "tab-jump", shell && tabs);
     let source = select_template(&source, "split-push", adaptive);
     let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);
