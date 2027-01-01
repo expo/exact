@@ -1,0 +1,203 @@
+//! Resolve inherent source methods in the module that owns the exported type.
+
+use crate::ir::StreamSourceIr;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+use syn::{Attribute, Item, Meta};
+
+pub(crate) fn detect(
+    text: &str,
+    ty: Option<&str>,
+    sources: &[String],
+    app: Option<&Path>,
+    target: &str,
+) -> BTreeMap<String, StreamSourceIr> {
+    let mut found = BTreeMap::new();
+    if sources.is_empty() {
+        return found;
+    }
+    let Some(ty) = ty else { return found };
+    let Ok(file) = syn::parse_file(text) else {
+        return found;
+    };
+    let target = cfg_expr::targets::get_builtin_target_by_triple(target);
+    let ty = ty
+        .trim_start_matches("crate::")
+        .trim_start_matches("self::");
+    let imported = file.items.iter().find_map(|item| {
+        let Item::Use(import) = item else { return None };
+        enabled(&import.attrs, target)
+            .then(|| imported_type(&import.tree, ty))
+            .flatten()
+    });
+    let mut scan = Scan {
+        owner: imported.as_deref().unwrap_or(ty),
+        methods: sources
+            .iter()
+            .map(|s| (crate::rust_naming::field_name(s), s.as_str()))
+            .collect(),
+        target,
+        visiting: BTreeSet::new(),
+        found: &mut found,
+    };
+    scan.visit(&file.items, "", app, app);
+    found
+}
+
+struct Scan<'a> {
+    owner: &'a str,
+    methods: BTreeMap<String, &'a str>,
+    target: Option<&'static cfg_expr::targets::TargetInfo>,
+    visiting: BTreeSet<PathBuf>,
+    found: &'a mut BTreeMap<String, StreamSourceIr>,
+}
+
+fn imported_type(tree: &syn::UseTree, ty: &str) -> Option<String> {
+    use syn::UseTree;
+    match tree {
+        UseTree::Path(path) => {
+            let rest = imported_type(&path.tree, ty)?;
+            if path.ident == "crate" || path.ident == "self" {
+                Some(rest)
+            } else {
+                Some(format!("{}::{rest}", path.ident))
+            }
+        }
+        UseTree::Group(group) => group.items.iter().find_map(|item| imported_type(item, ty)),
+        UseTree::Name(name) if name.ident == ty => Some(ty.to_string()),
+        UseTree::Rename(name) if name.rename == ty => Some(name.ident.to_string()),
+        _ => None,
+    }
+}
+
+fn enabled(attrs: &[Attribute], target: Option<&cfg_expr::targets::TargetInfo>) -> bool {
+    let Some(target) = target else { return true };
+    attrs.iter().filter(|a| a.path().is_ident("cfg")).all(|a| {
+        let Meta::List(list) = &a.meta else {
+            return true;
+        };
+        let Ok(expr) = cfg_expr::Expression::parse(&list.tokens.to_string()) else {
+            return true;
+        };
+        expr.eval(|predicate| match predicate {
+            cfg_expr::Predicate::Target(test) => Some(test.matches(target)),
+            cfg_expr::Predicate::Test => Some(false),
+            _ => None,
+        }) != Some(false)
+    })
+}
+
+impl Scan<'_> {
+    fn visit(&mut self, items: &[Item], module: &str, dir: Option<&Path>, paths: Option<&Path>) {
+        for item in items {
+            if let Item::Mod(m) = item {
+                let child = format!("{module}{}::", m.ident);
+                if !enabled(&m.attrs, self.target) {
+                    continue;
+                }
+                if let Some((_, items)) = &m.content {
+                    let child_dir = dir.map(|p| p.join(m.ident.to_string()));
+                    self.visit(items, &child, child_dir.as_deref(), child_dir.as_deref());
+                } else if let (Some(dir), Some(paths)) = (dir, paths) {
+                    let Some(path) = module_path(m, dir, paths) else {
+                        continue;
+                    };
+                    if !self.visiting.insert(path.clone()) {
+                        continue;
+                    }
+                    if let Some(file) = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|s| syn::parse_file(&s).ok())
+                    {
+                        let sub = module_dir(&path);
+                        self.visit(&file.items, &child, Some(&sub), path.parent());
+                    }
+                    self.visiting.remove(&path);
+                }
+                continue;
+            }
+            let Item::Impl(imp) = item else { continue };
+            let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
+                continue;
+            };
+            let mut path = module.to_owned();
+            for part in &tp.path.segments {
+                match part.ident.to_string().as_str() {
+                    "crate" => path.clear(),
+                    "self" => {}
+                    "super" => {
+                        path.truncate(path.trim_end_matches("::").rfind("::").map_or(0, |i| i + 2))
+                    }
+                    name => {
+                        path.push_str(name);
+                        path.push_str("::");
+                    }
+                }
+            }
+            if imp.trait_.is_some()
+                || path.trim_end_matches("::") != self.owner
+                || !enabled(&imp.attrs, self.target)
+            {
+                continue;
+            }
+            for member in &imp.items {
+                let syn::ImplItem::Fn(f) = member else {
+                    continue;
+                };
+                let Some(&name) = self.methods.get(&f.sig.ident.to_string()) else {
+                    continue;
+                };
+                let Some(syn::FnArg::Typed(arg)) = f.sig.inputs.last() else {
+                    continue;
+                };
+                if let Some(info) = crate::direct::classify_stream_param_type(&arg.ty) {
+                    if enabled(&f.attrs, self.target) {
+                        self.found.insert(name.to_owned(), info);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn module_dir(path: &Path) -> PathBuf {
+    let mut dir = path.parent().unwrap_or(Path::new("")).to_owned();
+    if !matches!(
+        path.file_name().and_then(|s| s.to_str()),
+        Some("mod.rs" | "app.rs")
+    ) {
+        dir.push(path.file_stem().unwrap_or_default());
+    }
+    dir
+}
+
+pub(crate) fn module_path(m: &syn::ItemMod, dir: &Path, paths: &Path) -> Option<PathBuf> {
+    let explicit = m.attrs.iter().find_map(|attr| {
+        if !attr.path().is_ident("path") {
+            return None;
+        }
+        let Meta::NameValue(pair) = &attr.meta else {
+            return None;
+        };
+        let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(s),
+            ..
+        }) = &pair.value
+        else {
+            return None;
+        };
+        Some(paths.join(s.value()))
+    });
+    let name = m.ident.to_string();
+    let path = explicit.unwrap_or_else(|| {
+        let file = dir.join(format!("{name}.rs"));
+        if file.is_file() {
+            file
+        } else {
+            dir.join(name).join("mod.rs")
+        }
+    });
+    path.canonicalize().ok().filter(|p| p.is_file())
+}

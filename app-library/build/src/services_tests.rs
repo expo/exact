@@ -678,3 +678,106 @@ fn no_part_of_the_cpp_and_zig_kits_is_unknown() {
         assert_ne!(need_of("app.cpp", &code), ServicesNeed::default(), "{name}");
     }
 }
+
+#[test]
+fn exported_methods_select_dispatch_admission_and_frame_delivery() {
+    use crate::{check_all_sources, codegen, cpp_types_source, swift, ContractPlans};
+    use exact_plan::TypeKind::{Number, String as Text};
+    const MAC: &str = "aarch64-apple-darwin";
+    const IOS: &str = "aarch64-apple-ios";
+    const CPP: &str = r#"#include "exact_types.hpp"
+struct Other { auto title() { return 0; } };
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+    }
+};
+EXACT_EXPORT(Rooms, title, ticks);
+"#;
+    const SWIFT: &str = r#"import ExactApp
+class Other { func title() async throws -> String { "Room" } }
+class Base { func title(_ out: Stream<String>) async throws { try out.push("Room") } }
+final class Rooms: Base {}
+let exactApp = exactExport(Rooms.self, "title")
+"#;
+    const TARGET: &str = r#"#[cfg(target_os = "macos")]
+mod outer { pub mod inner; }
+#[cfg(target_os = "ios")]
+mod outer { pub mod inner { pub struct App; impl App { pub fn title(&self) {} } } }
+exact_app::export!(outer::inner::App: title);"#;
+    const IMPORT: &str = r#"mod outer { pub mod inner; }
+use outer::inner::App as Room;
+exact_app::export!(Room: title);"#;
+    const NAMES: &str = r#"mod other { pub struct App; }
+impl other::App { fn title(&self, out: Stream<String>) {} }
+struct App;
+impl App { fn title(&self) {} }
+exact_app::export!(App: title);"#;
+    const SPACED: &str = r#"struct App;
+impl App {
+    fn title(&self) {}
+    fn live(&self, out: Stream <String>) {}
+}
+exact_app::export!(App: title, live);"#;
+    const CHILD: &str =
+        "mod outer { pub mod inner; }\nexact_app::export!(outer::inner::App: title);";
+    let auto = CPP.replace("exact::Task<std::string>", "auto");
+    for (target, lang, code, name, stream) in [
+        (MAC, Language::Cpp, CPP, "title", Some(false)),
+        (MAC, Language::Cpp, CPP, "ticks", Some(true)),
+        (MAC, Language::Cpp, auto.as_str(), "title", None),
+        (MAC, Language::Rust, TARGET, "title", Some(true)),
+        (IOS, Language::Rust, TARGET, "title", Some(false)),
+        (MAC, Language::Rust, NAMES, "title", Some(false)),
+        (MAC, Language::Swift, SWIFT, "title", Some(true)),
+        (IOS, Language::Rust, SPACED, "title", Some(false)),
+        (IOS, Language::Rust, SPACED, "live", Some(true)),
+        (MAC, Language::Rust, IMPORT, "title", Some(true)),
+        (MAC, Language::Rust, CHILD, "title", Some(true)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        fs::write(app.join(lang.file_name()), code).unwrap();
+        if code.contains("mod outer") {
+            fs::create_dir(app.join("outer")).unwrap();
+            fs::write(app.join("outer/inner.rs"), "pub struct App; impl App { pub fn title(&self, out: exact_app::Stream<String>) {} }").unwrap();
+        }
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let ty = b.primitive(if name == "ticks" { Number } else { Text });
+        b.source(name, &[], ty);
+        let plans = ContractPlans::from_plan(b.finish().unwrap());
+        let plan = plans.dispatch_plan();
+        let checked = check_all_sources(app, &[name.into()]);
+        let linked = services_for_plan(app, &serde_json::Value::Null, plan, target);
+        let generated = match lang {
+            Language::Cpp => {
+                cpp_types_source(app, &plans).map(|s| s.contains("exact::EveryStream<double>"))
+            }
+            Language::Rust => codegen::types_source_for(app, &plans, target)
+                .map(|s| s.contains("open_for_current_call")),
+            Language::Swift => swift::render_swift_generated_for(app, &plans, target)
+                .map(|(_, entry, _)| entry.contains("ExactApp.Stream<String>._openForCurrentCall")),
+            _ => unreachable!(),
+        };
+        let Some(expected) = stream else {
+            let err = checked.unwrap_err();
+            assert!(
+                err.contains("app.cpp:4") && err.contains("title") && err.contains("exact::Task"),
+                "{err}"
+            );
+            assert_eq!(linked.unwrap_err(), err);
+            assert_eq!(generated.unwrap_err(), err);
+            continue;
+        };
+        checked.unwrap();
+        assert_eq!(
+            active_stream(app, plan, target).unwrap(),
+            expected.then_some(name),
+            "{target} {name} {code}"
+        );
+        assert_eq!(generated.unwrap(), expected, "{target} {name} {code}");
+        assert_eq!(linked.unwrap().streams, expected, "{target} {name} {code}");
+    }
+}

@@ -15,7 +15,7 @@ pub struct ExportDecl {
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
-    /// Exported Rust source methods whose trailing parameter is `Stream<T>` / `EveryStream<T>`.
+    /// Exported sources with a typed stream sender as their final parameter.
     pub stream_sources: BTreeMap<String, crate::ir::StreamSourceIr>,
 }
 
@@ -31,6 +31,14 @@ pub struct AppDirectSurface {
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
+    rust_exports(text, None, &crate::host_target())
+}
+
+pub(crate) fn rust_exports(
+    text: &str,
+    app: Option<&Path>,
+    target: &str,
+) -> Result<ExportDecl, String> {
     const EXPORT: &str = "exact_app::export!(";
     const HELP: &str = "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);";
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -80,7 +88,8 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
         );
     }
     crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
-    let stream_sources = detect_rust_stream_sources(text, app_type.as_deref(), &sources);
+    let stream_sources =
+        crate::rust_streams::detect(text, app_type.as_deref(), &sources, app, target);
     Ok(ExportDecl {
         app_type,
         sources,
@@ -89,57 +98,7 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
     })
 }
 
-/// Inspects `app.rs` inherent `impl` methods matching exported sources to detect trailing
-/// `Stream<T>` / `EveryStream<T>` parameters without requiring extra export macro syntax.
-fn detect_rust_stream_sources(
-    text: &str,
-    app_type: Option<&str>,
-    sources: &[String],
-) -> BTreeMap<String, crate::ir::StreamSourceIr> {
-    let mut found = BTreeMap::new();
-    let Some(app_ty) = app_type else { return found };
-    let Ok(file) = syn::parse_file(text) else {
-        return found;
-    };
-    let want_ident = app_ty.rsplit("::").next().unwrap_or(app_ty).trim();
-    let method_to_source: BTreeMap<String, &str> = sources
-        .iter()
-        .map(|s| (crate::rust_naming::field_name(s), s.as_str()))
-        .collect();
-    for item in &file.items {
-        let syn::Item::Impl(imp) = item else { continue };
-        if imp.trait_.is_some() {
-            continue;
-        }
-        let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
-            continue;
-        };
-        let Some(seg) = tp.path.segments.last() else {
-            continue;
-        };
-        if seg.ident != want_ident {
-            continue;
-        }
-        for impl_item in &imp.items {
-            let syn::ImplItem::Fn(func) = impl_item else {
-                continue;
-            };
-            let fn_name = func.sig.ident.to_string();
-            let Some(&source_name) = method_to_source.get(&fn_name) else {
-                continue;
-            };
-            let Some(syn::FnArg::Typed(last_arg)) = func.sig.inputs.last() else {
-                continue;
-            };
-            if let Some(info) = classify_stream_param_type(&last_arg.ty) {
-                found.insert(source_name.to_owned(), info);
-            }
-        }
-    }
-    found
-}
-
-fn classify_stream_param_type(ty: &syn::Type) -> Option<crate::ir::StreamSourceIr> {
+pub(crate) fn classify_stream_param_type(ty: &syn::Type) -> Option<crate::ir::StreamSourceIr> {
     let syn::Type::Path(tp) = ty else { return None };
     let seg = tp.path.segments.last()?;
     let ident = seg.ident.to_string();
@@ -899,6 +858,49 @@ fn rows_row_ident(args: &syn::PathArguments) -> Option<String> {
 
 pub(crate) fn inspect_for_build(app: &Path, rs_text: &str) -> Result<AppDirectSurface, String> {
     inspect_sources_with_shapes(&contract_shapes(app)?, rs_text)
+}
+
+/// Top-level type declarations in comment- and string-free C++ or Swift.
+/// Keep the braces so method lookup can distinguish members from local functions.
+pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
+    let mut bodies = Vec::new();
+    let mut depth = 0usize;
+    let (mut start, mut open) = (0, 0);
+    for (i, c) in clean.match_indices(['{', '}', ';']) {
+        match c {
+            "{" => {
+                if depth == 0 {
+                    open = i;
+                }
+                depth += 1;
+            }
+            "}" if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    let header = &clean[start..open];
+                    let mut words = header
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .filter(|s| !s.is_empty());
+                    if let Some(kind) =
+                        words.find(|w| matches!(*w, "class" | "struct" | "extension"))
+                    {
+                        if let Some(name) = words.next() {
+                            let base = if kind == "class" && header.contains(':') {
+                                words.next().unwrap_or("")
+                            } else {
+                                ""
+                            };
+                            bodies.push((name, base, &clean[open..=i]));
+                        }
+                    }
+                    start = i + 1;
+                }
+            }
+            ";" if depth == 0 => start = i + 1,
+            _ => {}
+        }
+    }
+    bodies
 }
 
 #[cfg(test)]

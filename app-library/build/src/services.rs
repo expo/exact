@@ -771,25 +771,82 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
     let code = compiled_code(app);
+    service_flags(app, manifest, &code, uses_streams_code(&code))
+}
+
+/// Only methods in the host dispatch plan open typed streams. Callback libraries
+/// open streams explicitly, so their own service calls still select the adapter.
+pub fn services_for_plan(
+    app: &Path,
+    manifest: &serde_json::Value,
+    plan: &exact_plan::Plan,
+    target: &str,
+) -> Result<ServicesNeed, String> {
+    let code = compiled_code(app);
+    let typed = active_stream(app, plan, target)?.is_some();
+    let streams = typed
+        || code.iter().any(|file| {
+            matches!(
+                file.language,
+                Language::C | Language::Zig | Language::Laser | Language::Blood
+            ) && uses_streams_code(std::slice::from_ref(file))
+        });
+    Ok(service_flags(app, manifest, &code, streams))
+}
+
+/// Name the first typed stream the target dispatches. A callback source can
+/// choose to open a stream at run time, so its signature cannot answer this.
+pub fn active_stream<'a>(
+    app: &Path,
+    plan: &'a exact_plan::Plan,
+    target: &str,
+) -> Result<Option<&'a str>, String> {
+    for (lang, path) in crate::detect_all(app)? {
+        let read =
+            || std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
+        let decl = match lang {
+            Language::Rust => crate::direct::rust_exports(&read()?, Some(app), target)?,
+            Language::Swift => crate::swift::swift_exports(app, target)?.0,
+            Language::Kotlin => crate::kotlin::kotlin_exports(app, target)?.0,
+            Language::Cpp => crate::direct_cpp::parse_cpp_export_header(&read()?)?,
+            _ => continue,
+        };
+        if let Some(name) = plan
+            .app_sources()
+            .map(|row| plan.str(row.name))
+            .find(|name| decl.stream_sources.contains_key(*name))
+        {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+fn service_flags(
+    app: &Path,
+    manifest: &serde_json::Value,
+    code: &[CodeText],
+    streams: bool,
+) -> ServicesNeed {
     if code.is_empty() {
         return ServicesNeed::default();
     }
     let background =
-        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
-    let packages = uses_packages_code(&code)
+        uses_background_api(code) || exports_manifest_background_handler(app, manifest);
+    let packages = uses_packages_code(code)
         || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
     ServicesNeed {
-        timers: uses_timers_code(&code),
-        life: uses_life_code(&code),
-        secrets: uses_secrets_code(&code),
-        files: uses_files_code(&code),
+        timers: uses_timers_code(code),
+        life: uses_life_code(code),
+        secrets: uses_secrets_code(code),
+        files: uses_files_code(code),
         background,
         packages,
-        platform: uses_platform_code(&code),
-        streams: uses_streams_code(&code),
-        refresh: uses_refresh_code(&code),
-        sockets: uses_sockets_code(&code),
-        transfers: uses_background_transfer_code(&code),
+        platform: uses_platform_code(code),
+        streams,
+        refresh: uses_refresh_code(code),
+        sockets: uses_sockets_code(code),
+        transfers: uses_background_transfer_code(code),
     }
 }
 

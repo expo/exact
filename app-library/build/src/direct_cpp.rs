@@ -124,13 +124,87 @@ pub(crate) fn parse_cpp_export_header(text: &str) -> Result<ExportDecl, String> 
         );
     }
 
-    Ok(ExportDecl {
+    let mut decl = ExportDecl {
         app_type,
         sources,
         direct,
-        // The C++ compiler reads a source's stream from its method's type (`run_source`).
         stream_sources: Default::default(),
-    })
+    };
+    let clean = strip_cpp_comments_and_strings(text);
+    for (owner, _, body) in crate::direct::type_bodies(&clean) {
+        if Some(owner) == decl.app_type.as_deref() {
+            read_methods(&clean, body, &mut decl)?;
+        }
+    }
+    Ok(decl)
+}
+
+fn read_methods(clean: &str, body: &str, decl: &mut ExportDecl) -> Result<(), String> {
+    use crate::ir::{StreamMode, StreamSourceIr};
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, token) in body.match_indices(['{', '}', ';']) {
+        let member = depth == 1 && token != "}";
+        match token {
+            "{" => depth += 1,
+            "}" => depth -= 1,
+            _ => {}
+        }
+        let header = &body[start..i];
+        if depth == 1 {
+            start = i + 1;
+        }
+        if !member {
+            continue;
+        }
+        let Some((prefix, rest)) = header.split_once('(') else {
+            continue;
+        };
+        let prefix = prefix.trim_end();
+        let method = prefix
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .unwrap();
+        let Some(name) = decl
+            .sources
+            .iter()
+            .find(|name| crate::codegen_cpp::cpp_ident(name) == method)
+        else {
+            continue;
+        };
+        let Some((params, suffix)) = rest.rsplit_once(')') else {
+            continue;
+        };
+        if prefix[..prefix.len() - method.len()]
+            .trim_end()
+            .ends_with("auto")
+            && !suffix.contains("->")
+        {
+            let offset = method.as_ptr() as usize - clean.as_ptr() as usize;
+            let line = 1 + clean[..offset].matches('\n').count();
+            return Err(format!("app.cpp:{line}: write the return type of `{method}` explicitly. Use `exact::Task<T>` for one answer or `exact::Task<void>` with a final `exact::Stream<T>` or `exact::EveryStream<T>` for a stream."));
+        }
+        let args = split_top_level(params, ',');
+        let Some(last) = args.last() else { continue };
+        let ty = compact_type(&strip_param_name(last));
+        let ty = ty.trim_start_matches("::");
+        let (mode, sample) =
+            if let Some(t) = strip_wrapper(ty, &["exact::EveryStream<", "EveryStream<"]) {
+                (StreamMode::Every, t)
+            } else if let Some(t) = strip_wrapper(ty, &["exact::Stream<", "Stream<"]) {
+                (StreamMode::Latest, t)
+            } else {
+                continue;
+            };
+        decl.stream_sources.insert(
+            name.clone(),
+            StreamSourceIr {
+                mode,
+                is_bytes: matches!(sample.as_str(), "exact::Bytes" | "Bytes"),
+            },
+        );
+    }
+    Ok(())
 }
 
 /// Parses C++20 direct function definitions named in `export.direct` from `app_cpp`.
