@@ -276,7 +276,7 @@ commands so the check includes the previous release.
 exact push macos --check --against ../installed/Notes.app \
   --keys ../private/notes/release --out ../origin
 exact push macos --against ../installed/Notes.app \
-  --keys ../private/notes/release --sequence 4 --commit "$revision" --out ../origin
+  --keys ../private/notes/release --commit "$revision" --out ../origin
 ```
 
 These options to `exact keys renew` change what the root allows.

@@ -40,6 +40,9 @@ fn serve_one(listener: &TcpListener, files: &BTreeMap<String, Vec<u8>>, corrupt:
     }
 }
 
+/// The first sequence of root 2, whose release keys are new.
+const FIRST: u64 = 2 << 40;
+
 #[test]
 #[ignore = "builds Mac releases and runs the installed app against a loopback origin"]
 fn mac_push() {
@@ -71,9 +74,9 @@ component App:
   resource reply = answer() as shape number
   view:
     column:
-      if release.refusedReason == "content" && release.refusedSeq == 2:
+      if release.refusedReason == "content" && release.refusedSeq == {FIRST}:
         text `Refused ${{release.refusedReason}} ${{release.refusedSeq}}` testId="refusal"
-      if release.refusedReason == "incompatible" && release.refusedSeq == 2:
+      if release.refusedReason == "incompatible" && release.refusedSeq == {FIRST}:
         text `Incompatible ${{release.refusedSeq}}` testId="incompatible"
       if release.staged:
         text `Selected ${{release.refusedReason}}-${{release.refusedSeq}}` testId="selected"
@@ -145,11 +148,11 @@ component App:
     );
 
     let head = dir.join("origin/update.json");
-    let publish = |sequence: u32, against: &str| {
+    let publish = |sequence: u64, against: &str| {
         run(
             &format!(
                 "push macos --against {against} --keys private/release \
-                 --commit release-{sequence} --sequence {sequence} --out origin"
+                 --commit release-{sequence} --out origin"
             ),
             true,
         );
@@ -158,6 +161,7 @@ component App:
         assert!(update["timestamp"].is_null());
         let (_, targets) =
             exact_trust::parse_targets(update["targets"].as_str().unwrap().as_bytes()).unwrap();
+        assert_eq!(targets.sequence, sequence);
         assert_eq!(
             targets.expires_at - targets.issued_at,
             exact_trust::DEFAULT_SIGNED_HEAD_MAX_AGE
@@ -185,7 +189,7 @@ component App:
     let why = format!("{:?}", refused.findings);
     assert!(why.contains("padding-top") && why.contains("Text"), "{why}");
     run("build macos --release --out other", true);
-    let unlinked = publish(2, "other/Reader.app");
+    let unlinked = publish(FIRST, "other/Reader.app");
     assert_eq!(
         fs::read(resources.join("delivery.json")).unwrap(),
         installed
@@ -230,7 +234,7 @@ component App:
         failed
             .as_array()
             .unwrap()
-            .contains(&json!("Refused content 2")),
+            .contains(&json!(format!("Refused content {FIRST}"))),
         "{failed}"
     );
     let first = serve(
@@ -240,7 +244,10 @@ component App:
         false,
     );
     assert!(
-        first.as_array().unwrap().contains(&json!("Incompatible 2")),
+        first
+            .as_array()
+            .unwrap()
+            .contains(&json!(format!("Incompatible {FIRST}"))),
         "{first}"
     );
     assert!(first.as_array().unwrap().contains(&json!("Before 1")));
@@ -260,7 +267,7 @@ component App:
         );
     };
     check();
-    let valid = publish(3, "installed/Reader.app");
+    let valid = publish(FIRST + 1, "installed/Reader.app");
     let published = fs::read(&head).unwrap();
     let restored = serve(
         &valid,
@@ -296,7 +303,7 @@ component App:
     edit("Later", 4, r#" title="Tip""#);
     let refused = run(
         "push --against installed/Reader.app/Contents/Resources/delivery.json \
-         --keys private/release --commit fourth --sequence 4 --out origin",
+         --keys private/release --commit fourth --out origin",
         false,
     );
     let reason = format!("{:?}", refused.findings);
@@ -307,13 +314,13 @@ component App:
     assert_eq!(fs::read(&head).unwrap(), published);
     assert_eq!(
         fs::read_to_string(dir.join("private/release/sequence")).unwrap(),
-        "3"
+        (FIRST + 1).to_string()
     );
 
     renew("");
     edit("Renewed", 4, "");
     check();
-    let next = publish(4, "installed/Reader.app");
+    let next = publish(FIRST + 2, "installed/Reader.app");
     let update: Value = serde_json::from_slice(&fs::read(&head).unwrap()).unwrap();
     assert_eq!(update["root_chain"].as_array().unwrap().len(), 2);
     let staged = serve(
