@@ -82,15 +82,16 @@ pub(super) fn check(
 
     let sources = match options.app_dir.as_deref() {
         Some(app) => {
-            if app_code::detect_all(app)
-                .ok()
-                .is_some_and(|v| v.iter().any(|(l, _)| *l == app_code::Language::Kotlin))
-            {
-                for keep in [
-                    "exact.app.JniBridge",
-                    "exact.app.JniSession",
-                    "ExactAppEntry",
-                ] {
+            let entries: Vec<_> = app_code::detect_all_for(app, app_code::Host::Android)?
+                .into_iter()
+                .filter(|(l, _)| *l == app_code::Language::Kotlin)
+                .map(|(_, source)| exact_library_build::kotlin_entry_class(&source))
+                .collect();
+            if !entries.is_empty() {
+                for keep in ["exact.app.JniBridge", "exact.app.JniSession"]
+                    .into_iter()
+                    .chain(entries.iter().map(String::as_str))
+                {
                     reject_if!(!dex.contains(keep) =>
                         "APK with app.kt is missing R8-kept class `{keep}` in DEX");
                 }

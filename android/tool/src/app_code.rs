@@ -166,6 +166,22 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     Ok(())
 }
 
+fn kotlin_folders(app: &Path, found: &[(Language, PathBuf)]) -> Vec<PathBuf> {
+    found
+        .iter()
+        .filter(|(lang, _)| *lang == Language::Kotlin)
+        .map(|(_, path)| exact_library_build::library_work(app, path).join("kotlin"))
+        .collect()
+}
+
+fn kotlin_folder(folders: &[PathBuf]) -> Option<PathBuf> {
+    match folders {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ => Some(PathBuf::from("kotlin-libraries")),
+    }
+}
+
 /// Build-time summary of compiled app code for `android/hybrid/build.sh`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -206,10 +222,11 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
     };
     Ok(Info {
         has_app_code,
-        kotlin: langs
-            .iter()
-            .find(|(l, _)| has_app_code && *l == Language::Kotlin)
-            .map(|(_, source)| exact_library_build::library_work(app, source).join("kotlin")),
+        kotlin: if has_app_code {
+            kotlin_folder(&kotlin_folders(app, &langs))
+        } else {
+            None
+        },
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
@@ -429,6 +446,10 @@ pub fn build_with_root_unstripped(
         plans: plans.as_ref(),
     }
     .build_all_with_lock(release, &lock)?;
+    let folders = kotlin_folders(app, &found);
+    if folders.len() > 1 {
+        crate::app_code_aars::combine(work, &kotlin_folder(&folders).unwrap(), &folders)?;
+    }
 
     let mut all_files = Vec::new();
     let mut all_flags = Vec::new();
@@ -617,6 +638,15 @@ mod tests {
         assert_eq!(
             selected.kotlin.as_deref(),
             Some(Path::new("modules/hand/kotlin"))
+        );
+        fs::write(
+            root.join("app.kt"),
+            "val exactApp = exactExport(::Hand, \"player\")\n",
+        )
+        .unwrap();
+        assert_eq!(
+            info(root, &plan, false, false).unwrap().kotlin.as_deref(),
+            Some(Path::new("kotlin-libraries"))
         );
     }
 

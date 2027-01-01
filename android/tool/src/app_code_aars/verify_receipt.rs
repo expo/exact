@@ -64,7 +64,10 @@ pub(crate) fn parse_receipt(
         return Ok(None);
     };
     let has_kotlin_app = app_dir.is_some_and(|app| app.join("app.kt").is_file())
-        || dex_classes.contains("ExactAppEntry");
+        || dex_classes.contains("ExactAppEntry")
+        || dex_classes
+            .iter()
+            .any(|c| c.starts_with("exact.module.") && c.ends_with(".ExactAppEntry"));
     reject_if!(!has_kotlin_app =>
         "{RECEIPT_ASSET} present on APK without compiled app.kt (violates P9)");
     let parsed: KotlinAarsReceipt =
