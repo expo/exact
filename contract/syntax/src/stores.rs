@@ -451,14 +451,12 @@ fn check_owners(file: &File, stores: &BTreeMap<String, Component>) -> Result<(),
 /// Refuse an owner that another component shows: there it is no screen, and a row would own a
 /// store for each of its items.
 fn check_uses(file: &File) -> Result<(), SyntaxError> {
-    let owner = |name: &str| {
-        let owner = file.components.iter().find(|c| c.name == name)?;
-        owner.stores.owned.first().map(|used| (owner, used))
-    };
+    let owners: BTreeMap<&str, (&Component, &StoreUse)> = (file.components.iter())
+        .filter_map(|c| Some((c.name.as_str(), (c, c.stores.owned.first()?))))
+        .collect();
     let refused = |nodes: &[Node]| {
-        let mut nodes = Node::walk(nodes);
-        nodes.find_map(|node| match node {
-            Node::Use { name, span, .. } => owner(name).map(|(c, used)| (c, used, *span)),
+        Node::walk(nodes).find_map(|node| match node {
+            Node::Use { name, span, .. } => owners.get(name.as_str()).map(|owner| (*owner, *span)),
             _ => None,
         })
     };
@@ -474,7 +472,7 @@ fn check_uses(file: &File) -> Result<(), SyntaxError> {
         .chain(fragments.map(|f| &f.body[..]))
         .chain(rows);
     for nodes in shown {
-        if let Some((c, used, span)) = refused(nodes) {
+        if let Some(((c, used), span)) = refused(nodes) {
             let (name, alias, store) = (c.declared_name(), &used.alias, &used.store);
             return refuse(
                 "syntax-store-place",
