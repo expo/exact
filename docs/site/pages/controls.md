@@ -391,7 +391,9 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. Give the field enough `padding` to keep them inside its border. On iOS, use the same font size for the placeholder and the input. A larger placeholder can clip tall marks, as can `input type="search"` with the native appearance.
+On iOS and macOS, a single-line text input without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line. A larger `::placeholder` shares the input’s baseline. Give the field enough `padding` to keep both the placeholder and the typed text inside its border.
+
+On iOS, use `input type="search"` on the page for a query with tall marks. It keeps the native magnifier and clear button. A search field in a system bar can cut off the top of a stack of marks.
 
 ```contract
 component App:
@@ -405,7 +407,7 @@ Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its t
 
 On iOS, give each editing role a stable name so UIKit can remember the keyboard the user chose. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.
 
-`exact check` refuses `-exact-keyboard-context` for the web, Android, macOS, Linux and Windows. For an app that also runs there, write the field with the attribute under `if page.platform == "ios":` and one without it in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+You can share the same field between iOS and the web. The web build omits the keyboard role from the page and its scripts. For Android, macOS, Linux and Windows, write the field with the attribute under `if page.platform == "ios":` and one without it in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
@@ -495,7 +497,7 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
 
-In standalone iOS and macOS apps, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
+On iOS and macOS, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
 
 ```contract
 component App:
