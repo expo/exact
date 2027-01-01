@@ -2479,8 +2479,7 @@ component Frame:
     every(1000, count)
   view:
     column(position="absolute", inset=0, padding=16):
-      row(role="timer"):
-        text(`${seconds} s`)
+      text(`${seconds} s`)
       children
 
 component Note:
