@@ -33,6 +33,19 @@ component App:
             .map(|f| (f.range.unwrap().line, f.message, f.related.len()))
             .collect::<Vec<_>>()
     };
+    let empty = check(
+        "",
+        " aria-hidden=true",
+        "",
+        r#" aria-label=(x == "" ? "More" : "")"#,
+        r#" press=set("a")"#,
+    );
+    assert!(
+        empty
+            .iter()
+            .any(|(_, message, _)| message.contains("aria-label")),
+        "{empty:?}"
+    );
     let missing = check("", "", "", r#" aria-label="More""#, "");
     assert!(
         matches!(&missing[..], [(17, message, 0)] if message.contains("`press`")),
@@ -95,5 +108,39 @@ component App:
     ] {
         let found = check("", more, "");
         assert!(found.is_empty(), "{more}: {found:?}");
+    }
+}
+
+#[test]
+fn custom_header_buttons_keep_their_own_accessibility() {
+    for look in [r#"appearance="none""#, r##"background-color="#336699""##] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggle:
+    favorite = !favorite
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 "Favorite"
+            button press=toggle aria-hidden=true {look}:
+              image "symbol:star" width=24 height=24 aria-hidden=true
+"#
+        );
+        for command in ["exact check ios", "exact check macos"] {
+            let (out, _) = run(command, &[("app.contract", source.as_bytes())]);
+            for finding in out.findings {
+                assert_ne!(
+                    finding.severity,
+                    exact_diag::Severity::Error,
+                    "{look}: {}",
+                    finding.message
+                );
+            }
+        }
     }
 }

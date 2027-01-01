@@ -1023,6 +1023,12 @@ pub(crate) fn button_context(
     None
 }
 
+pub(crate) fn button_labelled(attrs: &[contract_syntax::Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.name == "aria-label" && !may_be_empty(&a.value))
+}
+
 impl Lowerer<'_> {
     /// A native button's attributes, face and place (LLP 1069.011 D2, D5,
     /// D6, D11), after class merging.
@@ -1223,9 +1229,6 @@ impl Lowerer<'_> {
                 _ => {}
             }
         }
-        let labelled = attrs
-            .iter()
-            .any(|a| a.name == "aria-label" && !may_be_empty(&a.value));
         // A tab that names its panel may hold its badge beside its face (LLP 1075.003 §9.9).
         let panel_tab = attrs.iter().any(|a| a.name == "aria-controls")
             && attrs
@@ -1266,7 +1269,7 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        if !labelled && faces.contains(&(0, 1)) {
+        if !button_labelled(attrs) && faces.contains(&(0, 1)) {
             return err(
                 "lower-button-content",
                 "a native button that shows only an image needs an `aria-label` that is never empty",

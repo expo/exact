@@ -300,15 +300,8 @@ impl Lowerer<'_> {
         }
         let class = expanded.as_deref().unwrap_or(&[]);
         crate::attrs::check_control_appearance(tag, class, attrs)?;
-        let symbol = self.bar_symbol(tag, attrs, children)?;
-        let mut button = self.button_appearance(
-            tag,
-            class,
-            attrs,
-            symbol.as_deref().unwrap_or(children),
-            button_context,
-            *span,
-        )?;
+        let (mut button, symbol) =
+            self.button_appearance(tag, class, attrs, children, button_context, *span)?;
         let ours =
             |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !self.platform_presents();
         let drawn = button

@@ -69,30 +69,13 @@ impl Lowerer<'_> {
         Ok(Some((attrs, children)))
     }
 
-    pub(crate) fn implicit_page(&self, parent: Option<exact_plan::NodesId>) -> bool {
-        let Some(id) = parent else { return false };
-        let plan = self.b.plan();
-        matches!(self.nav_place, crate::routes::NavPlace::Outside)
-            && plan.node(id).bindings.iter().any(|b| {
-                let row = plan.binding(b);
-                row.kind == exact_plan::BindingKind::Prop
-                    && row.id == exact_kernel_style::PropId::NavigationKey as u16
-            })
-    }
-
     /// A bar has no image box. Give its single symbol the requested point size.
     pub(crate) fn bar_symbol(
         &self,
-        tag: &str,
         button: &[Attr],
         children: &[Node],
     ) -> Result<Option<Vec<Node>>, LowerError> {
-        if tag != "button"
-            || self.menu_parent.is_some()
-            || !(self.platform_presents()
-                || self.implicit_header
-                    && matches!(self.cx.shortcut_platform, Some("ios" | "macos")))
-        {
+        if self.menu_parent.is_some() || !self.platform_presents() {
             return Ok(None);
         }
         let [Node::Element {
@@ -112,11 +95,8 @@ impl Lowerer<'_> {
         let attr = |key: &str| attrs.iter().rfind(|a| a.name == key);
         let hidden = attr("aria-hidden").filter(|a| matches!(a.value, Expr::Bool(true, _)));
         if let Some(a) = hidden {
-            if !button
-                .iter()
-                .any(|a| a.name == "aria-label" && !controls::always_empty(&a.value))
-            {
-                return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Put `aria-label` on the `button`.", a.span);
+            if !controls::button_labelled(button) {
+                return err("lower-button-content", "An `image` with `aria-hidden=true` cannot name its bar button. Give the `button` an `aria-label` that is never empty.", a.span);
             }
         }
         let points = |key| match attr(key)?.value {

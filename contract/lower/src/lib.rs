@@ -391,7 +391,6 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_radio_row: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
-    implicit_header: bool,
     /// A row that iOS shows as its bottom toolbar does.
     pub(crate) in_bottom_toolbar: bool,
     /// The parent is a bottom toolbar row on iOS.
@@ -466,7 +465,6 @@ struct Inside {
     in_dl_group: bool,
     in_radio_row: bool,
     in_header: bool,
-    implicit_header: bool,
     in_bottom_toolbar: bool,
     bottom_toolbar_parent: bool,
     in_window_toolbar: bool,
@@ -578,7 +576,6 @@ fn lower_with_sites(
         in_dl_group: false,
         in_radio_row: false,
         in_header: false,
-        implicit_header: false,
         in_bottom_toolbar: false,
         bottom_toolbar_parent: false,
         in_window_toolbar: false,
@@ -1439,11 +1436,6 @@ impl<'a> Lowerer<'a> {
             in_radio_row: step.radio_group && step.horizontal_flex == Some(true),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
-            // A keyed page can have a header without a key on the navigation root.
-            implicit_header: self.implicit_header
-                || step.tag == "header"
-                    && self.implicit_page(parent)
-                    && matches!(n, Node::Element { attrs, .. } if menu_rows::literal(attrs, "appearance") != Some("none")),
             in_bottom_toolbar: self.in_bottom_toolbar || bottom,
             bottom_toolbar_parent: bottom
                 && step.tag == "row"
@@ -1476,7 +1468,6 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.in_radio_row, &mut inside.in_radio_row);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
-        swap(&mut self.implicit_header, &mut inside.implicit_header);
         swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
         swap(
             &mut self.bottom_toolbar_parent,
