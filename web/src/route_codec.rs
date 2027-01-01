@@ -38,17 +38,18 @@ pub(crate) struct CodecSpec {
     pub redirects: Vec<Json>,
     has_splits: bool,
     has_open_window: bool,
+    checks_root: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Options {
+    #[serde(with = "ExternalPaths")]
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
     /// The document of an embedded app stands for all of its routes.
     pub(crate) embedded: bool,
     /// The app is a part of another page, which can make the element around it inert.
     pub(crate) hosted: bool,
-    /// A stylesheet in the site's head can supply percentage scroll padding.
     pub(crate) head_scroll_padding: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     /// The page carries the script that captures a page change, for any of the three below.
@@ -71,6 +72,13 @@ pub(crate) struct Options {
     /// A `reset` in any tab ends them. In a tab that hears of it the keys go at once, because the
     /// turn can be deferred or refused. The next accepted turn clears the screen (`routeRestart`).
     pub(crate) restored: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "contract_syntax::ExternalPaths")]
+struct ExternalPaths {
+    prefixes: Vec<String>,
+    exact: Vec<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -205,6 +213,7 @@ impl CodecSpec {
             redirects: plan.redirects.iter().filter_map(redirect).collect(),
             has_splits: !plan.route_splits.is_empty(),
             has_open_window: crate::route_window::enabled(plan),
+            checks_root: super::checks_root(plan),
         }
     }
 
@@ -487,6 +496,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
             ("keep-order", spec.options.preserve_query_order),
             ("redirects", has_redirects),
             ("opening", opening),
+            ("root-match", spec.checks_root && !opening),
             ("shared-contexts", share_contexts),
             ("contexts", has_tab_contexts),
             ("suffixed", has_queries || has_tab_contexts),

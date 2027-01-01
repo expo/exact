@@ -401,6 +401,8 @@ impl Recipe {
             (!ordinary, "CANVAS"),
             (!ordinary, "CANVAS_DEVELOPMENT"),
             (self.uniform, "UNIFORM"),
+            (self.uniform, "TURNED_PICTURES"),
+            (self.uniform, "UNIFORM_COLUMNS"),
         ])
     }
 

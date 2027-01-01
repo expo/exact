@@ -972,7 +972,34 @@ component Label:
       text(entry.subtitle)
 ```
 
-If several providers update the record in turn, keep the calculation inside the update as above. The compiler can then share both reads of `row`. Moving `row.title + "!"` into a separate `derive` can double the work at each step.
+If several providers update the record in turn, each can also choose between two records. Put the condition or the `match` around the whole record. The compiler then evaluates `row` once for the fields that read it, and only in the arm that the condition takes. A separate `derive` for a field costs nothing extra:
+
+```contract
+type Row = { title: string, subtitle: string }
+
+component App:
+  state title = "Ready"
+  state urgent = true
+  view:
+    Urgent(row=Row(title=title, subtitle="Today"), urgent=urgent)
+
+component Urgent(row: Row, urgent: bool):
+  derive title = row.title + "!"
+  provide:
+    entry = urgent ? Row(title=title, subtitle=row.subtitle) : row
+  view:
+    Label()
+
+component Label:
+  inject:
+    entry: Row
+  view:
+    column:
+      text(entry.title)
+      text(entry.subtitle)
+```
+
+With a condition in each field, as in `Row(title=(urgent ? row.title : ""), subtitle=(urgent ? row.subtitle : ""))`, every field takes its own copy of `row`. One such provider is fine. In a long chain the copies multiply, and the build stops with [`compile-budget`](../../@main/diag/REFERENCE.md#compile-budget), which lists the values of the chain.
 
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
@@ -1562,7 +1589,7 @@ A task that waits until the person stops typing can live in the root, at such a 
 
 - `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
 - `refreshes name` on each mutation that changes what the source returns.
-- `refresh name` in an action, such as the one behind a **Try again** button.
+- `refresh name` in an action, such as the one behind a **Try again** button. In a [keyed row](contract-grammar.md#a-read-per-keyed-row), the action asks again for that row alone.
 
 Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
@@ -1574,6 +1601,8 @@ Until the new answer arrives, `name` still reads the last one, which answered th
     else:
       text "Loading"
 ```
+
+For a resource declared with `keep`, render its value while the refresh runs. Use `pending(name)` for a progress indicator. If several conditions hide the kept value until the refresh finishes, `exact check` warns at each condition, even when they share a derive.
 
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. A stream of a module is different: a `refresh` opens a new call, and `current(name)` is false until that call sends a value, and again after it fails. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
