@@ -109,7 +109,7 @@ use engine::engine;
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "app-code")]
-const PLATFORM_MAIN: u32 = WM_APP + 55;
+const PLATFORM_MAIN: u32 = WM_APP + 59;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -1034,6 +1034,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
         }
         return 0;
+    }
+    #[cfg(feature = "tray")]
+    if message == popover::PRESS {
+        return popover::press(&targets, wparam as u32, lparam, |mut event| {
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }) as LRESULT;
     }
     #[cfg(feature = "tray")]
     if message == popover::CHANGED {
