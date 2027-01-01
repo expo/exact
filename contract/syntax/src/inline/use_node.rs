@@ -2,6 +2,7 @@
 
 use super::derives::expr_mentions_free;
 use super::*;
+use crate::normalize_vnext::fallback;
 use std::borrow::Cow;
 
 mod refusals;
@@ -712,7 +713,17 @@ fn prepare_use<'a>(
                 .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
-    let routed = route.is_some();
+    let read = if data_resources.is_empty() {
+        None
+    } else if let Some((routes, visit, _)) = route {
+        Some((
+            routes::route_visits_expr(ctx.file, routes, &visit.routes, *span),
+            visit.entry.clone(),
+        ))
+    } else {
+        ctx.stack_read(*span)
+    };
+    let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
@@ -746,10 +757,7 @@ fn prepare_use<'a>(
         }
     }
     let file = ctx.file;
-    if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
-        let entry_var = visit.entry.clone();
-        let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
+    if let Some((visits_expr, entry_var)) = read {
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);
@@ -782,6 +790,7 @@ fn prepare_use<'a>(
                     "id".into(),
                     r.span,
                 ),
+                &r.shape,
                 super::routes::zero_expr_for_type(&r.shape, r.placeholder.as_ref(), file, r.span),
                 r.span,
             );
@@ -823,6 +832,13 @@ fn prepare_use<'a>(
                 ctx.refuse("syntax-child-request-place", format!(
                     "route resource `{}` owns one request per visit: declare it without `keep` or a second `for`", r.name
                 ), r.span);
+                continue;
+            }
+            let second = r.placeholder.as_ref().filter(|p| p.source != "empty");
+            if let Some(p) = second.filter(|_| !fallback::left_whole(r, file)) {
+                ctx.refuse("syntax-child-request-place", format!(
+                    "`{}` on a route screen can show the answer of `{}` first only if `{}` is a declared `source` with one plain reply. Declare it, or write `else empty()`.", r.name, p.source, r.source
+                ), p.span);
                 continue;
             }
             ctx.visits
@@ -870,6 +886,7 @@ fn prepare_use<'a>(
                 &visits_expr,
                 &lifted_name,
                 entry_id.clone(),
+                &r.shape,
                 fallback.clone(),
                 r.span,
             );
@@ -878,6 +895,7 @@ fn prepare_use<'a>(
                 &visits_expr,
                 &lifted_name,
                 captured_id.clone(),
+                &r.shape,
                 fallback,
                 r.span,
             );
@@ -898,7 +916,7 @@ fn prepare_use<'a>(
         lifted_resources.row_operation = Some(Default::default());
         for r in &data_resources {
             let fallback = super::routes::zero_expr_for_type(&r.shape, None, file, r.span);
-            let answer = row.answer(&owned[&r.name], fallback, r.span);
+            let answer = row.answer(&owned[&r.name], &r.shape, fallback, r.span);
             child_subst.insert(r.name.clone(), answer.clone());
             captures.push((
                 Param {
