@@ -7,12 +7,14 @@ use std::env;
 use std::ffi::CString;
 use std::fs;
 use std::path::PathBuf;
+#[cfg(not(target_os = "ios"))]
 use std::process::Command;
 
 #[allow(unused_macros, unused_imports)]
 #[path = "../../../fixtures/net_rules.rs"]
 mod net_rules;
 
+#[cfg(not(target_os = "ios"))]
 const RULES_NATIVE_ENTRY_KT: &str = r#"@file:OptIn(
     kotlin.experimental.ExperimentalNativeApi::class,
     kotlinx.cinterop.ExperimentalForeignApi::class,
@@ -93,6 +95,7 @@ fun _exactKnInvokeMain(
 fun _exactKnDropMain(ktSession: COpaquePointer?, closureId: Long) = exactKnDropMain(ktSession, closureId)
 "#;
 
+#[cfg(not(target_os = "ios"))]
 const RULES_NATIVE_ENTRY_C: &str = r#"#include "exact_kotlin_native.c"
 
 extern int32_t exact_kn_exports(void *out_bytes);
@@ -147,6 +150,7 @@ const exact_library *exact_library_kotlin_native_rules(const exact_platform *pla
 }
 "#;
 
+#[cfg(not(target_os = "ios"))]
 fn run_ok(cmd: &mut Command, what: &str) {
     let out = cmd.output().unwrap_or_else(|e| panic!("{what}: {e}"));
     assert!(
@@ -157,6 +161,7 @@ fn run_ok(cmd: &mut Command, what: &str) {
     );
 }
 
+#[cfg(not(target_os = "ios"))]
 fn find_kn_env() -> Option<(PathBuf, PathBuf)> {
     let kn = env::var_os("EXACT_KOTLIN_NATIVE_HOME")
         .filter(|v| !v.is_empty())
@@ -243,10 +248,16 @@ fn kotlin_native_follows_all_12_net_rules() {
     let scratch = env::temp_dir().join(format!("exact-kn-net-rules-{}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
 
-    let (lib_path, cleanup_scratch) = if let Some(prebuilt) = env::var_os("EXACT_KN_RULES_LIB")
+    let prebuilt = env::var_os("EXACT_KN_RULES_LIB")
         .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-    {
+        .map(PathBuf::from);
+    #[cfg(target_os = "ios")]
+    let (lib_path, cleanup_scratch) = (
+        prebuilt.expect("set EXACT_KN_RULES_LIB to the Simulator dylib built on the Mac"),
+        false,
+    );
+    #[cfg(not(target_os = "ios"))]
+    let (lib_path, cleanup_scratch) = if let Some(prebuilt) = prebuilt {
         (prebuilt, false)
     } else {
         let Some((kn_home, java_home)) = find_kn_env() else {
