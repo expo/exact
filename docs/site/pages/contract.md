@@ -2441,7 +2441,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A component with a `slot` can own a timer and draw the whole page. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 

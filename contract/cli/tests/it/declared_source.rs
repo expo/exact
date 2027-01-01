@@ -628,7 +628,21 @@ component App:
     let second_read = "ELSE\n  resource y = first(1) as shape string ELSE\n";
     let plain_read = "ELSE\n  resource y = first(1) as shape string\n";
     let after_plain = "  resource y = first(1) as shape string\n  resource x";
-    let conditions = "ELSE\n  requires !failed(x)\n  action again(x: string):\n    refresh x\n  always \"settles\":\n    expect !pending(x)\n  after \"again\" \"changes\":\n    expect x != \"\"\n";
+    let conditions = |expect: &str| {
+        root(
+            "ELSE",
+            &format!(
+                r#"ELSE
+  requires !failed(x)
+  action again(x: string):
+    refresh x
+  always "settles":
+    expect !pending(x)
+  after "again" "changes":
+    expect {expect}"#
+            ),
+        )
+    };
     let reload = "ELSE\n  action reload(x: string):\n    refresh x\n";
     let sources = |line: &str| {
         format!(
@@ -695,7 +709,13 @@ component Home:
             root("  resource x", after_plain),
             Some("type-source-signature"),
         ),
-        ("", root("ELSE\n", conditions), None),
+        ("", conditions(r#"x != """#), None),
+        (
+            "",
+            conditions(r#"(x.ok ?? "") != """#),
+            Some("type-not-a-record"),
+        ),
+        ("", conditions("x is Ok"), Some("type-outcome-subject")),
         (
             "",
             root(
