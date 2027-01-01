@@ -1149,6 +1149,41 @@ fn an_iterator_guard_retires_the_worker_and_fences_other_windows() {
     iterator_guard(|s, w| w.pump(s, false).unwrap());
 }
 
+#[test]
+fn a_value_from_before_another_window_changed_the_login_is_not_taken() {
+    for dispatch in [exchange, |s: &mut Session, w: &mut Worker| {
+        w.pump(s, false).unwrap()
+    }] {
+        let plan = contract::compile(GUARDED_READ).unwrap();
+        let app = exact_core_engine::ExactApp::new(&plan);
+        let module = compile_module(
+            "app.ts",
+            "export function notes() { return { async next() { return { value: 'old' }; } }; }",
+        )
+        .unwrap();
+        let (mut session, mut worker, rx) = actor_worker(&plan.encode(), module.bytes);
+        let attached = &mut session.engine().unwrap().engine;
+        attached.attach_app(app.clone(), true, || {});
+        let bytes = plan.encode();
+        let mut other =
+            crate::core_engine(&bytes, 2, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
+        other.attach_app(app.clone(), false, || {});
+        let mut other = Session::prepared::<true>(other).unwrap();
+        dispatch(&mut session, &mut worker);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        dispatch(&mut session, &mut worker); // Open
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let other = &mut other.engine().unwrap().engine;
+        assert_eq!(other.reset("/"), exact_engine_api::Verdict::Accepted);
+        assert_eq!(app.auth_epoch(), 1);
+        let (send, requests) = mpsc::channel();
+        worker.requests = send;
+        dispatch(&mut session, &mut worker);
+        // Taking a value asks its iterator for the next one.
+        assert!(!requests.try_iter().any(|r| matches!(r, Request::Pull(..))));
+    }
+}
+
 fn iterator_guard(dispatch: fn(&mut Session, &mut Worker)) {
     let plan = contract::compile(GUARDED_READ).unwrap();
     let app = exact_core_engine::ExactApp::new(&plan);

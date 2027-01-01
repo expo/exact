@@ -50,7 +50,6 @@ pub(crate) struct Options {
     pub(crate) embedded: bool,
     /// The app is a part of another page, which can make the element around it inert.
     pub(crate) hosted: bool,
-    /// A stylesheet in the site's head can supply percentage scroll padding.
     pub(crate) head_scroll_padding: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
     /// The page carries the script that captures a page change, for any of the three below.
@@ -259,12 +258,15 @@ impl CodecSpec {
 
 pub(crate) fn prelude_encodes(plan: &Plan) -> bool {
     let mut routes = plan.routes.iter();
-    !plan.query_params.is_empty()
-        || plan.route_params.iter().any(|p| p.is_query)
+    declares_queries(plan)
         || !plan.redirects.is_empty()
         || crate::route_window::enabled(plan)
         || super::tab_contexts(plan)
         || routes.any(|r| r.notfound || parameterized(plan.str(r.pattern)))
+}
+
+pub(crate) fn declares_queries(plan: &Plan) -> bool {
+    !plan.query_params.is_empty() || plan.route_params.iter().any(|p| p.is_query)
 }
 
 pub(crate) fn parameterized(pattern: &str) -> bool {

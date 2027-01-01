@@ -82,13 +82,7 @@ impl super::Worker {
         calls: &mut Batch,
     ) -> Result<bool, String> {
         use exact_engine_api::Engine;
-        let core = engine(state);
-        let before = core.next_turn_index();
-        core.sync_auth_fence();
-        let mut settled = before != core.next_turn_index();
-        if settled {
-            settle(state, before);
-        }
+        let mut settled = fence(state, &engine, &settle);
         let core = engine(state);
         let sources = self.issued.sources;
         // A mixed queue can release an old send even after the reset pump.
@@ -657,6 +651,32 @@ impl Actor {
 }
 
 pub(super) type Update = (Ticket, ActorTicket, ActorRead);
+
+/// Applies a login change that another window made, before an answer to the earlier login is read.
+pub(super) fn fence<T>(
+    state: &mut T,
+    engine: impl Fn(&mut T) -> &mut super::Interim,
+    settle: impl Fn(&mut T, u64),
+) -> bool {
+    use exact_engine_api::Engine;
+    let before = engine(state).next_turn_index();
+    engine(state).sync_auth_fence();
+    let settled = before != engine(state).next_turn_index();
+    if settled {
+        settle(state, before);
+    }
+    settled
+}
+
+pub(super) fn fence_session(session: &mut super::Session) -> Result<(), String> {
+    let (turns, hook) = (session.turns, session.settle);
+    fence(
+        session.engine()?,
+        |s| &mut s.engine,
+        |s, _| turns.settle(s, hook),
+    );
+    Ok(())
+}
 
 impl Actor {
     pub fn publish(&mut self, send: &Sender<Update>) -> bool {

@@ -16,7 +16,7 @@ use inset::{has_insets, inset};
 use line_inks::{line_inks, stroke};
 pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
-use moves::{moved, plays};
+use moves::{curved, moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
 use pictures::{ink_of, picture};
@@ -297,6 +297,8 @@ pub struct Part<'a> {
     /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
     /// cuts off what is outside of the box. None where no view shows a material.
     pub materials: Option<&'a [u32]>,
+    /// Whether that view casts the `drop-shadow()` of its top.
+    pub casts: bool,
     /// Whether the pages of a navigation in `apart` are under all else in their outlet but what a negative
     /// `z-index` puts behind it. UIKit's view of a navigation is, and covers the whole outlet.
     pub pages_under: bool,
@@ -604,6 +606,7 @@ impl Accum<'_> {
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         let glyphs = self.glyphs(s, node);
+        let text = text.filter(|_| glyphs.is_some() || !is_vertical(s, node));
         let mut roles = roles(s, node);
         let mut picture = picture(s, node);
         if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
@@ -627,7 +630,7 @@ impl Accum<'_> {
                 decor.stroke = stroke;
             }
         }
-        let paint = s.row::<Paint>(node).map(|(r, _)| *r);
+        let paint = s.row::<Paint>(node).map(|(r, _)| curved(s, *r));
         let paint = match self.part.materials.filter(|_| self.part.top == Some(node)) {
             None => material(s, node, paint),
             Some(all) => {
@@ -637,7 +640,7 @@ impl Accum<'_> {
                 paint
             }
         };
-        if !casts.is_empty() {
+        if !casts.is_empty() && !(self.part.casts && self.part.top == Some(node)) {
             self.casts.insert(node, casts);
         }
         let faded = self.faded(s, node, within);
@@ -667,6 +670,11 @@ impl Accum<'_> {
             faded,
         });
     }
+}
+
+#[cfg(not(exact_native))]
+fn curved(_: &Snapshot, paint: Paint) -> Paint {
+    paint
 }
 
 fn patterns(s: &Snapshot, node: u32) -> u32 {
@@ -981,6 +989,12 @@ pub fn gradient_layers(row: &exact_scene::LinearGradient) -> Vec<Gradient> {
     }
 }
 
+/// The `drop-shadow()`s of a node.
+#[cfg(exact_native)]
+pub fn casts(s: &Snapshot, node: u32) -> Vec<Cast> {
+    decor(s, node).1
+}
+
 /// What a node has beside its colours, and the shadows of all that it shows.
 #[cfg(any(exact_native, exact_box_paint))]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
@@ -1155,6 +1169,18 @@ fn is_text(item: &exact_scene::Item) -> bool {
 fn is_run(s: &Snapshot, item: &exact_scene::Item) -> bool {
     let is_placed = item.node.width > 0. && item.node.height > 0.;
     is_text(item) && !(is_placed && s.row::<Paint>(item.node.node).is_some())
+}
+
+/// Whether a text has a vertical `writing-mode`. UIKit and AppKit show those.
+#[cfg(exact_typography)]
+fn is_vertical(s: &Snapshot, node: u32) -> bool {
+    let style = s.row::<exact_scene::TextStyle>(node);
+    style.is_some_and(|(style, _)| style.decoration & 4 != 0)
+}
+
+#[cfg(not(exact_typography))]
+fn is_vertical(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 #[cfg(exact_tier2_text)]

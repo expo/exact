@@ -814,6 +814,8 @@ impl Worker {
             }
         }
         #[cfg(feature = "data-actor")]
+        actor::fence_session(session)?;
+        #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
         for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
             let settle = session.settler();
@@ -1093,13 +1095,7 @@ pub unsafe fn exchange_origin_calls<T>(
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
     #[cfg(feature = "data-actor")]
-    {
-        let before = engine(state).next_turn_index();
-        engine(state).sync_auth_fence();
-        if before != engine(state).next_turn_index() {
-            settle(state, before);
-        }
-    }
+    actor::fence(state, &engine, &settle);
     #[cfg(any(
         exact_app_library,
         all(feature = "ibex-carrier", any(exact_app_http, test))
