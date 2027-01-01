@@ -88,7 +88,7 @@ pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), Strin
         if b.is_prop(PropId::ImageSource) {
             return b
                 .direct_text(plan)
-                .is_some_and(|src| src.starts_with("assets/"));
+                .is_some_and(|src| src.trim_start_matches("./").starts_with("assets/"));
         }
         if b.is_prop(PropId::Text) {
             return text_value(b);

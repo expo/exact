@@ -90,20 +90,26 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
     manifest.watch().ok().flatten().map(|watch| watch.source)
 }
 
-fn check_android_image(path: &str, span: Span, errors: &mut Vec<CompileError>) {
-    if path.trim_start_matches("./").starts_with("assets/")
-        && Path::new(path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-    {
-        errors.push(super::name_error(
-            "android-svg-image",
-            format!(
-                "Android cannot load `{path}` as an image. Use an inline `svg` or a PNG asset."
-            ),
-            span,
-        ));
-    }
+pub(super) fn check_android_images(file: &File, root: &Path) -> Vec<CompileError> {
+    let mut files = HashMap::new();
+    let mut sites = BTreeSet::new();
+    let mut errors = Vec::new();
+    contract_lower::visit_svg_images(file, |source, path, span, _| {
+        if !path.starts_with("assets/") || !sites.insert((span, path.to_owned())) {
+            return;
+        }
+        let error = files
+            .entry(path.to_owned())
+            .or_insert_with(|| crate::android_svg(root, path).err());
+        if let Some(reason) = error {
+            errors.push(super::name_error(
+                "android-svg-image",
+                format!("Android cannot draw `{source}` ({reason}). Add a readable static SVG under assets/ or use a PNG."),
+                span,
+            ));
+        }
+    });
+    errors
 }
 
 // Only the header needs to be known. The payload may depend on the current row.

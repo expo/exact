@@ -105,7 +105,24 @@ pub(crate) fn preflight_entries(
     app: &Path,
     target: Option<&str>,
 ) -> Result<(), Vec<PreflightDiagnostic>> {
-    with_admitted_entry(app, target, None, |_| ())
+    with_admitted_entry(app, target, None, |mut loader| {
+        // Only a scoped entry can resolve imported image choices and prop defaults.
+        if target != Some("android")
+            || !loader
+                .units
+                .iter()
+                .any(|u| contract_lower::may_select_svg(&u.file))
+        {
+            return Ok(());
+        }
+        let path = loader.root_given.clone();
+        loader.finish(&path, Ok(())).map(drop).map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|e| source_diagnostic(e, &path))
+                .collect()
+        })
+    })?
 }
 
 // Carried entries supply their retained operations. A declared watch that
@@ -777,11 +794,6 @@ impl Loader<'_, '_> {
         for &(unit, index) in &reached {
             let file = &self.units[unit].file;
             let component = &file.components[index];
-            if primary && target == Some("android") {
-                contract_lower::visit_image_sources(file, component, |path, span| {
-                    check_android_image(path, span, &mut self.edge_errors);
-                });
-            }
             for node in Node::walk(&component.view) {
                 let Node::Element {
                     tag,

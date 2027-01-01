@@ -478,8 +478,14 @@ impl Loader<'_, '_> {
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
-                self.sources
-                    .select_map_layers(selected.as_deref().unwrap_or(&file));
+                let shown = selected.as_deref().unwrap_or(&file);
+                if target == Some("android") {
+                    let errors = preflight::check_android_images(shown, self.app_root);
+                    if !errors.is_empty() {
+                        return Err(resolve(&self.sources, errors));
+                    }
+                }
+                self.sources.select_map_layers(shown);
                 self.sources.event_names = file
                     .modules
                     .iter()

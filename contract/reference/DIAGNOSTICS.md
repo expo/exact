@@ -11611,7 +11611,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `android-svg-image`
 
 ```text
-Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
+Android cannot draw `…` (…). Add a readable static SVG under assets/ or use a PNG.
 ```
 
 ### `character-range-target`

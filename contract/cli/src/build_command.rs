@@ -649,10 +649,26 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         });
     let phase = progress::phase("encode", || [("nodes", plan.nodes.len())]);
     let bytes = plan.encode();
-    let map_json = match options.map {
+    let mut map_json = match options.map {
         Some(Map::Detail) => Some(source_map.detailed_plan_map(&plan, &bytes)),
         _ => crate::module_plan_map(&plan, &bytes, source_map, options.map.is_some()),
     };
+    if target == Some("android") && output.is_some() {
+        let paths: Vec<_> = source_map
+            .bundled_svg_images()
+            .filter(|p| p.starts_with("assets"))
+            .collect();
+        if !paths.is_empty() {
+            let mut doc = map_json
+                .as_deref()
+                .map(|s| {
+                    serde_json::from_str::<serde_json::Value>(s).expect("compiler map is JSON")
+                })
+                .unwrap_or_else(|| serde_json::json!({"digest": crate::plan_digest(&bytes)}));
+            doc["svgImages"] = serde_json::json!(paths);
+            map_json = Some(doc.to_string());
+        }
+    }
     let map_path = output.map(|output| format!("{output}.map.json"));
     let admission_path = output.map(|output| crate::package_admission_path(Path::new(output)));
     let admission_json = output.map(|_| {

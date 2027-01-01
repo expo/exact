@@ -943,7 +943,7 @@ pub fn check_installed(root: &Path, app: Option<&Path>) -> Result<()> {
 }
 
 pub fn compile(app: &Path, pack: Option<&Path>, relink: bool) -> Result<Plan> {
-    compile_for(app, pack, relink, false).map(|(plan, _)| plan)
+    compile_for(app, pack, relink, false).map(|(plan, _, _)| plan)
 }
 
 fn compile_for(
@@ -951,13 +951,24 @@ fn compile_for(
     pack: Option<&Path>,
     relink: bool,
     installed: bool,
-) -> Result<(Plan, Option<PathBuf>)> {
+) -> Result<(Plan, Option<PathBuf>, Vec<String>)> {
     let source = app.join("app.contract");
-    let Ok(contract::PortCompiled::Ordinary(mut plan, map)) =
-        contract::compile_path_ported_for_target(&source, "android")
+    let contract::PortCompiled::Ordinary(mut plan, map) =
+        contract::compile_path_ported_for_target(&source, "android").map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
+    let drawings = map
+        .bundled_svg_images()
+        .filter(|path| path.starts_with("assets"))
+        .map(|path| path.to_str().unwrap().to_owned())
+        .collect();
     map.select_native_scroll_views(&mut plan, "android", |_, _| ());
     if crate::surfaces::first_shader(&plan).is_some() {
         return Err(crate::NO_SURFACES.into());
@@ -978,7 +989,7 @@ fn compile_for(
     if pack.is_some() {
         crate::check_plain_app(app)?;
         if !relink {
-            return Ok((plan, pack));
+            return Ok((plan, pack, drawings));
         }
     } else {
         crate::check_contract_app(app)?;
@@ -1003,7 +1014,7 @@ fn compile_for(
     };
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed, &streams)?;
     images(app, &plan, None)?;
-    Ok((plan, pack))
+    Ok((plan, pack, drawings))
 }
 
 /// Validate before the CLI creates the output directory. Keep the checked plan
@@ -1016,7 +1027,7 @@ pub fn prepare<'a>(
 ) -> Result<impl FnOnce(&Path) -> Result<()> + 'a> {
     let installed = pack.is_some() && !explicit;
     let relink = !explicit || link_resources;
-    let (plan, pack) = compile_for(app, pack, relink, installed)?;
+    let (plan, pack, drawings) = compile_for(app, pack, relink, installed)?;
     if installed
         && pack
             .as_ref()
@@ -1027,6 +1038,9 @@ pub fn prepare<'a>(
     Ok(move |apk: &Path| {
         let dir = apk.parent().ok_or("Missing APK output directory")?;
         let assets = relink.then(|| stage(app, dir, &plan)).transpose()?;
+        if let Some(payload) = &assets {
+            crate::delivery::stage_drawings(app, &payload.join("assets"), &drawings)?;
+        }
         crate::hybrid_verify::package::package(
             pack.as_deref(),
             app,
@@ -1090,7 +1104,11 @@ fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {
     {
         if let Some(src) = binding.direct_text(plan) {
             if let Some(path) = src.trim_start_matches("./").strip_prefix("assets/") {
-                required.insert(path);
+                if !binding.is_prop(PropId::ImageSource)
+                    || !path.to_ascii_lowercase().ends_with(".svg")
+                {
+                    required.insert(path);
+                }
             }
         } else {
             dynamic = true;

@@ -979,6 +979,66 @@ component App:
 }
 
 #[test]
+fn android_svg_images_follow_arguments_defaults_and_imports() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "app.contract",
+        r#"use Badge from "./badge.contract"
+use mark from "./mark.contract"
+component App:
+  view:
+    column:
+      Badge(icon="assets/work.svg")
+      Badge()
+      image mark() alt="Star" width=64 height=64
+"#,
+    );
+    app.write(
+        "badge.contract",
+        r#"component Badge(icon: string = "assets/home.svg"):
+  view:
+    image icon alt="Badge" width=64 height=64
+"#,
+    );
+    app.write(
+        "mark.contract",
+        r#"fn mark() -> string = "assets/star.svg"
+"#,
+    );
+    let paths = [
+        ("work", "app.contract", 6, 18),
+        ("home", "badge.contract", 1, 32),
+        ("star", "mark.contract", 1, 23),
+    ];
+    let android = ["--target", "android"];
+    for command in [PREFLIGHT, BUILD] {
+        let errors = app.run(&[command, &android].concat(), 1);
+        assert_eq!(errors.len(), paths.len(), "{errors:?}");
+        for (name, file, line, col) in paths {
+            let path = format!("assets/{name}.svg");
+            let error = errors
+                .iter()
+                .find(|error| error["message"].as_str().unwrap().contains(&path))
+                .unwrap_or_else(|| panic!("{errors:?}"));
+            assert_eq!(error["id"], "android-svg-image");
+            assert!(error["file"].as_str().unwrap().ends_with(file), "{error}");
+            assert_eq!(error["line"], line, "{error}");
+            assert_eq!(error["col"], col, "{error}");
+            assert_eq!(error["end_col"], col + path.len() + 2, "{error}");
+        }
+    }
+    assert!(!app.0.join("app.plan").exists());
+    std::fs::create_dir(app.0.join("assets")).unwrap();
+    for (name, ..) in paths {
+        app.write(&format!("assets/{name}.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="red"/></svg>"#);
+    }
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &android].concat(), 0);
+    }
+}
+
+#[test]
 fn android_points_to_bundled_svg_images_before_packaging() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));

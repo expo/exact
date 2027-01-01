@@ -25,21 +25,17 @@ For an embedded game such as Plant Life, set up the hybrid builder's Vulkan
 shader tools. The worker packages the declared world, its renderer and
 its baked files. UI-only apps omit the renderer.
 
-Android `image` decodes raster files only. The build fails with
-`android-svg-image` when a reachable `image` names a literal `.svg`
-path under `assets/`. Use an inline `svg` or a PNG asset instead.
-An iOS build draws each such `.svg` asset to a PNG and keeps the
-original file. It also draws complete `.svg` paths under `assets/` that
-an `image` source names in the arms of an enum or option `match`, or
-takes from a literal list through `for` or a `match` on `.at()`. Write
-the list in place or in a `state` or `derive`: the build does not follow
-a `data` list. It also does not draw a path held in a string `state`,
-read from a record field or interpolated from a list item, such as
-`` `assets/icons/${name}.svg` ``. The build draws static shapes and
-gradients but no text, and loads no external resources or embedded
-images. For a path written directly or in a ternary, the build fails
-when it cannot draw the file or the drawing's longest edge exceeds 4096
-pixels. It skips such a file when only a `match` or a list selects it.
+Android and iOS builds draw static SVG files under `assets/` to PNGs.
+Give `image` a complete path, such as `"assets/home.svg"`. The build follows
+component arguments and defaults across imports, function results,
+inline `data`, state assignments and choices in conditionals and lists.
+It cannot predict a path assembled at run time.
+
+Use shapes and gradients. The build draws no text and loads no external
+resources or embedded images. Keep the longest edge at or below 4096
+pixels. Android reports `android-svg-image` at the path if it cannot
+read or draw the file. The iOS build keeps the original file too.
+It skips an invalid drawing selected only through a list or a `match`.
 
 ```sh
 out="$HOME/exact-release"
