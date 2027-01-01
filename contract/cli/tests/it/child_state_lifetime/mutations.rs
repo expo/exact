@@ -599,13 +599,16 @@ fn mounted_reports_skip_unrelated_writes_and_a_send_that_pops_its_owner() {
   action other:
     send unrelated = save("other")
   provide:
-    close
+    dismiss = close
   action open"#,
         )
-        .replace("  state note", "  inject:\n    close: action\n  state note")
+        .replace(
+            "  state note",
+            "  inject:\n    dismiss: action\n  state note",
+        )
         .replace(
             "send saved = save(id)",
-            "send saved = save(id)\n    close()",
+            "send saved = save(id)\n    dismiss()",
         );
     let mut r = boot(&source);
     r.act("open", vec![Value::str("one")]).unwrap();
