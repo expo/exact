@@ -114,7 +114,7 @@ fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
         }
         _ => (vec![root(&path)], None),
     };
-    if let TestComparison::SameAs(other) = &comparison {
+    if let TestComparison::SameAs(other) | TestComparison::DifferentFrom(other) = &comparison {
         names.push(root(other));
     }
     let question = json!({"committed":{"names":names,"source":source}});
