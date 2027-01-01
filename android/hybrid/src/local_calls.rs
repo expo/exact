@@ -209,6 +209,25 @@ impl LocalCalls {
         args: &[u8],
         activation: u64,
     ) -> u64 {
+        let id = self.queue(package, name, args, activation);
+        let kind = match (package, name) {
+            ("exact/account", "exactAccount") => Kind::AccountRead,
+            ("exact/account", _) => Kind::AccountChange,
+            _ => Kind::Module,
+        };
+        self.active.insert(id, (cap, kind));
+        id
+    }
+
+    /// Whether calls wait for Kotlin. Any pump can take them from a session actor, and only
+    /// the host's drain passes them on.
+    #[cfg(feature = "data-actor")]
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Frame a call for Kotlin under a new ticket. The caller keeps what waits for the ticket.
+    pub(crate) fn queue(&mut self, package: &str, name: &str, args: &[u8], activation: u64) -> u64 {
         let id = self.next();
         let mut frame = id.to_le_bytes().to_vec();
         frame.extend_from_slice(&activation.to_le_bytes());
@@ -217,12 +236,6 @@ impl LocalCalls {
             frame.extend_from_slice(s.as_bytes());
         }
         frame.extend_from_slice(args);
-        let kind = match (package, name) {
-            ("exact/account", "exactAccount") => Kind::AccountRead,
-            ("exact/account", _) => Kind::AccountChange,
-            _ => Kind::Module,
-        };
-        self.active.insert(id, (cap, kind));
         self.pending.push((id, frame));
         id
     }
@@ -338,7 +351,7 @@ impl Session {
             #[cfg(feature = "data-actor")]
             if _round == 0 {
                 if let Some(actor) = &mut self.data_actor {
-                    actor.drain(&mut self.engine);
+                    actor.drain(&mut self.engine, &mut self.local_calls);
                 }
             }
             #[cfg(exact_app_library)]
@@ -449,7 +462,7 @@ impl Session {
         #[cfg(feature = "data-actor")]
         if let Some(actor) = self.data_actor.as_mut().filter(|a| a.owns(&call.source)) {
             if let Some(app) = &self.ibex {
-                return actor.issue(&mut self.engine, app, call);
+                return actor.issue(&mut self.engine, app, call, activated);
             }
             let _ = self.engine.deliver(&call.capability, unavailable());
             return true;
@@ -671,8 +684,17 @@ impl Session {
                 .continuations
                 .retain(|ticket, _| calls.active.contains_key(ticket));
         }
+        #[cfg(feature = "data-actor")]
+        for id in self.data_actor.iter_mut().flat_map(|a| a.take_revoked()) {
+            bytes.extend_from_slice(&8u32.to_le_bytes());
+            bytes.extend_from_slice(&(-(id as i64)).to_le_bytes());
+        }
         for (id, frame) in calls.pending.drain(..) {
-            if calls.active.contains_key(&id) {
+            #[cfg(feature = "data-actor")]
+            let actor = (self.data_actor.as_ref()).is_some_and(|a| a.awaits(&self.engine, id));
+            #[cfg(not(feature = "data-actor"))]
+            let actor = false;
+            if actor || calls.active.contains_key(&id) {
                 bytes.extend_from_slice(&(frame.len() as u32).to_le_bytes());
                 bytes.extend_from_slice(&frame);
             }
@@ -786,6 +808,14 @@ impl Session {
                 }
             }
             return true;
+        }
+        #[cfg(feature = "data-actor")]
+        if let Some(actor) = &mut self.data_actor {
+            self.engine.sync_auth_fence();
+            if actor.awaits(&self.engine, id) {
+                actor.complete(id, bytes.map_err(failed));
+                return true;
+            }
         }
         let Entry::Occupied(entry) = self.local_calls.active.entry(id) else {
             return false;

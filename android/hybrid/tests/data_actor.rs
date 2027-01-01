@@ -489,7 +489,8 @@ export {notes};"#;
     if end == "timeout" {
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
     }
-    let mut cancelled = closed.try_iter().collect::<Vec<_>>();
+    // After a reset the new actor can already have read and closed its own requests.
+    let (mut cancelled, finished): (Vec<_>, Vec<_>) = closed.try_iter().partition(|id| *id <= 2);
     cancelled.sort_unstable();
     assert_eq!(cancelled, [1, 2]);
     release.send(()).unwrap();
@@ -511,9 +512,9 @@ export {notes};"#;
         {
             assert_eq!(started.try_iter().count(), 2);
             if stream {
-                let mut ids = [0; 2];
-                for id in &mut ids {
-                    *id = closed.recv_timeout(Duration::from_secs(10)).unwrap();
+                let mut ids = finished;
+                while ids.len() < 2 {
+                    ids.push(closed.recv_timeout(Duration::from_secs(10)).unwrap());
                 }
                 ids.sort_unstable();
                 assert_eq!(ids, [3, 4]);
@@ -522,4 +523,210 @@ export {notes};"#;
         }
     }
     panic!("missing actor replies");
+}
+
+/// Two resources share one promise of `local/counter`, as callers of one TypeScript client do.
+/// `spin` uses up the time of its turn, which ends the realm. `link` puts `read` in the plan.
+fn open_module_calls() -> (Session, wire::Mirror, mpsc::Receiver<()>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let plan = contract::compile_path_source(
+        &path,
+        r#"
+use read from "local/counter"
+routes nav:
+  home "/"
+component App:
+  state showing = true
+  mutation saved as shape string
+  resource first = theme("first") when showing as shape string else empty()
+  resource second = theme("second") as shape string else empty()
+  action hide:
+    showing = false
+  action spin:
+    send saved = spin()
+  action ask:
+    send saved = ask()
+  action link:
+    send saved = read(label="linked")
+  action again:
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text first
+      text second
+      button("Hide", press=hide, testId="hide")
+      button("Spin", press=spin, testId="spin")
+      button("Ask", press=ask, testId="ask")
+      button("Reset", press=again, testId="reset")
+"#,
+    )
+    .unwrap();
+    let source = r#"
+let asked, done, fail, count = 0;
+function read(label) {
+  __exact_turn_host("local/counter#read", JSON.stringify({ label }));
+  return new Promise((resolve, reject) => { done = resolve; fail = reject; });
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "");
+  if (!reply) return false;
+  const at = reply.indexOf(":") + 1;
+  if (reply[at] === "+") done(JSON.parse(reply.slice(at + 1)));
+  else fail(Error(reply.slice(at + 1)));
+  return true;
+}
+export async function theme(name) {
+  asked ??= read("theme");
+  try { return name + " " + await asked + " " + ++count; }
+  catch (e) { return name + " failed " + e.message; }
+}
+export function spin() { while (true) {} }
+export function ask() { return read("ask"); }
+"#;
+    open(&plan, source, &["theme", "spin", "ask"])
+}
+
+/// The ticket, press and operation of each call for Kotlin. A ticket below zero cancels its call.
+type ModuleCall = (i64, u64, String);
+
+fn module_calls(session: &mut Session) -> Vec<ModuleCall> {
+    let bytes = session.take_local_calls();
+    let (mut rest, mut calls) = (bytes.as_slice(), Vec::new());
+    while let Some((length, tail)) = rest.split_first_chunk() {
+        let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+        let mut texts = frame.get(16..).unwrap_or_default();
+        let mut name = Vec::new();
+        for _ in 0..2 {
+            if let Some((length, tail)) = texts.split_first_chunk() {
+                let (text, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
+                name.push(std::str::from_utf8(text).unwrap());
+                texts = tail;
+            }
+        }
+        let ticket = i64::from_le_bytes(frame[..8].try_into().unwrap());
+        let press = frame
+            .get(8..16)
+            .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        calls.push((ticket, press, name.join("#")));
+        rest = tail;
+    }
+    calls
+}
+
+/// Wake the session until Kotlin has something to do.
+fn next_module_calls(session: &mut Session, rx: &mpsc::Receiver<()>) -> Vec<ModuleCall> {
+    loop {
+        let calls = module_calls(session);
+        if !calls.is_empty() {
+            return calls;
+        }
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        // The host takes the module calls only after a wake that returns true.
+        assert!(session.wake_window(1));
+    }
+}
+
+fn wait_for_texts(
+    session: &mut Session,
+    mirror: &mut wire::Mirror,
+    rx: &mpsc::Receiver<()>,
+    expected: &[&str],
+) {
+    loop {
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let texts = mirror.texts_under(mirror.roots[0]);
+        if expected.iter().all(|e| texts.iter().any(|t| t == e)) {
+            return;
+        }
+        rx.recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("{texts:?}"));
+        session.wake_window(1);
+    }
+}
+
+fn text(value: &str) -> Vec<u8> {
+    exact_plan::Value::from(value).to_bytes()
+}
+
+#[test]
+fn actor_sources_share_one_module_call() {
+    let (mut session, mut mirror, rx) = open_module_calls();
+    let calls = next_module_calls(&mut session, &rx);
+    let [(ticket, 0, name)] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(name, "local/counter#read");
+    // The call outlives the resource that asked first.
+    press(&mut session, &mut mirror, "hide", 2);
+    assert_eq!(module_calls(&mut session), []);
+    assert!(session.complete_local_call(*ticket as u64, Some(text("dark")), 3));
+    wait_for_texts(&mut session, &mut mirror, &rx, &["second dark 2"]);
+    assert!(!session.complete_local_call(*ticket as u64, Some(text("late")), 4));
+}
+
+#[test]
+fn a_failed_module_call_rejects_in_the_actor() {
+    let (mut session, mut mirror, rx) = open_module_calls();
+    let ticket = next_module_calls(&mut session, &rx)[0].0 as u64;
+    assert!(session.answer_local_call(ticket, Err(Some("Locked no key")), 2));
+    wait_for_texts(
+        &mut session,
+        &mut mirror,
+        &rx,
+        &["first failed Locked no key", "second failed Locked no key"],
+    );
+}
+
+#[test]
+fn reset_cancels_the_module_call_of_the_old_actor() {
+    let (mut session, mut mirror, rx) = open_module_calls();
+    let old = next_module_calls(&mut session, &rx)[0].0;
+    press(&mut session, &mut mirror, "reset", 2);
+    assert_eq!(module_calls(&mut session), [(-old, 0, String::new())]);
+    assert!(!session.complete_local_call(old as u64, Some(text("previous user")), 3));
+    let calls = next_module_calls(&mut session, &rx);
+    let [(new, ..)] = calls[..] else {
+        panic!("{calls:?}")
+    };
+    assert!(session.complete_local_call(new as u64, Some(text("dark")), 4));
+    wait_for_texts(
+        &mut session,
+        &mut mirror,
+        &rx,
+        &["first dark 1", "second dark 2"],
+    );
+}
+
+#[test]
+fn a_fault_cancels_the_module_call_of_the_actor() {
+    let (mut session, mut mirror, rx) = open_module_calls();
+    let ticket = next_module_calls(&mut session, &rx)[0].0;
+    press(&mut session, &mut mirror, "spin", 2);
+    assert_eq!(
+        next_module_calls(&mut session, &rx),
+        [(-ticket, 0, String::new())]
+    );
+    assert!(!session.complete_local_call(ticket as u64, Some(text("late")), 3));
+}
+
+#[test]
+fn a_module_call_of_a_pressed_source_carries_the_press() {
+    let (mut session, mut mirror, rx) = open_module_calls();
+    next_module_calls(&mut session, &rx);
+    press(&mut session, &mut mirror, "ask", 2);
+    let calls = next_module_calls(&mut session, &rx);
+    assert!(matches!(calls[..], [(_, 1.., _)]), "{calls:?}");
+}
+
+#[test]
+fn a_wake_reports_the_module_call_that_another_pump_took() {
+    let (mut session, _mirror, rx) = open_module_calls();
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    session.wake_data_actor(1);
+    assert!(session.wake_window(1));
+    assert_eq!(module_calls(&mut session).len(), 1);
+    assert!(!session.wake_window(1));
 }

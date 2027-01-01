@@ -1,11 +1,11 @@
 //! One retained TypeScript module on the Android session worker (LLP 1192 D1).
-use crate::{core_engine::CoreEngine, Session};
+use crate::{core_engine::CoreEngine, local_calls::LocalCalls, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    actor::{ActorRead, ActorTicket},
-    IbexActorRuntime, IbexAppCarrier,
+    actor::{ActorOperation, ActorRead, ActorTicket},
+    IbexActorRuntime, IbexAppCarrier, LocalRequest,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -28,13 +28,18 @@ enum Job {
     #[cfg(exact_app_http)]
     Fetched(exact_js_ibex::actor::http::FetchReply),
     Reset(u64, mpsc::Sender<Vec<Event>>),
-    Call(Call<Capability>),
+    /// The second field is the serial of the press that released the call, or 0.
+    Call(Call<Capability>, u64),
     Pull(ActorTicket, bool),
+    Completed(ActorOperation, Result<Vec<u8>, CallFailure>),
 }
 
 enum Event {
     Answer(u64, Reply),
     Read(u64, ActorTicket, ActorRead),
+    Request(ActorOperation, LocalRequest, u64),
+    /// The realm ended, and nothing waits for the module calls it made.
+    Ended,
 }
 
 struct Pending {
@@ -50,6 +55,9 @@ struct Worker {
     requests: Arc<Requests>,
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
+    /// Module calls by the ticket that Kotlin holds. Several callers can await one of them,
+    /// so each lives as long as the realm, even when its first caller leaves.
+    operations: BTreeMap<u64, ActorOperation>,
     current: Arc<AtomicU64>,
 }
 
@@ -112,6 +120,8 @@ pub(crate) struct Actor {
     sources: Vec<String>,
     wake: Wake,
     worker: Option<Worker>,
+    /// Tickets of module calls that Kotlin has yet to cancel.
+    revoked: Vec<u64>,
 }
 
 fn failed(message: &str) -> Reply {
@@ -128,6 +138,7 @@ impl Actor {
             sources,
             wake,
             worker: None,
+            revoked: Vec::new(),
             #[cfg(exact_app_http)]
             sender: None,
         })
@@ -150,6 +161,7 @@ impl Actor {
         engine: &mut CoreEngine,
         app: &IbexAppCarrier,
         call: Call<Capability>,
+        activation: u64,
     ) -> bool {
         #[cfg(exact_app_http)]
         if call.capability.info().kind() != exact_engine_api::Kind::OneShot {
@@ -177,7 +189,7 @@ impl Actor {
         }
         let worker = self.worker.as_mut().unwrap();
         let cap = call.capability.clone();
-        if worker.jobs.send(Job::Call(call)).is_err() {
+        if worker.jobs.send(Job::Call(call, activation)).is_err() {
             engine.deliver(&cap, failed("dataActor worker closed"));
             self.close(engine);
             return true;
@@ -195,6 +207,7 @@ impl Actor {
 
     fn close(&mut self, engine: &mut CoreEngine) {
         if let Some(mut worker) = self.worker.take() {
+            self.revoked.extend(worker.operations.keys());
             for pending in std::mem::take(&mut worker.pending).into_values() {
                 engine.deliver(&pending.cap, failed("dataActor worker closed"));
             }
@@ -217,6 +230,8 @@ impl Actor {
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
         let pending = std::mem::take(&mut worker.pending);
+        self.revoked
+            .extend(std::mem::take(&mut worker.operations).into_keys());
         if worker.jobs.send(Job::Reset(worker.epoch, tx)).is_err() {
             self.worker = None;
         }
@@ -252,7 +267,7 @@ impl Actor {
         disconnected
     }
 
-    pub fn drain(&mut self, engine: &mut CoreEngine) -> bool {
+    pub fn drain(&mut self, engine: &mut CoreEngine, calls: &mut LocalCalls) -> bool {
         if self.reconcile(engine) {
             return true;
         }
@@ -278,6 +293,18 @@ impl Actor {
                         engine.deliver(&p.cap, reply);
                     }
                 }
+                Event::Request(operation, request, activation) => {
+                    let ticket = calls.queue(
+                        &request.package,
+                        &request.operation,
+                        &request.args,
+                        activation,
+                    );
+                    worker.operations.insert(ticket, operation);
+                }
+                Event::Ended => self
+                    .revoked
+                    .extend(std::mem::take(&mut worker.operations).into_keys()),
                 Event::Read(id, ticket, read) => {
                     let Some(p) = worker.pending.get_mut(&id) else {
                         // Only an unseen open still needs cancellation. For a queued
@@ -333,6 +360,32 @@ impl Actor {
         }
         self.reset(engine);
         true
+    }
+
+    /// Whether the realm that made this module call still waits for it.
+    pub fn awaits(&self, engine: &CoreEngine, ticket: u64) -> bool {
+        self.worker.as_ref().is_some_and(|w| {
+            w.epoch == engine.navigation_epoch() && w.operations.contains_key(&ticket)
+        })
+    }
+
+    pub fn revokes(&self) -> bool {
+        !self.revoked.is_empty()
+    }
+
+    pub fn take_revoked(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.revoked)
+    }
+
+    /// Give the answer of a module call to the realm. The worker wakes the owner if a source
+    /// can go on.
+    pub fn complete(&mut self, ticket: u64, result: Result<Vec<u8>, CallFailure>) {
+        if let Some(worker) = &mut self.worker {
+            if let Some(operation) = worker.operations.remove(&ticket) {
+                // `drain` finds a worker that closed.
+                let _ = worker.jobs.send(Job::Completed(operation, result));
+            }
+        }
     }
 }
 
@@ -390,6 +443,7 @@ impl Worker {
                 #[cfg(exact_app_http)]
                 let mut sender = None;
                 let mut calls = BTreeMap::new();
+                let mut asked = false;
                 let mut epoch = epoch;
                 let mut tx = tx;
                 loop {
@@ -406,13 +460,14 @@ impl Worker {
                             Err(_) => break,
                         },
                     };
-                    #[cfg(exact_app_http)]
                     let instance = vm.instance();
+                    let mut activated = 0;
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
                             retire(&mut vm);
                             calls.clear();
+                            asked = false;
                             epoch = next;
                             tx = events;
                             continue;
@@ -427,7 +482,11 @@ impl Worker {
                         _ if active.load(Ordering::Acquire) != epoch => continue,
                         #[cfg(exact_app_http)]
                         Some(Job::Fetched(reply)) => vm.complete_fetch(reply),
-                        Some(Job::Call(call)) => {
+                        Some(Job::Completed(operation, result)) => {
+                            vm.complete_reply(&operation, result)
+                        }
+                        Some(Job::Call(call, activation)) => {
+                            activated = activation;
                             let info = call.capability.info();
                             vm.bind(ActorIdentity {
                                 session: info.session,
@@ -460,13 +519,23 @@ impl Worker {
                             vm.run_timer();
                         }
                     }
-                    if !vm.take_requests().is_empty() || !vm.take_sockets().is_empty() {
+                    let requests = vm.take_requests();
+                    if !vm.take_sockets().is_empty() {
                         vm.retire();
                     }
-                    #[cfg(exact_app_http)]
                     if instance != vm.instance() {
+                        #[cfg(exact_app_http)]
                         owners.cancel();
+                        if std::mem::take(&mut asked) {
+                            batch.push(Event::Ended);
+                        }
                     }
+                    asked |= !requests.is_empty();
+                    batch.extend(
+                        requests
+                            .into_iter()
+                            .map(|(op, request)| Event::Request(op, request, activated)),
+                    );
                     #[cfg(exact_app_http)]
                     if let Some(sender) = &sender {
                         while let Some(fetch) = vm.take_fetch() {
@@ -509,6 +578,7 @@ impl Worker {
             requests,
             events,
             pending: BTreeMap::new(),
+            operations: BTreeMap::new(),
             current,
         })
     }
@@ -588,17 +658,17 @@ fn intercept(disconnect: bool) {
         .unwrap();
     if disconnect {
         drop(pulls);
-        actor.drain(&mut session.engine);
+        actor.drain(&mut session.engine, &mut session.local_calls);
         assert!(actor.worker.is_none());
         return;
     }
-    actor.drain(&mut session.engine);
+    actor.drain(&mut session.engine, &mut session.local_calls);
     assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, false))));
     tx.send(vec![Event::Read(id, ticket, ActorRead::Value(vec![]))])
         .unwrap();
-    actor.drain(&mut session.engine);
+    actor.drain(&mut session.engine, &mut session.local_calls);
     assert!(matches!(pulls.try_recv(), Ok(Job::Pull(_, true))));
-    actor.drain(&mut session.engine);
+    actor.drain(&mut session.engine, &mut session.local_calls);
     assert!(pulls.try_recv().is_err());
 
     drop(pulls);

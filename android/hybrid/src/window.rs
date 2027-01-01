@@ -536,11 +536,11 @@ impl Session {
         #[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
         let answered = false;
         #[cfg(all(feature = "data-actor", exact_local_calls))]
-        let answered = self
-            .data_actor
-            .as_mut()
-            .is_some_and(|actor| actor.drain(&mut self.engine))
-            || answered;
+        let answered = self.data_actor.as_mut().is_some_and(|actor| {
+            actor.drain(&mut self.engine, &mut self.local_calls)
+                || actor.revokes()
+                || self.local_calls.has_pending()
+        }) || answered;
         if answered {
             self.pump_loader(now_ms);
         }

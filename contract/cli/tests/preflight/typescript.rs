@@ -63,11 +63,11 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     std::fs::create_dir_all(app.0.join("modules/lens/web")).unwrap();
     app.write(
         "modules/lens/web/index.mjs",
-        "export async function* frames() {}",
+        "export async function* frames() {}\nexport async function measure() { return 1; }",
     );
     app.write(
         "modules/lens/module.contract",
-        "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n",
+        "type Frame = { pixels: bytes }\nmodule:\n  stream frames: Frame lossless(2)\n  value last: number\n  async measure() -> number\n",
     );
     for source in [
         "import { frames } from 'local/lens';\nexport const go = async () => { for await (const _ of frames()) return 1; };\n",
@@ -104,6 +104,19 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
             error.contains("`frames`") && error.contains("without collections"),
             "{error}"
         );
+    }
+    app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
+        "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
+    app.write(
+        "app.contract",
+        "component App:\n  resource size = go() as shape number else empty()\n  view:\n    text `${size}`\n",
+    );
+    app.write(
+        "app.ts",
+        "import { measure } from 'local/lens';\nexport const go = async () => measure();\n",
+    );
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        assert_eq!(refusal(&app, host), None, "{host}");
     }
     app.write(
         "app.ts",
