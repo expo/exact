@@ -67,9 +67,11 @@ name, in the same way it calls `app.ts`. Exact generates typed bindings
 `exact.types`) directly from `app.contract` when it checks or builds.
 
 `app.ts` can also call synchronous direct functions exported by any of the nine
-compiled languages via `"exact:app"`, passing zero-copy flat record tables from
-`"exact:table"`. Direct functions work on every host where that language runs,
-except watchOS (which runs no `app.ts`).
+compiled languages via `"exact:app"`, passing flat record tables from
+`"exact:table"`. Native calls read the table in place. On the web, passing a
+table between WebAssembly modules copies its rows into the receiving module.
+Direct calls require a host that runs both `app.ts` and the compiled language.
+The watch entry runs no `app.ts`.
 
 | Language | Export Contract sources | Export direct functions for `app.ts` |
 | --- | --- | --- |
@@ -84,14 +86,14 @@ except watchOS (which runs no `app.ts`).
 | Alien (`app.aln`) | `(def exact-sources () -> str "...")` | `(def exact-direct () -> str "...")` |
 
 Rust, Swift, and Kotlin allow only one column-1 export declaration per file:
-combine sources and direct functions in a single line (for example,
+combine sources and direct functions in that declaration (for example,
 `exact_app::export!(App: greeting; total);`,
 `let exactApp = exactExport(App.self, "greeting", direct: "total")`, or
 `val exactApp = exactExport(::App, "greeting", direct = listOf("total"))`).
 
 In this example, Contract reads `greeting()` straight from `app.rs`, while
 `report(5)` runs in `app.ts` and calls the synchronous `total` function in
-`app.rs` over a zero-copy table:
+`app.rs` over a table. The screen shows **Daily orders** and **2 orders, 55**.
 
 ```json app.json
 {
@@ -165,8 +167,8 @@ export function report(least: number): string {
 
 - **Direct function limits:** a direct function takes at most 16 parameters
   (numbers, booleans, strings, borrowed `Rows<T>`, or owned `Table<T>`), runs
-  synchronously on the caller's thread without a turn, and cannot hold session
-  state or perform host I/O.
+  synchronously on the caller's thread without a turn, and has no access to
+  session state or Exact host services.
 - **No ibex deadline charge:** time spent inside a direct function imported
   from `"exact:app"` does not count against ibex's two-second limit in `app.ts`.
 
@@ -244,9 +246,10 @@ runs its WebAssembly build in Chrome. See
   cannot evaluate any compiled source at build time, including pure sources in
   its other compiled files, and `app.ts` sources that call direct `"exact:app"`
   functions cannot run on build-time routes; render routes that read those
-  sources with `render=client`. Server-side request rendering
-  (`render_compiled`, `prepare_public`) refuses apps with compiled app code
-  (see [Static web reference](../../@main/web/REFERENCE.md#refusals)).
+  sources with `render=client`. For request rendering, `render_compiled` refuses
+  apps with resources backed by compiled code. In an app with compiled code,
+  `prepare_public` cannot prepare even an `app.ts` source. See the
+  [static web reference](../../@main/web/REFERENCE.md#refusals).
 - **Table and WebAssembly limits:** native IBSL v1 tables support up to 64
   columns per row and 4 GiB per table (2 GiB for `app.kt` on Android and
   hostless JVM), bounded by host memory. WebAssembly caps each turn batch at
