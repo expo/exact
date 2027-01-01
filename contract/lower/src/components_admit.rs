@@ -344,7 +344,9 @@ fn use_contexts<'a>(
                     .clone()
                     .any(|a| matches!(a.value, Expr::Bool(true, _)));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
-                at.bad |= strict && crate::attrs::sizing::sets_size(tag, attrs, styles)
+                at.bad |= strict
+                    && (crate::attrs::sizing::sets_size(tag, attrs, styles)
+                        || crate::system_spacing::declaration(attrs).is_some())
                     || BAD_TAGS.contains(&tag.as_str())
                     || bad_button
                     || (styled_list && !virtual_cell)
