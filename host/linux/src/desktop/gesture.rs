@@ -221,10 +221,10 @@ impl Drag {
         }
         // Keep the engine that owns both coordinates. The hit widget and timer
         // belong to the contact and must not be retained by the frame callback.
-        let mut engine = std::mem::take(&mut self.engine);
+        let released = self.engine.now();
+        let engine = RefCell::new(std::mem::take(&mut self.engine));
         let runtime = std::mem::take(&mut self.runtime);
         let follow = self.follow.take();
-        let released = engine.now();
         let start = std::time::Instant::now();
         let shown = rest.clone();
         let tick = widget.add_tick_callback(move |widget, _| {
@@ -233,6 +233,7 @@ impl Drag {
                 shown.hold(None);
                 return glib::ControlFlow::Break;
             };
+            let mut engine = engine.borrow_mut();
             let running = widget.settings().is_gtk_enable_animations()
                 && engine
                     .advance(released + start.elapsed().as_secs_f64())
@@ -246,6 +247,7 @@ impl Drag {
             } else {
                 shown.returning.take();
             }
+            drop(engine);
             shown.hold(running.then_some(held));
             shown.show(&parent, widget);
             if let Some(follow) = &follow {
