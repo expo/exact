@@ -2319,8 +2319,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2329,8 +2329,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.alien]
 hostless = { status = "works" }
@@ -2430,8 +2430,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2440,8 +2440,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.alien]
 hostless = { status = "works" }
@@ -2549,8 +2549,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2559,8 +2559,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.alien]
 hostless = { status = "works" }
@@ -2668,8 +2668,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "works", tests = ["web/src/app_data_code_languages_tests.rs::app_swift_builds_wasm_module_direct_functions_packages_and_refuses_native_grants"] }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2678,8 +2678,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services for compiled app code are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services for compiled app code are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.alien]
 hostless = { status = "works" }
@@ -2783,8 +2783,8 @@ ios = { status = "works", tests = ["apple/src/library_services_swift_tests.rs::s
 watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
@@ -2793,8 +2793,8 @@ ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulato
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
-linux = { status = "gap", date = "2026-12-31", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
-windows = { status = "gap", date = "2026-12-31", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+linux = { status = "works", tests = ["host/linux/tests/desktop_services.rs::linux_five_services_rust_c_and_benchmarks"] }
+windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::windows_five_services_rust_c_and_benchmarks"] }
 
 [capability.cells.alien]
 hostless = { status = "works" }
