@@ -224,7 +224,7 @@ extension FocusGroup {
         registry: &mut String,
     ) -> Result<(), String> {
         let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
+            crate::build::app_code::sources(dir, exact_library_build::Host::Ios)?.join(" ")
         } else {
             String::new()
         };

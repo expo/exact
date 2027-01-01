@@ -957,7 +957,7 @@ impl crate::startup::SuiteBuild {
             && !plan.tools.is_empty()
             && (!app.join("app.ts").is_file()
                 || app.join("data/Cargo.toml").is_file()
-                || exact_library_build::file(app).is_some())
+                || exact_library_build::file(app, exact_library_build::Host::Hostless).is_some())
         {
             return Ok(Module::Withheld);
         }
