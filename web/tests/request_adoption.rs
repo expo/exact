@@ -726,34 +726,103 @@ fn request_document_offsets() {
     ] {
         let source = scrolling_details(offset)
             .replace("component App:\n", &format!("component App:\n{state}"));
-        let temp = tempfile::tempdir().unwrap();
-        let site = request_site(&temp, &source);
-        fs::write(
-            site.app.join("app.ts"),
-            include_str!("request-public/app.ts"),
-        )
-        .unwrap();
-        let built = request::build_public(&site, None, public);
-        assert_eq!(
-            built.exit_code == 0,
-            accepted,
-            "{offset} {:?}",
-            built.findings
-        );
-        if !accepted {
-            let message = &built.findings[0].message;
-            let axis = offset.split_once('=').unwrap().0;
-            let line = source
-                .lines()
-                .position(|line| line.contains(offset))
-                .unwrap()
-                + 1;
-            assert!(
-                message.contains(axis) && message.contains(&format!("app.contract:{line}")),
-                "{message}"
-            );
-        }
+        check_offset(&source, offset, public, accepted);
     }
+}
+
+fn check_offset(source: &str, offset: &str, public: &[&str], accepted: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let site = request_site(&temp, source);
+    fs::write(
+        site.app.join("app.ts"),
+        include_str!("request-public/app.ts"),
+    )
+    .unwrap();
+    let built = request::build_public(&site, None, public);
+    assert_eq!(
+        built.exit_code == 0,
+        accepted,
+        "{offset} {:?}",
+        built.findings
+    );
+    if !accepted {
+        let message = &built.findings[0].message;
+        let axis = offset.split_once('=').unwrap().0;
+        let line = source
+            .lines()
+            .position(|line| line.contains(offset))
+            .unwrap()
+            + 1;
+        assert!(
+            message.contains(axis) && message.contains(&format!("app.contract:{line}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn document_offset_in_match() {
+    let source = scrolling_details("scrollTop=position");
+    let (main, _) = source.split_once("      scroll document").unwrap();
+    let source = format!(
+        r#"{main}      match [window.width].at(0):
+        some(value):
+          Page(position=value)
+        none:
+          text "Missing"
+
+component Page(position: number):
+  view:
+    scroll document height="100dvh" scrollTop=position:
+      text "Page"
+"#
+    );
+    check_offset(
+        &source.replace("window.width", "24"),
+        "scrollTop=position",
+        &["lookup"],
+        true,
+    );
+    check_offset(
+        &with_window(&source),
+        "scrollTop=position",
+        &["lookup"],
+        false,
+    );
+}
+
+fn with_window(source: &str) -> String {
+    source.replace("component App:", "type Window = { width: number }\ncomponent App:\n  resource window = exactViewport() as shape Window")
+}
+
+#[test]
+fn document_offset_from_viewport() {
+    let offset = "scrollLeft=window.width";
+    check_offset(
+        &with_window(&scrolling_details(offset)),
+        offset,
+        &["lookup"],
+        false,
+    );
+}
+
+#[test]
+fn document_offset_from_image() {
+    let offset = "scrollTop=cover.height";
+    let source = scrolling_details(offset).replace(
+        "component App:",
+        r#"source thumb() -> Image:
+  url "https://shop.example/cover"
+component App:
+  resource cover = thumb()"#,
+    );
+    check_offset(&source, offset, &["lookup"], false);
+}
+
+#[test]
+fn document_offset_from_fragment() {
+    let offset = r#"scrollTop=(fragment(route) == "top" ? 0 : 15)"#;
+    check_offset(&scrolling_details(offset), offset, &["lookup"], false);
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
@@ -894,8 +963,9 @@ fn publish_public_sources() {
         r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
         1,
     );
-    let scrolling =
-        scrolling_details(r#"min-height=2400 scrollTop=(item.title == "Host 7" ? 120 : 0)"#);
+    let scrolling = scrolling_details(
+        r#"min-height=2400 scrollLeft=24 scrollTop=(item.title == "Host 7" ? 120 : 0)"#,
+    );
     for (name, source, app_ts, manifest, public) in [
         ("public", scrolling.as_str(), app, manifest, &["lookup"][..]),
         (
@@ -988,6 +1058,16 @@ fn publish_public_sources() {
         let archive = &built.result["request_server"];
         let pin = archive["sha256"].as_str().unwrap();
         let file = archive["path"].as_str().unwrap();
+        if name == "public" {
+            let narrowed = request::load_public(&options.out, file.as_ref(), pin, &[]).unwrap();
+            let page = request::render_interactive::<std::io::Empty>(
+                &narrowed,
+                "/details/7",
+                LIMITS,
+                |_| panic!("expected the published shell"),
+            );
+            assert!(page.is_none());
+        }
         if name == "public-part" {
             // The same app admits both names when built as public-keyed.
             let wider =

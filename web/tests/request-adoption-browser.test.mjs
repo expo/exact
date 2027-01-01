@@ -73,6 +73,14 @@ async function visit(check, {scripts = true, session = 'component', page: docume
       window.blocked = [];
       document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
     });
+    // The document clips horizontal overflow. Observe the requested position before clamping.
+    if (session === 'public') await page.addInitScript(() => {
+      const scroll = Element.prototype.scrollTo;
+      Element.prototype.scrollTo = function (...args) {
+        if (this === document.scrollingElement) window.openingLeft ??= args[0]?.left;
+        return scroll.apply(this, args);
+      };
+    });
     // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
       const heading = document.querySelector('h1');
@@ -484,6 +492,7 @@ test('Back restores the reader’s place over the offset from the public answer'
   await reads('title', 'Host 7');
   assert.ok(await kept(page));
   assert.equal(await page.evaluate(() => scrollY), 120);
+  assert.equal(await page.evaluate(() => window.openingLeft), 24);
   await page.evaluate(() => scrollTo(0, 640));
   await page.goto(site.origin + '/');
   await page.goBack();

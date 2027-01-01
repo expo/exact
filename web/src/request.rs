@@ -368,7 +368,7 @@ impl Server {
                 .entry(i)
                 .or_insert_with(|| policy(plan, &routes, &sample, None));
             let (decision, shell) = interactive.entry(i).or_insert_with(|| {
-                let mut decision = policy(plan, &routes, &sample, Some(public));
+                let mut decision = policy(plan, &routes, &sample, Some(config));
                 if matches!(decision, Policy::Render(..)) {
                     if let Some(why) = public::required_package(plan, &packages, i) {
                         decision = Policy::Refuse(why);
@@ -655,38 +655,75 @@ struct Guards {
 /// as derives and resource arguments to catch indirect reads of browser state.
 fn server_inputs(
     plan: &Plan,
-    predicates: Vec<exact_plan::Code>,
+    mut pending: Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>,
     public: Option<&BTreeSet<String>>,
 ) -> Option<Guards> {
-    // A state can start from a persisted one.
-    let mut seen = BTreeSet::new();
-    let mut reads = crate::active::walk(plan, predicates);
+    use exact_plan::{bytecode::instructions, ArgsId, Opcode, Stdlib};
+    let mut seen = std::collections::HashSet::new();
     let mut guards = Guards::default();
-    while let Some(read) = reads.pop() {
-        let id = read.args[0] as usize;
-        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
-            if plan.slots[id].persist {
-                return None;
-            }
-            if plan.slots[id].init.len != 0 {
-                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
-            }
+    while let Some((code, arm)) = pending.pop() {
+        if !seen.insert((code, arm)) {
+            continue;
         }
-        if read.op == exact_plan::Opcode::Call
-            && exact_plan::Stdlib::from_wire(id as u8).is_some_and(crate::active::reads_host)
-        {
-            return None;
-        }
-        if crate::active::reads_resource(read.op) {
-            let resource = &plan.resources[id];
-            if browser_source(plan, resource) {
-                let named = |public: &BTreeSet<_>| public.contains(plan.str(resource.source));
-                if !public.is_some_and(named) {
-                    return None;
+        for read in instructions(plan.code(code)) {
+            let read = read.ok()?;
+            let id = read.args[0] as usize;
+            match read.op {
+                Opcode::LoadSlot => {
+                    let slot = &plan.slots[id];
+                    if slot.persist {
+                        return None;
+                    }
+                    pending.push((slot.init, slot.owner));
                 }
-                guards.ask_host = true;
+                Opcode::LoadDerive => {
+                    if let Some((def, prop)) = plan.component_prop(id as u32) {
+                        for site in &plan.component_uses {
+                            if site.def == def
+                                && crate::regions::included(plan, site.parent, site.arm)
+                            {
+                                let arg = plan.arg(ArgsId(site.args.start + prop));
+                                pending.push((arg.expr, plan.caller_arm(site)));
+                            }
+                        }
+                    } else {
+                        let derive = &plan.derives[id];
+                        pending.push((derive.body, derive.owner));
+                    }
+                }
+                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                    let (_, region) = plan.lexical_arm(arm, id)?;
+                    let region = plan.region(region);
+                    pending.push((region.subject, region.arm));
+                }
+                Opcode::Call
+                    if Stdlib::from_wire(id as u8)
+                        .is_some_and(|f| crate::active::reads_host(f) || f == Stdlib::Fragment) =>
+                {
+                    return None
+                }
+                op if crate::active::reads_resource(op) => {
+                    let resource = &plan.resources[id];
+                    if public.is_some_and(|names| needs_browser(plan, resource, names)) {
+                        return None;
+                    }
+                    if browser_source(plan, resource) {
+                        if !public.is_some_and(|names| names.contains(plan.str(resource.source))) {
+                            return None;
+                        }
+                        guards.ask_host = true;
+                    }
+                    guards.inputs.insert(plan.str(resource.name).to_owned());
+                    pending.extend(
+                        crate::active::resource_inputs(plan, resource).map(|expr| (expr, arm)),
+                    );
+                }
+                _ => {
+                    if let Some(action) = plan.direct_call(&read) {
+                        pending.push((plan.action(action).body, arm));
+                    }
+                }
             }
-            guards.inputs.insert(plan.str(resource.name).to_owned());
         }
     }
     Some(guards)
@@ -695,13 +732,9 @@ fn server_inputs(
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and the branches that depend on data.
 // A page with a script names the sources that its host can answer.
-fn policy(
-    plan: &Plan,
-    routes: &RouteTables,
-    sample: &str,
-    public: Option<&BTreeSet<String>>,
-) -> Policy {
-    let interactive = public.is_some();
+fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Preparation>) -> Policy {
+    let public = config.map(|c| &c.public);
+    let interactive = config.is_some();
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
@@ -731,7 +764,7 @@ fn policy(
             // Each row already includes its ancestor guards.
             for guard in &plan.route_guards {
                 if guard.route.0 as usize == route {
-                    predicates.push(guard.predicate);
+                    predicates.push((guard.predicate, None));
                     pending.push(guard.redirect_to.0 as usize);
                 }
             }
@@ -771,11 +804,16 @@ fn policy(
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
     for (site, axis, binding) in crate::page_scroll::offsets(&selected) {
-        if !interactive {
-            // Only an adopting session can place the window.
+        // Only an adopting session can place the window.
+        let Some(config) = config else {
             return Policy::Shell;
-        }
-        let Some(offset) = server_inputs(plan, vec![binding.expr], public) else {
+        };
+        let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
+        let Some(offset) = server_inputs(&selected, vec![(binding.expr, arm)], public) else {
+            // The serving host may name fewer sources than the build allowed.
+            if !config.export {
+                return Policy::Shell;
+            }
             let place = plan
                 .places
                 .and_then(|(map, app)| crate::provenance::binding(map, site, &binding, app))
