@@ -1298,12 +1298,6 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let server = (census.prepare_requests.is_some())
-        .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &mut files, openers)
-                .map(Box::new)
-        })
-        .transpose()?;
     let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
     offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
         .map_err(input_error("Correct the list in app.json"))?;
@@ -1341,6 +1335,11 @@ fn prepare_inner(
     OpenStage::Publish.report(options, census)?;
     let lowering_witness =
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
+    let server = (census.prepare_requests.is_some())
+        .then(|| {
+            request::Server::from_publication(&plan, census, &shared, &files, openers).map(Box::new)
+        })
+        .transpose()?;
     let head_policies = if (collected.head_sources.active()
         || app_data::esm::stateless_calls(&files))
         && !census.edit_only

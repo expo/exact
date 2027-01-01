@@ -1,7 +1,12 @@
 //! Writes the pages that `request-adoption-browser.test.mjs` opens (LLP 1153.004 §8).
 use exact_static_web::{build, request, Build};
 use serde_json::json;
-use std::{fs, io::Cursor, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const FIXTURE: &str = include_str!("request-adoption/app.contract");
 const LIMITS: request::Limits = request::Limits {
@@ -74,13 +79,14 @@ fn lazy() -> String {
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
 }
 
-/// A mutation, and a button on each page. The pages load what they share from files.
-fn mutation(source: &str) -> String {
-    let add = r#"source add(id: string) -> Cart:
+const ADD: &str = r#"source add(id: string) -> Cart:
   url "https://shop.example/api/cart/{id}"
   method "POST"
   body json
 "#;
+
+/// A mutation, and a button on each page. The pages load what they share from files.
+fn mutation(source: &str) -> String {
     let buy = "  state bag = 0
   mutation added as shape Cart then counted
   action buy:
@@ -109,7 +115,7 @@ fn mutation(source: &str) -> String {
                 "type Stock",
                 "type Cart = {\n  count: number,\n}\ntype Stock",
             ),
-            ("source stock", &format!("{add}source stock")),
+            ("source stock", &format!("{ADD}source stock")),
             ("  action follow", &format!("{buy}  action follow")),
             (back, &format!("{button}{back}")),
             (open, &format!("{see}{open}")),
@@ -343,6 +349,28 @@ fn the_facts_of_a_reader_start_as_on_the_published_page() {
     assert_eq!(view(&answer.html), view(&published));
 }
 
+fn write_policies(out: &Path, name: &str, result: &serde_json::Value) {
+    let mut policies = serde_json::Map::new();
+    for record in [
+        &result["head_policies"],
+        &result["reader_policies"],
+        &result["regions"]["policies"],
+    ] {
+        if let Some(rows) = record.as_object() {
+            for (file, policy) in rows {
+                if let Some(previous) = policies.insert(file.clone(), policy.clone()) {
+                    assert_eq!(previous, *policy);
+                }
+            }
+        }
+    }
+    fs::write(
+        out.join(format!("{name}-policies.json")),
+        serde_json::to_vec(&policies).unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -393,14 +421,16 @@ fn publish_request_adoption() {
         fs::create_dir(&app).unwrap();
         let source = source.replace("https://shop.example", &origin);
         fs::write(app.join("app.contract"), source).unwrap();
-        let mut manifest = include_str!("request-adoption/app.json").to_owned();
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
+        manifest["host"]["web"]["csp"] = json!({"connect-src":[origin]});
         if name == "markdown" {
-            manifest = manifest.replacen('{', "{\"web_live_markdown\":true,", 1);
+            manifest["web_live_markdown"] = json!(true);
         }
         if name.starts_with("shell") {
-            manifest = manifest.replacen('{', r#"{"web_routes":{"client_shell":true},"#, 1);
+            manifest["web_routes"] = json!({"client_shell":true});
         }
-        fs::write(app.join("app.json"), manifest).unwrap();
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let site = out.join(name);
         let options = Build {
             app: app.clone(),
@@ -412,9 +442,14 @@ fn publish_request_adoption() {
             name,
             "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
         );
+        let built = if files {
+            request::build_public(&options, None, &[])
+        } else {
+            build(&options)
+        };
+        assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        write_policies(&out, name, &built.result);
         let server = if files {
-            let built = request::build_public(&options, None, &[]);
-            assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
             let archive = &built.result["request_server"];
             request::load_public(
                 &site,
@@ -424,8 +459,6 @@ fn publish_request_adoption() {
             )
             .unwrap()
         } else {
-            let built = build(&options);
-            assert_eq!(built.exit_code, 0, "{built:?}");
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
@@ -679,6 +712,9 @@ fn publish_public_sources() {
         ("public-stream", &live, stream, &linked, &[]),
         ("public-shared", &live, app, &shared, &[]),
     ] {
+        let mut manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+        manifest["host"]["web"]["csp"] = json!({"img-src":["https://images.example"]});
+        let manifest = manifest.to_string();
         let app = temp.path().join(name);
         fs::create_dir_all(app.join("modules/link/web")).unwrap();
         if name == "public-mixed" {
@@ -687,7 +723,7 @@ fn publish_public_sources() {
         for (file, text) in [
             ("app.contract", source),
             ("app.ts", app_ts),
-            ("app.json", manifest),
+            ("app.json", manifest.as_str()),
             (
                 "modules/link/module.contract",
                 "module:\n  stream titles: string latest-value\n",
@@ -717,6 +753,7 @@ fn publish_public_sources() {
             assert!(wider.err().unwrap().contains("did not allow price"));
         }
         fs::create_dir_all(&out).unwrap();
+        write_policies(&out, name, &built.result);
         if name == "public" {
             let host = tempfile::tempdir_in(&out).unwrap();
             fs::rename(&options.out, host.path().join(name)).unwrap();
@@ -777,4 +814,57 @@ fn render_pages(server: &request::Server, out: &std::path::Path, name: &str) {
         assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
         fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
     }
+}
+
+#[test]
+fn a_split_shell_records_the_published_import_map_for_its_source_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let modules = app.join("modules/web");
+    fs::create_dir_all(&modules).unwrap();
+    let source = replace(&client(&split()), &[(ADD, "")]);
+    let manifest = json!({"app":{"id":"test.notes","name":"Notes"}, "modules":["app-sources"],
+        "web_routes":{"client_shell":true}, "web_source_worker":"notes.mjs"});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    fs::write(
+        modules.join("index.mjs"),
+        r#"export function implementation(){return {add:()=>({count:1})}}"#,
+    )
+    .unwrap();
+    fs::write(modules.join("notes.mjs"), "postMessage('ready')").unwrap();
+    let mut options = Build {
+        app,
+        out: temp.path().join("ordinary"),
+        development: false,
+        fragment: None,
+    };
+    let ordinary = build(&options);
+    assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.findings);
+    let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+    options.out = temp.path().join("dist");
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(
+        built.result["reader_policies"],
+        ordinary.result["reader_policies"]
+    );
+    let published = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(page == published);
+    assert_eq!(built.result["reader_worker"], "notes.mjs");
+    let body = published.split_once("</head>").unwrap().1;
+    let map = body
+        .split_once(r#"<script type="importmap">"#)
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let hash = exact_static_web::chunk_api::inline_digest(map.as_bytes());
+    let policy = &built.result["reader_policies"]["index.html"];
+    assert_eq!(policy, &built.result["regions"]["policies"]["index.html"]);
+    assert!(policy
+        .as_str()
+        .unwrap()
+        .contains(&format!("'sha256-{hash}'")));
 }

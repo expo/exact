@@ -54,27 +54,13 @@ pub(super) struct Pages {
     pub fonts: String,
     pub viewport: String,
     pub openers: native_route::Openers,
-    pub metadata: BTreeMap<String, usize>,
 }
 
 impl Pages {
     pub(super) fn new(
         shared: &route_documents::Shared,
-        files: &mut BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
     ) -> Result<Self, Box<Diagnostic>> {
-        // Retain the boundary privately so publication and CSP use ordinary release bytes.
-        let mut metadata = BTreeMap::new();
-        let mark = crate::head::METADATA_END;
-        for (file, bytes) in files.iter_mut().filter(|(file, _)| file.ends_with(".html")) {
-            let Some(at) = memchr::memmem::find(bytes, mark.as_bytes()) else {
-                continue;
-            };
-            if let Some(title) = memchr::memmem::find(&bytes[..at], b"</title>") {
-                metadata.insert(file.clone(), at - title - "</title>".len());
-                bytes.drain(at..at + mark.len());
-            }
-        }
         Ok(Self {
             routes: shared.routes.to_vec(),
             shells: shared.shells.clone(),
@@ -87,7 +73,6 @@ impl Pages {
             fonts: shared.fonts.into(),
             viewport: shared.viewport_meta.clone()?,
             openers,
-            metadata,
         })
     }
 }
@@ -144,6 +129,7 @@ impl Server {
         }
         let unsupported = [
             (facts.replies.enabled(), "live Markdown or event streams"),
+            (census.sdui_document, "server-driven surfaces"),
             (census.worlds.enabled(), "game surfaces"),
             (facts.drawings.enabled(), "drawing surfaces"),
             (
@@ -350,7 +336,6 @@ pub fn load_public(
     plan.facts.shortcuts = census.shortcuts.clone();
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
-    plan.facts.tab_keys = crate::tab_keys::select(&plan);
     Server::from_pages(&plan, &census, archive.pages, &files).map_err(|d| d.message)
 }
 

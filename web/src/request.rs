@@ -183,10 +183,10 @@ impl Server {
         plan: &Plan,
         census: &Census,
         shared: &route_documents::Shared,
-        files: &mut BTreeMap<String, Vec<u8>>,
+        files: &BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
     ) -> Result<Self, Box<Diagnostic>> {
-        let pages = Pages::new(shared, files, openers)?;
+        let pages = Pages::new(shared, openers)?;
         Self::from_pages(plan, census, pages, files)
     }
 

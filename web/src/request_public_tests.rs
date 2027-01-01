@@ -960,6 +960,11 @@ fn request_export_names_unsupported_features_before_publishing() {
             r#"text item.name markup="markdown""#,
         ),
         (
+            "server-driven surfaces",
+            json!({}),
+            "remote-surface:\n          text \"Slot\"",
+        ),
+        (
             "game surfaces",
             json!({"surfaces":{"meter":"m::Meter"}}),
             surface,

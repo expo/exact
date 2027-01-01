@@ -155,10 +155,10 @@ impl Shell {
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
         let page = recipe.page(&view, &shared.routes, &shell, false)?;
-        let end = *shared.metadata.get(file).ok_or_else(whole)?;
-        let (head, rest) = head.split_at_checked(end).ok_or_else(whole)?;
+        let (head, rest) =
+            output::before_metadata(head, census.pointer.sheets().1).ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
-        let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        let rest = rest.strip_prefix(&tags).ok_or_else(whole)?;
         // The images stand before the first style, also where the published page asks for none.
         let (head, sheets) = head.split_at(head.find("<style").ok_or_else(whole)?);
         let preloads = crate::output::image_preloads(&page);

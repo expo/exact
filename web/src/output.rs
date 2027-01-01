@@ -360,6 +360,30 @@ pub(crate) fn image_preloads(page: &Page) -> String {
     page.hero_preloads.iter().map(|href| link(href)).collect()
 }
 
+fn size_sheet(sizes: &str) -> String {
+    // Preserve comparison operators in the media prelude. Only raw-text
+    // terminators need escaping in the generated size sheet.
+    if sizes.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<style>{}</style>",
+            crate::sanitize::escape_inline_style(sizes)
+        )
+    }
+}
+
+/// Page metadata follows the document sheet and any size sheet, before the app's head.
+pub(crate) fn before_metadata<'a>(head: &'a str, sizes: &str) -> Option<(&'a str, &'a str)> {
+    let end = format!("{DOCUMENT_BASE_CSS}</style>");
+    let mut at = head.find(&end)? + end.len();
+    let sheet = size_sheet(sizes);
+    if head[at..].starts_with(&sheet) {
+        at += sheet.len();
+    }
+    Some(head.split_at(at))
+}
+
 pub(crate) fn open_document(
     title: &str,
     (lang, rtl): (&str, bool),
@@ -383,16 +407,7 @@ pub(crate) fn open_document(
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;
     let preloads = image_preloads(page);
-    // Preserve comparison operators in the media prelude. Only raw-text
-    // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() || !page.media_styles {
-        String::new()
-    } else {
-        format!(
-            "<style>{}</style>",
-            crate::sanitize::escape_inline_style(sizes)
-        )
-    };
+    let sizes = size_sheet(pick(page.media_styles, sizes));
     let app_head = &page.app_head;
     let root = pick(
         !app_head.is_empty() && !markup.contains(r#" id="exact-root""#),
