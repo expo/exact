@@ -1091,9 +1091,17 @@ impl Loader<'_, '_> {
         }
         let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        if u.by_platform {
+            if let Some(edits) = &mut self.cx.signatures {
+                edits.interfaces.insert(used);
+            }
+        }
         self.check_selected(u, index, used, interface)?;
-        if self.units[used].file.routes.is_some() {
-            self.import_routes(index, used, u)?;
+        if let Some(routes) = &self.units[used].file.routes {
+            // A table beside other declarations was refused when its file was read.
+            if !self.edge_errors.iter().any(|e| e.span == routes.span) {
+                self.import_routes(index, used, u)?;
+            }
         }
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
