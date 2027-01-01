@@ -1,6 +1,6 @@
 //! Check the same plain buttons that the Apple presenters can join. Only the
 //! mounted group knows its final frames and the selection of a bound choice.
-use super::{known_size, plain_segment, sized, Attr, Expr, LowerError, Node};
+use super::{plain_segment, sized, Attr, Expr, LowerError, Node};
 use crate::{err, menu_rows::literal, Lowerer};
 use contract_syntax::Span;
 
@@ -41,8 +41,69 @@ fn incompatible(a: &Attr, button: bool) -> bool {
         {
             !matches!(a.value, Expr::Number(0., _))
         }
-        "width" | "height" => matches!(a.value, Expr::Number(0., _)),
+        "width" | "height" | "max-width" | "max-height" => {
+            a.value.numeric_literal().is_some_and(|v| v <= 0.)
+        }
         _ => button && super::own_face(a),
+    }
+}
+
+// A bound value can still exclude every size the other buttons allow.
+fn sizes(size: Option<&Attr>) -> u32 {
+    let Some(size) = size else {
+        return 1 << super::ControlSize::default() as u32;
+    };
+    let Some(names) = crate::controls::literals(&size.value) else {
+        return u32::MAX;
+    };
+    names
+        .into_iter()
+        .filter_map(super::word)
+        .fold(0, |set, s| set | (1 << s as u32))
+}
+
+#[derive(Default)]
+struct Heights {
+    explicit: Option<Span>,
+    automatic: bool,
+    minimum: f64,
+    maximum: Option<f64>,
+}
+
+impl Heights {
+    fn check(&mut self, rows: &[Attr]) -> Result<(), LowerError> {
+        let get = |name: &str| rows.iter().rfind(|a| a.name == name);
+        match get("height") {
+            Some(a) if a.value.numeric_literal().is_some() => self.explicit = Some(a.span),
+            None => self.automatic = true,
+            _ => {}
+        }
+        if let Some(span) = self.explicit.filter(|_| self.automatic) {
+            return refuse(
+                span,
+                "set the same height on every button or let all buttons size themselves",
+            );
+        }
+        for a in rows {
+            let Some(v) = a.value.numeric_literal() else {
+                continue;
+            };
+            match a.name.as_str() {
+                "height" | "min-height" | "max-height" => {
+                    if a.name != "max-height" {
+                        self.minimum = self.minimum.max(v);
+                    }
+                    if a.name != "min-height" {
+                        self.maximum = Some(self.maximum.unwrap_or(v).min(v));
+                    }
+                    if self.maximum.is_some_and(|max| self.minimum > max) {
+                        return refuse(a.span, "the buttons need the same height");
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 
@@ -115,10 +176,12 @@ impl Lowerer<'_> {
         size: Option<&Attr>,
         at: Span,
     ) -> Result<(), LowerError> {
+        let target = self.cx.named_host.or(self.cx.shortcut_platform);
         let parent = size.or_else(|| super::inherited(&self.inherited_styles));
         let frames = [parent.into_iter().cloned().collect()];
-        let mut common = None;
-        let mut height = None;
+        let mut common = u32::MAX;
+        let mut source = None;
+        let mut heights = Heights::default();
         let mut selected = false;
         let mut dynamic = children.iter().any(|n| !matches!(n, Node::Element { .. }));
         let mut button = |node: &Node| {
@@ -133,6 +196,18 @@ impl Lowerer<'_> {
                 return refuse(node.span(), "put the radio buttons directly in the row");
             };
             let span = *span;
+            if target == Some("ios")
+                && tag == "box"
+                && face.is_empty()
+                && literal(attrs, "position") == Some("absolute")
+                && literal(attrs, "pointer-events") == Some("none")
+                && !attrs.iter().any(|a| {
+                    matches!(a.name.as_str(), "role" | "press" | "tabindex")
+                        || a.name.starts_with("aria-")
+                })
+            {
+                return Ok(0);
+            }
             if tag != "button" {
                 return refuse(
                     span,
@@ -157,14 +232,48 @@ impl Lowerer<'_> {
             if let Err(e) = self.check_native_button(&rows, face, span) {
                 return refuse(e.span, e.message);
             }
-            if crate::controls::face_counts(self, face, false)? != [(1, 0)] {
+            if target == Some("macos") && get("press").is_none() {
+                return refuse(span, "each AppKit segment needs a `press` action");
+            }
+            let faces = crate::controls::face_counts(self, face, false)?;
+            if target != Some("ios") && faces.contains(&(0, 1)) {
+                if get("aria-label").is_none()
+                    || !faces.iter().all(|f| matches!(f, (0, 1) | (1, 0)))
+                {
+                    return refuse(
+                        span,
+                        "give a single template symbol an `aria-label` on its button",
+                    );
+                }
+                for image in Node::walk(face) {
+                    let Node::Element { tag, attrs, .. } = image else {
+                        continue;
+                    };
+                    if tag == "image" {
+                        let class = self.class_rows(attrs)?;
+                        if let Some(a) = class
+                            .iter()
+                            .flat_map(|(_, rows)| rows)
+                            .chain(attrs)
+                            .find(|a| a.name == "-exact-tint-color")
+                        {
+                            return refuse(a.span, "AppKit needs an untinted template symbol");
+                        }
+                    }
+                }
+            } else if faces != [(1, 0)] {
                 return refuse(span, "each button needs one text label");
             }
-            if self.cx.named_host == Some("macos") {
-                if let (Some(label), [Node::Element { positional, .. }]) =
-                    (get("aria-label"), face.as_slice())
+            if target == Some("macos") {
+                if let (
+                    Some(label),
+                    [Node::Element {
+                        tag, positional, ..
+                    }],
+                ) = (get("aria-label"), face.as_slice())
                 {
-                    if matches!((&label.value, positional.first()), (Expr::Str(name, _), Some(Expr::Str(title, _))) if name != title)
+                    if tag == "text"
+                        && matches!((&label.value, positional.first()), (Expr::Str(name, _), Some(Expr::Str(title, _))) if name != title)
                     {
                         return refuse(
                             label.span,
@@ -173,13 +282,7 @@ impl Lowerer<'_> {
                     }
                 }
             }
-            if let Some(a) = get("height") {
-                if let Expr::Number(points, _) = a.value {
-                    if *height.get_or_insert(points) != points {
-                        return refuse(a.span, "the buttons need the same height");
-                    }
-                }
-            }
+            heights.check(&rows)?;
             let Some(checked) = get("aria-checked") else {
                 return refuse(span, "each radio needs `aria-checked`");
             };
@@ -193,16 +296,17 @@ impl Lowerer<'_> {
             }
             let own = rows.iter().rfind(|a| sized(a));
             let size = self.resolved_size("button", own, &frames)?;
-            if let Some(size) = known_size(size.as_ref()) {
-                let (first, source) = *common.get_or_insert((size, own.map(|a| a.span)));
-                if first != size {
-                    return refuse(
-                        own.map(|a| a.span).or(source).unwrap_or(span),
-                        "its buttons have different sizes. Set one `-exact-control-size` on the row",
-                    );
-                }
+            common &= sizes(size.as_ref());
+            if common == 0 {
+                return refuse(
+                    own.map(|a| a.span).or(source).unwrap_or(span),
+                    "its buttons have different sizes. Set one `-exact-control-size` on the row",
+                );
             }
-            Ok(())
+            if let Some(a) = own {
+                source = Some(a.span);
+            }
+            Ok(1)
         };
         let count = super::count_segments(children, &mut button)?;
         if count < 2 {

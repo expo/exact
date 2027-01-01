@@ -209,3 +209,45 @@ fn sidebar_content_scrolls_above_account() {
         false,
     );
 }
+
+#[test]
+#[ignore = "drives a development app through two segmented control fallbacks"]
+fn required_segments_warn_once_per_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.segments","name":"Segments"}}"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.contract"), r#"component App:
+  state small = false
+  state grid = false
+  action resize:
+    small = !small
+  action choose:
+    grid = !grid
+  view:
+    column:
+      row role="radiogroup" aria-label="View" requires="segmented-control":
+        button "List" role="radio" aria-checked=(!grid) press=choose
+        button "Grid" role="radio" aria-checked=grid press=choose -exact-control-size=(small ? "small" : "regular")
+      button "Resize" testId="resize" press=resize
+      button "Choose" testId="choose" press=choose
+"#).unwrap();
+    let cache = workspace_root().join("target/macos-segments-dev");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let log = app.join("stderr");
+    let probe = run_probe(
+        Command::new(&host.executable).stderr(fs::File::create(&log).unwrap()),
+        &app.join("probe.json"),
+        Some("press:resize;press:choose;press:resize;press:resize"),
+    );
+    assert_eq!(probe["script"]["steps"], 4, "{probe}");
+    let warnings = fs::read_to_string(log).unwrap();
+    assert_eq!(
+        warnings.matches("View requires segmented-control").count(),
+        2,
+        "{warnings}"
+    );
+}

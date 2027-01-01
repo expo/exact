@@ -229,7 +229,7 @@ impl crate::Lowerer<'_> {
             {
                 return Err(());
             }
-            plain(&rows, children).ok_or(())
+            plain(&rows, children).map(|_| 1).ok_or(())
         })
         .ok()
     }
@@ -254,7 +254,7 @@ fn own_face(a: &Attr) -> bool {
 
 fn count_segments<E>(
     nodes: &[Node],
-    visit: &mut dyn FnMut(&Node) -> Result<(), E>,
+    visit: &mut dyn FnMut(&Node) -> Result<usize, E>,
 ) -> Result<usize, E> {
     let mut count = 0;
     for node in nodes {
@@ -277,10 +277,7 @@ fn count_segments<E>(
                 }
                 most
             }
-            _ => {
-                visit(node)?;
-                1
-            }
+            _ => visit(node)?,
         }
     }
     Ok(count)
