@@ -47,7 +47,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
     let empty = PublicEnv::default();
     let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
     let original = fingerprint(&req);
-    assert_ne!(inputs(&req, &empty, Publication::Actor), original);
+    assert_ne!(inputs(&req, &empty, Publication::Actor(&[])), original);
     assert_ne!(inputs(&req, &empty, Publication::Stateless), original);
     let kept = |auth: Option<&str>, header: Option<&str>| {
         let reserved = exact_js_admit::secrets::Reservations {
@@ -156,4 +156,39 @@ export async function load(): Promise<number> {
     let header = keep(None, &["totp.entries"]).unwrap_err();
     assert!(header.contains("secret-name-header"), "{header}");
     keep(Some("signin"), &["session"]).unwrap();
+}
+
+/// A module that keeps a secret has no computed keys, and its host still refuses ESM beside it.
+#[test]
+fn a_confined_actor_comes_as_bytecode_alone() {
+    if let Err(why) = Tools::resolve() {
+        eprintln!("SKIP confined_actor: native TS tools absent ({why})");
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let kept = r#"import { read } from "exact:secrets";
+export const grants = "secret.keep notes.token";
+export async function load(): Promise<number> {
+  return ((await read("notes.token")) ?? "").length;
+}"#;
+    let plain = "export function load(): number { return 1 }";
+    for (script, answer, confined) in [(kept, "Promise<number>", true), (plain, "number", false)] {
+        std::fs::write(app.path().join("app.ts"), script).unwrap();
+        let types = format!("export interface TypeScriptSources {{ load(): {answer} }}");
+        let request = BuildRequest {
+            app_dir: app.path(),
+            entry_file: "app.ts",
+            contract_dts: &types,
+            expected_sources: &["load".into()],
+            dep_root: None,
+            grants: Default::default(),
+            mode: BuildMode::Release,
+        };
+        let reserved = Default::default();
+        let env = PublicEnv::default();
+        let sources = ["load".into()];
+        let (esm, _, bytes) = actor_product(&request, &env, &sources, Some(&reserved)).unwrap();
+        assert_eq!(bytes.starts_with(b"XAC1"), confined, "{script}");
+        assert_eq!(esm.is_none(), confined, "{script}");
+    }
 }

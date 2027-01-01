@@ -92,7 +92,7 @@ with `--fragment`, `--embed` or `--agent-manifest`.
 
 The manifest supplies `name` and optional `lang`. The initial `<html lang>`
 defaults to the base `strings` table's locale, or `en` without tables. A live
-page with a `setLocale` picker always starts in the base language. A
+page with a `setLocale` picker uses the selected table’s language. A
 right-to-left base adds `dir="rtl"` even when the manifest overrides its
 language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
@@ -181,6 +181,8 @@ restarts the settle from the displayed height with zero velocity. [CSS Transitio
 
 Each flag can appear at most once, and option values cannot start with `-`.
 Builds without `--dev` are already release builds, so `--release` is refused.
+The app and output paths must be UTF-8. The build refuses another path by name
+(`web.usage`) before it writes anything.
 
 | Flag | Default / requirement | What it does |
 | --- | --- | --- |
@@ -348,7 +350,8 @@ reads and the origin of `index.js` if the app has several languages, a shader or
 game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
 such as one with a `gesture` or a game with sound. On another origin than the page,
 every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
-because its worker has the policy of the page. If the game loads a `.glb` file that
+because its worker has the policy of the page. A canvas of `web_drawers` needs
+`'wasm-unsafe-eval'` and `worker-src blob:` on any origin. If the game loads a `.glb` file that
 a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
@@ -436,8 +439,10 @@ and the count stays at **2 Dinge**. A page showing English skips this
 download.
 
 For an app with translations, `exact dev web` serves one file per language,
-including the base language. A page also takes edits to its base language
-because it supplies missing translations. You can reword a plural form if
+including the base language. Your browser loads only the chosen file. That
+file includes the base text for each missing key. A wording edit sends a
+new copy if it changes a message in that file. On reload, the browser
+revalidates the file and reuses its copy if the contents match. You can reword a plural form if
 you keep the same placeholders and rules for choosing the form.
 
 Adding or removing a key or language, changing a placeholder or changing
@@ -577,10 +582,6 @@ and bundles for local calls or account access. Code evaluated entirely at
 build time and chunks emitted by the separate `app-sources` bundler have
 no entries. If no modules qualify, the table is empty.
 
-### Uniform renderer trial
-
-Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` inside another element a positive fixed `width` and `height` and an opaque hex `background-color`, with no handlers or other styles. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
-
 ## Refusals
 
 | Id | What must change |
@@ -621,7 +622,7 @@ Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static d
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.rust-module` | Fix the Rust source that the message names, or the type of its arguments or answer. The build compiles it to WebAssembly for the page. |
-| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`, with UTF-8 paths. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. An app with route guards can list a route unless a rule in the message blocks the split. Cookie sign-in, browser sign-in and server-driven views are such rules. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
@@ -837,8 +838,10 @@ result is finite. State always stays.
 In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
-start. An app that keeps one script, and a page that a server renders, keep the
-whole base table in it.
+start. A standalone app with one script uses the same 4,096-byte threshold,
+counting the keys and base texts the app uses. It loads the chosen language
+from `exact-texts/<locale>.json` before drawing. Smaller tables stay in the
+script unless the server renders the page with answers.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
@@ -998,6 +1001,28 @@ For a page with buttons, state or mutations, call `request::render_interactive` 
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
 
+To select a language before the first read, pass a `request::Target` in place of the path.
+Give the host’s preferred tags in order. For example, a request for Austrian German with
+English as a second choice can use
+
+```rust
+let target = request::Target { url: "/products/7", languages: &["de-AT", "en"] };
+let answer = request::render_interactive(&server, target, limits, fetch);
+```
+
+The server tries `de-AT`, then `de`, then `en`, and falls back to the base table.
+The browser starts in the language the server selected. Without a picker,
+the base table keeps the document language set by `app.json`.
+
+A path alone uses the base table on the server and leaves the choice to the browser.
+If the browser chooses another language, the page hides the base text until the
+translation arrives. Otherwise the answer stays visible while the file loads.
+
+Publish the server and its static files together. The browser accepts only
+translations from the build that produced the page.
+If the opening translation file is missing or belongs to a different build,
+the page keeps its server-rendered text visible. Reload to try the current build.
+
 For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
 instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
 For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
@@ -1012,8 +1037,47 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+Preparation can refuse one route and keep the others, such as a page that needs a package operation
+that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
+request for a refused route answers 500 with an empty body. Log these routes when the server starts,
+and serve their published pages instead:
+
+```rust
+for (route, why) in server.refusals() {
+    eprintln!("{route} has no request page: {why}");
+}
+```
+
+The list covers `render_interactive` and `render_public`.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
@@ -1066,7 +1130,7 @@ exact build web --release --out dist --request-server --public-source lookup --j
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
+Each build creates its own private file beside
 `dist`, even when two builds produce identical bytes. Copy `dist` and the file at
 `result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
 private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
@@ -1108,8 +1172,11 @@ one interactive `render=request` route whose published script can read answers f
 
 The server preserves each document's keyboard controls, motion settings, media players, module
 views and viewport styles. The browser still runs the published scripts. If a request needs a
-browser-only package operation, the build names it. Export also refuses live Markdown, text fields
-with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+browser-only package operation, the build names it. A client route can use a `textarea` with
+`markup="markdown"`, `atoms` or both. Put it in a branch such as `if route.name == "compose":`
+so the build can tell that no request route displays it. Export refuses editors a request route
+can display. It also refuses live Markdown readers, event streams, server-driven surfaces,
+games and drawing surfaces anywhere in the app. For these sites,
 serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
@@ -1700,6 +1767,14 @@ base value is such a choice. The first paint then uses the matching value,
 except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
+
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Exact's renderer on the web. The browser still handles text and input.
+
+On a static page without routes, give at least one empty `box` inside another element a positive fixed `width` and `height` and an opaque hex `background-color`. Use no handlers or other styles on that box. Every box with a background must meet these rules. Use only boxes, rows, columns, text and text inputs in the body. The published page paints the boxes after the browser loads. If the browser cannot supply Canvas 2D, the boxes keep their CSS fills.
+
+In an app with routes, put a native text input directly inside a row with an opaque fill and equal circular corner radii. Leave handlers off the row. Exact paints the rounded background. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print and in forced colors.
 
 ## Lengths and paint
 

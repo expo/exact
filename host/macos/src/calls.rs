@@ -110,8 +110,8 @@ pub(crate) fn compile_mapped(
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
-        "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
+    reject_if!(matches!(session, Session::Account) && map.is_some_and(|m| m.imports_module_stream()) =>
+        "In a macOS account collection app, read the module stream in a Contract resource instead of app.ts.");
     reject_if!(origin && config.store =>
         "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
     let signatures = widgets
@@ -557,7 +557,9 @@ void exact_mac_calls_close(void *);
     }
     let library_streams = archive.app_code && archive.app_services.streams;
     if library_streams {
-        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+        header.push_str(exact_apple_tool::build::library_streams_header(
+            selected.origin,
+        ));
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
     }

@@ -113,7 +113,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `expect state count == 2` | Checks a state, derive or resource of the root. Write `desk.draft` for a member of its [store](contract.md#keep-one-feature-in-a-store). Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
 | `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
@@ -1851,6 +1851,16 @@ cargo run --locked -p contract -- verify path/to/app.contract
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
 In `app.test.contract`, `exact verify` checks `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. A property with `never refuses`, `expect state` or `command` is `not proven` unless another line is false or `unknown`. Run `contract verify` to check those forms. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+
+You can check a write limit and a result in one property. For a counter that starts at 1 and subtracts 1 on each press of Less, put this rule in `app.test.contract`.
+
+```contract-test
+after "dec" "nonzero":
+  only writes n
+  expect n * n >= 1
+```
+
+Run `exact verify` in the app directory. It proves the write limit from the source and checks the expression on the walk. The first press leaves `n = 0`, so the receipt reports `false` and shows the input that reproduced it. If the walk finds no failure and the write limit remains unproved, the property is `unknown`.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

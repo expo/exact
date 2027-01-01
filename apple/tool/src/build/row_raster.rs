@@ -244,6 +244,27 @@ impl super::LayoutPan {
 }
 
 impl SwiftHooks {
+    pub(in crate::build) fn select_row_cull(
+        &mut self,
+        manifest: &serde_json::Value,
+        scroll: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.cull_rows = scroll && manifest["apple"]["cullRows"] == true;
+        sources.swift(self.cull_rows, "row-cull/RowCull");
+    }
+
+    pub(super) fn emit_row_cull(&self, out: &mut String) {
+        if self.cull_rows {
+            out.push_str(include_str!("../../../row-cull/Hooks.swift"));
+            out.push_str(if self.development {
+                "let rowCullDevelopment = true\n"
+            } else {
+                "let rowCullDevelopment = false\n"
+            });
+        }
+    }
+
     pub(in crate::build) fn gesture_companions(
         &self,
         plan: &exact_plan::Plan,
@@ -318,7 +339,7 @@ impl SwiftHooks {
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
-        let library_streams = self.app_code && self.app_services.streams;
+        let library_streams = worker && self.app_code && self.app_services.streams;
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
@@ -337,7 +358,10 @@ impl SwiftHooks {
         sources.swift(library_sockets, "native-views/LibrarySockets");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
-        header.when(library_streams, super::super::LIBRARY_STREAMS_HEADER);
+        header.when(
+            library_streams,
+            super::super::library_streams_header(self.local_collection),
+        );
         sources.swift(library_streams, "native-views/StreamFramePacer");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");

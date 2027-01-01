@@ -754,3 +754,320 @@ component Outer(show: bool):
     assert!(branch["hint"].as_str().unwrap().contains("two components"));
     assert_eq!(output.stdout, check(source, None).stdout);
 }
+
+fn web_build(source: &str) -> Vec<Value> {
+    let app = App::new();
+    app.write("app.contract", source);
+    let output = contract(
+        &app.0,
+        &["build", "app.contract", "--target", "web", "--dev"],
+    )
+    .args(["--json", "-o", "app.plan", "--progress"])
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    split(&output).0
+}
+
+#[test]
+fn finish_skips_a_text_suffix_and_shares_equal_image_calls() {
+    let source = r#"fn suffix() -> string = ".svg"
+component App:
+  view:
+    column:
+      text suffix()
+"#;
+    let records = web_build(source);
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 0);
+    let finish = records.iter().skip_while(|r| r["phase"] != "finish");
+    assert!(finish.clone().next().is_some());
+    assert!(!finish
+        .take_while(|r| r["ended"] != "finish")
+        .any(|r| r["expand"].is_string()));
+
+    // Enough calls to share even after the first 8,192 sites.
+    let calls = "      Photo(path=\"assets/picture.svg\")\n".repeat(3_000);
+    let records = web_build(&format!(
+        "{source}{calls}component Photo(path: string):
+  view:
+    column:
+      image path alt=\"\"
+      text \"photo\"
+      text \"caption\"
+"
+    ));
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 1);
+    let mut trace = records.iter().skip_while(|r| r["phase"] != "svg_images");
+    let root = trace.find(|r| r["expanded"] == "App").unwrap();
+    assert!(
+        root["held"].as_u64().unwrap() < root["sites"].as_u64().unwrap(),
+        "{root}"
+    );
+    assert_eq!(
+        trace.find(|r| r["ended"] == "svg_images").unwrap()["paths"],
+        1
+    );
+}
+
+#[test]
+fn selecting_a_nested_status_again_keeps_the_root() {
+    let records = web_build(
+        r#"component App:
+  state shade = "red"
+  view:
+    column:
+      Card()
+      Card()
+      Outer(tint=shade)
+      Outer(tint=shade)
+      Mark(tint="red")
+      Mark(tint="blue")
+component Card:
+  view:
+    column:
+      Badge()
+component Badge:
+  view:
+    row role="status":
+      text "Loading"
+component Outer(tint: string):
+  view:
+    column:
+      Mark(tint=tint)
+component Mark(tint: string):
+  view:
+    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
+      path d="M2 2h20v20H2z" fill="currentColor"
+"#,
+    );
+    let admission = records
+        .iter()
+        .skip_while(|r| r["phase"] != "admit")
+        .take_while(|r| r["ended"] != "admit");
+    // Inlining Badge changes only Card. Inlining Outer changes the page,
+    // as does selecting just the two Mark calls with literal colors.
+    let roots: Vec<_> = admission
+        .filter(|r| r["expanded"] == "App")
+        .map(|r| r["sites"].as_u64().unwrap())
+        .collect();
+    assert_eq!(roots, [1, 3, 7]);
+    assert_eq!(only(&records, "ended", "lower")["component_uses"], 4);
+}
+
+fn layouts(tabs: usize, cards: usize, live: usize) -> String {
+    let mut source = String::from(
+        r#"routes nav:
+  home "/" Home
+  help "/help" Help
+component App:
+  view:
+    main:
+      outlet
+component Help:
+  view:
+    text "Help"
+component Home:
+  state kind = "standard"
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+"#,
+    );
+    for i in 0..tabs {
+        let variant = if i >= tabs - live {
+            "kind"
+        } else {
+            [
+                r#""scrollable""#,
+                r#""scrollable""#,
+                r#""standard""#,
+                r#""full""#,
+            ][i % 4]
+        };
+        let compact = i % 2 == 0;
+        source += &format!(
+            r#"      Tabs(variant={variant}, compact={compact}):
+        link href="/help":
+          text "Tab {i}"
+"#
+        );
+    }
+    for i in 0..cards {
+        let variant = ["link", "button", "surface"][i % 3];
+        let href = if i % 3 == 0 {
+            r#"some("/help")"#
+        } else {
+            "none"
+        };
+        source += &format!(
+            r#"      Card(loading=false, variant="{variant}", href={href}, onPress=tap):
+        row:
+          text "Card {i}"
+"#
+        );
+    }
+    source
+        + r#"style Small:
+  padding=4
+  gap=2
+style Roll:
+  padding=8
+  overflow-x="auto"
+style Standard:
+  padding=12
+  display="flex"
+style Full:
+  padding=16
+  width="100%"
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Roll:
+        children
+    elif variant == "standard":
+      view class=Standard:
+        children
+    else:
+      view class=Full:
+        children
+style Surface:
+  padding=12
+  border-radius=4
+component Card(loading: bool, variant: string, href: string?, onPress: action()):
+  slot
+  view:
+    if loading:
+      view height=16
+    elif variant == "link":
+      link href=(href ?? "/"):
+        children
+    elif variant == "button":
+      button press=onPress:
+        children
+    else:
+      view class=Surface:
+        children
+"#
+}
+
+#[test]
+fn settled_layouts_expand_only_the_chosen_outlet() {
+    let run = |src: &str| {
+        let output = check(src, Some("progress"));
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let first = records
+            .into_iter()
+            .find(|r| r["expanded"] == "App")
+            .unwrap();
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (first, answer)
+    };
+    for (name, source, counts) in [
+        ("Tabs", layouts(51, 0, 0), (772, 466)),
+        ("Card", layouts(0, 18, 0), (241, 169)),
+    ] {
+        let (first, _) = run(&source);
+        assert_eq!(first["sites"], counts.0, "{name}: {first}");
+        assert_eq!(first["held"], counts.1, "{name}: {first}");
+        assert!(
+            first["branches"].as_array().unwrap().is_empty(),
+            "{name}: {first}"
+        );
+    }
+    let (first, answer) = run(&layouts(53, 18, 2));
+    assert_eq!(first["sites"], 1036);
+    assert_eq!(first["held"], 654);
+    let branches = first["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0]["name"], "Tabs");
+    assert_eq!(branches[0]["callers"], 53);
+    assert_eq!(branches[0]["settled"], 51);
+    assert_eq!(branches[0]["kept"], 2);
+    let ids: Vec<_> = answer["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["id"])
+        .collect();
+    assert_eq!(ids, ["lower-width-padding", "lower-flex-on-block"]);
+}
+
+/// One card is too few calls for a shared definition. The page is then lowered from the nodes
+/// that were checked, and expanded once more without the other arms.
+#[test]
+fn a_settled_layout_needs_no_second_expansion_to_lower() {
+    let output = check(&layouts(0, 1, 0), Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let expanded = records.iter().filter(|r| r["expanded"] == "App");
+    let counts: Vec<_> = expanded.map(|r| (&r["sites"], &r["held"])).collect();
+    assert_eq!(counts.len(), 2, "{counts:?}");
+    assert_eq!(*counts[0].0, 20);
+    assert_eq!(*counts[0].1, 16);
+}
+
+/// The ordinary check expands every outlet. The first pass of compilation
+/// can share the chosen one, including when the publisher refuses a class.
+#[test]
+fn checking_a_settled_layout_agrees_with_publication() {
+    use contract_lower::{lower_all, tags::style, Profile};
+    let mut seed = 37_u32;
+    let mut next = |bound| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16) as usize % bound
+    };
+    for case in 0..32 {
+        let mut source = layouts(1 + next(4), 1 + next(4), next(2));
+        for class in ["Small", "Roll", "Standard", "Full", "Surface"] {
+            let tag = ["view", "column", "row"][next(3)];
+            source = source.replace(
+                &format!("view class={class}"),
+                &format!("{tag} class={class}"),
+            );
+        }
+        let change = match case % 4 {
+            0 => ("view height=16", "view height=-1"),
+            1 => ("class=Full", "class=Missing"),
+            2 => ("loading=false", "loading=true"),
+            _ => ("compact=true", "compact=false"),
+        };
+        source = source.replace(change.0, change.1);
+        let file = contract_syntax::parse(&source).unwrap();
+        let compile = |shared| {
+            let checked = if shared {
+                contract_types::check_all_with_holes(&file, true, style, None).0
+            } else {
+                contract_types::check_all(&file, true, style, None)
+            }
+            .unwrap();
+            let analysis = contract_analyze::check(&checked).unwrap();
+            let mut warnings = Vec::new();
+            let plan = lower_all(
+                &checked,
+                &analysis,
+                None,
+                true,
+                Profile::Web,
+                Some(&mut warnings),
+            )
+            .map(|(plan, _)| plan.encode());
+            (plan, warnings)
+        };
+        let full = compile(false);
+        assert_eq!(full.0.is_ok(), case % 4 >= 2, "{source}");
+        let shared = compile(true);
+        assert!(shared == full, "case {case}\n{source}");
+    }
+}
