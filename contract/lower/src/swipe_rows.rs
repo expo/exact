@@ -5,7 +5,9 @@
 
 use crate::list_actions::SwipeButton;
 use crate::metrics::grouped as metric;
+use crate::repeats::{Once, Repeats};
 use crate::{tags, LowerError};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
 use exact_kernel_style::StyleId;
 use std::borrow::Cow;
@@ -490,10 +492,11 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
             tag: "text".into(),
             positional: vec![Expr::Str("Delete".into(), at)],
             attrs: Vec::new(),
-            children: Vec::new(),
+            children: Nodes::new(),
             span: at,
             instance: *instance,
-        }],
+        }]
+        .into(),
         span: at,
         instance: *instance,
     };
@@ -522,7 +525,7 @@ fn scroll(parts: Parts, rows: Vec<Attr>, trailing: &str, span: Span, instance: u
         tag: "scroll".into(),
         positional: Vec::new(),
         attrs,
-        children: vec![parts.content, parts.action],
+        children: vec![parts.content, parts.action].into(),
         span,
         instance,
     }
@@ -663,8 +666,8 @@ pub(crate) fn written(
                 } => Node::When {
                     tag: *tag,
                     cond: cond.clone(),
-                    then: styled(then, named, row, span, outer),
-                    otherwise: styled(otherwise, named, row, span, outer),
+                    then: styled(then, named, row, span, outer).into(),
+                    otherwise: styled(otherwise, named, row, span, outer).into(),
                     span: *at,
                 },
                 Node::Match {
@@ -676,8 +679,11 @@ pub(crate) fn written(
                 } => Node::Match {
                     tag: *tag,
                     subject: subject.clone(),
-                    some: (some.0.clone(), styled(&some.1, named, row, span, outer)),
-                    none: styled(none, named, row, span, outer),
+                    some: (
+                        some.0.clone(),
+                        styled(&some.1, named, row, span, outer).into(),
+                    ),
+                    none: styled(none, named, row, span, outer).into(),
                     span: *at,
                 },
                 Node::Element {
@@ -691,7 +697,7 @@ pub(crate) fn written(
                     tag: tag.clone(),
                     positional: positional.clone(),
                     attrs: attrs.clone(),
-                    children: styled(children, named, row, span, outer),
+                    children: styled(children, named, row, span, outer).into(),
                     span: *at,
                     instance: *instance,
                 },
@@ -705,7 +711,7 @@ pub(crate) fn written(
         tag: tag.clone(),
         positional: positional.clone(),
         attrs: outer,
-        children,
+        children: children.into(),
         span: *span,
         instance: *instance,
     })
@@ -1040,7 +1046,7 @@ fn rounds(style: StyleId) -> bool {
 
 /// Where an element stands, for `lower-delete-row`: a list's row, a
 /// grouped list's section, a box of cards, or anywhere else.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum At {
     Row,
     Sections,
@@ -1137,7 +1143,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                     tag: tag.clone(),
                     positional: positional.clone(),
                     attrs: attrs.clone(),
-                    children: nodes(children, inside, styles),
+                    children: nodes(children, inside, styles).into(),
                     span: *span,
                     instance: *instance,
                 };
@@ -1157,8 +1163,8 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
             } => Node::When {
                 tag: *tag,
                 cond: cond.clone(),
-                then: nodes(then, at, styles),
-                otherwise: nodes(otherwise, at, styles),
+                then: nodes(then, at, styles).into(),
+                otherwise: nodes(otherwise, at, styles).into(),
                 span: *span,
             },
             Node::Each {
@@ -1175,7 +1181,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
                 index: index.clone(),
                 list: list.clone(),
                 key: key.clone(),
-                body: nodes(body, at, styles),
+                body: nodes(body, at, styles).into(),
                 span: *span,
             },
             Node::Match {
@@ -1187,8 +1193,8 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
             } => Node::Match {
                 tag: *tag,
                 subject: subject.clone(),
-                some: (some.0.clone(), nodes(&some.1, at, styles)),
-                none: nodes(none, at, styles),
+                some: (some.0.clone(), nodes(&some.1, at, styles).into()),
+                none: nodes(none, at, styles).into(),
                 span: *span,
             },
             other => other.clone(),
@@ -1198,7 +1204,7 @@ pub fn expand_row_deletes(view: &[Node], styles: &[StyleDecl]) -> Vec<Node> {
 }
 
 /// Where the walk stands within a row a `for` repeats.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Walk {
     at: At,
     /// A `for` stands between the list or section and here, with only `if`
@@ -1240,14 +1246,19 @@ pub(crate) fn unplaced(
     view: &[Node],
     styles: &[StyleDecl],
     target: Option<&str>,
+    repeats: &Repeats,
 ) -> Vec<LowerError> {
     fn walk(
         nodes: &[Node],
         w: Walk,
         styles: &[StyleDecl],
         offer: Option<&str>,
+        once: &mut Once<Walk>,
         out: &mut Vec<LowerError>,
     ) {
+        if !once.first(nodes, || w) {
+            return;
+        }
         for node in nodes {
             match node {
                 Node::Element {
@@ -1317,11 +1328,11 @@ pub(crate) fn unplaced(
                         repeated: false,
                         advise,
                     };
-                    walk(children, w, styles, offer, out);
+                    walk(children, w, styles, offer, once, out);
                 }
                 Node::Each { body, .. } => {
                     let repeated = w.repeated || matches!(w.at, At::Row | At::Section);
-                    walk(body, Walk { repeated, ..w }, styles, offer, out)
+                    walk(body, Walk { repeated, ..w }, styles, offer, once, out)
                 }
                 Node::Use { children, .. } => walk(
                     children,
@@ -1332,11 +1343,12 @@ pub(crate) fn unplaced(
                     },
                     styles,
                     offer,
+                    once,
                     out,
                 ),
                 node => {
                     for list in node.child_lists() {
-                        walk(list, w, styles, offer, out);
+                        walk(list, w, styles, offer, once, out);
                     }
                 }
             }
@@ -1348,7 +1360,14 @@ pub(crate) fn unplaced(
         repeated: false,
         advise: false,
     };
-    walk(view, top, styles, swipes(target), &mut out);
+    walk(
+        view,
+        top,
+        styles,
+        swipes(target),
+        &mut Once::new(repeats),
+        &mut out,
+    );
     // A component used twice is inlined twice: one warning for its source.
     let mut seen = std::collections::BTreeSet::new();
     out.retain(|e| seen.insert((e.id, e.span)));

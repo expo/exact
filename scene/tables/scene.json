@@ -1996,7 +1996,7 @@
           "grouped_edges",
           "u32",
           [0, 4294967295],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. On a list, bit 13 allows sidebar styling in the primary column. Outside a swipe, bits 14 and 15 give the pixel scale of a detached share template (zero for a displayed box). Bit 31 marks the title that the separator of its row starts at."
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. On a row it selects the readable margin for the separator end and inside a swipe it marks the cell that supplies the start. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges. Bit 8 selects authored swipe groups. Bits 9 and 10 permit a full swipe on the leading and trailing edges. On a swipe, bits 11 through 28 count the leading buttons. On a text, bit 11 alone marks the navigation count. On a disclosure button, bit 12 marks a section heading. On a list, bit 13 allows sidebar styling in the primary column. Outside a swipe, bits 14 and 15 give the pixel scale of a detached share template (zero for a displayed box). Outside a swipe, bit 16 marks a required segmented control in development. Bit 31 marks the title that the separator of its row starts at."
         ]
       ],
       "key": [
@@ -4174,7 +4174,7 @@
           "u32",
           [
             0,
-            1
+            3
           ]
         ],
         [
@@ -5867,6 +5867,30 @@
         ["node", "u32"],
         ["name", "str", "The host class colour or named asset. Paint carries the fallback pair."]
       ]
+    },
+    {
+      "name": "PlatformLines",
+      "rows": "platform_lines",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "The underline and strike names separated by NUL. An empty name keeps the TextLineInk pair."]
+      ]
+    },
+    {
+      "name": "PlatformStops",
+      "rows": "platform_stops",
+      "feature": "platform_paint",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["names", "str", "Layers in paint order separated by LF. A named layer has its light and dark interpolation and one name per authored stop, separated by NUL."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5906,6 +5930,7 @@
       "max_text_size",
       "text_decoration_line",
       "text_decoration_color",
+      "text_underline_offset",
       "text_stroke_width",
       "text_stroke_color",
       "text_transform",
@@ -5945,6 +5970,7 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_underline_offset",
       "text_stroke_width",
       "text_stroke_color",
       "text_transform",
@@ -5980,6 +6006,7 @@
       "allows_tightening",
       "text_decoration_line",
       "text_decoration_color",
+      "text_underline_offset",
       "text_stroke_width",
       "text_stroke_color",
       "text_transform",

@@ -17,6 +17,7 @@ pub(super) const MENU: &[PropId] = {
         Popover,
         AccessibilityHasPopup,
         PositionAnchor,
+        ContextPopover,
     ]
 };
 
@@ -25,11 +26,11 @@ pub(super) const MENU: &[PropId] = {
 pub(super) struct Menus<'a> {
     /// Those that icons in the notification area open.
     icons: BTreeSet<&'a str>,
-    /// Those that buttons in the page and actions open.
+    /// Those that buttons in the page, secondary clicks and actions open.
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// A button in the page or an action computes the name, as each row of a list does.
+    /// An opener in the page or an action computes the name, as each row of a list does.
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
@@ -78,6 +79,14 @@ impl<'a> Menus<'a> {
     pub(super) fn read(plan: &'a Plan) -> Self {
         let mut menus = Self::default();
         for node in plan.nodes.iter() {
+            if bound(plan, &node, PropId::ContextPopover) {
+                match literal(plan, &node, PropId::ContextPopover) {
+                    // An empty name opens nothing.
+                    Some("") => {}
+                    Some(id) => drop(menus.page.insert(id)),
+                    None => menus.computed = true,
+                }
+            }
             let names = bound(plan, &node, PropId::Popovertarget);
             if !names || hides(plan, &node) {
                 continue;
@@ -140,10 +149,10 @@ impl<'a> Menus<'a> {
     }
 
     /// The same for the popovers of the page alone.
-    fn on_page(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
+    fn on_page(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
         let mut roots = self.roots.iter().map(|&root| plan.node(root));
         roots.any(|root| {
-            (!submenu || menu(plan, &root))
+            (!system || menu(plan, &root))
                 && match literal(plan, &root, PropId::Id) {
                     Some(own) => id.is_none_or(|id| id == own),
                     None => bound(plan, &root, PropId::Id),
@@ -219,15 +228,29 @@ impl Report<'_> {
             let panel = !menu(plan, node)
                 && text(PropId::AccessibilityRole) != Some("tooltip")
                 && matches!(text(PropId::Popover), Some("auto" | "manual"));
+            // `showModal` can be all that opens a dialog, by its `id`.
+            let opens = menus.opens(plan, node)
+                || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
                 _ if tip && !menus.opens(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
-                _ if system && menus.opens(plan, node) => None,
-                _ if panel && !submenu && !menus.icon(plan, node) && menus.opens(plan, node) => {
-                    None
-                }
+                _ if system && opens => None,
+                _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
+            }
+        } else if has(PropId::ContextPopover) {
+            let id = text(PropId::ContextPopover);
+            let field = node.node_type == NodeType::TextInput as u8
+                && !exact_core_plan::color_input(plan, node);
+            let run = node.node_type == NodeType::Text as u8
+                && around(plan, node).any(|n| n.node_type == NodeType::Text as u8);
+            let closed = |n: &NodesRow| menu(plan, n) || hint(plan, n, &self.hints);
+            if field || run || icon || closed(node) || around(plan, node).any(|n| closed(&n)) {
+                Some(CONTEXT_PLACE)
+            } else {
+                // An empty name opens nothing, also not the menu of an element around this one.
+                (id != Some("") && !menus.on_page(plan, id, true)).then_some(CONTEXT)
             }
         } else if has(PropId::PositionAnchor) {
             match tip {
@@ -280,17 +303,23 @@ const TITLE: &str =
 const POPOVER: &str =
     "On Windows, give a panel an `id` and `popover=\"auto\"` or `popover=\"manual\"` and name it in a button's `popovertarget` or in `showPopover`. A system menu needs `popover=\"auto\"` and `role=\"menu\"`. To close one, use `popovertargetaction=\"hide\"`.";
 
+const CONTEXT: &str =
+    "On Windows, give `contextPopover` the `id` of an element with `popover=\"auto\"` and `role=\"menu\"`. It does not open a panel or the menu of an icon in the notification area.";
+
+const CONTEXT_PLACE: &str =
+    "Windows opens no `contextPopover` on a text field, which has a menu of its own, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area. Put it on the element around the field or the outer `text`.";
+
 const TARGET: &str =
     "On Windows, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on the menu of an icon in the notification area.";
 
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const PART_OF_SOURCE: &str =
-    "Windows opens a popover beside the whole element that `source` names. Remove `sourceRect`, `selectionStart` and `selectionEnd`, or put the `id` on a smaller element.";
+pub(super) const RANGE_OF_SOURCE: &str =
+    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
 
 pub(super) const TOGGLE: &str =
-    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a `dialog`, a hint and the menu of a status icon.";
+    "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";
 
 const SUBMENU: &str =
     "On Windows, a submenu needs a button without a `press` in a page menu. Give its `popovertarget` the literal id of another `role=\"menu\"` popover. Keep the menu of a status icon flat.";

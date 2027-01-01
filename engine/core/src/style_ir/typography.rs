@@ -284,32 +284,15 @@ impl ComputedStyle {
         }
     }
 
-    /// Content height in layout units for fitting before the parent sizes the text.
-    pub fn text_fit_height(&self) -> Option<i32> {
-        if self.height != V::Auto {
-            return None;
-        }
+    /// The positive minimum height in layout units and whether it includes the edges.
+    /// Only layout knows the containing width for percentage padding.
+    pub fn text_fit_minimum(&self) -> Option<(i32, bool)> {
         let minimum = self.limits[0][1];
-        if !matches!(minimum, V::Length(_) | V::Points(_)) {
+        if self.height != V::Auto || !minimum.is_pixels() || self.white_space() == 1 {
             return None;
         }
-        let mut height = minimum.length(0).ok()??;
-        if height <= 0 {
-            return None;
-        }
-        if self.border_box {
-            let border = self.layout_border();
-            let uniform = self.border.length(0).ok()??;
-            for side in [0, 2] {
-                let padding = self.padding[side].length(0).ok()??;
-                let edge = crate::layout_seam::point_units(border[side]).ok()?;
-                height = height
-                    .saturating_sub(padding)
-                    .saturating_sub(uniform)
-                    .saturating_sub(edge);
-            }
-        }
-        Some(height.max(0))
+        let height = minimum.length(0).ok()??;
+        (height > 0).then_some((height, self.border_box))
     }
 
     /// Whether both styles measure a text of the same font alike.
@@ -318,12 +301,21 @@ impl ComputedStyle {
             && self.text_fit() == other.text_fit()
             // Two line heights that agree at the authored size can differ at a smaller one.
             && (self.text_fit().is_none()
-                || self.text.start == other.text.start && self.text_fit_height() == other.text_fit_height())
+                || self.text.start == other.text.start && self.text_fit_minimum() == other.text_fit_minimum())
     }
 
     #[cfg(exact_typography)]
     pub(crate) fn effective_decoration(&self) -> u8 {
         self.text_decoration_line() | self.text_keyword(ANCESTOR_DECORATION)
+    }
+
+    /// Two platform names can have the same fallback pair.
+    #[cfg(exact_decoration_ink)]
+    pub(crate) fn line_ink_changed(&self, old: &Self) -> bool {
+        LINE_INKS
+            .into_iter()
+            .chain([LINE_OFFSET])
+            .any(|key| self.extension(key) != old.extension(key))
     }
 
     /// The light and dark colour of the underline and of the line through the text, where the box
@@ -332,6 +324,20 @@ impl ComputedStyle {
         #[cfg(exact_decoration_ink)]
         return LINE_INKS.map(|line| match self.extension(line) {
             Some(V::ColorPair(ink)) => Some(ink),
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            Some(V::PlatformColor(_, ink)) => Some(ink),
+            _ => None,
+        });
+        #[cfg(not(exact_decoration_ink))]
+        [None; 2]
+    }
+
+    /// Platform names follow the declaring box just as the fallback pairs do.
+    #[cfg(exact_platform_paint)]
+    pub fn platform_lines(&self) -> [Option<u16>; 2] {
+        #[cfg(exact_decoration_ink)]
+        return LINE_INKS.map(|line| match self.extension(line) {
+            Some(V::PlatformColor(key, _)) => Some(key),
             _ => None,
         });
         #[cfg(not(exact_decoration_ink))]

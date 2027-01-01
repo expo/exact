@@ -916,6 +916,37 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To provide several related values under one name, put them in a record. Each component reads the fields it needs:
+
+```contract
+type Colors = { text: string, accent: string }
+type Theme = { colors: Colors, gap: number }
+
+component App:
+  state dark = false
+  view:
+    Themed(dark=dark)
+
+component Themed(dark: bool):
+  provide:
+    theme = Theme(
+      colors=Colors(text=(dark ? "#ffffff" : "#111111"), accent="#0a84ff"),
+      gap=(dark ? 12 : 8)
+    )
+  view:
+    column:
+      Label(text="First")
+      Label(text="Second")
+
+component Label(text: string):
+  inject:
+    theme: Theme
+  view:
+    text(text, color=theme.colors.text, padding=theme.gap)
+```
+
+The compiler keeps one copy of the record for all the components that read it, so this takes about as much memory as providing each value by itself.
+
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
@@ -965,7 +996,7 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
 
-A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
 For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
 
@@ -1027,8 +1058,10 @@ The list needs `listStyle="none"` and an `estimated-item-height`, and the compon
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
-- The row is itself a component with state. Put a `column` around it.
-- The row holds a component with state that is written only once in the app.
+
+When the list always draws the loop in one place, a component with local state can be the row itself or appear just once inside the loop. The compiler expands that component in the loop so the list can measure its rows. The feeds still share their body.
+
+If two arms each draw `children` in a virtualized list, the feeds keep separate copies. Set `EXACT_FRAMING_CENSUS=1` when you build to see the component name and the reason `virtual-list-children-in-multiple-places`.
 
 ### Let a disclosure decide when to show its body
 
@@ -1219,7 +1252,8 @@ A router is a value. An action moves to another screen by assigning a new router
 | --- | --- |
 | `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
 | `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
-| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, the location must match the root route. |
+| `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. Another query value [keeps the visit](navigation.md#change-a-filter-or-section). At the root, stay on the same route or switch between the tab and its [declared peers](navigation.md#change-a-filter-or-section). |
+| `replaceCovered(nav, visit, location)` | Changes the screen whose visit ID is `visit` while other screens cover it. See [Replace a screen under the current one](navigation.md#replace-a-screen-under-the-current-one). |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. Without tabs, the first of them is the first route in the table. For a sign-in or sign-out only: it also clears every [`restore` state](data.md#keep-a-value-with-its-window). |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
@@ -1774,13 +1808,16 @@ component App:
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Ask once for each picture.** A web, Linux or Windows app can keep its pictures, so that a row that scrolls back, a restart and a new token need no request. Add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Ask once for each picture.** An app on the web, Android, iOS, macOS, Linux or Windows can keep its pictures, so that a row that scrolls back, a restart and a new token need no request. Add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
   "app": { "id": "org.example.photos", "name": "Photos" },
   "host": {
+    "android": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "web": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "ios": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
+    "macos": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
   }
@@ -1791,13 +1828,15 @@ component App:
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
 - Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
+- On Android, pass the token as a parameter. The app stores pictures in its private cache folder. Android can reclaim that space, in which case the app downloads the picture again.
+- On iOS and macOS, use a standalone app with an account partition or without a collection. Its windows share the app's caches directory. Signing out in one window clears the saved pictures for all of them. The system may reclaim this space. Run `exact check ios` or `exact check macos` to check your settings.
 - On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
 - On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
 - On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
 - A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
 - On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
-- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
-- In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check android`, `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
+- On iOS, macOS and Linux, if your app has an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and use the secret named by `auth.secret` in each source, as in `header "Authorization" "Bearer {secret:auth.access_token}"`. The app keeps pictures for the account that signed in. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 
@@ -2395,7 +2434,7 @@ component Note:
 
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
-A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame.
+A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 
 Moving a row or editing a prop preserves a `mount` deadline. Removing the row cancels its timer. In a virtualized list, native hosts discard the timer with the row's state when it leaves the mounted window. Scrolling back starts a fresh timer. On the web, stateful rows keep their state and timers offscreen.
 

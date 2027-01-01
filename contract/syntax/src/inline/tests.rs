@@ -675,7 +675,7 @@ fn shared_prop_reads_preserve_substitution_under_branches_and_binders() {
             .iter()
             .map(|n| {
                 let value = if rng.below(4) == 0 {
-                    Expr::Call("fail".into(), Vec::new(), Span::default())
+                    Expr::Call("fail".into(), Default::default(), Span::default())
                 } else {
                     expr(&mut rng, 2)
                 };
@@ -807,7 +807,7 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
 fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() {
     let span = Span::default();
     let id = |name: &str| Expr::Ident(name.into(), span);
-    let call = |name: &str, args| Expr::Call(name.into(), args, span);
+    let call = |name: &str, args: Vec<Expr>| Expr::Call(name.into(), args.into(), span);
     let expr = Expr::Let {
         name: "pick".into(),
         value: Box::new(Expr::Number(7.0, span)),
@@ -1200,7 +1200,7 @@ component Spinner
     let checked = super::expand(&file).unwrap();
     assert!(checked.decided_arms);
     assert_eq!(spinners(&checked), 4, "the checker sees every arm");
-    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked, true);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         spinners(&pruned),
@@ -1248,9 +1248,9 @@ component Kept(label: string)
     )
     .unwrap();
     let kept = std::collections::BTreeSet::from(["Kept".to_owned()]);
-    let (checked, errors) = super::expand_checked_selective(&file, true, &kept);
+    let (checked, errors) = super::expand_checked_selective(&file, true, &kept, true);
     assert!(errors.is_empty() && checked.decided_arms, "{errors:?}");
-    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked, true);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(pruned.unexpanded, kept);
     let nodes: Vec<_> = crate::Node::walk(&pruned.root.view).collect();
@@ -1300,7 +1300,7 @@ fn a_constant_condition_leaves_only_its_taken_arm() {
         let file = crate::parse(&source).unwrap();
         let checked = super::expand(&file).unwrap();
         assert!(checked.folded_arms, "{source}");
-        let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+        let (pruned, errors) = super::expand_pruned(&file, true, &checked, true);
         assert!(errors.is_empty(), "{errors:?}");
         let nodes: Vec<_> = crate::Node::walk(&pruned.root.view).collect();
         let whens = nodes
@@ -1419,7 +1419,7 @@ type P = {
         let checked = super::expand(&file).unwrap();
         assert_eq!(checked.folded_arms, folds, "{place}");
         let expand = |owning| {
-            let flags = (true, super::Expansion::Pruned { owning });
+            let flags = (true, super::Expansion::Pruned { owning, places: super::Places::Own });
             let (mut pruned, errors) = super::expand_hygienic(&file, flags);
             assert!(errors.is_empty(), "{place}: {errors:?}");
             pruned.owning_arms = false;
@@ -1462,7 +1462,7 @@ component Card(side: Side)
             .collect::<Vec<_>>()
     };
     assert_eq!(arms(&checked), [(1, 1); 4]);
-    let (pruned, errors) = super::expand_pruned(&file, true, &checked);
+    let (pruned, errors) = super::expand_pruned(&file, true, &checked, true);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(arms(&pruned), [(0, 1), (1, 0), (1, 1), (1, 1)]);
 }

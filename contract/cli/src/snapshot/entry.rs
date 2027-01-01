@@ -7,6 +7,7 @@ use crate::{
     CompileError, Manifest,
 };
 use contract_lower::{CaptureSites, Sites};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Binding, Expr, File, Node, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
@@ -768,7 +769,7 @@ fn configuration(
     });
     wrapper.states.push(Binding {
         name: slot.into(),
-        expr: Expr::Call(name.clone(), args, at),
+        expr: Expr::Call(name.clone(), args.into(), at),
         span: at,
     });
     wrapper.provides.push(Binding {
@@ -1017,7 +1018,7 @@ pub(super) fn compile_file(
                 written: true,
             })
             .collect(),
-        children: vec![],
+        children: Nodes::new(),
         span,
     }];
     // A component that injects `snapshot_viewport` reads the family's content
@@ -1257,7 +1258,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 if object.len() != shape.fields.len() {
                     return Err(bad());
                 }
-                Expr::Call(name.clone(), args, span)
+                Expr::Call(name.clone(), args.into(), span)
             }
         },
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {

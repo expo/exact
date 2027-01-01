@@ -47,6 +47,23 @@ extension ExactMacAppDelegate {
       (host.views[id(key)] as! SceneControlView).face!
     }
     var mismatches = [String]()
+    func gradient(_ name: String, _ first: UInt32, _ last: UInt32, radial: Bool = false) {
+      let box = host.views[id(name)]!
+      box.updateLayer()
+      let layer = NativeGradient.current(box)!.layer
+      let context = CGContext(
+        data: nil, width: 120, height: 40, bitsPerComponent: 8, bytesPerRow: 480,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      layer.render(in: context)
+      let pixels = context.data!.assumingMemoryBound(to: UInt32.self)
+      for (x, expected) in [(radial ? 60 : 5, first), (115, last)] {
+        let actual = UInt32(bigEndian: pixels[20 * 120 + x]) >> 8
+        if !near(actual, expected) {
+          mismatches.append("\(name) at \(x) got \(actual), expected \(expected)")
+        }
+      }
+    }
     var appearances: [NSAppearance.Name] = [
       .aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
     ]
@@ -69,6 +86,32 @@ extension ExactMacAppDelegate {
           let dark = macAppearanceIsDark(appearance)
           let teal = rgb(.systemTeal)
           let orange = rgb(.systemOrange)
+          gradient("single", teal, 0xffffff)
+          gradient("double", swap ? orange : teal, swap ? teal : orange)
+          gradient("circle", teal, 0xffffff, radial: true)
+          gradient("pair", teal, orange, radial: true)
+          gradient("flat", orange, orange, radial: true)
+          let accent = host.views[id("accent")]!
+          accent.updateLayer()
+          let colours = NativeGradient.current(accent)!.layer.colors as! [CGColor]
+          for stop in colours {
+            if !near(rgb(NSColor(cgColor: stop)!), rgb(.controlAccentColor)) {
+              mismatches.append("accent fade")
+            }
+          }
+          let under = host.views[id("under")]!
+          let expected = swap ? teal : orange
+          if isMacGlyphTextView(under) {
+            let colours = pixels(under).keys
+            if !colours.contains(where: { near($0, expected) }) {
+              mismatches.append("shaped underline in \(name) got \(colours), expected \(expected)")
+            }
+          } else {
+            let view = under as! SceneTextView
+            let value = view.readerText(view.label!).attribute(
+              .underlineColor, at: 0, effectiveRange: nil)
+            if (value as? NSColor).map(rgb) != expected { mismatches.append("underline") }
+          }
           @MainActor func check(_ label: String, _ view: NSView, _ expected: [UInt32]) {
             let bitmap = pixels(view)
             for colour in expected {
@@ -88,6 +131,7 @@ extension ExactMacAppDelegate {
             mismatches.append("old word background")
           }
           check("wrapped", host.views[id("wrapped")]!, [teal, orange])
+          check("literal", host.views[id("literal")]!, [0xff00ff, 0x00ffff])
           check("stack", face("stack"), [teal, orange])
           check("accent", face("accentTitle"), [rgb(.controlAccentColor)])
           for i in 0..<12 {
@@ -123,10 +167,6 @@ extension ExactMacAppDelegate {
     }
     let words = host.views[id("words")]!
     if isMacGlyphTextView(words) {
-      let literal = pixels(host.views[id("literal")]!)
-      if literal.keys.contains(where: { near($0, 0xff00ff) }) {
-        mismatches.append("unrelated colour enabled a literal word fill")
-      }
       // The selection rectangle includes the advance beyond the ink of the final letter.
       let short = host.views[id("short")]!
       short.updateLayer()

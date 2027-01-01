@@ -105,7 +105,11 @@ pub(super) fn inline_each(
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
-        Gate::Row
+        let tabs = ctx.file.routes.as_ref().is_some_and(|router| {
+            matches!(&list, Expr::Member(base, field, _) if field == "tabs"
+                && matches!(&**base, Expr::Ident(name, _) if name == &router.slot))
+        });
+        Gate::Row { tabs }
     };
     let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
     if receiver {
@@ -122,7 +126,7 @@ pub(super) fn inline_each(
         index,
         list,
         key,
-        body,
+        body: body.into(),
         span: *span,
     };
     local_ids::bind_source(&mut each, source);
@@ -204,7 +208,8 @@ impl Row {
             vec![
                 Expr::Ident(name.into(), span),
                 Expr::Ident(index.clone(), span),
-            ],
+            ]
+            .into(),
             span,
         );
         Expr::Match {
@@ -288,6 +293,26 @@ pub fn or_shared<T, E: Refusal>(
     compile(&shared)
 }
 
+/// Whether a virtualized list takes its rows directly from the caller.
+pub fn draws_window_rows(c: &Component) -> bool {
+    Node::walk(&c.view).any(|node| {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            return false;
+        };
+        tag == "list"
+            && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs
+                .iter()
+                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
+    })
+}
+
 /// Whether [`or_shared`] can compile `file` twice.
 pub fn inlines_shared_calls(file: &File) -> bool {
     !parted_slots(file).is_empty()
@@ -339,7 +364,7 @@ const MAX_COPIES: usize = 4_096;
 pub(super) struct Copies {
     drawn: std::collections::HashSet<(u32, crate::Span)>,
     copies: HashMap<crate::Span, usize>,
-    over: bool,
+    pub(super) over: bool,
 }
 
 impl Copies {
@@ -350,13 +375,32 @@ impl Copies {
 
     /// Count a draw, in the scope of `instance`, of the fill that begins at `span`. Whether
     /// that is one copy too many.
-    pub(super) fn draw(&mut self, instance: u32, span: crate::Span) -> bool {
-        if self.drawn.insert((instance, span)) {
+    pub(super) fn draw(
+        &mut self,
+        instance: u32,
+        span: crate::Span,
+        drawing: &mut [repeats::Drawing],
+    ) -> bool {
+        let first = self.drawn.insert((instance, span));
+        repeats::count(drawing, instance, span, first);
+        if first {
             return false;
         }
         let copies = self.copies.entry(span).or_default();
         *copies += 1;
         *copies >= MAX_COPIES
+    }
+
+    /// Whether these copies reach the limit.
+    pub(super) fn passes(&self, more: &BTreeMap<crate::Span, usize>) -> bool {
+        let so_far = |span| self.copies.get(span).copied().unwrap_or(0);
+        (more.iter()).any(|(span, copies)| so_far(span) + copies >= MAX_COPIES)
+    }
+
+    pub(super) fn add(&mut self, more: &BTreeMap<crate::Span, usize>) {
+        for (&span, copies) in more {
+            *self.copies.entry(span).or_default() += copies;
+        }
     }
 }
 
@@ -386,7 +430,7 @@ impl Ctx<'_> {
         let Some(span) = fill.first().map(Node::span) else {
             return false;
         };
-        let over = self.copies.draw(instance, span);
+        let over = self.copies.draw(instance, span, &mut self.drawing);
         if over {
             self.refuse_copies(span);
         }
@@ -455,9 +499,21 @@ impl Ctx<'_> {
         }
     }
 
+    // A loop supplied to one unconditional window owns the same row state
+    // whether the list around it is expanded or shared.
+    pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
+        self.app_root
+            && matches!(children, [Node::Each { .. }])
+            && !self.parts_fill(name)
+            && self
+                .component_index
+                .get(name)
+                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+    }
+
     // Lift an inlined child's state and mutations under the arms around
     // `children`, where each instance mounts (LLP 1191 S4b).
-    pub(super) fn lifts_state(&self, children: &[Node]) -> bool {
+    pub(super) fn lifts_state(&self, children: &[Node], rows: bool) -> bool {
         if children.is_empty() {
             return false;
         }
@@ -479,7 +535,7 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty()
+                            if !c.states.is_empty() && !rows
                                 || !c.mutations.is_empty()
                                 || (!c.tasks.is_empty() && keyed_mount(self))
                             {
@@ -507,11 +563,34 @@ pub(super) enum Gate {
     Shown(Expr),
     Option,
     Keyed,
-    Row,
+    Row {
+        tabs: bool,
+    },
     Panel,
     /// One visit in an `outlet`.
     Visit,
     Local,
+}
+
+pub(super) fn check_reports(c: &Component, ctx: &mut Ctx<'_>) {
+    // A tab panel keeps its own stack even while another tab is selected.
+    // A virtualized panel has one child, the loop over its data rows.
+    let row = ctx.virtual_panel
+        || ctx.gates.iter().enumerate().any(|(i, gate)| match gate {
+            Gate::Row { tabs } => !tabs || !matches!(ctx.gates.get(i + 1), Some(Gate::Panel)),
+            _ => false,
+        });
+    if row {
+        for slot in &c.states {
+            if let Some(key) = slot.name.strip_prefix("@report:") {
+                ctx.refuse(
+                    "syntax-expected-section",
+                    format!("Cannot report `{key}` from a for row. Report `items.some(…)` from the enclosing component."),
+                    slot.span,
+                );
+            }
+        }
+    }
 }
 
 /// Requests retain their separate placement rules for repeated calls.
@@ -520,7 +599,7 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx.gates.iter().any(|g| {
             matches!(
                 g,
-                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
             )
         })
 }
@@ -530,7 +609,9 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
     let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
     let inside = &ctx.gates[visit.unwrap_or(0)..];
-    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+    inside
+        .iter()
+        .any(|g| matches!(g, Gate::Row { .. } | Gate::Visit))
         && !inside
             .iter()
             .any(|g| matches!(g, Gate::Local | Gate::Panel))
@@ -886,7 +967,7 @@ pub(super) fn lift_tasks(
             false => ctx
                 .gates
                 .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local)),
+                .any(|g| matches!(g, Gate::Row { .. } | Gate::Local)),
         };
         let frame = if screen {
             let mut remedy = String::new();

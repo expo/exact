@@ -26,6 +26,7 @@ use package::recommends;
 use package::{debian, debian_dependencies};
 use serde_json::json;
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
@@ -78,6 +79,11 @@ fn sounds(plan: &exact_plan::Plan) -> Option<Part> {
     api::sounds::used(plan).then_some((api::sounds::PART, api::sounds::REPAIR))
 }
 
+fn pulls(plan: &exact_plan::Plan) -> Option<Part> {
+    let pulls = exact_core_link::plan_uses_refresh(plan);
+    pulls.then_some((api::REFRESH, api::REFRESH_REPAIR))
+}
+
 /// The program that an app is copied from, its protocol, and the optional parts that the app
 /// needs. An app with signed updates opens in the update presenter.
 fn presenter(
@@ -89,6 +95,7 @@ fn presenter(
         let runner = api::Provider::Live.runner();
         let protocol = api::delivery::package::protocol();
         let needs = player(plan).into_iter().chain(ranges(app, plan));
+        let needs = needs.chain(pulls(plan));
         return (runner, protocol, needs.collect());
     }
     let provider = app.provider(plan);
@@ -127,6 +134,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(sidebar)
         .chain(links)
         .chain(turns)
+        .chain(pulls(plan))
         .chain(player(plan))
         .chain(sounds(plan))
         .chain(streams)
@@ -618,7 +626,7 @@ pub(super) fn compile_script_with_direct(
         return Err("Linux app.ts needs declared app sources".into());
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
-    map.declare_stream_reads(plan, &mut declarations);
+    map.declare_stream_reads(plan, &mut declarations, false);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),
@@ -642,17 +650,28 @@ fn compile(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let (app, plan, extras) = compiled(root, dev, release)?;
+    compile_in(&mut contract::CompileSession::new(), root, dev, release)
+}
+
+/// As [`compile`], in a session that lasts from one save to the next.
+fn compile_in(
+    session: &mut contract::CompileSession,
+    root: &Path,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
+    let (app, plan, extras) = compiled(session, root, dev, release)?;
     draws(root, &app)?;
     Ok((app, plan, extras))
 }
 
 fn compiled(
+    session: &mut contract::CompileSession,
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, exact_plan::Plan, Extras), String> {
-    let compiled = contract::CompileSession::new()
+    let compiled = session
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     match compiled {
@@ -743,6 +762,7 @@ fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
     submits
         || api::keeps_pictures(app)
         || plan.root_settings_required()
+        || plan.has_kept_mutations()
         || (app.app_code.is_some() && plan.router.is_some())
 }
 
@@ -1215,8 +1235,9 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     }
     platform()?;
     let root = &r.cwd;
+    let session = RefCell::new(contract::CompileSession::new());
     let build = || {
-        let (app, plan, mut extras) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile_in(&mut session.borrow_mut(), root, true, None)?;
         for why in app.images.photos.left_out() {
             eprintln!("exact dev (linux): {why}");
         }

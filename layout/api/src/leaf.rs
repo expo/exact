@@ -295,12 +295,12 @@ pub(crate) fn answer_inline(
 fn read_memoized_miss(
     source: Option<&dyn MeasureLeaf>,
     ctx: &StepContext<'_>,
-    env: EnvRevision,
-    epoch: Epoch,
+    (env, epoch): (EnvRevision, Epoch),
     known: [Option<U>; 2],
+    block_edges: U,
     memos: &mut Pages<LeafMemo>,
 ) -> Result<LeafMetrics, LayoutRefusal> {
-    let m = read(source, ctx, known)?;
+    let m = read(source, ctx, known, block_edges)?;
     let is_answer = m.cacheable(known[0]) && m.baseline != Some(Baselines::UNREAD);
     if let Some(source) = source.filter(|_| is_answer) {
         let inv = known[0].and_then(|_| invariant_from(source, ctx.tree, ctx.node, m.widest_line));
@@ -354,33 +354,7 @@ pub fn measure_leaf_cached(
             return Some((width, width, height, Some(Baselines::UNREAD)));
         }
     }
-    let epoch = tree.epoch(node);
-    let memo = leaf_memos.current(node, epoch, env);
-    let empty = memo.last_w == NO_LEAF_UNIT && memo.max_w == NO_LEAF_UNIT;
-    let mut hit = (!empty).then(|| lookup_memo(memo, Some(src), known, false));
-    if matches!(hit, Some(None)) && had_one_line(memo) && src.is_one_line_wherever_it_fits() {
-        // Its line then answers for each width that it fits (LLP 1186, "Few questions").
-        if let Some(text) = unwrapped(src).ok()? {
-            record_unwrapped(tree, node, src, text, memo);
-            hit = Some(lookup_memo(memo, Some(src), known, false));
-        }
-    }
-    let measure = || {
-        let mut m = src.measure(known).ok()?;
-        if m.compresses {
-            m.compress(tree, node);
-        }
-        let m = Some(m).filter(|m| m.cacheable(known[0]))?;
-        let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));
-        debug_assert!(keeps_natural_height(tree.style(node), src, known, &m));
-        record_memo(memo, known, &m, inv);
-        Some(m)
-    };
-    let m = hit.flatten().or_else(measure)?;
-    if m.overflows() && shows_overflow(src, tree, node) {
-        memo.reaches = true;
-        leaf_memos.reaches |= reach_bit(node);
-    }
+    let m = ask_memoized(tree, (node, tree.epoch(node)), src, env, known, leaf_memos)?;
     Some((
         known[0].unwrap_or(m.contributions[0].min_content),
         known[0].unwrap_or(m.contributions[0].max_content),
@@ -585,9 +559,9 @@ impl LeafConstraints {
 fn read_memoized(
     source: Option<&dyn MeasureLeaf>,
     ctx: &StepContext<'_>,
-    env: EnvRevision,
-    epoch: Epoch,
+    (env, epoch): (EnvRevision, Epoch),
     known: [Option<U>; 2],
+    block_edges: U,
     allow_definite_reuse: bool,
     memos: Option<&mut Pages<LeafMemo>>,
 ) -> Result<LeafMetrics, LayoutRefusal> {
@@ -597,7 +571,7 @@ fn read_memoized(
         && source.is_some_and(|s| s.natural_block_is_final())
         && contained_object(style).is_none();
     let Some(memos) = memos.filter(|_| can_memo) else {
-        return read(source, ctx, known);
+        return read(source, ctx, known, block_edges);
     };
     if let Some(hit) = memos
         .get(&ctx.node)
@@ -606,7 +580,7 @@ fn read_memoized(
     {
         return Ok(hit);
     }
-    read_memoized_miss(source, ctx, env, epoch, known, memos)
+    read_memoized_miss(source, ctx, (env, epoch), known, block_edges, memos)
 }
 
 #[cold]
@@ -639,6 +613,7 @@ fn read(
     source: Option<&dyn MeasureLeaf>,
     ctx: &StepContext<'_>,
     known: [Option<U>; 2],
+    _block_edges: U,
 ) -> Result<LeafMetrics, LayoutRefusal> {
     let style = ctx.tree.style(ctx.node);
     if let LeafSizing::Block { em } = style.leaf_sizing {
@@ -658,10 +633,12 @@ fn read(
         .transpose()
         .map_err(LayoutRefusal::Leaf)?;
     let known = contained.map_or(known, |object| object.size.map(Some));
-    let mut answer = source
-        .ok_or(LeafFailure::Unavailable)
-        .and_then(|source| source.measure(known))
-        .map_err(LayoutRefusal::Leaf)?;
+    let source = source.ok_or(LayoutRefusal::Leaf(LeafFailure::Unavailable))?;
+    #[cfg(exact_text_fit)]
+    let measured = source.measure_with_edges(known, _block_edges);
+    #[cfg(not(exact_text_fit))]
+    let measured = source.measure(known);
+    let mut answer = measured.map_err(LayoutRefusal::Leaf)?;
     if answer.compresses {
         answer.compress(ctx.tree, ctx.node);
     }
@@ -805,9 +782,9 @@ fn answer(
         read_memoized(
             source,
             ctx,
-            space.env,
-            epoch,
+            (space.env, epoch),
             constraints,
+            edges[1],
             allow_definite_reuse,
             memos.as_deref_mut(),
         )
@@ -937,6 +914,7 @@ fn answer_complex(
 ) -> Result<FrameAnswer, LayoutRefusal> {
     let calc = ctx.tree.calc_table();
     let replaced = style.leaf_sizing.is_replaced();
+    let measure = |known| read(source, ctx, known, edges[1]);
     let clamp_bounds = |a: usize, min: [U; 2], max: [U; 2], v: U| v.min(max[a]).max(min[a]);
     let available_inline = space.inline_offer().map(|v| (v - edges[0]).max(ZERO));
     let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
@@ -1121,7 +1099,7 @@ fn answer_complex(
             grows[0] = style.automatic_content_minimum(0);
         }
         let content = if size[0].is_none() || grows[0] {
-            read(source, ctx, [None; 2])?.contributions[0]
+            measure([None; 2])?.contributions[0]
         } else {
             answer.contributions[0]
         };
@@ -1149,7 +1127,7 @@ fn answer_complex(
             }
             _ => least,
         };
-        let mut measured = read(source, ctx, [Some(width), None])?;
+        let mut measured = measure([Some(width), None])?;
         let transferred = transfer(0, width)?;
         let limited = space.fit_ratio_block(style, size[1], [min[1], max[1]], || Some(transferred));
         let height = match limited.or(size[1]) {
@@ -1164,7 +1142,7 @@ fn answer_complex(
             }
         };
         if measured.size != [width, height] {
-            measured = read(source, ctx, [Some(width), Some(height)])?;
+            measured = measure([Some(width), Some(height)])?;
         }
         return Ok(leaf_fragment(
             ctx,
@@ -1257,7 +1235,7 @@ fn answer_complex(
         if let Some(axis) = (0..2).find(|&a| used[a] != measured_at[a]) {
             let mut constrained = known;
             constrained[axis] = Some(used[axis]);
-            measured = read(source, ctx, constrained)?;
+            measured = measure(constrained)?;
             let mut revised = offered(&measured);
             revised[axis] = used[axis];
             size = size_for(revised[0], revised[1])?;
@@ -1265,7 +1243,7 @@ fn answer_complex(
     }
     let final_known = [0, 1].map(|a| Some(size[a] - edges[a]));
     if final_known.map(Option::unwrap) != measured.size {
-        measured = read(source, ctx, final_known)?;
+        measured = measure(final_known)?;
     }
     Ok(leaf_fragment(
         ctx, space, style, padding, size, &measured, known[1],

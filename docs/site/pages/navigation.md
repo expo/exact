@@ -476,7 +476,7 @@ The system's colour stays in these cases:
 
 On Android, the system navigation buttons can have a different colour from the status icons. For a dark game, put `-exact-navigation-bar-style="light-content"` on the full-screen element. Use `"dark-content"` over a light surface or `"auto"` to follow the element’s colour scheme. You can bind the value to state. If you omit it, the buttons follow the system theme. Set `status-bar-style` separately for the clock and battery.
 
-On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
+On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. With either `auto` or `clear`, a sheet with `head title="Notes"` shows “Notes” in its own title bar and leaves the window below it titled as before. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
 
 If the Mac window opens with `host.macos.window.hiddenTitle: true`, put `navigationBar="clear"` on the detail page and a heading such as `h2 "Book"` in its `header`. The title appears in the same toolbar, at the same height. It follows the heading unless `head` supplies a title. A wordmark or a tab list keeps the title position. Back restores the previous page’s wordmark or hidden title.
 
@@ -719,6 +719,83 @@ On the web, neither adds an entry to the browser's history, and nor does `reset`
 
 Neither step tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
 
+### Replace a screen under the current one
+
+A draft can finish saving while another screen covers it. `replaceCovered(nav, visit, location)` changes the draft's screen where it is in the stack, so a swipe back shows the saved document from its start. Take the visit's ID, `top(nav).id`, when the save starts:
+
+```contract
+routes nav:
+  inbox "/" Inbox
+  draft "/draft" Draft
+  document "/documents/:id" Document
+  contact "/contact" Contact
+
+type Saved = { id: string }
+
+source upload(text: string) -> Saved:
+  url "https://mail.example/documents"
+  method "POST"
+  body json
+
+component App:
+  state draftVisit = -1
+  mutation saved as shape Saved
+    then showSaved
+  action save(text: string):
+    draftVisit = top(nav).id
+    send saved = upload(text)
+  action showSaved(reply: Saved):
+    nav = replaceCovered(nav, draftVisit, path("document", reply.id))
+  action follow(url: string):
+    nav = go(nav, url)
+  provide:
+    save = save
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" position="relative":
+      outlet
+
+component Inbox:
+  view:
+    column position="absolute" inset=0:
+      h1 "Inbox"
+      link "New draft" href=path("draft")
+
+component Draft:
+  inject:
+    save: action(string)
+  state text = ""
+  view:
+    column position="absolute" inset=0:
+      h1 "Draft"
+      input bind=text aria-label="Message"
+      button "Save" press=save(text)
+      link "Contact" href=path("contact")
+
+component Document(id: string):
+  view:
+    column position="absolute" inset=0:
+      h1 `Document ${id}`
+
+component Contact:
+  state note = ""
+  view:
+    column position="absolute" inset=0:
+      h1 "Contact"
+      input bind=note aria-label="Note"
+```
+
+The contact stays on screen with its note and its scroll position. The document gets the visit ID that `replace` would give it: another route, path parameter or `identity` query is a new visit.
+
+Only a visit under the top of the selected stack changes. Otherwise the router stays as it is:
+
+- The person went back from the draft. A later visit to `/draft` has another ID, so a late reply leaves it alone.
+- The draft is on top. Use `replace` for that case, as in `nav = top(nav).id == draftVisit ? replace(nav, url) : replaceCovered(nav, draftVisit, url)`.
+- The draft is in the stack of another tab.
+
+As with `replace`, a location that no route matches is refused, and the first screen of a stack keeps its route or changes to a [peer](#change-a-filter-or-section) of its tab.
+
+On the web, the browser's history keeps the draft's address until the person goes back to it. The page then shows the document and puts its address in place of the old one.
+
 ### Change a filter or section
 
 A filter or a segmented control can keep its choice in the page's query. `replace` then changes the address without adding a page. Here the text in the search field stays when the reader switches sections:
@@ -763,6 +840,18 @@ From `/book/7?section=overview`, `replace` does this:
 | `/book/8?section=overview` | Either | New |
 
 The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
+
+For filters with separate paths, mark each alternative root of a tab with `peer`. Give it a literal path and put it directly under the tab.
+
+```text
+routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer
+    following "/feed/following" peer
+```
+
+In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it. A peer cannot be a `split` itself, but a route under it can.
 
 ## Tabs
 
@@ -1217,7 +1306,7 @@ component Article:
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. If your app calls `hidePane` or `showPane`, it must save that choice itself to keep it across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
-- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. `exact check ios` refuses them in an app that uses a collection, draws a canvas from its `data/` crate or declares `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).

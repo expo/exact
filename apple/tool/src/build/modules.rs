@@ -36,7 +36,7 @@ pub use world::{
     check_worlds, default_world, link_swift_product, world_session_header, world_surface_selector,
     world_table_name,
 };
-pub use world_target::build_target_world_archive_with_options;
+pub use world_target::{build_macos_world_archive, build_target_world_archive_with_options};
 pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
@@ -131,7 +131,7 @@ pub(crate) mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
-pub use publication::{build_app_with_launch_audit, outcome, worlds};
+pub use publication::{build_app_with_launch_audit, origin_development_sites, outcome, worlds};
 use publication::{launch_link, write_pretty};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;

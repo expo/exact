@@ -21,7 +21,7 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.contract"), contract).unwrap();
     if matches!(
         case,
-        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title"
+        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title" | "AutoTitle"
     ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
@@ -30,7 +30,7 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
-    if case == "Title" {
+    if matches!(case, "Title" | "AutoTitle") {
         fs::write(dir.join("assets/broken.png"), b"invalid").unwrap();
     }
     if case == "SharedPhoto" {
@@ -286,4 +286,26 @@ fn choice_keys_on_appkit() {
             include_str!("ChoiceKeysWindow.swift"),
         );
     }
+}
+
+#[test]
+#[ignore = "sends mouse events through an AppKit window"]
+fn three_listeners_hear_the_down_before_the_button() {
+    exercise_list_fixture(
+        false,
+        "DownCapture",
+        include_str!("../../../../apple/tool/tests/gestures/down-capture/app.contract"),
+        include_str!("DownCaptureWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "clicks a text label and controls after a field loses focus"]
+fn capture_in_a_window() {
+    exercise_list_fixture(
+        false,
+        "Capture",
+        include_str!("Capture.contract"),
+        include_str!("CaptureWindow.swift"),
+    );
 }
