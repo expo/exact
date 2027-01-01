@@ -599,6 +599,22 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
+An action can pass a complete SVG path to an image through state. Put `work.svg` in `assets/`. Choosing **Work** replaces the star above the button with the account mark. The Apple build prepares the picture even when the only place you write the path is the call to `pick`.
+
+```contract
+component App:
+  state picked = "symbol:star"
+  action pick(path: string):
+    picked = path
+  view:
+    column:
+      image picked width=20 height=20 alt="Selected account"
+      button "Choose account" popovertarget="accounts" aria-haspopup="menu"
+      column id="accounts" popover="auto" role="menu":
+        button press=pick("assets/work.svg") popovertarget="accounts" popovertargetaction="hide":
+          text "Work"
+```
+
 Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
 
 Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.
@@ -670,8 +686,8 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on `row`, `column`, `box` and `link` elements and on [tabs](#open-a-menu-from-a-tab). On iOS and macOS, a [list with `bind`](#long-and-grouped-lists) can name the menu without a `contextmenu` action when a button in the menu takes a `ListActionEvent`: that button acts on the selected rows, or on the pressed row alone if it is not selected. On macOS a Control-click opens it as a right click does. On Linux a held finger, the Menu key and Shift+F10 open it too. The keys open it for the element that has the keyboard focus or the closest one around it. On Windows, [draw the menu yourself](#open-a-menu-at-the-pointer).
-- A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux, Windows and Android draw it on elements, and iOS draws it on `row`, `column`, `box` and `link` elements and on [tabs](#open-a-menu-from-a-tab). On iOS and macOS, a [list with `bind`](#long-and-grouped-lists) can name the menu without a `contextmenu` action when a button in the menu takes a `ListActionEvent`: that button acts on the selected rows, or on the pressed row alone if it is not selected. On macOS a Control-click opens it as a right click does. On Linux and Windows a held finger, the Menu key and Shift+F10 open it too. The keys open it for the element that has the keyboard focus or the closest one around it.
+- A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS, Linux and Windows a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
 ### Preview a link above its iOS menu
@@ -717,7 +733,7 @@ component WordPreview:
 - Open the menu only from routed `link` elements in the page that have `contextmenu` and `contextPopover`. `exact check ios` refuses the preview if a button also opens the menu.
 - Give the preview button a `press` action and no `popovertarget`. The menu also needs at least one ordinary row, such as **Open** here.
 - Put only text in the preview, directly or in boxes and components. It appears in the system's body font without your styles. Move other actions into ordinary rows.
-- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web and Linux refuse `contextPreview`, and macOS and Android accept it but show no preview. Windows refuses `contextPopover` itself.
+- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web, Linux and Windows refuse `contextPreview`, and macOS and Android accept it but show no preview.
 - iOS refuses a preview button under an `if` that reads the app's state.
 
 ### Open a menu from a tab
@@ -951,7 +967,7 @@ On iOS, a long press on selectable text opens the text selection menu. Keep `use
 
 On Android, a long press runs the closest `contextmenu` action, with the same numbers as on iOS, and opens the closest menu at the finger. It does not press a button under the finger. A scroll that begins first ends it. A right click does the same without the wait. Selectable text and an element with a `long-press(…)` gesture keep their own long press, and there only a right click opens the menu. TalkBack offers the long press under **Actions**, with the menu's `aria-label` as its name. A menu opened from TalkBack stands at the middle of the element. The Menu key and Shift+F10 open nothing, because buttons and rows cannot hold the keyboard focus on Android.
 
-On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. `exact check windows` refuses `contextPopover`.
+On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action and open the closest menu that `contextPopover` names. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. [Open a menu from a button](platforms/windows.md#open-a-menu-from-a-button) also shows a menu that opens with a right click.
 
 ### Open a menu at the pointer
 
@@ -3053,7 +3069,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Refused | Refused | Refused | Refused |
+| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
@@ -3361,7 +3377,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
-On the web, use `pointerdowncapture` to hear a press before the controls inside a container. The browser visits the outermost listener first, even when the pressed button is disabled. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
+On the web, iOS, macOS and Android, use `pointerdowncapture` to hear a press before the controls inside a container. The outermost listener hears it first, even when the pressed button is disabled. Each listener gets the same target and pointer ID. Its offsets start at its own padding edge. After a scroll, the target is the child under the pointer in the visible part of the list. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
 
 ```contract
 component App:
@@ -3376,9 +3392,9 @@ component App:
       text log
 ```
 
-In `heard`, call `stopPropagation()` to keep the child from hearing the down. To cancel the browser’s default action and still let the child hear the down, call `preventDefault()` instead. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
+In `heard`, call `stopPropagation()` to skip the remaining capture listeners and the child’s `pointerdown`. Calling `preventDefault()` cancels the browser’s default action and lets the down continue. Native hosts have no browser default to cancel. Neither call cancels a later `press`. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Windows, Android and Linux, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS and Android, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, and on Linux and Windows, only the innermost element with a pointer handler hears the down.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
@@ -3473,7 +3489,7 @@ As on the web, a `pan` or a `gesture` shares the finger with the elements in it:
 
 An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events on iOS or Android, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
 
-On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative.
+On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
 
 On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
 
