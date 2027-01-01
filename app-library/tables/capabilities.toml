@@ -4123,16 +4123,6 @@ web = { status = "refused", sentence = "A browser page cannot start a local proc
 linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
 windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
 
-[capability.cells.alien]
-hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
-macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
-ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
-watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
-android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
-web = { status = "refused", sentence = "A browser page cannot start a local process." }
-linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
-windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
-
 [[capability]]
 id = "platform"
 name = "Platform handles on the main thread"

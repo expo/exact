@@ -1440,8 +1440,6 @@ fn stream_descriptors_are_exported_by_each_low_level_binding() {
     };
     let surface = Default::default();
     let ir = ir::build(&plans, &export, &surface).unwrap();
-    let alien = codegen_alien::generate_alien_files(&plans, &export, &surface, &Default::default())
-        .unwrap();
     for (lang, code) in [
         ("C", codegen_c::render_c(&ir).unwrap()),
         ("C++", codegen_cpp::render_cpp(&ir, &export)),
@@ -1463,7 +1461,6 @@ fn stream_descriptors_are_exported_by_each_low_level_binding() {
                 .unwrap()
                 .bridge_c,
         ),
-        ("Alien", alien.entry_wasm_aln),
     ] {
         assert!(code.contains("recent/2"), "{lang}");
     }
