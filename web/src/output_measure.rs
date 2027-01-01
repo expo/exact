@@ -38,6 +38,8 @@ pub struct CheckJobs {
     pub limit: Option<std::num::NonZeroUsize>,
     /// Hears the findings as the check comes to them.
     pub listen: Option<crate::Listen>,
+    /// Report progress for this check even when the caller shares a process with other checks.
+    pub progress: bool,
     #[cfg(feature = "worker-counts")]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }

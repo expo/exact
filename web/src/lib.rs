@@ -218,7 +218,7 @@ fn prepare_inner(
     resolve: &mut ResolveInput,
     preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
-    use contract_syntax::progress::phase;
+    use contract_syntax::progress::phase_for;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -1031,21 +1031,16 @@ fn prepare_inner(
             ("assets", collected.fingerprints.len()),
         ]
     });
-    let views = phase("web_views", || {
+    let progress = census.jobs.progress;
+    let views = phase_for(progress, "web_views", || {
         [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
     });
-    let threads = route_documents::threads(
-        &plan,
-        census,
-        &shared,
-        readers.is_empty(),
-        snapshot.is_some(),
-    );
     let alone = route_documents::Alone {
         snapshot: snapshot.as_ref(),
         without_drawing: without_drawing.as_ref(),
         readers: &mut readers,
     };
+    let threads = route_documents::threads(&plan, census, &shared, &alone);
     let projected =
         route_documents::project_first(&shared, &plan, census, threads, alone, &mut out);
     if let Err(error) = projected {
@@ -1130,7 +1125,9 @@ fn prepare_inner(
             ("bytes", files.values().map(Vec::len).sum()),
         ]
     });
-    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
+    let regions = phase_for(progress, "web_regions", || {
+        [("regions", plan.regions.len())]
+    });
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1163,7 +1160,9 @@ fn prepare_inner(
         ]
     });
     let document_count = document_files.len();
-    let documents = phase("web_documents", || [("documents", document_count)]);
+    let documents = phase_for(progress, "web_documents", || {
+        [("documents", document_count)]
+    });
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);

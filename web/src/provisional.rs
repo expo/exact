@@ -15,6 +15,7 @@ pub enum Provisional<'a> {
     Finding(&'a Diagnostic),
     /// The check looks whether this many findings also hold where a constant condition is left out.
     Again(usize),
+    Cleared,
 }
 
 pub type Listen = Arc<dyn Fn(Provisional<'_>) + Send + Sync>;
@@ -23,6 +24,7 @@ pub type Listen = Arc<dyn Fn(Provisional<'_>) + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct Findings {
     listen: Option<Listen>,
+    progress: bool,
     pub(crate) may_retry: bool,
     again: Option<Again>,
     seen: Mutex<Seen>,
@@ -99,6 +101,7 @@ impl Findings {
     pub(crate) fn new(jobs: &crate::CheckJobs, may_retry: bool) -> Self {
         Self {
             listen: jobs.listen.clone(),
+            progress: jobs.progress,
             may_retry,
             ..Self::default()
         }
@@ -235,7 +238,7 @@ impl Findings {
             seen.refused.insert(file.clone(), 1);
         }
         if self.heard() {
-            self.tell(&mut seen, d, Some(url));
+            self.tell(&mut seen, d, Some(url), false);
         }
     }
 
@@ -270,29 +273,33 @@ impl Findings {
             ..Census::default()
         };
         for d in new.diagnostics(plan, map, app) {
-            self.tell(&mut seen, &d, url);
+            self.tell(&mut seen, &d, url, false);
         }
     }
 
     fn heard(&self) -> bool {
-        self.listen.is_some() || contract_syntax::progress::asked()
+        self.listen.is_some() || self.progress || contract_syntax::progress::asked()
     }
 
-    fn tell(&self, seen: &mut Seen, d: &Diagnostic, url: Option<&str>) {
+    fn tell(&self, seen: &mut Seen, d: &Diagnostic, url: Option<&str>, complete: bool) {
         let (file, start) = d.range.as_ref().map_or_else(
             || (d.actual.clone().unwrap_or_default(), usize::MAX),
             |at| (at.file.clone(), at.start),
         );
-        if !seen
-            .places
-            .insert((d.id.clone(), d.message.clone(), file, start))
-        {
+        let key = (d.id.clone(), d.message.clone(), file, start);
+        // Without a range the final result keeps every occurrence. Match the one already
+        // reported, then pass through any others with the same text.
+        if complete && d.range.is_none() {
+            if seen.places.remove(&key) {
+                return;
+            }
+        } else if !seen.places.insert(key) {
             return;
         }
         if let Some(listen) = &self.listen {
             listen(Provisional::Finding(d));
         }
-        if contract_syntax::progress::asked() {
+        if self.progress || contract_syntax::progress::asked() {
             let mut row = serde_json::json!({"finding": d.id, "message": d.message});
             if let Some(actual) = &d.actual {
                 row["actual"] = actual.as_str().into();
@@ -321,7 +328,7 @@ impl Findings {
         if self.again.is_none() && self.heard() {
             let mut seen = self.seen();
             for error in errors {
-                self.tell(&mut seen, error, None);
+                self.tell(&mut seen, error, None, true);
             }
         }
     }
@@ -409,5 +416,84 @@ component App:
         );
         assert!(!census.emitted.contains_key("refused"));
         assert_eq!(sites, [true, true]);
+    }
+
+    #[test]
+    fn selecting_one_data_page_leaves_other_route_guards_intact() {
+        let raw = contract::compile(
+            r#"source count() -> number:
+  url "https://api.example/count"
+routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+component App:
+  resource total = count() as shape number else empty()
+  view:
+    main:
+      if top(nav).name != "home":
+        text `${total}`
+"#,
+        )
+        .unwrap();
+        let plan = Plan::new(&raw);
+        let docs = [
+            ("/".into(), "index.html".into()),
+            ("/shop".into(), "shop/index.html".into()),
+        ];
+        let _ = crate::page_data::Selected::new(&plan, &docs[1..], docs.len());
+        let views = crate::regions::route_views(&plan, &docs);
+        assert_eq!(views[0].route_arm(0), Some(1));
+        assert_eq!(views[1].route_arm(0), Some(0));
+        assert_eq!(
+            plan.facts.publication_work.copied_route_rows.get(),
+            docs.len()
+        );
+    }
+
+    #[test]
+    fn two_errors_without_a_location_keep_their_count() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        let mut findings = Findings::default();
+        findings.listen = Some(Arc::new(move |_| {
+            seen.fetch_add(1, Relaxed);
+        }));
+        let d = Diagnostic::new(exact_diag::ids::CHECK_FINDING, "same text");
+        findings.failed(&d, &("/".into(), "index.html".into()));
+        findings.complete(&[d.clone(), d]);
+        assert_eq!(count.load(Relaxed), 2);
+    }
+
+    #[test]
+    fn a_successful_retry_retires_the_notice() {
+        let (_dir, options) = fixture(
+            r#"component App:
+  view:
+    svg viewBox="0 0 24 24":
+      if true:
+        Dot(size=3)
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle r=size fill=ink
+"#,
+        );
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let heard = events.clone();
+        let jobs = crate::CheckJobs {
+            listen: Some(Arc::new(move |event| {
+                heard.lock().unwrap().push(match event {
+                    Provisional::Finding(_) => "finding",
+                    Provisional::Again(_) => "again",
+                    Provisional::Cleared => "cleared",
+                });
+            })),
+            ..Default::default()
+        };
+        let mut session = contract::CompileSession::new();
+        let errors =
+            crate::check_session_with_jobs(&options.app.join("app.contract"), &mut session, &jobs);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(*events.lock().unwrap(), ["finding", "again", "cleared"]);
     }
 }

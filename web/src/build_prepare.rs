@@ -232,8 +232,8 @@ pub(crate) fn prepare_for(
         let may_retry = full.is_some()
             && (plan.slots.iter().any(|s| s.owner.is_some())
                 || plan.derives.iter().any(|d| d.owner.is_some()));
-        let findings =
-            (may_retry || jobs.listen.is_some()).then(|| Findings::new(&jobs, may_retry));
+        let findings = (may_retry || jobs.progress || jobs.listen.is_some())
+            .then(|| Findings::new(&jobs, may_retry));
         let (checked, first) = check(unpruned, findings);
         if let Err(errors) = checked {
             if !may_retry {
@@ -249,18 +249,22 @@ pub(crate) fn prepare_for(
             }
             let (documents, whole, passed) = first.findings.recheck();
             drop(first);
-            let rechecking = contract_syntax::progress::phase("web_recheck", || {
-                [
-                    ("findings", errors.len()),
-                    ("documents", documents.len()),
-                    ("whole", usize::from(whole)),
-                ]
-            });
+            let rechecking =
+                contract_syntax::progress::phase_for(jobs.progress, "web_recheck", || {
+                    [
+                        ("findings", errors.len()),
+                        ("documents", documents.len()),
+                        ("whole", usize::from(whole)),
+                    ]
+                });
             let again = Findings::again(documents, whole, passed);
             let cleared = check(&lifted, Some(again)).0.is_ok();
             rechecking.end(|| [("cleared", usize::from(cleared))]);
             if !cleared {
                 return Err(errors);
+            }
+            if let Some(listen) = &jobs.listen {
+                listen(Provisional::Cleared);
             }
         }
         *installed = None;
@@ -272,7 +276,7 @@ pub(crate) fn prepare_for(
         }
         publication_memory(source.0.nodes.len(), kept);
     }
-    if !census.unpublished && census.jobs.listen.is_some() {
+    if !census.unpublished && (census.jobs.progress || census.jobs.listen.is_some()) {
         census.findings = std::sync::Arc::new(Findings::new(&census.jobs, false));
     }
     let mut prepared = prepare_plan(
@@ -316,8 +320,9 @@ fn prepare_plan(
     lookup: &mut ResolveInput,
 ) -> Result<Prepared, Vec<Diagnostic>> {
     let check_only = census.check_only;
+    let progress = census.jobs.progress;
     let begin = || {
-        contract_syntax::progress::phase("web_prepare", || {
+        contract_syntax::progress::phase_for(progress, "web_prepare", || {
             [
                 ("nodes", source.0.nodes.len()),
                 ("check_only", usize::from(check_only)),

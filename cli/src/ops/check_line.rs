@@ -3,6 +3,7 @@
 use exact_static_web::{Listen, Provisional};
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(unix)]
@@ -18,18 +19,30 @@ fn columns() -> Option<usize> {
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     // The console owns the handle and writes only this buffer.
     let ok = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_ERROR_HANDLE), &mut info) };
-    (ok != 0).then(|| (info.srWindow.Right - info.srWindow.Left + 1) as usize)
+    if ok == 0 {
+        return None;
+    }
+    console_columns(info.srWindow.Left, info.srWindow.Right)
+}
+
+#[cfg(any(windows, test))]
+fn console_columns(left: i16, right: i16) -> Option<usize> {
+    (right >= left).then(|| (i32::from(right) - i32::from(left) + 1) as usize)
 }
 
 pub(super) fn terminal(
     request: &exact_op::Request,
     interactive: bool,
 ) -> Option<Line<std::io::Stderr>> {
-    if !interactive || request.flag("json") || contract_syntax::progress::asked() {
+    if !interactive
+        || request.flags.get("progress") != Some(&false)
+        || request.flag("json")
+        || contract_syntax::progress::asked()
+    {
         return None;
     }
     let columns = columns().filter(|&n| n > 0).unwrap_or(80);
-    Some(Line::new(std::io::stderr(), (columns - 1).min(78)))
+    (columns > 1).then(|| Line::new(std::io::stderr(), (columns - 1).min(78)))
 }
 
 /// Erases its line when it goes out of scope, before the result is printed.
@@ -44,20 +57,35 @@ struct State<W> {
 
 impl<W: Write> State<W> {
     fn show(&mut self, text: &str) {
-        let mut line: String = text
-            .chars()
-            .take(self.width)
-            .map(|ch| if ch.is_control() { ' ' } else { ch })
-            .collect();
-        while line.width() > self.width {
-            line.pop();
+        let mut line = String::new();
+        let mut remaining = self.width;
+        for cluster in text.graphemes(true) {
+            let shown = if cluster.starts_with(char::is_control) {
+                " "
+            } else {
+                cluster
+            };
+            let Some(rest) = remaining.checked_sub(shown.width()) else {
+                break;
+            };
+            remaining = rest;
+            line.push_str(shown);
         }
-        line.extend(std::iter::repeat_n(' ', self.width - line.width()));
+        line.extend(std::iter::repeat_n(' ', remaining));
         line.insert(0, '\r');
         self.shown = true;
         // A closed terminal does not stop the check.
         let _ = self.out.write_all(line.as_bytes());
         let _ = self.out.flush();
+    }
+
+    fn erase(&mut self) {
+        if self.shown {
+            self.show("");
+            self.shown = false;
+            let _ = write!(self.out, "\r");
+            let _ = self.out.flush();
+        }
     }
 }
 
@@ -82,6 +110,7 @@ impl<W: Write + Send + 'static> Line<W> {
                         .map_or_else(String::new, |at| format!("{}:{} ", at.file, at.line));
                     format!("{} so far: {place}{}", state.findings, d.message)
                 }
+                Provisional::Cleared => return state.erase(),
                 Provisional::Again(findings) => {
                     state.findings = 0;
                     format!("{findings} found. A second check may clear them")
@@ -95,11 +124,7 @@ impl<W: Write + Send + 'static> Line<W> {
 impl<W: Write> Drop for Line<W> {
     fn drop(&mut self) {
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.shown {
-            state.show("");
-            let _ = write!(state.out, "\r");
-            let _ = state.out.flush();
-        }
+        state.erase();
     }
 }
 
@@ -110,11 +135,21 @@ mod tests {
     const WIDTH: usize = 48;
 
     #[test]
-    fn json_keeps_the_terminal_quiet() {
-        let args = ["check", "web", "--json"].map(String::from);
-        let (_, request) =
-            crate::parse::parse(&crate::grammar(), &args, std::path::Path::new(".")).unwrap();
-        assert!(terminal(&request, true).is_none());
+    fn only_an_interactive_check_uses_the_terminal_line() {
+        for args in [
+            ["check", "web", "--json"],
+            ["check", "web", "--progress"],
+            #[cfg(unix)]
+            ["verify", "--target", "web"],
+        ] {
+            let (_, request) = crate::parse::parse(
+                &crate::grammar(),
+                &args.map(String::from),
+                std::path::Path::new("."),
+            )
+            .unwrap();
+            assert!(terminal(&request, true).is_none(), "{args:?}");
+        }
     }
 
     #[derive(Clone, Default)]
@@ -127,11 +162,14 @@ mod tests {
             Ok(())
         }
     }
+
     #[test]
-    fn retry_alone_is_erased() {
+    fn a_cleared_retry_is_erased_immediately() {
         let terminal = Terminal::default();
         let line = Line::new(terminal.clone(), WIDTH);
         line.listen()(Provisional::Again(1));
+        line.listen()(Provisional::Cleared);
+        assert!(terminal.0.lock().unwrap().ends_with(b" \r"));
         drop(line);
         let bytes = terminal.0.lock().unwrap();
         let rows = bytes.split(|b| *b == b'\r').collect::<Vec<_>>();
@@ -186,5 +224,27 @@ mod tests {
             "{rows:?}"
         );
         assert_eq!((rows[3].trim(), rows[4], rows.len()), ("", "", 5));
+    }
+
+    #[test]
+    fn console_columns_are_a_positive_distance() {
+        assert_eq!(console_columns(3, 82), Some(80));
+        assert_eq!(console_columns(5, 3), None);
+        assert_eq!(console_columns(0, i16::MAX), Some(32768));
+    }
+
+    #[test]
+    fn combining_marks_do_not_take_a_column() {
+        let mut state = State {
+            out: Vec::new(),
+            findings: 0,
+            width: 4,
+            shown: false,
+        };
+        state.show("e\u{301}te\u{301}!");
+        assert_eq!(
+            String::from_utf8(state.out).unwrap(),
+            "\re\u{301}te\u{301}!"
+        );
     }
 }

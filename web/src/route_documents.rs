@@ -344,7 +344,8 @@ fn project_each(
     };
     let whole = plan;
     let whole_local_actions = has_local_actions(whole, shared.base_live);
-    let selected = page_data::enabled(whole, shared).then(|| page_data::Selected::new(whole, docs));
+    let selected = page_data::enabled(whole, shared)
+        .then(|| page_data::Selected::new(whole, docs, shared.routes.len()));
     let pages = (selected.iter())
         .flat_map(|selected| selected.pages(whole, shared, census))
         .collect::<Vec<_>>();
@@ -1166,8 +1167,7 @@ pub(crate) fn threads(
     plan: &plan::Plan<'_>,
     census: &census::Census,
     shared: &Shared<'_>,
-    readers_empty: bool,
-    snapshot: bool,
+    alone: &Alone<'_, '_>,
 ) -> usize {
     // The seeds that rebuild routing state count it in the publication's own cells.
     #[cfg(test)]
@@ -1185,8 +1185,8 @@ pub(crate) fn threads(
         || shared.options.development && !census.shares_view()
         || shared.options.fragment.is_some()
         || census.embed.is_some()
-        || snapshot
-        || !readers_empty
+        || alone.snapshot.is_some()
+        || !alone.readers.is_empty()
         || census.edit_scripts.is_some()
         || census.paint.is_some()
         || census.shadow_edit.is_some()

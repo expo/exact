@@ -2324,6 +2324,7 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "unicode-segmentation",
  "unicode-width",
  "url",
  "wat",
