@@ -23,7 +23,12 @@ function room(box,vertical){
 }
 // A vertical choice also depends on width, since it determines where text wraps.
 const vertical=box=>box.getAttribute(name)==='vertical';
-const group=box=>box.getAttribute(name)==='horizontal-group'?box.parentElement?.parentElement:null;
+function group(box){
+  if(box.getAttribute(name)!=='horizontal-group')return null;
+  const control=box.parentElement,parent=control?.parentElement;
+  // The page or module root is outside the authored tree.
+  return !parent||control===root||parent===root||control.matches(apart)?null:parent;
+}
 function around(box){
   if(!box.getClientRects().length)return '';
   const {fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing}=getComputedStyle(box);
@@ -35,7 +40,7 @@ function add(box){
   // Another module on the page has a script and boxes of its own.
   const id=Math.random();
   const rule=sheet.cssRules[sheet.insertRule(`[${settled}="${id}"]{}`,sheet.cssRules.length)];
-  known.set(box,{id,rule,around:''});
+  known.set(box,{id,rule,around:'',group:null});
 }
 function drop(box){
   sheet.deleteRule([...sheet.cssRules].indexOf(known.get(box).rule));
@@ -83,7 +88,7 @@ function show(level){
   const groups=new Map();
   for(const item of level){
     choose(item,0);
-    const parent=group(item.box);
+    const parent=known.get(item.box).group;
     if(!parent)continue;
     if(!groups.has(parent))groups.set(parent,[]);
     groups.get(parent).push(item);
@@ -115,16 +120,17 @@ function show(level){
 function refit(boxes,observing=now=>now()){
   // A resized child can change which version fits a vertical ancestor. Every box that
   // ancestor might reveal has to choose in the same frame.
-  const changed=new Set(boxes);
+  const changed=new Set(boxes),groups=new Set();
   for(const box of boxes)for(let p=box;p;p=p.parentElement){
-    if(!known.has(p))continue;
+    const state=known.get(p);
+    if(!state)continue;
     if(vertical(p))changed.add(p);
-    const parent=group(p);
-    if(parent)changed.add(parent);
+    if(state.group)groups.add(state.group);
   }
   boxes=[...known.keys()].filter(box=>{
     if(!box.isConnected||!box.hasAttribute(name))return false;
-    for(let p=box;p;p=p.parentElement)if(changed.has(p))return true;
+    for(let p=box;p;p=p.parentElement)
+      if(changed.has(p)||groups.size&&groups.has(known.get(p)?.group))return true;
     return false;
   });
   if(!boxes.length)return;
@@ -144,19 +150,30 @@ function observe(){
   else drop(box);
   if(known.size)sizes.observe(document.documentElement);
 }
-function find(){
-  const added=[...root.querySelectorAll(`[${name}]`)].filter(box=>!known.has(box));
-  for(const box of added)add(box);
-  refit(added);
+function find(boxes=new Set()){
+  for(const box of root.querySelectorAll(`[${name}]`))if(!known.has(box)){
+    add(box);
+    boxes.add(box);
+  }
+  // A removed or recycled control leaves its old peers with a different choice.
+  const left=new Set();
+  for(const [box,state] of known){
+    const parent=box.isConnected?group(box):null;
+    if(state.group===parent)continue;
+    if(state.group)left.add(state.group);
+    state.group=parent;
+    boxes.add(box);
+  }
+  if(left.size)for(const [box,state] of known)if(left.has(state.group))boxes.add(box);
+  refit([...boxes]);
 }
 function change(rows){
   const boxes=new Set();
   for(const {type,target} of rows)for(const box of known.keys()){
-    if(box.contains(target)||type==='attributes'&&target.contains(box)&&moved(box)||
-       type==='childList'&&group(box)?.contains(target))boxes.add(box);
+    if(box.contains(target)||type==='attributes'&&target.contains(box)&&moved(box))boxes.add(box);
   }
-  refit([...boxes]);
-  if(rows.some(row=>row.type==='childList'||row.attributeName===name))find();
+  if(rows.some(row=>row.type==='childList'||row.attributeName===name))find(boxes);
+  else refit([...boxes]);
 }
 const all=()=>refit([...known.keys()]);
 // WebKit can resolve ready without sending loadingdone.

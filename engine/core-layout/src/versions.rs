@@ -35,6 +35,13 @@ pub(super) struct Versions {
     of: BTreeMap<SlotId, Version>,
 }
 
+#[derive(Default)]
+struct Group {
+    waits: bool,
+    blocked: BTreeSet<usize>,
+    members: Vec<(SlotId, Vec<(SlotId, NodeKey)>)>,
+}
+
 /// Where the contents of each box that chooses are, their right end, and the widths of its versions.
 pub(super) type Places = BTreeMap<SlotId, ([i32; 3], Vec<LayoutUnit>)>;
 
@@ -322,11 +329,18 @@ impl CoreLayoutDriver {
         // Finish each group before an enclosing version reads its height.
         let boxes = self.choosing();
         for level in boxes.chunk_by(|a, b| a.0 == b.0).rev() {
-            let mut groups = BTreeMap::new();
+            let mut groups = BTreeMap::<_, Group>::new();
             for &(_, owner, key) in level.iter().rev() {
-                if !matches!(self.nodes.find(&slot_key(owner)), Some(meta) if meta.participates) {
+                let Some(meta) = self.nodes.find(&slot_key(owner)).filter(|m| m.participates)
+                else {
                     continue;
-                }
+                };
+                let group = if meta.style.fits_group() {
+                    self.parent_of(owner)
+                        .and_then(|control| self.parent_of(control))
+                } else {
+                    None
+                };
                 let versions = self.versions_of(key);
                 let last = versions.len().saturating_sub(1);
                 let [width, height] = self.content_room(key).unwrap_or_default();
@@ -350,42 +364,37 @@ impl CoreLayoutDriver {
                         self.versions_mut().of.insert(id, version);
                     }
                 }
-                if waits && !settle {
-                    continue;
-                }
-                let natural = versions.first().and_then(|v| self.width_of(v.0));
-                if self.versions().and_then(|s| s.boxes.get(&owner)) != Some(&natural) {
-                    self.versions_mut().boxes.insert(owner, natural);
-                    self.restyle_slot(owner)?;
-                    self.measure_around(owner, &mut outdated);
-                    changed = true;
-                    waits = true;
+                if !waits || settle {
+                    let natural = versions.first().and_then(|v| self.width_of(v.0));
+                    if self.versions().and_then(|s| s.boxes.get(&owner)) != Some(&natural) {
+                        self.versions_mut().boxes.insert(owner, natural);
+                        self.restyle_slot(owner)?;
+                        self.measure_around(owner, &mut outdated);
+                        changed = true;
+                        waits = true;
+                    }
                 }
                 // The versions of a box around this one can be at their natural width.
                 let inside = self.in_measured(owner);
                 waiting |= inside;
                 waits |= inside;
-                if waits && !settle {
-                    continue;
-                }
                 let candidates = &versions[..last];
-                // Sibling controls keep their own boxes. Only their content choices are shared.
-                let group = self
-                    .nodes
-                    .find(&slot_key(owner))
-                    .filter(|m| m.style.fits_group())
-                    .and_then(|_| self.parent_of(owner))
-                    .and_then(|control| self.parent_of(control));
-                if let Some(group) = group {
-                    let (blocked, members) = groups
-                        .entry(group)
-                        .or_insert_with(|| (BTreeSet::new(), Vec::new()));
+                if let Some(parent) = group {
+                    let group = groups.entry(parent).or_default();
+                    // A partial choice can lay out a peer's hidden version for one pass.
+                    group.waits |= waits;
+                    if group.waits && !settle {
+                        continue;
+                    }
                     for (i, &(id, _)) in candidates.iter().enumerate() {
                         if self.width_of(id).is_none_or(|w| w > width) {
-                            blocked.insert(i);
+                            group.blocked.insert(i);
                         }
                     }
-                    members.push((owner, versions, waits));
+                    group.members.push((owner, versions));
+                    continue;
+                }
+                if waits && !settle {
                     continue;
                 }
                 let first = if self.fits_height(owner) {
@@ -415,21 +424,25 @@ impl CoreLayoutDriver {
                 }
                 changed |= self.show_version(owner, &versions, at, waiting, &mut outdated)?;
             }
-            for (_, (blocked, members)) in groups {
-                let held = members
+            for group in groups.into_values() {
+                if group.waits && !settle {
+                    continue;
+                }
+                let held = group
+                    .members
                     .iter()
-                    .filter_map(|(id, _, _)| chosen.get(id))
+                    .filter_map(|(id, _)| chosen.get(id))
                     .copied()
                     .max()
                     .unwrap_or_default();
                 let mut at = held;
-                while blocked.contains(&at) {
+                while group.blocked.contains(&at) {
                     at += 1;
                 }
-                if settle && (at > held || members.iter().any(|m| m.2)) {
+                if settle && (at > held || group.waits) {
                     at = usize::MAX;
                 }
-                for (owner, versions, _) in members {
+                for (owner, versions) in group.members {
                     let index = at.min(versions.len().saturating_sub(1));
                     if !measuring {
                         chosen.insert(owner, index);

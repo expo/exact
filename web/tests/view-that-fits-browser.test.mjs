@@ -589,3 +589,76 @@ test('sibling buttons keep focus and shortcuts when only the first label runs ou
     expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(size === 80 ? ['one', 'two'] : ['a', 'b']);
   }
 }, { web_shortcuts: {} }));
+
+test('a group follows participating controls without measuring unrelated choices', () => open('group', `component App:
+  state extra = false
+  action toggle:
+    extra = !extra
+  view:
+    column:
+      row:
+        view width=100 testId="left":
+          view -exact-view-that-fits="horizontal-group" testId="choice":
+            view width=101 height=10 testId="one"
+            view width=90 height=10 testId="two"
+            view width=80 height=10 testId="three"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group":
+            view width=90 height=10 testId="first"
+            view width=80 height=10 testId="last"
+        if extra:
+          view width=100:
+            view -exact-view-that-fits="horizontal-group":
+              view width=90 height=10 testId="start"
+              view width=101 height=10 testId="middle"
+              view width=80 height=10 testId="end"
+        view width=100:
+          view -exact-view-that-fits="horizontal-group"
+        view width=100:
+          view -exact-view-that-fits="horizontal" testId="other":
+            view width=90 height=10 testId="alone"
+            view width=80 height=10
+      button "Toggle" press=toggle testId="to-toggle"
+`, [], async page => {
+  const ids = ['one', 'two', 'three', 'first', 'last', 'start', 'middle', 'end', 'alone'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  await page.getByTestId('other').evaluate(other => {
+    window.measures = 0;
+    new MutationObserver(rows => window.measures += rows.length)
+      .observe(other, { attributeFilter: ['data-exact-fit-measure'] });
+  });
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['three', 'last', 'end', 'alone']);
+  await press(page, 'toggle');
+  expect(await shown(page, ...ids)).toEqual(['two', 'last', 'alone']);
+  for (const display of ['none', 'block']) {
+    await page.getByTestId('left').evaluate((node, value) => node.style.display = value, display);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(display === 'none' ? ['first', 'alone'] : ['two', 'last', 'alone']);
+  }
+  // A recycled view can stop sharing its choice without changing size.
+  for (const axis of ['', 'horizontal-group']) {
+    await page.getByTestId('choice').evaluate((node, axis) => node.setAttribute('data-exact-view-that-fits', axis), axis);
+    await frames(page);
+    expect(await shown(page, ...ids)).toEqual(['two', axis ? 'last' : 'first', 'alone']);
+  }
+  await page.getByTestId('one').evaluate(node => node.style.width = '100px');
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['one', 'first', 'alone']);
+  expect(await page.evaluate(() => window.measures)).toBe(0);
+}), 60000);
+
+test('views without a grandparent choose alone', () => open('standalone', `component App:
+  view:
+    column:
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=101 height=10 testId="one"
+        view width=80 height=10 testId="a"
+      view -exact-view-that-fits="horizontal-group" width=100:
+        view width=90 height=10 testId="two"
+        view width=80 height=10 testId="b"
+`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'one', 'two', 'a', 'b')).toEqual(['two', 'a']);
+}), 60000);

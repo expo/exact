@@ -324,7 +324,7 @@ component App:
 
 Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
-Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. All marked views with the same grandparent share a choice. A second row makes a separate group.
+Use `-exact-view-that-fits="horizontal-group"` inside sibling buttons to change their contents together. Put one such view directly inside each button. Marked views with the same grandparent share a choice. A button hidden with `display="none"` takes no part. A second row makes a separate group.
 
 ```contract
 component App:
