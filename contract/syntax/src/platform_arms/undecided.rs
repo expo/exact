@@ -299,7 +299,7 @@ fn inputs<'a>(component: &'a Component, facts: &Facts) -> BTreeMap<String, Input
         .chain(states)
         .chain(resources)
         .chain(derives)
-        .filter(|(name, _)| !facts.contains_key(*name))
+        .filter(|(name, _)| matches!(facts.get(*name), None | Some(Fact::Runtime(_))))
         .map(|(name, kind)| {
             let platform = false;
             (name.clone(), Input { kind, platform })
