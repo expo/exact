@@ -39,6 +39,8 @@ pub mod forget;
 mod owned;
 mod rename;
 mod repeats;
+#[cfg(test)]
+mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;

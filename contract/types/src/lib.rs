@@ -1201,4 +1201,6 @@ fn check_with_sites(
 }
 
 #[cfg(test)]
+mod repeats_tests;
+#[cfg(test)]
 mod scope_tests;

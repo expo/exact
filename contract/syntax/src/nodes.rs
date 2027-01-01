@@ -35,8 +35,12 @@ impl Nodes {
 impl Deref for Nodes {
     type Target = Vec<Node>;
 
+    #[inline]
     fn deref(&self) -> &Vec<Node> {
-        self.0.as_deref().unwrap_or(&NONE)
+        match &self.0 {
+            Some(list) => list,
+            None => &NONE,
+        }
     }
 }
 

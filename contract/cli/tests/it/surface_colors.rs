@@ -324,3 +324,46 @@ fn a_platform_colour_in_a_gradient_ends_before_the_next_stop() {
         "{why}"
     );
 }
+
+/// The checks hold one `Chart` for both places of the fill, and lowering gives each its own.
+#[test]
+fn a_canvas_in_a_repeated_fill_keeps_its_argument_types() {
+    let source = "component App:
+  state wide = false
+  view:
+    column:
+      Tile(name=\"a\")
+      Tile(name=\"b\")
+      Tile(name=\"c\")
+      Frame(wide=wide):
+        Chart(size=2)
+component Tile(name: string):
+  view:
+    row:
+      text name
+      text \"tile\"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        children
+    else:
+      column:
+        children
+component Chart(size: number):
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button \"turn\" press=turn
+      canvas surface=board(size, on) height=8
+";
+    let (plan, map) = App::new(DESIGN, source).compile();
+    assert!(!plan.surfaces.is_empty());
+    for id in 0..plan.surfaces.len() as u32 {
+        let types = map.surface_signature(SurfacesId(id)).unwrap();
+        assert_eq!(types, [SurfaceType::Number, SurfaceType::Bool], "{id}");
+    }
+}

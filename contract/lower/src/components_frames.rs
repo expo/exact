@@ -1015,18 +1015,19 @@ fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<
             let parents = &corresponding[parent];
             let same = parents.iter().filter_map(|&at| checked[at].get(component));
             let originals: Vec<usize> = same.flatten().copied().collect();
-            let paired = parents.len() == 1 && siblings.len() == originals.len();
-            let shared = full.repeats
-                && !parents.is_empty()
+            // At each parent, the call stands as often as the children selected for it.
+            let complete = !parents.is_empty()
                 && parents.iter().all(|&at| {
                     let places = checked[at].get(component).into_iter().flatten();
                     let places: usize = places.map(|&child| full.times(child)).sum();
                     places == siblings.len() * full.times(at)
                 });
+            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+            let any = pruned || complete && full.repeats;
             for (i, &child) in siblings.iter().enumerate() {
                 if paired {
                     corresponding[child].push(originals[i]);
-                } else if pruned || shared {
+                } else if any {
                     corresponding[child].clone_from(&originals);
                 }
             }

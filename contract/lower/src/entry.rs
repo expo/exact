@@ -525,9 +525,7 @@ fn lower_expanded<'a>(
     let (checked, full_ex) = if used_fallback || places {
         fallback = match whole {
             Some(whole) => whole,
-            None if used_fallback || full_ex.decided_arms && full_ex.owning_arms => {
-                check_inline(checked, capture)?
-            }
+            None if used_fallback || full_ex.owning_arms => check_inline(checked, capture)?,
             None => match pruned(checked, capture, false) {
                 Some(pruned) => pruned,
                 None => check_inline(checked, capture)?,
