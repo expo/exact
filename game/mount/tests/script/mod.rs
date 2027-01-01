@@ -58,6 +58,7 @@ pub struct Trace {
     pub tape: Vec<interim::Tick>,
     pub play: interim::Play,
     pub commands_only: bool,
+    pub repeat_writes: usize,
     pub on_frame: Option<Box<dyn FnOnce()>>,
     pub on_update: Option<DuringUpdate>,
 }
@@ -378,6 +379,14 @@ impl World<E> for Watch {
         }
         let mut answer = self.world().frame(c, out)?;
         let mut t = self.trace.borrow_mut();
+        if t.repeat_writes > 0 && !t.frames.is_empty() {
+            t.repeat_writes -= 1;
+            *out = t.frames[0].2.clone();
+            out.commands
+                .retain(|c| matches!(c, Command::WriteTexture(..)));
+            answer.picture = None;
+            answer.next = Next::Frame;
+        }
         if t.invent_admission {
             answer.inputs.admitted += 1;
         }

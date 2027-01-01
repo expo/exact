@@ -894,3 +894,83 @@ fn window_end_signals_an_executor_owned_wait() {
 
 mod confirmation;
 mod review;
+
+// Stop at the next wait, after the update binding has been released.
+fn continuous_update(h: Host, clock: FrameClock, elapsed: u64, resize: bool) -> TraceRef {
+    let Host {
+        mut mount,
+        mut handle,
+        trace,
+        ..
+    } = h;
+    let during = trace.clone();
+    trace.borrow_mut().update = Some(clock);
+    trace.borrow_mut().on_frame = Some(Box::new(move || {
+        if resize {
+            let mut sized = facts();
+            sized.points[0] = 96.;
+            handle.size(WindowId(1), sized).unwrap();
+        }
+        let mut t = during.borrow_mut();
+        t.now += elapsed;
+        t.on_update = Some(Box::new(move |_| {
+            handle.unmount(WallTime(1), false).unwrap()
+        }));
+    }));
+    mount.run(BOUND).unwrap();
+    trace
+}
+
+#[test]
+fn continuous_startup_reuses_an_update_only_after_a_committed_upload() {
+    for (hold, elapsed, repeats, expected) in [
+        (false, 0, 0, 2),
+        (true, 0, 0, 1),
+        (false, P, 0, 1),
+        (false, 0, 40, 32),
+    ] {
+        let h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        h.trace.borrow_mut().hold_commits = hold;
+        h.trace.borrow_mut().repeat_writes = repeats;
+        let trace = continuous_update(h, clock(0, 0, P), elapsed, false);
+        let t = trace.borrow();
+        assert_eq!(t.frames.len(), expected);
+        assert_eq!(t.bindings_released, 1);
+        assert_eq!(
+            t.delivered
+                .iter()
+                .filter(|r| r.body == ReplyBody::Committed)
+                .count(),
+            if hold { 0 } else { expected }
+        );
+    }
+}
+
+#[test]
+fn startup_yields_to_input_resize_and_an_early_display_target() {
+    for (input, resize, elapsed) in [(true, false, 0), (false, true, 0), (false, false, P / 2)] {
+        let mut h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        if input {
+            h.post(0, "inc").unwrap();
+        }
+        let trace = continuous_update(h, clock(0, P / 2, P), elapsed, resize);
+        let t = trace.borrow();
+        assert_eq!(t.frames.len(), 1);
+        assert_eq!(t.bindings_released, 1);
+        if resize {
+            assert_eq!(t.sizes.last(), Some(&[192, 80]));
+        }
+    }
+}
+
+#[test]
+fn continuous_uploads_after_a_picture_take_separate_updates() {
+    let mut h = Host::new();
+    assert!(h.frame(clock(0, 0, P)).unwrap().0.picture.is_some());
+    h.trace.borrow_mut().repeat_writes = 2;
+    let trace = continuous_update(h, clock(P, P, P), 0, false);
+    let t = trace.borrow();
+    assert_eq!(t.frames.len(), 2);
+    assert_eq!(t.repeat_writes, 1);
+    assert_eq!(t.bindings_released, 2);
+}
