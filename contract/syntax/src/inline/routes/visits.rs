@@ -29,7 +29,6 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
-    let mut earlier = BTreeSet::new();
     'request: for (resource, r) in root.resources.iter().enumerate() {
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
@@ -56,11 +55,12 @@ pub(in crate::inline) fn visit_inputs(
                     continue 'request;
                 }
                 if let Some((source, _)) = visits.get(&name) {
-                    if source == owner && earlier.contains(name.as_str()) {
+                    if source == owner && root.resources[..resource].iter().any(|r| r.name == name)
+                    {
                         continue;
                     }
                     errors.push(match source == owner {
-                        true if name == r.name => own(r),
+                        true if authored(&name) == authored(&r.name) => own(r),
                         true => later(r, &name),
                         false => refuse("unless it is an earlier resource of this visit"),
                     });
@@ -89,7 +89,6 @@ pub(in crate::inline) fn visit_inputs(
                 pending.extend(init.into_iter().map(|id| (id, Some(slot))));
             }
         }
-        earlier.insert(r.name.as_str());
         inputs.extend(
             required
                 .into_iter()
@@ -129,6 +128,11 @@ pub(in crate::inline) fn shared_refreshes(
             shared_refreshes(block, visits, errors);
         }
     }
+}
+
+/// The name that the author wrote, also for a request of a resource with a second source.
+fn authored(name: &str) -> &str {
+    name.split(['#', '@']).next().unwrap()
 }
 
 fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
@@ -232,30 +236,73 @@ pub(in crate::inline) fn route_visits_expr(
     )
 }
 
+/// The answer at `index` of a resource over a list, as a list of at most one value. `at` would
+/// put an optional answer inside a second option, which no type can hold.
+fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
+    let name = Expr::Ident(name.into(), span);
+    let one = |subject: Expr| Expr::Match {
+        subject: Box::new(subject),
+        var: "@val".into(),
+        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
+        none: Box::new(Expr::List(Vec::new(), span)),
+        span,
+    };
+    if !matches!(shape, TypeExpr::Option(..)) {
+        return one(Expr::Call("at".into(), vec![name, index], span));
+    }
+    let next = Expr::Binary(
+        BinOp::Add,
+        Box::new(index.clone()),
+        Box::new(Expr::Number(1.0, span)),
+        span,
+    );
+    let member = Expr::Call("slice".into(), vec![name, index, next], span);
+    let present = Expr::Arrow {
+        params: vec!["@member".into()],
+        body: Box::new(one(Expr::Ident("@member".into(), span))),
+        span,
+    };
+    let mapped = Expr::Call("map".into(), vec![member, present], span);
+    Expr::Call("flat".into(), vec![mapped], span)
+}
+
+/// The first of `answers`, or `fallback`. An optional answer needs no fallback: its zero is `none`.
+fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> Expr {
+    let first = Expr::Call("first".into(), vec![answers], span);
+    if matches!(shape, TypeExpr::Option(..)) {
+        return first;
+    }
+    Expr::Match {
+        subject: Box::new(first),
+        var: "@hit".into(),
+        some: Box::new(Expr::Ident("@hit".into(), span)),
+        none: Box::new(fallback),
+        span,
+    }
+}
+
+/// The optional answer that the row at `index` asked for.
+pub(in crate::inline) fn optional_row_answer(
+    name: &str,
+    index: Expr,
+    shape: &TypeExpr,
+    span: Span,
+) -> Expr {
+    let answers = answer_at(name, index, shape, span);
+    first_answer(answers, shape, Expr::None(span), span)
+}
+
 /// Lookup expression selecting the single visit-owned member from lifted
 /// `each` resource `lifted_name` whose visit id matches `visit_id_expr`.
 pub(in crate::inline) fn route_resource_lookup_expr(
     visits: &Expr,
     lifted_name: &str,
     visit_id_expr: Expr,
+    shape: &TypeExpr,
     fallback: Expr,
     span: Span,
 ) -> Expr {
-    let at_item = Expr::Call(
-        "at".into(),
-        vec![
-            Expr::Ident(lifted_name.into(), span),
-            Expr::Ident("@ri".into(), span),
-        ],
-        span,
-    );
-    let some_list = Expr::Match {
-        subject: Box::new(at_item),
-        var: "@val".into(),
-        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
-        none: Box::new(Expr::List(Vec::new(), span)),
-        span,
-    };
+    let some_list = answer_at(lifted_name, Expr::Ident("@ri".into(), span), shape, span);
     let eq_id = Expr::Binary(
         BinOp::Eq,
         Box::new(Expr::Member(
@@ -284,14 +331,7 @@ pub(in crate::inline) fn route_resource_lookup_expr(
         span,
     );
     let flat = Expr::Call("flat".into(), vec![mapped], span);
-    let first = Expr::Call("first".into(), vec![flat], span);
-    Expr::Match {
-        subject: Box::new(first),
-        var: "@hit".into(),
-        some: Box::new(Expr::Ident("@hit".into(), span)),
-        none: Box::new(fallback),
-        span,
-    }
+    first_answer(flat, shape, fallback, span)
 }
 
 /// Construct the zero (or `else empty(...)` overridden) value expression for a
