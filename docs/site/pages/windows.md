@@ -96,7 +96,7 @@ component Note(id: string):
 
 Control and the middle button open a window only in an app that opens windows itself, with `openWindow` or with one of these links. In any other app, Control changes nothing and the middle button does nothing. A link with `press` runs its action also while Control is held. A middle click opens its page and does not run the action.
 
-`window="auto"` follows the [route's line](#which-window-comes-forward). Both hosts refuse a `target` other than `_blank`, and `window` on a link to another site. Linux also refuses these links in an app with a [collection or an account](#share-state-between-windows).
+`window="auto"` follows the [route's line](#which-window-comes-forward). Both hosts refuse a `target` other than `_blank`, and `window` on a link to another site. Linux refuses links that open another window in an app with [an account or a collection with a route guard](#share-state-between-windows).
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -208,7 +208,7 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iPad, local collection.** The windows share a local collection, unless the app uses `callEvents`, which shows a collection in one window only.
 - **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
-- **Linux.** An app with a local collection or an account collection has one window, and `exact check linux` refuses `openWindow` and a link that opens a window in it. Windows without a collection [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
+- **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows). An app with an account, or with a collection and a route guard, has one window, and `exact check linux` refuses both `openWindow` and links that open another window in it. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
 
@@ -246,13 +246,13 @@ component App:
       button "New window" press=another
 ```
 
-Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses another window in an app with a collection or an account.
+Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with an account, or with a collection and a route guard.
 
 ### Share an account between windows
 
 The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-records-per-account) share one sign-in and the account's records. A record that one window saves appears in the others.
 
-In a macOS build or an iOS development build with `dataActor`, each window keeps its own TypeScript module state. To [follow a chat reply](typescript.md#read-a-reply-as-it-arrives), put the `answer(question)` resource on the conversation page. Two windows can ask different questions at once. Closing one stops just its reply.
+In a macOS or iOS app with `dataActor`, each window keeps its own TypeScript module state. To [follow a chat reply](typescript.md#read-a-reply-as-it-arrives), put the `answer(question)` resource on the conversation page. Two windows can ask different questions at once. Closing one stops just its reply.
 
 - Two windows can show the same record. Change it with [`set`](data.md#change-records), which changes only the fields that you name. `put` replaces the whole record, so it can undo what another window saved.
 - When a person signs out in one window, every window drops the account's records and returns to `/`. The same happens when another account signs in, or when the server ends the login. Text that a window has not saved is lost, and so is a write that has not finished.

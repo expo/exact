@@ -126,7 +126,7 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block(member) ;
+members     = "members" NAME block( member | provision ) ;
 ```
 
 To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
@@ -764,7 +764,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "event" NAME "(" [ action-param { "," action-param } [ "," ] ] ")" NL
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
-           | "provide" block( NAME [ "=" expr ] NL )
+           | provision
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
@@ -774,15 +774,19 @@ section    = "props" block( param [ "=" expr ] NL )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
+           | tool | store-use
            | "members" STRING NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
+provision  = "provide" block( NAME [ "=" expr ] NL ) ;
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action | store-use ;
+           | task | sequence | action ;
 ```
+
+A component can have one [`provide:` section](contract.md#provide-and-inject) in its own body and one in each `members` block. All these sections supply one set of names to the component’s view. A duplicate name across files points to both entries (`contract-members-duplicate`). A second section in the same block is refused (`syntax-duplicate-declaration`).
 
 ### Props, events and slots
 
@@ -1443,6 +1447,24 @@ type-atom   = "number" | "string" | "bool" | NAME
 Both sides of an operator need compatible types (`type-operand`), and the branches of a ternary or `match` do too (`type-branches`).
 
 `where` narrows a type. A `number where -10..10` is a number from -10 to 10, and a `string where !isEmpty` or `T[] where !isEmpty` has at least one character or item. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
+
+When an action parameter has a `where`, supply every argument so the compiler can check the call. An event, a callback passed through a prop or `provide:`, or a mutation reply can supply any value of its type. Give it an action that checks the value first. Here the field can be empty while the saved name stays nonempty.
+
+```contract
+component App:
+  state draft = "Oak"
+  state name: string where !isEmpty = "Oak"
+  action save(value: string where !isEmpty):
+    name = value
+  action edit(value: string):
+    draft = value
+    if value != "":
+      save(value)
+  view:
+    column:
+      input value=draft input=edit aria-label="Name"
+      text name
+```
 
 ### Forms from JavaScript and Exact 2
 

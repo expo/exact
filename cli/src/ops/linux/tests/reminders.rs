@@ -248,17 +248,10 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             }
         }
         match collection {
-            true => refused.extend([
-                ("exactPage", page),
-                ("openWindow", another),
-                ("links to pages", link),
-            ]),
-            false => linked.extend([
-                page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")"),
-                another,
-                link,
-            ]),
+            true => refused.push(("exactPage", page)),
+            false => linked.push(page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")")),
         }
+        linked.extend([another, link]);
         for (part, variant) in refused {
             let reason = build(&variant)
                 .err()
