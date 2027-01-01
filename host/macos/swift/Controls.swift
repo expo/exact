@@ -392,7 +392,17 @@ class SceneBoxView: SceneLayerNode {
       }
       layer?.contentsScale = scale
       fillLayer?.contentsScale = scale
-      for sub in borderLayers { sub.contentsScale = scale }
+      let patterned = !borderLayers.isEmpty && macBorderPatterns(self as NSView) != 0
+      for sub in borderLayers {
+        sub.contentsScale = scale
+        if patterned {
+          sub.mask?.contentsScale = scale
+          if let stroke = sub.sublayers?.first {
+            stroke.contentsScale = scale
+            stroke.mask?.contentsScale = scale
+          }
+        }
+      }
       clipMaskLayer?.contentsScale = scale
     }
   }

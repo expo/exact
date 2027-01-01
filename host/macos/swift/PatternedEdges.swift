@@ -10,7 +10,8 @@ import AppKit
   objc_getAssociatedObject(view, PatternKey.key) as? UInt32 ?? 0
 }
 
-@MainActor func configureBorderPattern(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {
+@MainActor func configureBorderPattern(_ node: NSView, _ snapshot: Snapshot, _ id: UInt32) {
+  let view = (node as? SceneLinkTextView)?.textView ?? node
   let row: ExactSceneBorderPattern? = snapshot.row(id, .borderpattern)
   let patterns = row?.patterns ?? 0
   guard patterns != macBorderPatterns(view) else { return }
@@ -21,7 +22,14 @@ import AppKit
   if let box = view as? SceneBoxView {
     box.invalidateLayer()
     box.needsDisplay = true
-  } else if let surface = view as? MacBorderSurface, let edges = surface.edgeLayers {
+  } else if let surface = view as? MacBorderSurface {
+    // Labels resolve platform and sidebar colours before updateLayer paints them.
+    if view is SceneBitmapView {
+      surface.edgeLayers?.clear()
+      view.needsDisplay = true
+      return
+    }
+    guard let edges = surface.edgeLayers else { return }
     edges.clear()
     surface.applySurfacePaint(
       snapshot.row(id, .paint), dark: macViewIsDark(view),

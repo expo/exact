@@ -1057,6 +1057,8 @@ component App:
         row(testId="ring", width=300, height=60, border-width=2, border-style=(phase == 0 ? "dashed" : phase == 1 ? "dotted" : "solid"), border-color="#111111", border-radius=12)
         column(testId="line", width=(phase == 0 ? 300 : 380), border-bottom-width=2, border-bottom-style="dashed", border-bottom-color="#111111", height=10)
         row(testId="seed", width=300, height=60, border-width=2, border-style="solid", border-color="#111111", border-radius=12)
+        text "Link" testId="link" role="link" press=advance width=300 height=60 border-width=2 border-style="dashed" border-color="#111111" border-radius=12
+        text "Label" testId="label" width=300 height=60 border-width=2 border-style=(phase == 0 ? "solid" : phase == 1 ? "dashed" : "solid") border-color="#111111" border-radius=12 background-color="-exact-platform-color(macos systemYellowColor, #ffffff)"
         button(testId="next", press=advance):
           text "Next"
 "##).unwrap();
