@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
             pub(crate) sound_files: Vec<String>,
@@ -173,6 +174,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
                     world_selector: exact_apple_tool::build::world_surface_selector($plan, default_world),
@@ -397,6 +399,7 @@ selection_flags! {
         lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
+        native_measure: false,
         account_windows: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
@@ -474,10 +477,12 @@ selection_flags! {
         share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
+        picture_cache: false from config.picture_cache.is_some(),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
+        kept_mutations: true from plan.has_kept_mutations(),
         // The scene's entry is for iOS; this host publishes its window itself.
-        shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
+        shared_settings: true derived((base.multi_window || plan.has_kept_mutations()) && base.archive_plan.root_settings),
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
         any_expression: false from config.any_expression,
     }
@@ -712,6 +717,7 @@ selection_flags! {
             || !config.documents.is_empty()
             || !config.viewers.is_empty()
             || embeds_routes(plan),
+        shared_app: true [standard_library] => "macosHasSharedApp" derived(base.multi_window || plan.has_kept_mutations()),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.non_scroll_commands(plan)),
         share: true from exact_core_plan::share_required(plan),
@@ -780,6 +786,8 @@ selection_flags! {
         text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
+        platform_gradient: true derived(base.gradient && base.archive_plan.platform_paint
+            && !config.uniform && exact_core_plan::uses_platform_gradient(plan, "macos")),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         selection_groups: true derived(base.text_selection && exact_core_plan::uses_appkit_selection_group(plan)),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),
@@ -787,6 +795,7 @@ selection_flags! {
         text_decorations: false from selection::text_decorations(plan),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || base.text_decorations || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        underline_offset: true from exact_apple_tool::build::text_language::underline_offset(plan),
         run_room: true from exact_core_plan::pads_runs(plan),
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
@@ -844,6 +853,7 @@ selection_flags! {
             || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
         pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
             .any(|name| matches!(name, "movementX" | "movementY")),
+        down_capture: true => "macDownCapture" from plan.captures_down(),
         pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
         key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
@@ -967,7 +977,7 @@ impl SelectedPlan {
     }
 
     pub(crate) fn has_window_registry(&self) -> bool {
-        self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
+        self.nav_chrome || self.material || self.router || self.shared_app || self.workspace
     }
 
     pub(crate) fn toolbar_menus(&self) -> bool {
@@ -1013,6 +1023,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),
         (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
@@ -1183,7 +1194,8 @@ pub(crate) fn select_with_modules(
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.history_swipe |= s.router && matches!(session, Session::Origin);
-    s.pointer = s.reorder
+    s.pointer = s.down_capture
+        || s.reorder
         || s.archive_plan.pinch
         || s.swipes
         || s.wheel
@@ -1274,7 +1286,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {
@@ -1315,6 +1326,7 @@ pub(crate) fn select_with_modules(
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
         host_requires_std: s.vertical_text
+            || s.down_capture
             || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),

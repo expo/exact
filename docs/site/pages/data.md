@@ -16,6 +16,7 @@ Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.
 - A calculation in TypeScript: [Write app logic in TypeScript](typescript.md).
+- Native or WebAssembly app logic without a JS engine: [Compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.swift`, `app.kt`, and more).
 - Records that belong to a signed-in account: [Sign-in and secrets](sign-in.md).
 
 ## Save a small value
@@ -160,6 +161,8 @@ component Editor(id: string):
 - **After a reply,** the entry stays until `notes` has loaded again. Without `sent`, the editor would show the old text for a moment.
 - **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
 - **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
+
+For a purchase or another write that cannot safely happen twice, [keep the operation until the server settles it](orders.md).
 
 A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each.
 
