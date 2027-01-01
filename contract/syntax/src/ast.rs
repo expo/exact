@@ -6,7 +6,7 @@ pub use crate::test_steps::{
     DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
     TestDecl,
 };
-use crate::Span;
+use crate::{Nodes, Span};
 use std::collections::{BTreeMap, HashMap};
 
 pub mod vnext;
@@ -1151,7 +1151,7 @@ pub enum Node {
         /// Named attributes.
         attrs: Vec<Attr>,
         /// Children.
-        children: Vec<Node>,
+        children: Nodes,
         /// Where.
         span: Span,
         /// The inliner's (LLP 1035.005 D3): the index into
@@ -1169,7 +1169,7 @@ pub enum Node {
         /// Named arguments.
         args: Vec<Attr>,
         /// The slot's fill; empty when nothing is indented under the use.
-        children: Vec<Node>,
+        children: Nodes,
         /// Where.
         span: Span,
     },
@@ -1187,9 +1187,9 @@ pub enum Node {
         /// Condition.
         cond: Expr,
         /// Then-branch.
-        then: Vec<Node>,
+        then: Nodes,
         /// Else-branch (possibly empty).
-        otherwise: Vec<Node>,
+        otherwise: Nodes,
         /// Where.
         span: Span,
     },
@@ -1210,7 +1210,7 @@ pub enum Node {
         /// The key expression (may name `var`).
         key: Expr,
         /// Body.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1222,9 +1222,9 @@ pub enum Node {
         /// The subject.
         subject: Expr,
         /// The bound name and body of `case some(x)`.
-        some: (String, Vec<Node>),
+        some: (String, Nodes),
         /// The body of `case none`.
-        none: Vec<Node>,
+        none: Nodes,
         /// Where.
         span: Span,
     },
@@ -1252,7 +1252,7 @@ pub enum Node {
         /// Bound value expression.
         value: Expr,
         /// Trailing sibling nodes in scope of `name`.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1261,7 +1261,7 @@ pub enum Node {
         /// Inherited/contextual style rows.
         attrs: Vec<Attr>,
         /// Child nodes inheriting these defaults.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },
@@ -1274,7 +1274,7 @@ pub enum Node {
         /// Optional `when cond` guard.
         when: Option<Expr>,
         /// Section body nodes.
-        body: Vec<Node>,
+        body: Nodes,
         /// Where.
         span: Span,
     },

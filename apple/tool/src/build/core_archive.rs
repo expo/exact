@@ -182,6 +182,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
     }
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
+    flags.extend(plan.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     flags.extend(cfgs([
         (
             plan.ibex_carrier && plan.uikit.delivery_check,
@@ -195,16 +196,6 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
-        (plan.app_services.timers, "exact_app_timers"),
-        (plan.app_services.life, "exact_app_life"),
-        (plan.app_services.secrets, "exact_app_library_secrets"),
-        (plan.app_services.files, "exact_app_files"),
-        (plan.app_services.background, "exact_app_background"),
-        (plan.app_services.packages, "exact_app_packages"),
-        (plan.app_services.platform, "exact_app_platform"),
-        (plan.app_services.streams, "exact_app_streams"),
-        (plan.app_services.refresh, "exact_app_refresh"),
-        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -252,6 +243,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.forget, "exact_forget"),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.glass_availability, "exact_glass_availability"),
         (plan.screen_turn, "exact_screen_turn"),
@@ -936,6 +932,7 @@ pub struct CoreArchivePlan {
     pub forget: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
+    pub kept_mutations: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -1090,6 +1087,7 @@ impl CoreArchivePlan {
             && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
+            && !self.kept_mutations
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
