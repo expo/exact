@@ -90,7 +90,7 @@ pub(crate) fn collection_product(
     let plan = collection.plan();
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
-        "Remove beforeunload and cancelClose() from the macOS collection. They require one standalone window.");
+        "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
         let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
@@ -105,8 +105,13 @@ pub(crate) fn collection_product(
             .map_err(|failure| format!("On macOS, {}", failure.message()));
     };
     let config = MacosAppConfig::load(dir)?;
-    let selected =
+    let mut selected =
         crate::select::select_host(plan, &config, false, crate::select::Session::Account);
+    // The host shows a `:hover` look by itself. Only a handler is an event of the account's view.
+    selected.hover = plan
+        .handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Hover);
     let name = &collection.declaration().name;
     reject_if!(dir.join("app.ibc").is_file() =>
         "Remove bundled `app.ibc` from the macOS account collection `{name}`.");
@@ -118,6 +123,8 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    reject_if!(!local::runs_beside_collection(plan) =>
+        "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
         let own = exact_apple_tool::build::app_code::sources(dir)?;
@@ -241,7 +248,10 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    if let Some((key, message)) =
+    if is_origin && contract::delivery_file(app_dir).is_file() {
+        let key = "delivery.json";
+        refusals.insert(key.to_owned(), keyed(key, "Mac signed updates require an app without collections. Remove delivery.json or move the collection out of this build."));
+    } else if let Some((key, message)) =
         exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
     {
         refusals.insert(key.to_owned(), keyed(key, message));
@@ -1002,14 +1012,22 @@ fn macos_checker<'a>(
                     format!("macOS {reason}. Put beforeunload on the outer column, row or box."),
                 )]
             })?;
+        if guarded && crate::select::embeds_routes(plan) {
+            return Err(vec![keyed(
+                "handlers.event.beforeunload",
+                "Remove beforeunload or open embedded routes such as route-panel in separate windows with openWindow(). macOS reviews only window sessions.",
+            )]);
+        }
+        if guarded && !config.documents.is_empty() {
+            return Err(vec![keyed("handlers.event.beforeunload", "Remove beforeunload from apps with host.macos.document so AppKit can review unsaved documents.")]);
+        }
         if guarded
             && (is_origin
                 || account
                 || config.workspace.is_some()
-                || select_for_plan(plan, config, release).multi_window
                 || exact_core_link::plan_restarts_session(plan))
         {
-            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs one standalone window for beforeunload. Remove the handler from a workspace, collection, account or app that opens windows or restarts its session.")]);
+            return Err(vec![keyed("handlers.event.beforeunload", "macOS needs a standalone app for beforeunload. Remove the handler from a workspace, collection, account or app that restarts its session.")]);
         }
         if !guarded && exact_core_plan::calls_command(plan, "cancelClose") {
             return Err(vec![keyed("command.cancelClose", "macOS needs beforeunload on a permanent root view to use cancelClose(). Add the listener or remove cancelClose().")]);
