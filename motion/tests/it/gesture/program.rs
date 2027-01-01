@@ -1207,6 +1207,24 @@ fn clipped_photo_holds_its_pair_until_the_last_finger_lifts() {
 }
 
 #[test]
+fn an_authored_transition_does_not_move_a_swipe_cue() {
+    let mut engine = Engine::new();
+    let mut rt = GestureRuntime::new();
+    rt.register_host(&mut engine, 41, "swipe(both, knee=64)")
+        .unwrap();
+    let translate = Property::Translate;
+    observe_val(&mut engine, 41, translate, Value::ZERO, 0.);
+    engine
+        .set_transitions(41, Transitions::parse("translate 2s linear").unwrap())
+        .unwrap();
+    observe_val(&mut engine, 41, translate, Value::new(16., 0.), 0.);
+    engine.advance(1.).unwrap();
+    let x = engine.value(41, translate).unwrap().x;
+    assert!((x - 8.).abs() < 0.01);
+    assert_eq!(rt.swipe_percent(&engine, 41, x), Some(0.));
+}
+
+#[test]
 fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
     let settle = |eng: &mut Engine| {
         let end = eng.now() + 3.0;
@@ -1252,6 +1270,13 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
             let held = hold(&mut rt, &mut eng, by);
             assert!((held.x - origin - shown).abs() < 1e-9, "{swipe}: {held:?}");
             assert_eq!(release(&mut rt, &mut eng, by), commits, "{swipe} by {by}");
+            eng.advance(eng.now() + 0.04).unwrap();
+            let x = eng.value(41, Property::Translate).unwrap().x;
+            assert_ne!(x, origin);
+            assert_eq!(
+                rt.swipe_percent(&eng, 41, x),
+                Some((x - origin) * 100. / 64.)
+            );
             assert_eq!(settle(&mut eng), authored(origin), "{swipe} by {by}");
         }
 

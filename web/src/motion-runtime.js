@@ -566,6 +566,11 @@ export async function engine({
               }
             }
             /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
+            /*kneeRange{*/if (rule && ev.kind === 'ended') {
+              const open = ev.committedTarget && events.some(e => e.node === ev.node && (e.wireKind === 9 || e.wireKind === 10));
+              rule.offset = open ? ev.committedTarget[0] - rule.origin : 0;
+            }
+            /*}else{*//*}kneeRange*/
             // A swipe begins with the authored place that its knee counts from.
             if (rule && ev.kind === 'began') {
               rule.origin = ev.committedTarget[0];
@@ -1115,11 +1120,13 @@ export async function mountMotion(root, options = {}) {
     const drag = drags.get(el);
     if (!drag?.at) return;
     let moves = false;
+    /*kneeRange{*/let returning = false;/*}else{*//*}kneeRange*/
     for (const a of el.getAnimations()) {
       const time = document.timeline.currentTime - springs.get(a);
       if (time >= a.effect.getComputedTiming().endTime) a.finish();
       else {
         if (time >= 0) a.currentTime = time;
+        /*kneeRange{*/returning ||= time >= 0;/*}else{*//*}kneeRange*/
         moves ||= time >= 0 || a.playState === 'running' && a.effect.getKeyframes().some(k => 'translate' in k);
       }
     }
@@ -1129,7 +1136,11 @@ export async function mountMotion(root, options = {}) {
     for (const [, sign, n, unit] of part.matchAll(/([+-]?)\s*([\d.]+(?:e[+-]?\d+)?)(px|%)/g)) {
       at += Number(sign + n) * (unit === '%' ? (x ? el.offsetWidth : el.offsetHeight) / 100 : 1);
     }
-    /*kneeRange{*/const rule = el.$range, percent = rule ? (at - rule.origin) * 100 / rule.knee : 0;
+    /*kneeRange{*/// Once the card settles, only a swipe that left it open has a displacement.
+    const tracking = el.$live?.translate || returning;
+    if (!tracking && !el.$range?.offset) el.$range = null;
+    const rule = el.$range;
+    const percent = rule ? (tracking ? at - rule.origin : rule.offset) * 100 / rule.knee : 0;
     /*}else{*//*}kneeRange*/for (const {style} of drag.targets) {
       /*kneeRange{*/if (style.getPropertyValue(drag.knee) !== String(percent)) style.setProperty(drag.knee, percent);/*}else{*//*}kneeRange*/
       if (style.getPropertyValue(drag.at) !== String(at)) style.setProperty(drag.at, at);

@@ -50,7 +50,7 @@ impl GestureRuntime {
             {
                 // A spring still travels from the drag's origin. Once it settles,
                 // only a swipe that left the card open has a displacement.
-                let distance = if engine.is_active(node, super::Property::Translate) {
+                let distance = if engine.has_hold_or_return(node, super::Property::Translate) {
                     x - origin
                 } else {
                     self.swiped
