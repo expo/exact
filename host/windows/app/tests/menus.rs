@@ -966,3 +966,17 @@ fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
     assert!(!visible(&d, "order"));
     assert_eq!(d.host.focus(), d.host.find("pick"));
 }
+
+#[test]
+fn checked_command_keeps_its_symbol_and_name() {
+    let mut display = open(&PAGE.replace(
+        r#"button "Pin" press=pin aria-checked=low"#,
+        r#"button press=pin aria-checked=low:
+          image "symbol:add" alt="" aria-hidden=true
+          text "Pin""#,
+    ));
+    let menu = press_open(&mut display);
+    assert_eq!(rows(&menu), ["Save", "-", "*Pin"]);
+    let row = menu.menu.rows[2].as_ref().unwrap();
+    assert!(menu.icons[&row.node].pixels.iter().any(|&p| p as u8 != 0));
+}

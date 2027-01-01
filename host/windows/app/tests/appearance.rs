@@ -364,3 +364,66 @@ fn a_new_system_accent_repaints_controls_and_links() {
     show(&mut display);
     assert!(count(&display, "link", 0xffcc00) > 0);
 }
+
+#[cfg(windows)]
+#[test]
+fn selectable_label_copies_the_dragged_clusters_only() {
+    let mut display = painted(
+        r#"component App:
+  view:
+    column:
+      text "A🦊B" testId="yes" width=200 height=32 user-select="text"
+      text "Private" testId="no" width=200 height=32 user-select="none"
+"#,
+        144,
+    );
+    let writes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = writes.clone();
+    display
+        .host
+        .on_copy(move |s| output.borrow_mut().push(s.to_owned()));
+    let keys = Held::default();
+    for y in [12, 60] {
+        send(&mut display, Input::MouseDown(1, y, keys));
+        send(&mut display, Input::MouseUp(190, y, keys));
+        send(&mut display, Input::Cancel);
+        send(
+            &mut display,
+            Input::Stroke(
+                "c",
+                Held {
+                    control: true,
+                    ..keys
+                },
+                false,
+            ),
+        );
+    }
+    assert_eq!(*writes.borrow(), ["A🦊B"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn desktop_styles_draw_distinct_button_faces() {
+    let mut display = painted(
+        r##"component App:
+  view:
+    column accent-color="#0000ff" background-color="#ff0000":
+      button "Go" testId="fill" width=120 height=40 buttonStyle="filled"
+      button "Go" testId="edge" width=120 height=40 buttonStyle="bordered"
+      button "Go" testId="plain" width=120 height=40 buttonStyle="plain"
+"##,
+        96,
+    );
+    let sample = |name| {
+        let [x, y, _, _] = bounds(&display, name);
+        pixel(&display, x + 8, y + 20)
+    };
+    assert_eq!(sample("fill"), 0x0000ff);
+    assert_eq!(sample("plain"), 0xff0000);
+    assert!(![0x0000ff, 0xff0000].contains(&sample("edge")));
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    assert!(count(&display, "fill", SYSTEM.highlight >> 8) > 0);
+    assert!(count(&display, "edge", SYSTEM.button >> 8) > 0);
+}

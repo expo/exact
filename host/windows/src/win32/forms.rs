@@ -872,7 +872,10 @@ impl Open {
         let now = self.active.borrow();
         let area = next.face.area;
         let colors = next.face.contrast();
-        let recolor = control.line.contrast() != colors || now.high_contrast != next.high_contrast;
+        control.line.set_caret_colour(next.caret_colour)?;
+        let recolor = now.caret_colour != next.caret_colour
+            || control.line.contrast() != colors
+            || now.high_contrast != next.high_contrast;
         control.line.set_form_contrast(next.high_contrast);
         control.line.set_contrast(colors);
         if now.style != next.style {

@@ -30,7 +30,9 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 /// The menu's own row, after the app's.
 const EXIT: usize = 0x8000;
 
+#[derive(Clone)]
 struct Icon {
+    rows: crate::popover::Icons,
     status: Status,
     image: Option<Vec<u8>>,
 }
@@ -61,6 +63,7 @@ impl Painter {
             return;
         }
         let icon = |(status, face): &(Status, Option<Face>)| Icon {
+            rows: crate::popover::icons(host, &status.menu),
             status: status.clone(),
             image: face.as_ref().and_then(|face| match face {
                 Face::Drawn(picture) => Some(resource(picture, side)),
@@ -242,13 +245,15 @@ impl Tray {
     }
 
     /// Open the menu of an icon, and press the row that the person picks.
-    unsafe fn menu(&self, port: &Port, status: &Status, (x, y): (i32, i32)) -> Option<()> {
+    unsafe fn menu(&self, port: &Port, icon: &Icon, (x, y): (i32, i32)) -> Option<()> {
+        let status = &icon.status;
         let rows = match status.button.enabled {
             true => &status.menu[..],
             false => &[],
         };
+        let mut images = menu::Images::new(&icon.rows);
         let popup = menu::Popup::new()?;
-        popup.fill(rows)?;
+        popup.fill(rows, &mut images)?;
         if rows.is_empty() && !self.exit {
             return None;
         }
@@ -346,11 +351,12 @@ unsafe fn handle(hwnd: HWND, message: u32, w: usize, l: isize) -> Option<()> {
         }
         USED => {
             let at = (l >> 16) as u16 as usize;
-            let status = tray.icons.borrow().get(at)?.0.status.clone();
+            let icon = tray.icons.borrow().get(at)?.0.clone();
+            let status = &icon.status;
             let point = (w as i16 as i32, (w >> 16) as i16 as i32);
             match l as u16 as u32 {
                 NIN_SELECT | NIN_KEYSELECT if status.acts => tray.press(port, &status.button),
-                NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => tray.menu(port, &status, point)?,
+                NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => tray.menu(port, &icon, point)?,
                 _ => (),
             }
         }

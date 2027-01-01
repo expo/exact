@@ -90,7 +90,7 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         ),
         (
             row,
-            "button \"Save\" press=save:\n          image \"symbol:star\"\n        button \"More\"",
+            "button \"Save\" press=save:\n          image \"photo.png\"\n        button \"More\"",
             "only buttons and `hr` lines",
         ),
         (
@@ -372,4 +372,27 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
     let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
     let message = refused(&plan(&page));
     assert!(message.contains("the menu of an icon"), "{message}");
+}
+
+#[test]
+fn desktop_styles_and_a_checked_symbol_row() {
+    let source = r#"component App:
+  state note = ""
+  action add:
+    note = "added"
+  view:
+    main:
+      header appearance="none":
+        button "Filled" buttonStyle="filled" press=add
+        button "Bordered" buttonStyle="bordered" press=add
+        button "Plain" buttonStyle="plain" press=add
+        button "Menu" popovertarget="actions"
+      column id="actions" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=true press=add:
+          image "symbol:add" alt="" aria-hidden=true
+          text "Add Item"
+      text "Select me" user-select="text"
+      input aria-label="Note" bind=note caret-color="transparent"
+"#;
+    assert_eq!(refused(&plan(source)), "");
 }

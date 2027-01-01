@@ -259,6 +259,11 @@ impl<
     /// The first picture of a placed button, for a square of `side` pixels. A
     /// symbol takes `ink`, the colour of the text around the icon.
     pub fn status_face(&self, status: &Status, side: u32, ink: u32, dark: bool) -> Option<Face> {
+        self.row_face(&status.button, side, ink, dark)
+    }
+
+    #[cfg(feature = "artwork")]
+    pub fn row_face(&self, row: &Row, side: u32, ink: u32, dark: bool) -> Option<Face> {
         let artwork = self.artwork.as_deref()?;
         let draw = |subject: Subject<'_>| {
             let art = Art {
@@ -269,7 +274,7 @@ impl<
             };
             artwork.artist.borrow_mut().draw(&art).map(Face::Drawn)
         };
-        let children = &self.snapshot.item(status.button.node)?.children;
+        let children = &self.snapshot.item(row.node)?.children;
         children.iter().find_map(|id| {
             if let Some(rows) = artwork.drawings.vectors.get(id) {
                 let palette = crate::paint::Palette {

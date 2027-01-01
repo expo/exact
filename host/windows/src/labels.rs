@@ -9,6 +9,8 @@ mod markdown;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
+#[cfg(all(feature = "pointers", feature = "copy-text"))]
+mod select;
 #[cfg(feature = "forms")]
 pub(crate) use runs::generic;
 pub use runs::Face;
@@ -342,6 +344,8 @@ pub struct Labels {
     #[cfg(feature = "dialog-blur")]
     pub(super) blur: bool,
     pub(super) shown: Grid,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    selection: Option<Box<select::Selection>>,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
     kept: kept::Kept,
@@ -371,6 +375,8 @@ impl Labels {
                 #[cfg(feature = "dialog-blur")]
                 blur: false,
                 shown: Grid::ONE,
+                #[cfg(all(feature = "pointers", feature = "copy-text"))]
+                selection: None,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
                 kept: Default::default(),
@@ -398,6 +404,10 @@ impl Labels {
     /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
     /// its layouts too once there are many.
     pub(super) fn begin(&mut self, grid: Grid) {
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if let Some(s) = &mut self.selection {
+            s.begin();
+        }
         self.grid = grid;
         self.frame += 1;
         let recent = self.frame.saturating_sub(2);
@@ -537,6 +547,10 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let selectable = body && !hidden && view.companion.caption(id).selectable;
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let plain = plain && !selectable;
         #[cfg(feature = "field-decorations")]
         let decorations = self.fields.get_mut(&label.id).and_then(|paint| {
             let start = scrolled.as_ref().map_or(0, |part| part.start);
@@ -713,6 +727,41 @@ impl Labels {
                     fill_inline::<true>(frame, batch, self, area, clip, rgba);
                 }
             })?;
+        }
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if selectable {
+            let text = nested
+                .as_ref()
+                .map_or_else(|| style.single(label.text, lang).chars, |r| r.chars.clone());
+            let origin = (rect.x as f32 + shift * sx, rect.y as f32);
+            let generation = snapshot.item(id).unwrap().node.generation;
+            if let Some(range) = self.remember(
+                (id, generation),
+                rect.intersect(clip.rect),
+                origin,
+                &layout,
+                text,
+            ) {
+                use windows::Win32::Graphics::Gdi::{
+                    GetSysColor, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
+                };
+                let system = |key| {
+                    let [r, g, b, _] = unsafe { GetSysColor(key) }.to_le_bytes();
+                    u32::from_be_bytes([r, g, b, 255])
+                };
+                let mut hits = vec![Default::default(); 4];
+                let ground = system(COLOR_HIGHLIGHT);
+                for hit in boxes(&layout, range, &mut hits)? {
+                    let area = Rect::snap(
+                        origin.0 + hit.left * sx,
+                        origin.1 + hit.top * sy,
+                        hit.width * sx,
+                        hit.height * sy,
+                    );
+                    fill_inline::<true>(frame, batch, self, area, clip, ground);
+                }
+                inks.push((range, system(COLOR_HIGHLIGHTTEXT)));
+            }
         }
         // The brush of a run holds its own opacity.
         let mixed = !inks.is_empty();

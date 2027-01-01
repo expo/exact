@@ -66,17 +66,24 @@ pub(super) fn face<const HARDWARE: bool>(
     let disabled = flags & flag::DISABLED != 0;
     let field = native_field.map(|(palette, _)| palette);
     let mut colours = palette.face(kind == Kind::Field, field, disabled);
-    if cfg!(windows) && kind == Kind::Button && !disabled {
+    if cfg!(windows) && kind == Kind::Button {
         let style = view.companion.node(id).and_then(|meta| {
             let index = usize::from(meta.button_style).checked_sub(1)?;
             exact_schema::BUTTON_STYLES.get(index).copied()
         });
-        if style == Some("bordered-prominent") {
+        if let Some(style) = style.and_then(exact_schema::button_style) {
             use exact_scene::ColourRole::{AccentColor, AccentColorText};
             if let (Some(fill), Some(text)) =
                 (palette.role(AccentColor), palette.role(AccentColorText))
             {
-                colours = [fill, text, fill];
+                colours = match style.look {
+                    "text" => [0, if disabled { colours[1] } else { fill }, 0],
+                    "fill" | "glass-fill" if !disabled => [fill, text, fill],
+                    "soft" if !disabled && palette.contrast().is_none() => {
+                        [fill & !255 | 32, fill, 0]
+                    }
+                    _ => colours,
+                };
             }
         }
     }

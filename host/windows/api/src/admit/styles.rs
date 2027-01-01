@@ -13,6 +13,9 @@ pub(super) const ANY: &[StyleId] = {
     use StyleId::*;
     &[
         Mode,
+        Appearance,
+        CaretColor,
+        UserSelect,
         TouchCallout,
         Width,
         Height,
@@ -148,7 +151,6 @@ pub(super) const ONLY: &[(&[NodeType], &[StyleId])] = {
                 StyleId::ScrollbarWidth,
             ],
         ),
-        (&[Pressable, Control, TextInput], &[StyleId::Appearance]),
         (&[TextInput], &[StyleId::PlaceholderColor]),
         (&[Image], &[StyleId::ObjectFit, StyleId::TintColor]),
         (

@@ -23,6 +23,7 @@ pub enum Edge {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub menu: Opened,
+    pub icons: Icons,
     pub opener: Rect,
     /// The box to leave uncovered, if the menu does not lie over it.
     pub beside: Option<Rect>,
@@ -30,6 +31,32 @@ pub struct Shown {
     pub down: (i32, Edge),
     /// The menu is to the left or the right of its box.
     pub sideways: bool,
+}
+
+pub type Icons = std::collections::BTreeMap<u32, display::Picture>;
+
+pub(crate) fn icons<C: Sources>(
+    host: &Host<C>,
+    rows: &[Option<display::host::status::Row>],
+) -> Icons {
+    rows.iter()
+        .flatten()
+        .filter_map(|row| {
+            let display::host::status::Face::Drawn(image) =
+                host.row_face(row, 16, 0xffffffff, false)?
+            else {
+                return None;
+            };
+            Some((row.node, (*image).clone()))
+        })
+        .collect()
+}
+
+fn menu_icons<C: Sources>(host: &Host<C>, menu: &Opened, out: &mut Icons) {
+    out.extend(icons(host, &menu.rows));
+    for child in &menu.children {
+        menu_icons(host, child, out);
+    }
 }
 
 impl Shown {
@@ -56,11 +83,14 @@ impl<C: Sources> Display<C> {
         };
         let button = host.menu_button().and_then(|n| find(&frame.controls, n));
         let button = button.map_or(Rect::default(), |b| grid.rect(b.rect.intersect(b.clip)));
+        let mut icons = Icons::new();
+        menu_icons(host, &menu, &mut icons);
         if host.centres_menu() {
             let (w, h) = self.view.shown;
             let (across, down) = ((w as i32 / 2, Edge::Middle), (h as i32 / 2, Edge::Middle));
             return Some(Shown {
                 menu,
+                icons,
                 opener: button,
                 beside: None,
                 across,
@@ -85,7 +115,7 @@ impl<C: Sources> Display<C> {
             }
             None => named.filter(shows).or(opener)?.rect,
         };
-        Some(place(menu, grid.rect(at), button))
+        Some(place(menu, icons, grid.rect(at), button))
     }
 
     /// The menu to show in the window. One that cannot show closes, so that it does not open later.
@@ -104,7 +134,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
-fn place(menu: Opened, at: Rect, opener: Rect) -> Shown {
+fn place(menu: Opened, icons: Icons, at: Rect, opener: Rect) -> Shown {
     // From 1, the top, the bottom, the left and the right.
     let [side, cross] = menu.binding.sides();
     let sideways = matches!(side, 3 | 4);
@@ -132,6 +162,7 @@ fn place(menu: Opened, at: Rect, opener: Rect) -> Shown {
     };
     Shown {
         menu,
+        icons,
         opener,
         beside: (!over).then_some(at),
         across,

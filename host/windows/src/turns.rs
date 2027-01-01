@@ -522,6 +522,15 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     .is_some_and(|b| b.blur > 0.)
             });
     }
+    #[cfg(all(
+        windows,
+        feature = "directwrite",
+        feature = "pointers",
+        feature = "copy-text"
+    ))]
+    if let Some(labels) = view.as_deref_mut().and_then(|v| v.labels.as_mut()) {
+        due |= labels.select(host, input)?;
+    }
     due |= native && resized;
     #[cfg(all(windows, feature = "uniform"))]
     if let Some(labels) = view.as_ref().and_then(|v| v.labels.as_ref()) {
