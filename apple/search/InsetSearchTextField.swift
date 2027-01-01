@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func fitHintChoices(_: some UIView) {}
+
 class InsetSearchTextField: UISearchTextField, PaddedField {
   var contentInsets = UIEdgeInsets.zero
   private var insetting = false
@@ -12,6 +14,11 @@ class InsetSearchTextField: UISearchTextField, PaddedField {
     defer { insetting = false }
     return body(CGRect(origin: .zero, size: inset.size)).offsetBy(
       dx: inset.origin.x, dy: inset.origin.y)
+  }
+
+  override func layoutSubviews() {
+    fitHintChoices(self)
+    super.layoutSubviews()
   }
 
   override func textRect(forBounds bounds: CGRect) -> CGRect {

@@ -55,7 +55,8 @@ pub(crate) fn caret_color(plan: &Plan) -> bool {
 }
 
 pub(crate) fn field_insets(plan: &Plan) -> bool {
-    content_insets(plan, |node| is_field(plan, node))
+    exact_core_plan::native_tables::hint_choices(plan)
+        || content_insets(plan, |node| is_field(plan, node))
 }
 
 pub(super) fn content_insets(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {

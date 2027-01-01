@@ -606,7 +606,10 @@ extension SessionView: UITextFieldDelegate {
         alignment: alignment)
     }
     applyHintSize(input, id, snapshot)
-    if let field { applyFieldSpacing(field, id) }
+    if let field {
+      applyFieldSpacing(field, id)
+      installHintChoices(field, id, snapshot)
+    }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
@@ -736,4 +739,5 @@ extension SessionView: UITextFieldDelegate {
 @inline(__always) private func retireSearchTokens<T>(_: T) {}
 @inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
 
+@inline(__always) private func installHintChoices<T>(_: T, _: UInt32, _: Snapshot) {}
 @inline(__always) private func applyHintSize<T>(_: T, _: UInt32, _: Snapshot) {}

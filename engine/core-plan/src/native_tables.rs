@@ -459,21 +459,33 @@ pub fn placeholder_size(data: &str) -> Option<u8> {
 
 #[cfg(not(exact_core_no_std))]
 pub fn hint_size(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == HINT_SIZE_KEY)
+    field_key(plan, HINT_SIZE_KEY)
+}
+
+#[cfg(any(
+    not(exact_core_no_std),
+    all(exact_native, any(not(exact_core_product), exact_apple_hint_choices))
+))]
+const CHOICES: &str = "exact-placeholder-choices";
+
+#[cfg(not(exact_core_no_std))]
+pub fn hint_choices(plan: &Plan) -> bool {
+    field_key(plan, CHOICES)
+}
+
+#[cfg(not(exact_core_no_std))]
+fn field_key(plan: &Plan, key: &str) -> bool {
+    plan.strings.iter().any(|s| s == key)
         && plan.nodes.iter().any(|node| {
             node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, HINT_SIZE_KEY)
+                && crate::presentation::may_have_dataset_key(plan, &node, key)
         })
 }
 
 /// A reserved dataset key selects the field reader even on a plain textarea.
 #[cfg(not(exact_core_no_std))]
 pub fn editor_find(plan: &Plan) -> bool {
-    plan.strings.iter().any(|s| s == "exact-find")
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, "exact-find")
-        })
+    field_key(plan, "exact-find")
 }
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
@@ -486,7 +498,7 @@ pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
                 .iter()
                 .any(|n| crate::presentation::template_scale(plan, &n).is_some())
             || (selection && crate::uses_selection_group(plan, false));
-        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan);
+        let field = mask & FIELD != 0 || editor_find(plan) || hint_size(plan) || hint_choices(plan);
         mask | (u8::from(presentation) * PRESENTATION) | (u8::from(field) * FIELD)
     }
     #[cfg(exact_core_no_std)]

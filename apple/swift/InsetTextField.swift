@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func fitHintChoices(_: some UIView) {}
+
 @MainActor protocol PaddedField: UITextField {
   var contentInsets: UIEdgeInsets { get set }
 }
@@ -14,6 +16,11 @@ func insetContentBounds(_ bounds: CGRect, _ insets: UIEdgeInsets) -> CGRect {
 class InsetTextField: LineTextField, PaddedField {
   var contentInsets = UIEdgeInsets.zero {
     willSet { if contentInsets != newValue { resetLine() } }
+  }
+
+  override func layoutSubviews() {
+    fitHintChoices(self)
+    super.layoutSubviews()
   }
 
   // UIKit positions its placeholder through textRect(forBounds:).
