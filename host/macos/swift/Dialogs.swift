@@ -174,7 +174,7 @@ final class MacDialogHost {
   var pointedPopover: (root: NSView, screen: NSPoint)?
   private var toggles: [(opening: MacDialogOpening, old: String, new: String)] = []
   private var openPopovers: [UInt32: Popover] = [:], pendingClose: [UInt32: UInt64] = [:]
-  private var lastDismissal: (popover: Popover, time: TimeInterval)?
+  private var lastDismissal: (popover: Popover, time: TimeInterval, mouseDown: Int?)?
   private(set) var stack: [MacDialogOpening] = []
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
@@ -447,7 +447,7 @@ final class MacDialogHost {
 
   /// Return nil for ordinary buttons so only those fall through to a press.
   @MainActor func handleInvokerOrPart(
-    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String
+    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String, _ mouse: NSEvent?
   ) -> Bool? {
     rememberPickerMenu(host, buttonId) { popoverButton(buttonId, snapshot) }
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
@@ -490,10 +490,10 @@ final class MacDialogHost {
     // Resolve toggle-popover against the stack left by the action.
     if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
     if cmd == 6 {
-      // AppKit can dismiss the panel before delivering the click to another toggle.
-      if let lastDismissal, lastDismissal.popover.dialog == tgt,
-        lastDismissal.popover.generation == targetGeneration,
-        ProcessInfo.processInfo.systemUptime - lastDismissal.time < 0.25
+      // AppKit can dismiss on mouse-down before the button receives the matching mouse-up.
+      if let mouse, mouse.type == .leftMouseUp, let lastDismissal,
+        lastDismissal.mouseDown == mouse.eventNumber, lastDismissal.popover.dialog == tgt,
+        lastDismissal.popover.generation == targetGeneration
       {
         self.lastDismissal = nil
         return true
@@ -795,7 +795,9 @@ final class MacDialogHost {
 
   func popoverClosedByPlatform(_ dialogId: UInt32) {
     guard let popover = openPopovers[dialogId] else { return }
-    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)
+    let event = NSApp.currentEvent
+    let down = event?.type == .leftMouseDown ? event?.eventNumber : nil
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime, down)
     dismissDialog(dialogId, notifyClose: true)
   }
 

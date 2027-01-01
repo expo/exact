@@ -226,23 +226,50 @@ pub(super) const PRESS: u32 = WM_APP + 71;
 unsafe extern "system" fn filter(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == MSGF_MENU as i32 {
         let msg = &*(l as *const MSG);
-        if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
-            let hwnd = GetActiveWindow();
-            if !hwnd.is_null() && GetPropW(hwnd, FILTERING) == hwnd {
-                let mut at = msg.pt;
-                if msg.hwnd == hwnd {
-                    at.x = msg.lParam as i16 as i32;
-                    at.y = (msg.lParam >> 16) as i16 as i32;
-                } else if WindowFromPoint(at) != hwnd || ScreenToClient(hwnd, &mut at) == 0 {
-                    return CallNextHookEx(null_mut(), code, w, l);
-                }
-                if SendMessageW(hwnd, PRESS, at.x as usize, at.y as isize) != 0 {
-                    return 1;
-                }
-            }
+        if matches!(
+            msg.message,
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP
+        ) && take_click(GetActiveWindow(), msg)
+        {
+            return 1;
         }
     }
     CallNextHookEx(null_mut(), code, w, l)
+}
+
+unsafe fn take_click(hwnd: HWND, msg: &MSG) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    // The property lasts for this menu loop. Mark the interval from a
+    // filtered down to its release, which can land over a menu row.
+    let state = GetPropW(hwnd, FILTERING);
+    let mut held = state == INVALID_HANDLE_VALUE;
+    if !held && state != hwnd {
+        return false;
+    }
+    let taken = crate::popover::filter_click(msg.message, &mut held, || show_press(hwnd, msg));
+    let next = if held { INVALID_HANDLE_VALUE } else { hwnd };
+    if next != state {
+        SetPropW(hwnd, FILTERING, next);
+    }
+    taken
+}
+
+unsafe fn show_press(hwnd: HWND, msg: &MSG) -> bool {
+    // Under capture the menu can receive the press. Even a message addressed
+    // to the owner can land on a menu row covering the button.
+    let mut at = msg.pt;
+    if msg.hwnd == hwnd {
+        at.x = msg.lParam as i16 as i32;
+        at.y = (msg.lParam >> 16) as i16 as i32;
+        if ClientToScreen(hwnd, &mut at) == 0 {
+            return false;
+        }
+    }
+    WindowFromPoint(at) == hwnd
+        && ScreenToClient(hwnd, &mut at) != 0
+        && SendMessageW(hwnd, PRESS, at.x as usize, at.y as isize) != 0
 }
 
 pub(super) fn press(targets: &Targets, x: i32, y: i32) -> Option<Message> {

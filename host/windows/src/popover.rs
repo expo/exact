@@ -192,3 +192,28 @@ fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect, bool)>) 
         sideways,
     }
 }
+
+#[cfg(any(windows, test))]
+pub(crate) fn filter_click(message: u32, held: &mut bool, press: impl FnOnce() -> bool) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    match message {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            *held = press();
+            *held
+        }
+        WM_LBUTTONUP => std::mem::take(held),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_filtered_show_press_consumes_its_release_once_even_over_a_menu_row() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    for down in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK] {
+        let mut held = false;
+        assert!(filter_click(down, &mut held, || true));
+        assert!(filter_click(WM_LBUTTONUP, &mut held, || unreachable!()));
+        assert!(!filter_click(WM_LBUTTONUP, &mut held, || unreachable!()));
+        assert!(!filter_click(down, &mut held, || false));
+    }
+}

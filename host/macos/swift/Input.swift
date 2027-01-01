@@ -482,7 +482,8 @@ extension SessionView {
     if let done = takeMacListKeys(self, snapshot, node, shortcut: shortcut) {
       return done || queuedGeneration != nil
     }
-    if macosHasDialogs, let delivered = handleAppDialogPress(self, id, snapshot, mouseValue) {
+    if macosHasDialogs, let delivered = handleAppDialogPress(self, id, snapshot, mouseValue, mouse)
+    {
       return done(delivered)
     }
     if macosHasHrefs, let followed = followAppHref(self, id, snapshot) { return done(followed) }
