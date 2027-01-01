@@ -59,7 +59,11 @@ pub(super) fn compile_loaded_once(
             return Err(vec![sources.resolve(error.into())]);
         }
     }
-    if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
+    if host == Some("watchos") {
+        // Every Watch package operation goes through the linked Swift provider.
+        carry_package_calls(&mut file, sources.selected.as_deref_mut());
+    } else if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host
+    {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
         } else {
@@ -105,6 +109,7 @@ pub(super) fn compile_loaded_once(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    crate::budget::attach(&mut file, &manifest.json);
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")
@@ -157,7 +162,8 @@ pub(super) fn compile_loaded_once(
         capture
     };
     // An untargeted check validates the common plan before checking each named host.
-    let common = requested_host.is_none() && checking;
+    // An untargeted test runs the actor itself for either kind of collection.
+    let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
     let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
