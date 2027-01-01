@@ -36,7 +36,13 @@ impl SwiftHooks {
         if self.choice_keys {
             if self.image_companion {
                 *header += &selection::CHOICE_HEADER.replace("exact_apple_", "exact_images_apple_");
-                *swift += "let exact_apple_choice_key = exact_images_apple_choice_key\n";
+                for suffix in ["key", "controlled", "references_changed"] {
+                    writeln!(
+                        swift,
+                        "let exact_apple_choice_{suffix} = exact_images_apple_choice_{suffix}"
+                    )
+                    .unwrap();
+                }
             } else {
                 *header += selection::CHOICE_HEADER;
             }
@@ -64,6 +70,17 @@ impl SwiftHooks {
 }
 "#,
             );
+            if self.choice_keys {
+                swift.push_str(
+                    r#"extension SceneContent {
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    let rest = host?.choicePresses(presses) ?? presses
+    if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+  }
+}
+"#,
+                );
+            }
             if self.grid_keys {
                 swift.push_str(
                     r#"extension SceneContent {

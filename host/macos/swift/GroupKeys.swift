@@ -77,8 +77,8 @@ import AppKit
       if let known = places[id] { return known }
       var at: Place = UInt32(exactly: scene.parent(id)).map(place) ?? (nil, nil, nil)
       switch Self.role(scene, id) {
-      case .listbox where host.comboboxes.controls(host.views[id]): at = (nil, nil, nil)
-      case .toolbar, .grid, .listbox, .tree: at = (id, nil, nil)
+      case .listbox, .tree: at = (choiceControlled(scene, id) ? nil : id, nil, nil)
+      case .toolbar, .grid: at = (id, nil, nil)
       case .tablist, .radiogroup, .menu, .dialog: at = (nil, nil, nil)
       case .row where at.group != nil: at = (at.group, id, nil)
       case .gridcell, .columnheader, .rowheader: if at.row != nil && at.cell == nil { at.cell = id }
@@ -176,7 +176,7 @@ import AppKit
   ) -> Bool {
     let keys: [NSEvent.SpecialKey] = [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end]
     guard event.type == .keyDown,
-      event.specialKey.map(keys.contains) == true || choiceEvent(event),
+      event.specialKey.map(keys.contains) == true || choiceInput(event) != nil,
       let host = session(), macInputWindow(host) === window,
       let scene = host.snapshot, let id = host.activeFocusedMacNodeId(), grouped(scene, id)
     else { return false }
@@ -224,7 +224,7 @@ import AppKit
 
   /// The focused control before a revision that can take it away.
   struct Held {
-    fileprivate let stop: FocusStop, near: [FocusStop]
+    fileprivate let group: UInt32, stop: FocusStop, near: [FocusStop]
     weak var view: NSView?
     /// A virtualized grid also removes the rows that scroll away. Their focus must not scroll back.
     let shown: Bool
@@ -242,17 +242,19 @@ import AppKit
     // The visible part of a view that does not clip can lie outside its bounds.
     let shown = view.map { $0.visibleRect.intersects($0.bounds) } ?? false
     return Held(
-      stop: stop, near: group.near(stop), view: view, shown: shown,
+      group: owner, stop: stop, near: group.near(stop), view: view, shown: shown,
       keyboard: hasKeyboardLook(view))
   }
 
   /// Gives the focus to the nearest control that is left, unless something else took it.
   static func recover(_ held: Held?, _ host: SessionView) {
     guard let held, let scene = host.snapshot, let owner = macInputWindow(host) else { return }
-    let same = scene.node(held.stop.id)?.generation == held.stop.generation
-    if same, host.keyView(held.stop.id, in: scene, owner: owner) != nil,
-      ![.option, .treeitem].contains(scene.role(held.stop.id))
-        || !choiceHidden(scene, held.stop.id, held.stop.id)
+    func available(_ stop: FocusStop) -> Bool {
+      ![.option, .treeitem].contains(scene.role(stop.id))
+        || !choiceHidden(scene, stop.id, held.group)
+    }
+    if scene.node(held.stop.id)?.generation == held.stop.generation, available(held.stop),
+      host.keyView(held.stop.id, in: scene, owner: owner) != nil
     {
       return
     }
@@ -262,7 +264,8 @@ import AppKit
         || responder === held.view
     else { return }
     _ = held.near.first {
-      $0 != held.stop && focus($0, host, keyboard: held.keyboard, reveal: held.shown)
+      $0 != held.stop && available($0)
+        && focus($0, host, keyboard: held.keyboard, reveal: held.shown)
     }
   }
 }

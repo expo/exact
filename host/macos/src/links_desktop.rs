@@ -234,11 +234,7 @@ pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.mac_combobox => [
         &format!("private let macComboExpanded: UInt32 = {}\n", exact_scene::state::EXPANDED),
         include_str!("../swift/Combobox.swift")
-    ] else r#"struct MacComboboxes {
-  func controls(_: NSView?) -> Bool { false }
-  @inline(__always) func applied(_: SessionView, _: Revision? = nil) {}
-}
-"#);
+    ] else "struct MacComboboxes { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     swift_sources!(swift; selected.access_details => [
         include_str!("../../../apple/scene/SceneDetails.swift"),
         include_str!("../swift/AccessDetails.swift")

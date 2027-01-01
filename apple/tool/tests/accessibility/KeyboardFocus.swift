@@ -82,6 +82,14 @@ extension AccessibilityChecks {
       }
       expect(target)
     }
+    func typeLetter(_ letter: String, _ target: String) {
+      let input = GridPress()
+      input.letter = Letter()
+      input.letter?.text = letter
+      input.origin = system.focusedItem as? UIResponder
+      input.origin?.pressesBegan([input], with: nil)
+      expect(target)
+    }
     func expectLeft(_ left: String, of right: String) {
       guard let a = control(left), let b = control(right),
         a.convert(a.bounds, to: window).midX < b.convert(b.bounds, to: window).midX
@@ -375,6 +383,10 @@ extension AccessibilityChecks {
         }
         owner.overrideUserInterfaceStyle = .unspecified
       }
+      if !focus("Letter") { failures.append("Missing sheet option") }
+      typeLetter("l", "Legal")
+      paint("Legal", [0, 255, 0])
+      if !focus("Remove") { failures.append("Could not return to Remove") }
       press("Remove")
     case 18:
       expect("Done")
@@ -425,11 +437,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputEnd, "Cola")
       move(UIKeyCommand.inputHome, "Tea")
       for (letter, target) in [("c", "Coffee"), ("o", "Coffee"), ("l", "Cola")] {
-        let input = GridPress()
-        input.letter = Letter()
-        input.letter?.text = letter
-        host.pressesBegan([input], with: nil)
-        expect(target)
+        typeLetter(letter, target)
       }
       priority("Coffee", "Tea")
       waitingFor = scene.header.revision
@@ -460,7 +468,24 @@ extension AccessibilityChecks {
       step += 1
       move(UIKeyCommand.inputRightArrow, "Folder")
       poll()
+    case 26:
+      for name in ["Child", "Other"] {
+        if !focus(name) || control(name)?.focusGroupIdentifier != nil || host.gridCommands != nil {
+          failures.append("Grouped \(name)")
+        }
+      }
+      if !focus("East") { failures.append("Could not focus East") }
+      move(UIKeyCommand.inputLeftArrow, "Middle")
+      move(UIKeyCommand.inputRightArrow, "East")
+      press("East")
     default:
+      expect("West")
+      if control("Child")?.focusGroupIdentifier == nil
+        || control("Tea")?.focusGroupIdentifier != nil
+      {
+        failures.append("Groups did not follow aria-controls")
+      }
+      if !focus("Folder") { failures.append("Could not return to Folder") }
       if control("Notes") != nil { failures.append("The branch stayed open") }
       move(UIKeyCommand.inputDownArrow, "Readme")
       paint("Readme", [0, 255, 0])

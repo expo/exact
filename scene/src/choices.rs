@@ -1,5 +1,5 @@
 //! Listbox and tree keys over the applied scene (LLP 1172.011 E6).
-use crate::{flag, state, Authored, Role, Snapshot};
+use crate::{state, Authored, Role, Snapshot};
 use alloc::string::String;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,8 +66,9 @@ pub fn choice_key(
             })
         }));
     }
-    let rtl = scene.item(root).is_some_and(|item| item.node.flags & flag::LAYOUTRTL != 0);
-    let horizontal = state_of(scene, root) & state::HORIZONTALGROUP != 0;
+    let group = scene.row::<Authored>(root).map(|(row, _)| row);
+    let rtl = group.is_some_and(|row| row.value != 0);
+    let horizontal = group.is_some_and(|row| row.state & state::HORIZONTALGROUP != 0);
     let forward = match key {
         "Home" => return Choice::Focus(stops[0]),
         "End" => return Choice::Focus(stops[stops.len() - 1]),
@@ -97,4 +98,21 @@ pub fn choice_key(
     };
     let next = if forward { at + 1 } else { at.wrapping_sub(1) };
     focus(stops.get(next).copied())
+}
+
+/// A popup keeps its controller's keys even when it mounts before the controller.
+#[cfg(exact_choice_keys)]
+pub fn controlled(scene: &Snapshot, root: u32) -> bool {
+    use crate::ComboReference;
+    let Some((_, names)) = scene.row::<ComboReference>(root) else { return false };
+    let Some((id, references)) = names.split_once('\0') else { return false };
+    references.contains('\0')
+        || !id.is_empty()
+            && scene.rows::<ComboReference>().values().any(|(row, names)| {
+                row.node != root
+                    && names
+                        .split('\0')
+                        .nth(1)
+                        .is_some_and(|ids| ids.split_ascii_whitespace().any(|name| name == id))
+            })
 }

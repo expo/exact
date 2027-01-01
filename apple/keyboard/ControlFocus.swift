@@ -45,7 +45,7 @@ extension SessionView: ControlEnvironment {
 
   func focusView(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
     let id = stop.id
-    guard scene.controlStop(id) == stop, !scene.inert(id),
+    guard scene.controlStop(id) == stop, !scene.inert(id), !unavailableChoice(scene, id),
       scene.acceptsTarget(id, generation: stop.generation), scene.inCommandPresentation(self, id),
       let view = views[id] as? UIControl, let window = view.window, window.isKeyWindow,
       view.isEnabled, view.canBecomeFocused,
@@ -80,6 +80,7 @@ extension SessionView: ControlEnvironment {
   return host.focusControl(stop)
 }
 
+private func unavailableChoice<T>(_: T, _: UInt32) -> Bool { false }
 private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
 
 @MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> ControlRecovery {

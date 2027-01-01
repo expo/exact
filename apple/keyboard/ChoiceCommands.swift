@@ -26,17 +26,26 @@ let choiceUnavailable = SceneState.ariaDisabled | SceneState.hidden
 
 extension SessionView {
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-    let rest = presses.filter { press in
-      guard let key = press.key,
-        key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
-        key.characters.count == 1, let letter = key.characters.first, !letter.isWhitespace,
-        !letter.isNewline, let scene = snapshot, let stop = focusedControl(scene),
-        let group = focusGrid(self, scene, stop.id), !group.grid
-      else { return true }
-      return !choiceMove(
-        self, scene, group, stop, key.characters, ProcessInfo.processInfo.systemUptime,
-        repeating: false, focus: focusControl, press: {})
-    }
+    let rest = choicePresses(presses)
     if !rest.isEmpty { super.pressesBegan(rest, with: event) }
   }
+
+  func choicePresses(_ presses: Set<UIPress>) -> Set<UIPress> {
+    presses.filter { press in
+      guard let key = press.key,
+        key.modifierFlags.isDisjoint(with: [.command, .control, .alternate]),
+        choiceLetter(key.characters), let scene = snapshot, let stop = focusedControl(scene),
+        let group = focusGrid(self, scene, stop.id), !group.grid
+      else { return true }
+      if choiceMove(
+        self, scene, group, stop, key.characters, ProcessInfo.processInfo.systemUptime,
+        repeating: false, focus: focusControl, press: {})
+      {
+        showKeyboardLook(self)
+      }
+      return false
+    }
+  }
 }
+
+@MainActor private func showKeyboardLook<T>(_: T) {}

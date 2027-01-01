@@ -654,7 +654,9 @@ pub const FOCUS_HEADER: &str = r#"typedef struct {
 size_t exact_apple_recovery_order(const ExactFocusCell *, size_t, size_t, size_t *, size_t);
 "#;
 
-pub const CHOICE_HEADER: &str = r#"int64_t exact_apple_choice_key(const void *, uint32_t, const uint32_t *, size_t, uint32_t, const uint8_t *, size_t, bool);
+pub const CHOICE_HEADER: &str = r#"bool exact_apple_choice_controlled(const void *, uint32_t);
+bool exact_apple_choice_references_changed(const void *);
+int64_t exact_apple_choice_key(const void *, uint32_t, const uint32_t *, size_t, uint32_t, const uint8_t *, size_t, bool);
 "#;
 
 mod fields;

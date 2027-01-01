@@ -16,6 +16,14 @@ import ObjectiveC
   }
 }
 
+func choiceLetter(_ text: String) -> Bool {
+  guard text.count == 1, let letter = text.first, !letter.isWhitespace,
+    let scalar = text.unicodeScalars.first
+  else { return false }
+  return !CharacterSet.controlCharacters.contains(scalar)
+    && !(0xF700...0xF8FF).contains(scalar.value)
+}
+
 func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   var at: UInt32? = id
   while let node = at {
@@ -55,4 +63,12 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   guard next == stop || focus(next) else { return false }
   if typing { prefix.target = next }
   return true
+}
+
+func choiceControlled(_ scene: Snapshot, _ root: UInt32) -> Bool {
+  exact_apple_choice_controlled(scene.raw, root)
+}
+
+func choiceReferencesChanged(_ revision: Revision) -> Bool {
+  exact_apple_choice_references_changed(revision.raw)
 }

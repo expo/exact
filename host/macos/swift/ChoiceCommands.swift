@@ -1,20 +1,37 @@
 import AppKit
 
+func macChoiceChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
+  choiceReferencesChanged(revision)
+    || revision.roles.contains {
+      let old: ExactSceneAuthored? = before.row($0.node, .authored)
+      return old?.role != $0.role || ((old?.state ?? 0) ^ $0.state) & choiceUnavailable != 0
+    }
+    || revision.removals.contains { $0.table == SceneTable.authored.rawValue }
+}
+
 extension MacKeyGroups {
-  static func choiceEvent(_ event: NSEvent) -> Bool {
-    event.modifierFlags.isDisjoint(with: [.control, .option, .command])
-      && event.characters?.count == 1 && event.keyCode != 48
+  static func choiceInput(_ event: NSEvent) -> String? {
+    guard event.modifierFlags.isDisjoint(with: [.control, .option, .command]) else { return nil }
+    if let name = macKeyCodeToW3C(event.keyCode).0 {
+      guard !event.modifierFlags.contains(.shift) else { return nil }
+      switch name {
+      case " ": return "Space"
+      case "Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End": return name
+      default: return nil
+      }
+    }
+    guard let chars = event.characters, choiceLetter(chars) else { return nil }
+    return chars
   }
 
   static func choiceCommand(
     _ event: NSEvent, _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop
   ) -> Bool {
-    guard choiceEvent(event), let chars = event.characters else { return false }
-    let (name, _) = macKeyCodeToW3C(event.keyCode)
-    let input = name == " " ? "Space" : name ?? chars
-    if event.modifierFlags.contains(.shift) && input.count != 1 { return false }
-    return choiceMove(
+    guard let input = choiceInput(event) else { return false }
+    _ = choiceMove(
       host, scene, group, stop, input, event.timestamp, repeating: event.isARepeat,
       focus: { focus($0, host) }, press: { _ = host.performAccessiblePress(stop.id) })
+    // Keep boundary arrows and unmatched letters out of the responder chain.
+    return true
   }
 }

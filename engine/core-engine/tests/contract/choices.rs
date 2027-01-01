@@ -13,9 +13,16 @@ fn list_and_tree_keys_match_the_browser() {
             r#"direction="rtl" aria-orientation="horizontal""#,
             ["Bold", "Italic", "Color", "Underline"],
         ),
+        (
+            "scroll",
+            "Underline",
+            r#"direction="rtl" aria-orientation="horizontal" height=120"#,
+            ["Bold", "Italic", "Color", "Underline"],
+        ),
         ("tree", "Folder", "", ["", "", "", ""]),
         ("treeRTL", "Folder", r#"direction="rtl""#, ["", "", "", ""]),
     ] {
+        let tag = if name == "scroll" { "scroll" } else { "column" };
         let tree = name.starts_with("tree");
         let group = if tree { "tree" } else { "listbox" };
         let member = if tree { Role::Treeitem } else { Role::Option };
@@ -39,7 +46,7 @@ fn list_and_tree_keys_match_the_browser() {
   action toggle:
     opened = !opened
   view:
-    column role="{group}" {attrs}:
+    {tag} role="{group}" {attrs}:
       {body}
 "#,
             name == "treeRTL"
@@ -51,7 +58,12 @@ fn list_and_tree_keys_match_the_browser() {
         present(&mut engine, &mut scene);
         let mut focus = initial.to_owned();
         let mut prefix = String::new();
-        for step in cases[name].as_array().unwrap() {
+        let steps = if name == "scroll" {
+            "horizontalRTL"
+        } else {
+            name
+        };
+        for step in cases[steps].as_array().unwrap() {
             let order = scene.reading_order();
             let root = order[0];
             let stops = order

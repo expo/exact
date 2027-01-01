@@ -23,9 +23,9 @@ private struct Member {
 /// A listener anywhere in the group takes over the keys and the Tab order.
 private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], supplied: Bool) {
   var controls: [Member] = []
-  var supplied = false
   let owner = scene.role(root)
   let choice = owner == .listbox || owner == .tree
+  var supplied = choice && choiceControlled(scene, root)
   func visit(_ id: UInt32, row: UInt32?, cell: UInt32?, selected: Bool) {
     guard let node = scene.node(id) else { return }
     let role = scene.role(id)
@@ -61,6 +61,12 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
 @MainActor func retiringGridMembers(_ host: SessionView, _ revision: Revision) -> Set<UInt32>? {
   guard let scene = host.snapshot else { return nil }
   var roots = Set<UInt32>()
+  // A controller can change its target without publishing either group again.
+  if revision.header.whole == 0 && choiceReferencesChanged(revision) {
+    for id in scene.all where [.listbox, .tree].contains(scene.role(id)) {
+      roots.insert(id)
+    }
+  }
   func retire(_ id: UInt32, _ next: SceneRole?) {
     let old = scene.role(id)
     guard old != next, [.grid, .row, .gridcell, .listbox, .tree, .option, .treeitem].contains(old),
@@ -73,7 +79,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
     if let id = UInt32(exactly: row.key) { retire(id, nil) }
   }
   guard !roots.isEmpty else { return nil }
-  return Set(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
+  return roots.union(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
 }
 
 @MainActor func bindGrids(
@@ -89,7 +95,8 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       view.focusGroupPriority = .ignored
     }
   }
-  for root in ancestors.union(changed) where [.grid, .listbox, .tree].contains(scene.role(root)) {
+  for root in ancestors.union(changed).union(retired ?? [])
+  where [.grid, .listbox, .tree].contains(scene.role(root)) {
     let (controls, supplied) = members(scene, root)
     let identifier = supplied ? nil : "exact.\(ObjectIdentifier(host)).\(root)"
     for member in controls {
@@ -110,8 +117,7 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
   guard !supplied, controls.contains(where: { $0.stop.id == id }) else { return nil }
   if scene.role(root) != .grid {
     let cells = controls.compactMap { member -> FocusGroupCell? in
-      guard !choiceHidden(scene, member.stop.id, root),
-        host.focusView(member.stop, scene) != nil
+      guard host.focusView(member.stop, scene) != nil
       else { return nil }
       return FocusGroupCell(stops: [member.stop])
     }
@@ -215,3 +221,13 @@ private func choiceHidden<T>(_: T, _: UInt32, _: UInt32) -> Bool { false }
 private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _: UIKeyCommand)
   -> Bool
 { false }
+
+private func choiceControlled<T>(_: T, _: UInt32) -> Bool { false }
+private func choiceReferencesChanged<T>(_: T) -> Bool { false }
+
+func unavailableChoice(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  guard [.option, .treeitem].contains(scene.role(id)), let root = scene.gridOwner(id),
+    scene.role(root) != .grid
+  else { return false }
+  return choiceHidden(scene, id, root) && !choiceControlled(scene, root)
+}

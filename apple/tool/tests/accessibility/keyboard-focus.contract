@@ -148,6 +148,9 @@ component Home(visitId: string):
             outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
         row padding=40 gap=16 color="#00ffff":
+          column role="listbox" aria-label="Paper":
+            button "Letter" role="option" press=leave
+            button "Legal" role="option" appearance="none" class=Tool press=leave
           button "Cancel" press=leave
           if !hide:
             button "Remove" appearance="none" width=96 height=44 press=hideButton:
@@ -162,6 +165,9 @@ component Home(visitId: string):
 component Deck(visitId: string):
   state expanded = false
   state chosen = "Coffee"
+  state unavailable = false
+  action lock:
+    unavailable = true
   action choose(name: string):
     chosen = name
   action expand:
@@ -188,7 +194,7 @@ component Deck(visitId: string):
         :focus-visible:
           background-color="#00ff00"
           outline="4px solid #ff00ff"
-      column role="listbox" aria-label="Drinks":
+      column role="listbox" id="drinks" aria-label="Drinks":
         for name in ["Tea", "Water", "Coffee", "Cola"] key=name:
           text name role="option" aria-disabled=(name == "Water") aria-selected=(name == chosen) press=choose(name)
       column role="tree" aria-label="Files" direction="rtl":
@@ -199,6 +205,17 @@ component Deck(visitId: string):
         button "Readme" role="treeitem" appearance="none" width=128 height=44 press=choose("Readme"):
           :focus-visible:
             background-color="#00ff00"
+      row role="listbox" aria-orientation="horizontal" direction="rtl":
+        button "East" role="option" aria-disabled=unavailable press=lock
+        column aria-disabled=unavailable:
+          button "Middle" role="option" press=lock
+        button "West" role="option" press=lock
+      row:
+        button "Show" aria-controls=(unavailable ? "drinks" : "items") press=add
+        column id="items" role="tree":
+          button "Child" role="treeitem" press=add
+        column role="listbox" aria-activedescendant="other":
+          button "Other" id="other" role="option" press=add
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

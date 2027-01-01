@@ -46,6 +46,7 @@ pub(super) struct Configuration {
     pub(super) access_focus: bool,
     pub(super) focus_pairs: bool,
     pub(super) access_disabled: bool,
+    pub(super) choice_keys: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
     pub(super) pinch: bool,
@@ -159,6 +160,7 @@ impl Configuration {
             || field_handles(Focus);
         Self {
             images: crate::selection::native(plan, "Image"),
+            choice_keys: resident || crate::selection::choice_keys(plan),
             press_detail,
             pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),

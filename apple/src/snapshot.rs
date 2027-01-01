@@ -9,11 +9,32 @@ use std::collections::BTreeSet;
 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
 pub mod ahead;
 
+/// # Safety
+/// The snapshot is live and unchanged for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_controlled(raw: *const c_void, root: u32) -> bool {
+    exact_scene::choices::controlled(&(*raw.cast::<Held>()).scene, root)
+}
+
+/// # Safety
+/// The revision is live and unchanged for this call.
+#[cfg(exact_choice_keys)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_apple_choice_references_changed(raw: *const c_void) -> bool {
+    let revision = &*raw.cast::<exact_scene::Revision>();
+    !revision.combo_references.is_empty()
+        || revision
+            .removals
+            .iter()
+            .any(|r| r.table == Table::ComboReference as u32)
+}
+
 /// An item id, -1 to leave the key alone, or -2 to press the focused item.
 ///
 /// # Safety
 /// The snapshot stays live and unchanged. Both slices are readable for this call.
-#[cfg(exact_choice_keys)]
+#[cfg(any(not(exact_core_product), exact_choice_keys))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_apple_choice_key(
     raw: *const c_void,

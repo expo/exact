@@ -70,6 +70,7 @@ pub(super) struct SessionArchive {
     pub access_focus: bool,
     pub focus_pairs: bool,
     pub access_disabled: bool,
+    pub choice_keys: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
@@ -202,6 +203,7 @@ impl SessionArchive {
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
             access_disabled: crate::selection::access_disabled(plan),
+            choice_keys: crate::selection::choice_keys(plan),
             press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
             backdrop_colour: exact_core_plan::backdrops::names_colour(plan, "ios"),
@@ -369,6 +371,7 @@ impl SessionArchive {
                 "exact_access_disabled",
             ),
             (self.press_detail, "-press-detail", "exact_press_detail"),
+            (self.choice_keys, "-choices", "exact_choice_keys"),
             (
                 self.apple_backdrop,
                 "-apple-backdrop",

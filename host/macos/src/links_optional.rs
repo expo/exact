@@ -512,9 +512,10 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
     } else if selected.archive_plan.mac_key_groups {
         swift.push_str(r#"
+func choiceControlled(_: Snapshot, _: UInt32) -> Bool { false }
 func choiceHidden(_: Snapshot, _: UInt32, _: UInt32) -> Bool { false }
 extension MacKeyGroups {
-  static func choiceEvent(_: NSEvent) -> Bool { false }
+  static func choiceInput(_: NSEvent) -> String? { nil }
   static func choiceCommand(_: NSEvent, _: SessionView, _: Snapshot, _: FocusGroup, _: FocusStop) -> Bool { false }
 }
 "#);

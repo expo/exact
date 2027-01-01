@@ -6,6 +6,9 @@ component App:
     selected = name
     if name == "Code":
       tools = tools.filter(tool => tool != name)
+  state stage = 0
+  action advance:
+    stage = stage + 1
   action toggle:
     opened = !opened
   view:
@@ -21,11 +24,29 @@ component App:
             button "Notes" testId="Notes" role="treeitem" tabindex=0 press=pick("Notes")
         button "Readme" testId="Readme" role="treeitem" tabindex=0 press=pick("Readme")
       column role="listbox" id="results":
-        button "Apple" role="option" id="apple" tabindex=-1 testId="apple"
-        button "Pear" role="option" id="pear" tabindex=-1 testId="pear"
+        button "Apple" role="option" id="apple" testId="apple"
+        button "Pear" role="option" id="pear" testId="pear"
       button "After" testId="after" tabindex=0
       input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
       text selected testId="selected"
       list virtualized=true aria-label="Log" height=80 estimated-item-height=24:
         for n in range(300) key=n:
           text `Entry ${n}` height=24
+      button "Show" aria-controls="items" press=toggle
+      column role="tree" id="items":
+        button "Child" testId="Child" role="treeitem" press=toggle
+      column role="listbox" aria-activedescendant="other":
+        button "Other" id="other" testId="Other" role="option" press=toggle
+      scroll role="listbox" aria-orientation="horizontal" direction="rtl" height=90:
+        row:
+          button "One" testId="One" role="option" press=toggle
+          button "Two" testId="Two" role="option" press=toggle
+      column role="tree" direction="rtl":
+        button "Leaf" testId="Leaf" role="treeitem" aria-disabled=(stage >= 1) press=advance
+        column role="group" aria-disabled=(stage >= 2):
+          button "Branch" testId="Branch" role="treeitem" press=advance
+          button "Skip" testId="Skip" role="treeitem" press=advance
+        column role="group" aria-hidden=(stage >= 3):
+          button "Hide" testId="Hide" role="treeitem" press=advance
+        button "Last" testId="Last" role="treeitem" press=toggle
+      text stage.toString() testId="stage"
