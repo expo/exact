@@ -682,6 +682,49 @@ component App
 }
 
 #[test]
+fn a_tab_publishes_the_icon_of_a_shared_component() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist" height=56:
+        button role="tab" appearance="none" press=pick("home") testId="home":
+          Icon(src="assets/home.png")
+          text "Home"
+        button role="tab" appearance="none" press=pick("saved") testId="saved":
+          Icon(src="assets/saved.png")
+          text "Saved"
+component Icon(src: string):
+  view:
+    image src alt="" width=22 height=22
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    assert!(exact_core_link::plan_uses_native_tab_bar(&plan));
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    h.apply(&Op::Present);
+    let specs = ["home", "saved"].map(|id| {
+        let tab = h.node(id);
+        h.scene
+            .row::<exact_scene::TabBarItem>(tab)
+            .unwrap()
+            .1
+            .to_owned()
+    });
+    assert_eq!(
+        specs,
+        ["4:Home15:assets/home.png0:", "5:Saved16:assets/saved.png0:"]
+    );
+}
+
+#[test]
 fn only_the_marked_search_tab_stands_apart() {
     let source = r#"routes nav:
   tab home "/"
