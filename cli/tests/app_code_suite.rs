@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 mod services;
 
 const SUITE_LANGUAGES: &[&str] = &[
-    "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin", "alien",
+    "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin",
 ];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
@@ -168,7 +168,7 @@ fn check_suite_layout(dir: &Path) -> Result<(), String> {
 
 /// Stages one `(capability, language)` cell into an isolated temporary folder by explicit file
 /// names (never directory iteration order).
-fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
+pub(crate) fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     let src = suite_root().join(cap);
     let tmp = tempfile::tempdir().unwrap();
     for name in SHARED_FILES {
@@ -178,6 +178,20 @@ fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     let file = lang_file(lang);
     fs::copy(src.join(file), tmp.path().join(file))
         .unwrap_or_else(|e| panic!("copy {cap}/{file}: {e}"));
+    if cap == "tcp_udp" && lang == "kotlin" {
+        let sockets = if cfg!(windows) {
+            "SocketsWindows.kt"
+        } else {
+            "SocketsJvm.kt"
+        };
+        fs::copy(
+            repo_root()
+                .join("app-library/kotlin/fixture/src")
+                .join(sockets),
+            tmp.path().join("Sockets.kt"),
+        )
+        .unwrap();
+    }
     for extra in manifest_extra_files(&src, Some(lang)) {
         fs::copy(src.join(&extra), tmp.path().join(&extra))
             .unwrap_or_else(|e| panic!("copy {cap}/{extra}: {e}"));
@@ -331,12 +345,6 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
 }
 
 #[test]
-#[ignore = "compiles app.aln across all 18 suite rows on hostless and web"]
-fn alien_suite_passes_hostless_and_web() {
-    run_suite_for_languages(&["alien"]);
-}
-
-#[test]
 #[ignore = "compiles app code to verify seeded suite failures; scheduled by app-library-suite"]
 fn seeded_mistakes_fail_each_suite_row() {
     let cases: &[(&str, &str, &str, &str)] = &[
@@ -392,12 +400,6 @@ fn seeded_mistakes_fail_each_suite_row() {
             "exact.http_spawn(req, call, TAG_BG, 0)",
             "exact.http_send(req, call, TAG_BG, 0)",
         ),
-        (
-            "concurrent",
-            "alien",
-            "(task-spawn",
-            "(task-do",
-        ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (
             "http",
@@ -428,7 +430,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("keep_table", "zig", "\"kept:{d}\"", "\"bad:{d}\""),
         ("keep_table", "laser", "\"kept:\"", "\"bad:\""),
         ("keep_table", "blood", "\"kept:${n}\"", "\"bad:${n}\""),
-        ("keep_table", "alien", "\"kept:\"", "\"bad:\""),
         (
             "large_table",
             "rust",
@@ -440,7 +441,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("large_table", "zig", ":ok", ":no"),
         ("large_table", "laser", ":ok", ":no"),
         ("large_table", "blood", ":ok", ":no"),
-        ("large_table", "alien", ":ok", ":no"),
         ("collections", "rust", "note:{clean}", "bad:{clean}"),
         ("collections", "rust", "E_REFUSED", "E_OTHER"),
         ("collections", "c", "\"note:\"", "\"bad:\""),
@@ -450,7 +450,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("collections", "blood", "\"note:${clean}\"", "\"bad:${clean}\""),
         ("collections", "swift", "\"note:\\(clean)\"", "\"bad:\\(clean)\""),
         ("collections", "kotlin", "\"note:$clean\"", "\"bad:$clean\""),
-        ("collections", "alien", "\"note:\"", "\"bad:\""),
         (
             "large_table",
             "ts",

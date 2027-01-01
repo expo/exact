@@ -373,6 +373,7 @@ selection_flags! {
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
         mac_before_unload: false [input, standard_library] from handles(plan, &[EventKind::Beforeunload]),
+        mac_reports: false derived(base.archive_plan.mac_before_unload && plan.actions.iter().any(|a| plan.str(a.name).starts_with("@read:"))),
         mac_relaunch: false from exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_apple_tool::build::reader::document_commands(plan),
@@ -853,6 +854,7 @@ selection_flags! {
             || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
         pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
             .any(|name| matches!(name, "movementX" | "movementY")),
+        down_capture: true => "macDownCapture" from plan.captures_down(),
         pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
         key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
@@ -1193,7 +1195,8 @@ pub(crate) fn select_with_modules(
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.history_swipe |= s.router && matches!(session, Session::Origin);
-    s.pointer = s.reorder
+    s.pointer = s.down_capture
+        || s.reorder
         || s.archive_plan.pinch
         || s.swipes
         || s.wheel
@@ -1324,6 +1327,7 @@ pub(crate) fn select_with_modules(
         gestures: s.reorder || s.swipes,
         selection_events: selection_input,
         host_requires_std: s.vertical_text
+            || s.down_capture
             || selection_input
             || needs.standard_library
             || !s.route_dividers.is_empty(),

@@ -288,6 +288,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_pull_refresh)',
   'cfg(exact_scroll_zoom)',
   'cfg(exact_image_fade)',
+  'cfg(exact_picture_cache)',
   'cfg(exact_source_pictures)',
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
@@ -472,6 +473,10 @@ path = "tests/kotlin_table_bench_emulator.rs"
 [[test]]
 name = "kotlin_phone_check_emulator"
 path = "tests/kotlin_phone_check_emulator.rs"
+
+[[test]]
+name = "swift_phone_check_emulator"
+path = "tests/swift_phone_check_emulator.rs"
 
 [[test]]
 name = "phone_check_emulator"

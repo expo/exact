@@ -781,6 +781,16 @@ pub(super) fn check_report(
                     refuse(message, Some(key), None, Default::default());
                 }
             }
+            if let Err(message) =
+                exact_core_link::android_picture_cache(&plan, &app_dir.join("app.json"))
+            {
+                refuse(
+                    message,
+                    Some("host.android.pictureCache".into()),
+                    None,
+                    Default::default(),
+                );
+            }
             let queries = admit::android_queries(&ctx, request, pack, is_origin);
             let streams = (map.admitted_manifest())
                 .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
@@ -1131,12 +1141,17 @@ fn check_rust_app_code(
         .iter()
         .any(|(l, _)| *l == exact_library_build::Language::Rust);
     let target = check_rust_target(host, has_rust);
+    let crate_type = if host.is_none() && !has_rust {
+        exact_library_build::CrateType::Cdylib
+    } else {
+        exact_library_build::CrateType::StaticLib
+    };
     exact_library_build::Package {
         app,
         root: &root,
         work: &work,
         target: &target,
-        crate_type: exact_library_build::CrateType::StaticLib,
+        crate_type,
         env: &[],
         plans: Some(&plans),
     }
@@ -1152,6 +1167,7 @@ fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
             "x86_64-apple-ios"
         }),
         Some("android") => Some("aarch64-linux-android"),
+        Some("web") => Some("wasm32-unknown-unknown"),
         _ => None,
     };
     let Some(want) = want else {
