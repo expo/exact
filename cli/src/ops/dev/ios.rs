@@ -745,6 +745,8 @@ fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
     assert!(poll(false));
     fs::write(&row, sample.replace("Original", "Unused")).unwrap();
     assert!(!poll(false));
+    let stats = ios.compiler.as_ref().unwrap().cache_stats();
+    assert_eq!(stats, Default::default());
 }
 
 #[test]

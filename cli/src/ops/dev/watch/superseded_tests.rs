@@ -209,50 +209,111 @@ fn a_save_during_the_dependency_walk_builds_both_edits_once() {
     assert_eq!(changes, [[dev.entry, data].into()]);
 }
 
+/// Saving app.rs starts discovery. Replace or delete another input inside that walk.
+fn during_discovery(name: &str, equal: bool, prepare: impl FnOnce(&Path, &Path)) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap();
+    let code = app.join("app.rs");
+    let source = app.join(name);
+    fs::write(&code, "one").unwrap();
+    prepare(&source, &app.join(".pending"));
+    let mut watch = InputWatch::new(&app);
+    watch.watch_data(|app| {
+        let save = app.join(".save");
+        if let Ok(name) = fs::read_to_string(&save) {
+            fs::remove_file(save).unwrap();
+            let pending = app.join(".pending");
+            if pending.exists() {
+                fs::rename(pending, app.join(name)).unwrap();
+            } else {
+                fs::remove_file(app.join(name)).unwrap();
+            }
+        }
+        Ok([app.join(".external")].into())
+    });
+    watch.scan_after_timestamp_margin();
+    watch.remember();
+    if source.metadata().unwrap().len() > SETTLED_SIZE {
+        assert!(!watch.contents.contains_key(&source));
+    }
+
+    let copy = app.join(".copy");
+    fs::write(&copy, if equal { "one" } else { "two" }).unwrap();
+    fs::rename(copy, &code).unwrap();
+    fs::write(app.join(".save"), name).unwrap();
+    let mut builds = Vec::new();
+    watch.rebuild(false, |watch| {
+        builds.push(watch.changed().unwrap().clone());
+        assert!(!watch.superseded());
+    });
+    let mut expected = BTreeSet::from([source]);
+    if !equal {
+        expected.insert(code);
+    }
+    assert_eq!(builds, [expected]);
+    watch.rebuild(false, |_| panic!("the same edit built again"));
+}
+
 #[test]
 fn a_large_save_during_discovery_survives_an_equal_save_or_a_shortcut() {
-    for (name, equal) in [
-        (".external", true),
-        ("app.contract", true),
-        ("app.contract", false),
+    let large = SETTLED_SIZE + 1;
+    for (name, equal, size) in [
+        (".external", true, large + 1),
+        ("app.contract", true, large + 1),
+        ("app.contract", false, large + 1),
+        ("app.contract", true, FRESH_SIZE + 1),
+        ("app.contract", false, FRESH_SIZE + 1),
     ] {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().canonicalize().unwrap();
-        let code = app.join("app.rs");
-        let source = app.join(name);
-        fs::write(&code, "one").unwrap();
-        let large = " ".repeat(SETTLED_SIZE as usize + 1);
-        fs::write(&source, &large).unwrap();
-        let mut watch = InputWatch::new(&app);
-        watch.watch_data(|app| {
-            for name in ["app.contract", ".external"] {
-                let path = app.join(name);
-                let pending = app.join(".pending");
-                if path.exists() && pending.exists() {
-                    fs::rename(pending, path).unwrap();
-                }
-            }
-            Ok([app.join(".external")].into())
+        during_discovery(name, equal, |path, replacement| {
+            fs::File::create(path).unwrap().set_len(large).unwrap();
+            fs::File::create(replacement)
+                .unwrap()
+                .set_len(size)
+                .unwrap();
         });
-        watch.scan_after_timestamp_margin();
-        watch.remember();
-        assert!(!watch.contents.contains_key(&source));
-
-        let copy = app.join(".copy");
-        fs::write(&copy, if equal { "one" } else { "two" }).unwrap();
-        fs::rename(copy, &code).unwrap();
-        fs::write(app.join(".pending"), format!("{large}saved")).unwrap();
-        let mut builds = Vec::new();
-        for _ in 0..2 {
-            watch.rebuild(false, |watch| {
-                builds.push(watch.changed().unwrap().clone());
-                assert!(!watch.superseded());
-            });
-        }
-        let mut expected = BTreeSet::from([source]);
-        if !equal {
-            expected.insert(code);
-        }
-        assert_eq!(builds, [expected]);
     }
+}
+
+#[test]
+fn a_deletion_during_discovery_builds_once() {
+    for equal in [true, false] {
+        during_discovery("app.contract", equal, |path, _| {
+            fs::File::create(path)
+                .unwrap()
+                .set_len(FRESH_SIZE + 1)
+                .unwrap();
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_change_during_discovery_builds_once_even_with_equal_text() {
+    let link = |path: &Path, target: &str| {
+        fs::write(path.with_file_name(target), "same").unwrap();
+        std::os::unix::fs::symlink(target, path).unwrap();
+    };
+    during_discovery("app.contract", true, |path, replacement| {
+        fs::write(path, "same").unwrap();
+        link(replacement, ".target");
+    });
+    during_discovery("app.contract", true, |path, replacement| {
+        link(path, ".target");
+        fs::write(replacement, "same").unwrap();
+    });
+    during_discovery("app.contract", true, |path, replacement| {
+        link(path, ".one");
+        link(replacement, ".two");
+    });
+}
+
+#[test]
+fn a_settled_replacement_is_checked_before_the_digest_limit() {
+    let mut dev = Loop::new();
+    let file = fs::File::create(&dev.entry).unwrap();
+    file.set_len(SETTLED_SIZE + 1).unwrap();
+    dev.watch.scan_after_timestamp_margin();
+    let mut edits = BTreeSet::new();
+    dev.watch.refresh_contents(Some(&mut edits));
+    assert_eq!(edits, [dev.entry].into());
 }

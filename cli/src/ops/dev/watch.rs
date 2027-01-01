@@ -374,27 +374,23 @@ impl InputWatch {
         watch
     }
 
-    /// The inputs whose stamps the next look compares.
-    fn stamped(&mut self) -> impl Iterator<Item = (&PathBuf, &mut Stamp)> {
-        let files = self
-            .seen
-            .files
-            .iter_mut()
-            .map(|(path, stamp)| (&*path, stamp));
+    /// The directory walk stamps links themselves. Explicit lookups follow links
+    /// and keep a place for a missing file so that its return wakes the watcher.
+    fn inputs(
+        &mut self,
+    ) -> (
+        &mut Vec<(PathBuf, Stamp)>,
+        impl Iterator<Item = (&PathBuf, &mut Option<Stamp>)>,
+    ) {
         let imports = self
             .seen
             .imports
             .iter_mut()
-            .chain(self.ts_imports.iter_mut().flatten());
-        let imports = imports.filter_map(|(path, stamp)| Some((&*path, stamp.as_mut()?)));
+            .chain(self.ts_imports.iter_mut().flatten())
+            .map(|(path, stamp)| (&*path, stamp));
         let data = self.data.iter_mut().flat_map(|data| &mut data.seen);
-        let data = data.filter_map(|(path, stamp)| Some((path, stamp.as_mut()?)));
-        let surface = self
-            .seen
-            .surface
-            .as_mut()
-            .map(|stamp| (&self.surface_path, stamp));
-        files.chain(imports).chain(data).chain(surface)
+        let surface = (&self.surface_path, &mut self.seen.surface);
+        (&mut self.seen.files, imports.chain(data).chain([surface]))
     }
 
     /// The inputs that the running build has to look at again, also those of the builds before it
@@ -484,43 +480,44 @@ impl InputWatch {
         let mut files = Vec::new();
         let before = std::mem::take(&mut self.contents);
         let mut contents = BTreeMap::new();
-        for (path, captured) in self.stamped() {
+        let mut refresh = |path: &PathBuf, captured: Option<Stamp>, follow: bool| {
             if let Some(&(now, _)) = contents.get(path) {
-                *captured = now;
-                continue;
+                return Some(now);
             }
-            let Ok(meta) = fs::symlink_metadata(path) else {
-                continue;
-            };
-            let link = meta.is_symlink();
-            let meta = if link {
-                let Ok(target) = fs::metadata(path) else {
-                    continue;
-                };
-                target
+            let entry = fs::symlink_metadata(path).ok();
+            let link = entry.as_ref().is_some_and(fs::Metadata::is_symlink);
+            let target = if link { fs::metadata(path).ok() } else { None };
+            let file = if link {
+                target.as_ref()
             } else {
-                meta
+                entry.as_ref()
             };
-            if !meta.is_file() || meta.len() > FRESH_SIZE {
-                continue;
+            let meta = if follow {
+                file
+            } else {
+                entry.as_ref().filter(|m| m.is_file() || m.is_symlink())
+            };
+            let now = meta.map(|m| stamp(path, m.clone(), follow));
+            // Size limits bound the reads. A changed stamp still counts without a digest.
+            if captured != now {
+                let Some(paths) = &mut edits else {
+                    // A build can add a watch after reading this file. Leave the edit pending.
+                    return captured;
+                };
+                paths.insert(path.clone());
             }
-            let at = changed(&meta).or_else(|| meta.modified().ok());
+            let now = now?;
+            let Some(meta) = file.filter(|m| m.is_file() && m.len() <= FRESH_SIZE) else {
+                return Some(now);
+            };
+            let at = changed(meta).or_else(|| meta.modified().ok());
             let fresh = at.is_none_or(|at| at + TIME_STEP > since);
-            if !fresh && meta.len() > SETTLED_SIZE {
-                continue;
-            }
-            // Keep checking a recent target, but never dismiss a change of link.
-            // Even identical modules can resolve their imports differently.
-            if link {
+            // Even identical modules can resolve their imports differently through a link.
+            if link || (!fresh && meta.len() > SETTLED_SIZE) {
                 if fresh {
                     files.push((path.clone(), digest(path)));
                 }
-                continue;
-            }
-            let now = stamp(path, meta, true);
-            if edits.is_none() && *captured != now {
-                // A build can add a watch after reading this file. Leave the edit pending.
-                continue;
+                return Some(now);
             }
             let previous = before.get(path);
             let check = fresh || edits.as_ref().is_some_and(|paths| paths.contains(path));
@@ -528,19 +525,30 @@ impl InputWatch {
                 Some((then, known)) if !check && *then == now => *known,
                 _ => digest(path),
             };
-            if let Some(paths) = &mut edits {
-                let old = previous.and_then(|(_, digest)| *digest);
-                if old.is_some() && known == old {
+            let old = previous.and_then(|(_, digest)| *digest);
+            if let (Some(paths), Some(old)) = (&mut edits, old) {
+                if known == Some(old) {
                     paths.remove(path);
-                } else if old.is_some() || *captured != now {
+                } else {
                     paths.insert(path.clone());
                 }
-                *captured = now;
             }
             if fresh {
                 files.push((path.clone(), known));
             }
             contents.insert(path.clone(), (now, known));
+            Some(now)
+        };
+        let (walked, lookups) = self.inputs();
+        walked.retain_mut(|(path, stamp)| {
+            let Some(now) = refresh(path, Some(*stamp), false) else {
+                return false;
+            };
+            *stamp = now;
+            true
+        });
+        for (path, captured) in lookups {
+            *captured = refresh(path, *captured, true);
         }
         self.fresh = Fresh { since, files };
         self.contents = contents;
@@ -563,7 +571,12 @@ impl InputWatch {
         }
         // The build can have retired some of them.
         let files = std::mem::take(&mut self.fresh.files);
-        let inputs: BTreeSet<_> = self.stamped().map(|(path, _)| path).collect();
+        let (walked, lookups) = self.inputs();
+        let inputs: BTreeSet<_> = walked
+            .iter()
+            .map(|(path, _)| path)
+            .chain(lookups.filter_map(|(path, stamp)| stamp.is_some().then_some(path)))
+            .collect();
         let kept = files
             .iter()
             .all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
