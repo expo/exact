@@ -19,6 +19,7 @@ pub(super) fn check(root: &Path, plan: &Plan) -> Result<(), String> {
             "{call} needs a Linux game with places for models, and an app's own game has none on Linux. Name \"exact-game-animated-preview\" alone under worlds in app.json, as \"world\", or leave {call} out of the Linux entry."
         ))
     })
+    .map(drop)
 }
 
 #[cfg(test)]
