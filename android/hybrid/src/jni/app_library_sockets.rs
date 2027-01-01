@@ -35,10 +35,24 @@ const WS_BINARY: i32 = 2;
 const WS_PING: i32 = 3;
 const WS_PONG: i32 = 4;
 
+/// The longest message that an app library can receive.
+const LIBRARY_MESSAGE_LIMIT: usize = 64 << 20;
+
 pub(super) struct WsPoolState {
     #[cfg(feature = "data-actor")]
     pub(super) route: Option<ActorRoute>,
     sockets: Mutex<BTreeMap<u64, OnWsEvent>>,
+}
+
+impl WsPoolState {
+    /// The client ends a connection whose message is longer, before it keeps the bytes.
+    fn message_limit(&self) -> usize {
+        #[cfg(feature = "data-actor")]
+        if self.route.is_some() {
+            return exact_js_ibex::actor::sockets::MESSAGE_LIMIT;
+        }
+        LIBRARY_MESSAGE_LIMIT
+    }
 }
 
 struct JniSocketsFactory {
@@ -215,7 +229,12 @@ fn push_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&s.as_bytes()[..len as usize]);
 }
 
-fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[String]) -> Vec<u8> {
+fn encode_connect_spec(
+    url: &str,
+    headers: &[(String, String)],
+    protocols: &[String],
+    message_limit: usize,
+) -> Vec<u8> {
     let mut out = Vec::new();
     push_str(&mut out, url);
     out.extend_from_slice(&(headers.len() as u32).to_le_bytes());
@@ -227,6 +246,7 @@ fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[Str
     for p in protocols {
         push_str(&mut out, p);
     }
+    out.extend_from_slice(&(message_limit as u32).to_le_bytes());
     out
 }
 
@@ -268,7 +288,12 @@ impl AsyncWebSocketClient for JniSocketsClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, on_event);
-        let spec = encode_connect_spec(&req.url, &req.headers, &req.protocols);
+        let spec = encode_connect_spec(
+            &req.url,
+            &req.headers,
+            &req.protocols,
+            self.state.message_limit(),
+        );
         let Some(guard) = (unsafe { ScopedEnv::attach(self.vm) }) else {
             if let Some(sink) = self
                 .state
@@ -559,6 +584,19 @@ pub(super) unsafe fn routed_sockets(
         open_method: held.method,
     };
     Some(move |route| factory.open_client(Some(route)))
+}
+
+#[cfg(all(test, feature = "data-actor"))]
+#[test]
+fn each_socket_opens_with_the_message_limit_of_its_owner() {
+    let limit = |route| {
+        let sockets = Mutex::default();
+        let limit = WsPoolState { route, sockets }.message_limit();
+        let spec = encode_connect_spec("ws://a/", &[], &[], limit);
+        u32::from_le_bytes(*spec.last_chunk().unwrap())
+    };
+    assert_eq!(limit(None), 64 << 20);
+    assert_eq!(limit(Some(Arc::new(|_| Ok(Vec::new())))), 1 << 20);
 }
 
 #[no_mangle]

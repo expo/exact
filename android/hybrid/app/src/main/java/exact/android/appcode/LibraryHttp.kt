@@ -243,7 +243,7 @@ internal open class LibraryHttpFactory(
 
 internal fun originKeyOf(urlText: String): String = runCatching {
     val u = URL(urlText)
-    val port = if (u.port > 0) u.port else u.defaultPort
+    val port = if (u.port >= 0) u.port else u.defaultPort
     "${u.protocol.lowercase()}://${u.host.lowercase()}:$port"
 }.getOrDefault(urlText)
 
@@ -589,7 +589,7 @@ internal class AndroidLibraryHttpPool(
                 val proxies = runCatching { ProxySelector.getDefault()?.select(uri) }.getOrNull()
                 val directOnly = proxies.isNullOrEmpty() || proxies.all { it.type() == Proxy.Type.DIRECT }
                 if (directOnly && !closed.get()) {
-                    val port = if (u.port > 0) u.port else 443
+                    val port = if (u.port >= 0) u.port else 443
                     val raw = Socket()
                     activeProbeSockets.add(raw)
                     try {

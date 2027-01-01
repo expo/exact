@@ -52,8 +52,8 @@ session_jni!(Java_exact_android_DataActorNative_wake(
     u8::from(session.wake_data_actor(now_ms.max(0) as u64))
 });
 
-/// The addresses that a WebSocket to `url` may dial, each after its length. Throws the reason when
-/// there are none. The pool calls this on a thread of its own and holds `pool` meanwhile.
+/// The addresses that a WebSocket to `url` may dial. Each has its length before it and its port
+/// after it, both in network order. Throws the reason when there are none. The pool calls this on a thread of its own and holds `pool` meanwhile.
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
     env: JNIEnv,
@@ -84,6 +84,7 @@ pub unsafe extern "C" fn Java_exact_android_DataActorNative_addresses(
                         bytes.extend(ip.octets());
                     }
                 }
+                bytes.extend(address.port().to_be_bytes());
             }
             new_byte_array(env, &bytes)
         }

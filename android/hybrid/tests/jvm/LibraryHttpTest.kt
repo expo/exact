@@ -805,13 +805,14 @@ object LibraryHttpTest {
             parts.add(v.toByteArray(StandardCharsets.UTF_8))
         }
         val protoB = protocols.map { it.toByteArray(StandardCharsets.UTF_8) }
-        val total = 4 + urlB.size + 4 + parts.sumOf { 4 + it.size } + 4 + protoB.sumOf { 4 + it.size }
+        val total = 4 + urlB.size + 4 + parts.sumOf { 4 + it.size } + 4 + protoB.sumOf { 4 + it.size } + 4
         val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(urlB.size).put(urlB)
         buf.putInt(headers.size)
         for (p in parts) buf.putInt(p.size).put(p)
         buf.putInt(protoB.size)
         for (p in protoB) buf.putInt(p.size).put(p)
+        buf.putInt(64 shl 20)
         buf.flip()
         return buf
     }

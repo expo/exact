@@ -87,6 +87,8 @@ struct State {
 struct Server {
     state: Arc<(Mutex<State>, Condvar)>,
     asked: mpsc::Sender<Asked>,
+    /// Holding this keeps the worker inside its next wake.
+    gate: Arc<Mutex<()>>,
 }
 
 impl Server {
@@ -215,6 +217,7 @@ impl Page {
         let server = Server {
             state: Arc::default(),
             asked: tx,
+            gate: Arc::default(),
         };
         let parse = |ips: &&[&str]| ips.iter().map(|ip| ip.parse().unwrap()).collect();
         let answers: VecDeque<Vec<IpAddr>> = answers.iter().map(parse).collect();
@@ -233,7 +236,9 @@ impl Page {
             sockets: Arc::new(move |route| Ok(Arc::new(Client(sockets.clone(), route)))),
             silence,
         };
-        let (session, mirror, woken) = boot(&plan, module(script, grants), &NAMES, network);
+        let gate = server.gate.clone();
+        let held = move || drop(gate.lock());
+        let (session, mirror, woken) = boot(&plan, module(script, grants), &NAMES, network, held);
         Self {
             session,
             mirror,
@@ -507,6 +512,46 @@ fn a_socket_does_not_follow_its_name_to_an_address_outside_the_grants() {
     page.press("ask");
     let local = "error the address is on the local network. Add `net.websocket local-network` to `grants`|close 1006 |";
     page.until(0, &format!("{first}{local}"));
+    assert!(page.asked.try_recv().is_err(), "a connection");
+}
+
+#[test]
+fn a_reset_stops_what_the_running_turn_asks_of_a_socket() {
+    for asked in [
+        "socket.send('late')",
+        "new Socket('wss://feed.test/feed', [])",
+        "socket.close(3001, 'late')",
+    ] {
+        let script = format!("{TALK}\nit.more = () => {{ {asked}; return 'asked'; }};");
+        let mut page = Page::on(&script, TALKS, &[PUBLIC, PUBLIC], WAIT);
+        page.press("ask");
+        connects(&page, 1);
+        page.until(0, "told asked");
+        page.press("open");
+        page.until(0, "open v1|");
+        while page.woken.try_recv().is_ok() {}
+
+        // The worker posts its answer before it carries what the same turn asked for.
+        let gate = page.server.gate.clone();
+        let held = gate.lock().unwrap();
+        page.press("again");
+        page.woken.recv_timeout(WAIT).unwrap();
+        page.press("reset");
+        drop(held);
+        assert_eq!(page.asks(), Asked::Close(1, 1000, String::new()), "{asked}");
+        drop(page.session);
+        assert_eq!(page.asked.recv_timeout(WAIT), Ok(Asked::End), "{asked}");
+    }
+}
+
+#[test]
+fn port_zero_opens_nothing_even_under_a_wide_grant() {
+    let script = TALK.replace("wss://feed.test/feed", "ws://127.0.0.1:0/feed");
+    let grants = &["net.websocket local-network development"];
+    let mut page = Page::on(&script, grants, &[], WAIT);
+    page.press("open");
+    page.press("ask");
+    page.until(0, "error Add `net.websocket ws://127.0.0.1:0` to the grants of app.ts to open this WebSocket|close 1006 |");
     assert!(page.asked.try_recv().is_err(), "a connection");
 }
 

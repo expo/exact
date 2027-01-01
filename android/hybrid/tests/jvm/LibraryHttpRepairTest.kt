@@ -3,11 +3,16 @@ package exact.android
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -100,17 +105,19 @@ object LibraryHttpRepairTest {
         url: String,
         headers: List<Pair<String, String>> = emptyList(),
         protocols: List<String> = emptyList(),
+        messageLimit: Int = 64 shl 20,
     ): ByteBuffer {
         val urlB = url.toByteArray(StandardCharsets.UTF_8)
         val hParts = headers.flatMap { listOf(it.first.toByteArray(), it.second.toByteArray()) }
         val pParts = protocols.map { it.toByteArray() }
-        val total = 4 + urlB.size + 4 + hParts.sumOf { 4 + it.size } + 4 + pParts.sumOf { 4 + it.size }
+        val total = 4 + urlB.size + 4 + hParts.sumOf { 4 + it.size } + 4 + pParts.sumOf { 4 + it.size } + 4
         val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(urlB.size).put(urlB)
         buf.putInt(headers.size)
         for (p in hParts) buf.putInt(p.size).put(p)
         buf.putInt(pParts.size)
         for (p in pParts) buf.putInt(p.size).put(p)
+        buf.putInt(messageLimit)
         buf.flip()
         return buf
     }
@@ -223,6 +230,8 @@ object LibraryHttpRepairTest {
             "item16_transfer_manual_redirect_strips_auth_and_enforces_grants" to ::testItem16TransferManualRedirect,
             "item18_ws_close_handshake_drains_5_msgs" to ::testItem18WsCloseHandshake,
             "item19_ws_50_messages_and_close_20ms_reader" to ::testItem19Ws50MessagesAndClose,
+            "ws_message_limit" to ::testWsMessageLimit,
+            "ws_host_and_port" to ::testWsHostAndPort,
             "item20_http_and_ws_error_kinds_401_503_utf8" to ::testItem20ErrorKindsAndWs401503,
             "item21_ws_zero_idle_wakeups_timeout_and_proxy" to ::testItem21ZeroWakeupsTimeoutProxy,
             "item22_300_open_http_streams_plus_one" to ::testItem22ThreeHundredOpenHttpStreams,
@@ -582,6 +591,111 @@ object LibraryHttpRepairTest {
             }
         } finally {
             pool.close()
+            server.close()
+            t.join(2000)
+        }
+    }
+
+    /** The start of a server frame. Its payload may never follow. */
+    private fun frameHead(opcode: Int, fin: Boolean, length: Int): ByteArray {
+        val head = ByteBuffer.allocate(10)
+        return head.put(((if (fin) 0x80 else 0) or opcode).toByte()).put(127).putLong(length.toLong()).array()
+    }
+
+    private fun testWsMessageLimit() {
+        val limit = 1 shl 20
+        val half = ByteArray(600 * 1024)
+        val binary = 0x2
+        // What the server sends, the limit of the socket, and the length of the message that arrives.
+        val cases = listOf(
+            Triple(listOf(frameHead(binary, true, limit), ByteArray(limit)), limit, limit),
+            Triple(listOf(frameHead(binary, true, limit + 1)), limit, null),
+            Triple(listOf(frameHead(binary, true, 64 shl 20), ByteArray(4 * limit)), limit, null),
+            Triple(listOf(frameHead(binary, false, half.size), half, frameHead(0, true, half.size)), limit, null),
+            Triple(listOf(frameHead(binary, true, 2 * limit), ByteArray(2 * limit)), 64 shl 20, 2 * limit),
+            Triple(listOf(frameHead(binary, true, Int.MAX_VALUE)), 64 shl 20, null),
+        )
+        for ((at, case) in cases.withIndex()) {
+            val (parts, messageLimit, arrives) = case
+            val closes = LinkedBlockingQueue<Int>()
+            val server = ServerSocket(0, 1, loopback)
+            val t = thread(isDaemon = true) {
+                server.accept().use { s ->
+                    val input = BufferedInputStream(s.getInputStream())
+                    upgrade(readReq(input)!!, s.getOutputStream())
+                    // The client may close before it has read everything.
+                    val sender = thread(isDaemon = true) {
+                        runCatching { for (part in parts) s.getOutputStream().write(part) }
+                    }
+                    val (op, bytes) = readClientWsFrame(input) ?: (0 to ByteArray(2))
+                    closes.offer(if (op == 0x8) ByteBuffer.wrap(bytes).short.toInt() else -1)
+                    sender.join(2000)
+                }
+            }
+            val events = LinkedBlockingQueue<WsEv>()
+            val pool = NioLibrarySocketsPool(
+                13L,
+                { _, _, k, al, ai, d1, d2 -> events.offer(WsEv(k, al, ai, d1 ?: ByteArray(0), d2 ?: ByteArray(0))) },
+                {},
+            )
+            try {
+                pool.connect(1L, encodeWsSpec("ws://127.0.0.1:${server.localPort}/", messageLimit = messageLimit))
+                pool.read(1L, 1)
+                check(events.poll(5, TimeUnit.SECONDS)?.kind == 1)
+                val ev = events.poll(5, TimeUnit.SECONDS)
+                if (arrives == null) {
+                    val why = "A WebSocket message takes at most ${messageLimit shr 20} MiB"
+                    check(ev?.kind == 5 && String(ev.d1) == why) { "case $at: $ev" }
+                    val code = closes.poll(5, TimeUnit.SECONDS)
+                    check(code == 1009) { "case $at: the server saw $code" }
+                } else {
+                    check(ev?.kind == 2 && ev.d1.size == arrives) { "case $at: $ev" }
+                }
+            } finally {
+                pool.close()
+                server.close()
+                t.join(2000)
+            }
+        }
+    }
+
+    private fun testWsHostAndPort() {
+        val server = ServerSocket(0, 1, InetAddress.getByName("::1"))
+        val hosts = LinkedBlockingQueue<String>()
+        val t = thread(isDaemon = true) {
+            repeat(2) {
+                server.accept().use { s ->
+                    val req = readReq(BufferedInputStream(s.getInputStream()))!!
+                    hosts.offer("${req.method} ${req.headers.single { it.first.equals("host", true) }.second}")
+                }
+            }
+        }
+        val events = LinkedBlockingQueue<WsEv>()
+        fun pool(proxy: ProxySelector?) = NioLibrarySocketsPool(
+            14L,
+            { _, _, k, al, ai, d1, d2 -> events.offer(WsEv(k, al, ai, d1 ?: ByteArray(0), d2 ?: ByteArray(0))) },
+            {},
+            proxySelectorProvider = { proxy },
+        )
+        val direct = pool(null)
+        val proxied = pool(object : ProxySelector() {
+            override fun select(uri: URI) = listOf(Proxy(Proxy.Type.HTTP, server.localSocketAddress))
+            override fun connectFailed(uri: URI, address: SocketAddress, error: IOException) {}
+        })
+        try {
+            val address = "[::1]:${server.localPort}"
+            direct.connect(1L, encodeWsSpec("ws://$address/"))
+            check(hosts.poll(5, TimeUnit.SECONDS) == "GET $address")
+            proxied.connect(1L, encodeWsSpec("wss://$address/"))
+            check(hosts.poll(5, TimeUnit.SECONDS) == "CONNECT $address")
+
+            events.clear()
+            direct.connect(2L, encodeWsSpec("ws://127.0.0.1:0/"))
+            val ev = generateSequence { events.poll(5, TimeUnit.SECONDS) }.first { String(it.d1).contains("port") }
+            check(ev.kind == 5 && ev.argLong == NioLibrarySocketsPool.WS_ERR_INVALID_INPUT.toLong()) { "port 0: $ev" }
+        } finally {
+            direct.close()
+            proxied.close()
             server.close()
             t.join(2000)
         }

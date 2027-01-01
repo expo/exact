@@ -1102,8 +1102,8 @@ internal class TransferGrantPolicy private constructor(
     ) {
         fun matches(url: URL): Boolean {
             if (!url.protocol.equals(scheme, ignoreCase = true)) return false
-            val uPort = if (url.port > 0) url.port else url.defaultPort
-            if (port > 0 && uPort != port) return false
+            val uPort = if (url.port >= 0) url.port else url.defaultPort
+            if (uPort != port) return false
             val uHost = url.host.lowercase()
             val hostOk = if (wildcardSubdomain) {
                 uHost.endsWith(".$host")

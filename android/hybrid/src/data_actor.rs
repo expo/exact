@@ -12,7 +12,7 @@ use exact_service_sockets::{AsyncWebSocketClient, WsEvent};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 mod work;
@@ -69,9 +69,14 @@ struct Scope {
 }
 
 impl Scope {
+    /// What the scope still owns. A panic of the worker leaves it usable.
+    fn requests(&self) -> MutexGuard<'_, Vec<Weak<HttpCalls<()>>>> {
+        self.requests.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Cancel the requests, even while the worker is busy.
     fn end(&self) {
-        let mut requests = self.requests.lock().unwrap();
+        let mut requests = self.requests();
         self.over.store(true, Ordering::Release);
         for request in requests.drain(..).filter_map(|r| r.upgrade()) {
             request.retain(|_| false);
@@ -82,9 +87,18 @@ impl Scope {
         self.over.load(Ordering::Acquire)
     }
 
+    /// Hand something to the network, unless the scope is over. An end waits for `send`, so nothing
+    /// of the scope leaves after it.
+    fn sends(&self, send: impl FnOnce()) {
+        let _live = self.requests();
+        if !self.over() {
+            send();
+        }
+    }
+
     /// The owner of one more request, or nothing after the end.
     fn request(&self) -> Option<Arc<HttpCalls<()>>> {
-        let mut requests = self.requests.lock().unwrap();
+        let mut requests = self.requests();
         if self.over() {
             return None;
         }

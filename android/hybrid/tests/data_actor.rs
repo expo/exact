@@ -79,7 +79,7 @@ fn open(
         sockets: Arc::new(|_| Err("no sockets here".into())),
         silence: Duration::from_secs(60),
     };
-    boot(plan, code.bytes, sources, network)
+    boot(plan, code.bytes, sources, network, || {})
 }
 
 fn boot(
@@ -87,6 +87,7 @@ fn boot(
     code: Vec<u8>,
     sources: &[&str],
     network: ActorNetwork,
+    woken: impl Fn() + Send + Sync + 'static,
 ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel();
     let mut session = Session::boot_with_inputs(
@@ -111,6 +112,7 @@ fn boot(
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let wake = Arc::new(move || {
         let _ = tx.send(());
+        woken();
     });
     session.install_data_actor(network, wake, 0);
     (session, mirror, rx)

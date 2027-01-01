@@ -124,7 +124,6 @@ internal class NioLibrarySocketsPool(
         internal const val WS_ERR_PROTOCOL = 9
 
         private const val MAX_HANDSHAKE_BYTES = 64 * 1024
-        private const val MAX_FRAME_BYTES = 64 * 1024 * 1024
         private const val HAPPY_EYEBALLS_STAGGER_NS = 250_000_000L
         private const val RAW_WRAP_BUDGET_BYTES = 1024 * 1024
     }
@@ -134,9 +133,7 @@ internal class NioLibrarySocketsPool(
     private sealed class Cmd {
         class Connect(
             val id: Long,
-            val url: String,
-            val headers: List<Pair<String, String>>,
-            val protocols: List<String>,
+            val spec: WsSpec,
         ) : Cmd()
         class Resolved(
             val id: Long,
@@ -169,9 +166,13 @@ internal class NioLibrarySocketsPool(
         val isTls: Boolean,
         val headers: List<Pair<String, String>>,
         val protocols: List<String>,
+        val messageLimit: Int,
         val clientKey: String,
         var connectDeadlineNs: Long,
     ) {
+        /** The host as an HTTP authority writes it (RFC 3986 section 3.2.2). */
+        val authorityHost = if (host.contains(':')) "[$host]" else host
+
         var channel: SocketChannel? = null
         var key: SelectionKey? = null
         var tls: SSLEngine? = null
@@ -282,7 +283,7 @@ internal class NioLibrarySocketsPool(
             }
             return
         }
-        commands.offer(Cmd.Connect(id, parsed.first, parsed.second, parsed.third))
+        commands.offer(Cmd.Connect(id, parsed))
         selector.wakeup()
     }
 
@@ -445,7 +446,8 @@ internal class NioLibrarySocketsPool(
 
     private fun startConnect(cmd: Cmd.Connect) {
         try {
-            val uri = URI(cmd.url)
+            val spec = cmd.spec
+            val uri = URI(spec.url)
             val scheme = uri.scheme?.lowercase() ?: throw IOException("missing scheme")
             val isTls = when (scheme) {
                 "wss" -> true
@@ -458,12 +460,15 @@ internal class NioLibrarySocketsPool(
             } else {
                 rawHost
             }
-            val port = if (uri.port > 0) uri.port else if (isTls) 443 else 80
+            val port = if (uri.port >= 0) uri.port else if (isTls) 443 else 80
+            if (port == 0) throw IOException("no server has port 0")
             val entropy = ByteArray(16)
             rng.nextBytes(entropy)
             val clientKey = Base64.getEncoder().encodeToString(entropy)
             val deadlineNs = System.nanoTime() + connectTimeoutMs.coerceAtLeast(1L) * 1_000_000L
-            val conn = Conn(cmd.id, uri, host, port, isTls, cmd.headers, cmd.protocols, clientKey, deadlineNs)
+            val conn = Conn(
+                cmd.id, uri, host, port, isTls, spec.headers, spec.protocols, spec.messageLimit, clientKey, deadlineNs,
+            )
             conns[cmd.id] = conn
 
             val bg = getBgExecutor()
@@ -487,8 +492,11 @@ internal class NioLibrarySocketsPool(
                         }
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
-                        val all = if (DATA_ACTOR) actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef) else InetAddress.getAllByName(host)
-                        val ordered = interleaveHappyEyeballs(all).map { InetSocketAddress(it, port) }
+                        val ordered = if (DATA_ACTOR) {
+                            actorAddresses(poolCtx, spec.url, ::acquireRef, ::releaseRef)
+                        } else {
+                            interleaveHappyEyeballs(InetAddress.getAllByName(host)).map { InetSocketAddress(it, port) }
+                        }
                         if (ordered.isEmpty()) {
                             commands.offer(
                                 Cmd.Resolved(cmd.id, emptyList(), null, WS_ERR_NAME_NOT_FOUND, "no addresses for $host"),
@@ -607,7 +615,7 @@ internal class NioLibrarySocketsPool(
         conn.key = key
         conn.tcpConnected = true
         if (!conn.proxyTunnelReady) {
-            val hostPort = "${conn.host}:${conn.port}"
+            val hostPort = "${conn.authorityHost}:${conn.port}"
             val req = "CONNECT $hostPort HTTP/1.1\r\nHost: $hostPort\r\n\r\n"
             queueRawBytes(conn, req.toByteArray(StandardCharsets.ISO_8859_1), 0L)
             flushRawWrites(conn)
@@ -644,7 +652,7 @@ internal class NioLibrarySocketsPool(
 
     private fun queueHandshakeRequest(conn: Conn) {
         val defaultPort = if (conn.isTls) 443 else 80
-        val hostHeader = if (conn.port == defaultPort) conn.host else "${conn.host}:${conn.port}"
+        val hostHeader = if (conn.port == defaultPort) conn.authorityHost else "${conn.authorityHost}:${conn.port}"
         val rawPath = conn.uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
         val target = conn.uri.rawQuery?.let { "$rawPath?$it" } ?: rawPath
 
@@ -1120,13 +1128,14 @@ internal class NioLibrarySocketsPool(
         }
         val live = conn.recvEnd - conn.recvStart
         val required = live.toLong() + len.toLong()
-        if (required > MAX_FRAME_BYTES.toLong() + 64L * 1024L) {
+        val longest = conn.messageLimit + 128L * 1024L
+        if (required > longest) {
             throw IOException("WebSocket receive buffer exceeded limit")
         }
         if (conn.recvEnd + len > conn.recvBuf.size) {
             var newCap = conn.recvBuf.size.toLong().coerceAtLeast(16384L)
             while (newCap < required) {
-                newCap = (newCap * 2L).coerceAtMost(MAX_FRAME_BYTES.toLong() + 64L * 1024L)
+                newCap = (newCap * 2L).coerceAtMost(longest)
             }
             val next = ByteArray(newCap.toInt())
             System.arraycopy(conn.recvBuf, conn.recvStart, next, 0, live)
@@ -1246,15 +1255,17 @@ internal class NioLibrarySocketsPool(
                     for (i in 0 until 8) {
                         v = (v shl 8) or (conn.recvBuf[conn.recvStart + 2 + i].toLong() and 0xFFL)
                     }
-                    if (v < 0L || v > MAX_FRAME_BYTES.toLong()) {
-                        protocolCloseAndFail(conn, 1009, "WebSocket frame exceeds 64 MiB limit")
-                        return
-                    }
                     payloadLen = v
                 }
             }
             if (isControl && (!fin || payloadLen > 125L)) {
                 protocolCloseAndFail(conn, 1002, "invalid WebSocket control frame")
+                return
+            }
+            // The header names the length, so a message over the limit ends here, before its bytes are kept.
+            val before = if (opcode == OP_CONT) conn.fragOut.size() else 0
+            if (payloadLen < 0L || payloadLen > conn.messageLimit - before) {
+                protocolCloseAndFail(conn, 1009, "A WebSocket message takes at most ${conn.messageLimit shr 20} MiB")
                 return
             }
             val totalLong = headerLen.toLong() + payloadLen
@@ -1328,10 +1339,6 @@ internal class NioLibrarySocketsPool(
                 OP_CONT -> {
                     if (conn.fragOpcode == -1) {
                         protocolCloseAndFail(conn, 1002, "unexpected continuation frame")
-                        return
-                    }
-                    if (conn.fragOut.size().toLong() + payload.size.toLong() > MAX_FRAME_BYTES.toLong()) {
-                        protocolCloseAndFail(conn, 1009, "fragmented WebSocket message exceeds 64 MiB limit")
                         return
                     }
                     conn.fragOut.write(payload)

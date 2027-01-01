@@ -2,7 +2,7 @@
 package exact.android
 
 import android.content.Context
-import java.net.InetAddress
+import java.net.InetSocketAddress
 
 internal const val DATA_ACTOR = false
 
@@ -15,4 +15,4 @@ internal inline fun actorAddresses(
     url: String,
     hold: () -> Boolean,
     release: () -> Unit,
-): Array<InetAddress> = emptyArray()
+): List<InetSocketAddress> = emptyList()

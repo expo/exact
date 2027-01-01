@@ -228,7 +228,7 @@ impl Work {
             }
             (socket.heard, socket.pinged) = (Instant::now(), true);
             let (kind, payload) = (WsMessageKind::Ping, Vec::new());
-            client.send(id, 0, WsFrame { kind, payload });
+            (self.scope).sends(|| client.send(id, 0, WsFrame { kind, payload }));
         }
         for id in lost {
             self.fail(id, "The server does not answer");
@@ -307,8 +307,9 @@ impl Work {
             (self.wake)();
         }
         // After everything that can end the module, which closes its sockets.
+        let scope = self.scope.clone();
         for (id, request) in self.vm.take_sockets() {
-            self.ask(id, request);
+            scope.sends(|| self.ask(id, request));
         }
     }
 

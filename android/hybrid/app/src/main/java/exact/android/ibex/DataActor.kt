@@ -3,6 +3,7 @@ package exact.android
 import android.content.Context
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 
 internal const val DATA_ACTOR = true
@@ -20,7 +21,7 @@ internal object DataActorNative {
     /** Whether the session took something that the worker posted. */
     @JvmStatic external fun wake(handle: Long, nowMs: Long): Boolean
 
-    /** The addresses that the grants let a WebSocket to [url] dial, each after its length. */
+    /** What the grants let a WebSocket to [url] dial, as [decodeAddresses] reads it. */
     @JvmStatic external fun addresses(poolCtx: Long, url: String): ByteArray
 }
 
@@ -52,7 +53,7 @@ internal fun actorAddresses(
     url: String,
     hold: () -> Boolean,
     release: () -> Unit,
-): Array<InetAddress> {
+): List<InetSocketAddress> {
     if (!hold()) throw IOException("The session has ended")
     val found = try {
         DataActorNative.addresses(poolCtx, url)
@@ -62,11 +63,13 @@ internal fun actorAddresses(
     return decodeAddresses(found)
 }
 
-internal fun decodeAddresses(found: ByteArray): Array<InetAddress> {
+/** Each address has its length before it and the port that the grants admitted after it. */
+internal fun decodeAddresses(found: ByteArray): List<InetSocketAddress> {
     val bytes = ByteBuffer.wrap(found)
-    val addresses = ArrayList<InetAddress>()
+    val addresses = ArrayList<InetSocketAddress>()
     while (bytes.hasRemaining()) {
-        addresses.add(InetAddress.getByAddress(ByteArray(bytes.get().toInt()).also(bytes::get)))
+        val address = InetAddress.getByAddress(ByteArray(bytes.get().toInt()).also(bytes::get))
+        addresses.add(InetSocketAddress(address, bytes.short.toInt() and 0xFFFF))
     }
-    return addresses.toTypedArray()
+    return addresses
 }
