@@ -1059,8 +1059,14 @@ fn handles_in_a_repeated_fill_compete_if_two_places_can_show() {
             "for row in [1, 2] key=row\n  if row == 1\n    children\n  else\n    children",
             2,
         ),
+        // No row takes the first arm, so only the later places show their handles.
+        (
+            "for row in [1, 2] key=row\n  if row == 9\n    if wide\n      children\n  elif row == 1\n    children\n  else\n    children",
+            2,
+        ),
         ("if wide\n  children\nelse\n  children", 0),
         ("match mode\n  A\n    children\n  B\n    children", 0),
+        ("if wide\n  if far(1)\n    children\nelse\n  children", 0),
     ] {
         for shown in ["open", "far(by)"] {
             let places = indented(&indented(&indented(places)));
