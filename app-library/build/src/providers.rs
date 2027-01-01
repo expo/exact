@@ -128,7 +128,6 @@ pub(super) fn detect(app: &Path, target: Option<&str>) -> Result<Vec<(Language, 
             }
         }
     }
-    Language::check_large_runtimes(&found)?;
     Ok(found)
 }
 

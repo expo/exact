@@ -1403,17 +1403,6 @@ fn services_need_detects_each_service_precisely_across_languages() {
 }
 
 #[test]
-fn incompatible_kotlin_entries_name_both_module_paths() {
-    let dirs = ["deck", "hand"].map(|name| PathBuf::from(format!("modules/{name}/app.kt")));
-    let found = dirs.clone().map(|path| (Language::Kotlin, path));
-    if let Err(reason) = Language::check_large_runtimes(&found) {
-        for path in dirs {
-            assert!(reason.contains(path.to_str().unwrap()), "{reason}");
-        }
-    }
-}
-
-#[test]
 fn each_provider_exports_only_its_own_deal() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

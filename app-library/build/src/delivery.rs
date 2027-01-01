@@ -159,7 +159,7 @@ pub fn delivery_digest(
                     feed(bytes);
                 }
             }
-            Language::Laser | Language::Blood | Language::Alien => {
+            Language::Laser | Language::Blood => {
                 let mut files = BTreeMap::new();
                 files.insert(display_rel(&app_canon, main_file), text.into_bytes());
                 let siblings =

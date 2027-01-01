@@ -446,7 +446,6 @@ fn compile_types_digest(
         Language::Blood => exact_library_build::blood_types_source(app, plans).ok()?,
         Language::Swift => exact_library_build::swift_types_source(app, plans).ok()?,
         Language::Kotlin => exact_library_build::kotlin_types_source(app, plans).ok()?,
-        Language::Alien => exact_library_build::alien_types_source(app, plans).ok()?,
     };
     Some(Sha256::digest(src.as_bytes()).into())
 }
@@ -490,7 +489,6 @@ pub(crate) fn compile_code_file(
         | Language::Zig
         | Language::Laser
         | Language::Blood
-        | Language::Alien
         | Language::Swift
         | Language::Kotlin => digest(&exact_library_build::code_config::manifest_path(app)),
     };

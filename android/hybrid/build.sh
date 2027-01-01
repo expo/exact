@@ -329,7 +329,7 @@ app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:ap
 for pair in $app_code_meta_vars; do
     eval "${pair#*:}=0"
 done
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ] || [ -f "$app_dir/app.aln" ]; then
+if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_probe=1
 fi
 if [ "$app_code_probe" = 1 ] || [ -d "$app_dir/modules" ]; then
