@@ -109,6 +109,7 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
         return Ok(Vec::new());
     }
     let mut graph = Graph::new(plan)?;
+    graph.follow_fills(plan);
     graph.walk(plan)?;
     address_payloads::attach(&mut graph, plan)?;
     let mut leaks = BTreeSet::new();

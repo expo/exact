@@ -396,3 +396,39 @@ component Secret:
     let stack = "      for e in stack(nav) key=e.id:\n        if e.name == \"edit\":\n          Editor()\n        else:\n          Secret()\n";
     assert_eq!(leaks(&[("      outlet\n", stack)]), [1, 1]);
 }
+
+#[test]
+fn a_button_in_supplied_children_gets_its_callers_row() {
+    let source = r#"component App:
+  state secret = ""
+  action edit(value: string):
+    secret = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Password"
+      Link(value=secret, follow=edit)
+      for item in [secret] key=item:
+        Panel():
+          Link(value=item, follow=visit)
+      Panel():
+        text "Ready"
+
+component Panel:
+  slot
+  view:
+    column:
+      children
+
+component Link(value: string, follow: action(string)):
+  view:
+    button "Go" press=follow(value)
+"#;
+    for (rows, expected) in [("[secret]", 1), (r#"["home"]"#, 0)] {
+        let app = source.replace("[secret]", rows);
+        let plan = contract::compile_at_tier(&app, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_uses.len(), 4);
+        assert_eq!(addresses(&plan).unwrap().len(), expected, "{rows}");
+    }
+}
