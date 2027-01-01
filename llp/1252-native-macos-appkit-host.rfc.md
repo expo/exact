@@ -481,6 +481,11 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection that sends HTTP requests, as for a picture or a
+kept mutation, selects the `requests` feature of `exact-apple-origin`. It adds
+the carrier entries that an ordinary session exports. A collection without
+requests links none of them.
+
 A local collection drains committed clipboard writes from the engine of
 its window. Text and picture commands share their order. A picture
 identifies the mounted node and generation so the AppKit writer can
@@ -2578,6 +2583,20 @@ In an account window the account
 door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
+
+A local collection sends compiled calls to its window's worker once
+the initial read finishes. The first sample can then write a row.
+Settle each sample through the collection engine.
+An ordinary wake drains ordered samples. The display callback flushes
+the latest value through the same collection view (LLP 1279.000).
+
+An account collection shares its compiled libraries across windows.
+Number calls at the origin because window engines can issue the same
+ticket. Keep the original door capability for delivery under its login.
+An account view has no worker to receive a display callback. When
+a compiled source opens a stream, cancel it and answer the call once
+with a failure that names the source. A library can also export
+single-value sources, so decide on the open event for each call.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

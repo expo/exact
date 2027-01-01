@@ -108,7 +108,7 @@ Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-
 - **Copy other content.** Standalone iOS, macOS and Android apps without collections, Linux apps with or without a collection, and Windows apps can copy HTML with `writeHtml`, an address with `writeUrl` or [a picture by its address](../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) with `writeImage`. They can also follow `clipboardKinds`. On Windows, use Contract for all four. The web supports `writeHtml` and, without account sign-in, `writeUrl` and `writeImage`.
 - **Copy PNG bytes.** Where `writeImage` works, `app.ts` can also [call `writePng`](../../@main/modules/PACKAGES.md#exactclipboard), except on Windows.
 - **Spotlight on macOS.** An app with a local collection can give one [Swift provider](../../@main/modules/AUTHORING.md#open-a-link-in-the-app) the `app.spotlight` grant. The provider indexes each item, removes it on deletion and maps a selection to a path. Exact 3 has no `@exact/search-index` package to share those rows with Shortcuts.
-- **Reminders.** macOS apps with or without a local collection and standalone iOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Linux supports both with or without a [device-local collection](data.md#check-which-hosts-run-it), subject to the [Linux notification requirements](../../@main/modules/PACKAGES.md#exactnotifications). [Windows](platforms/windows.md#show-a-reminder) supports both while the app runs. Only iOS, macOS and Android can [set a time](../../@main/modules/PACKAGES.md#remind-at-a-set-time). The web supports `scheduleLocal` for immediate reminders and refuses `cancelLocal`.
+- **Reminders.** macOS apps with or without a local collection and standalone iOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Linux supports both with or without a [device-local collection](data.md#check-which-hosts-run-it), subject to the [Linux notification requirements](../../@main/modules/PACKAGES.md#exactnotifications). [Windows](platforms/windows.md#show-a-reminder) supports both. iOS, macOS, Android, Linux and Windows can [set a time](../../@main/modules/PACKAGES.md#remind-at-a-set-time). Linux shows a timed reminder while the app runs, or at the next start if its time passed while the app was closed. The web supports `scheduleLocal` for immediate reminders and refuses `cancelLocal`.
 - **App badges.** The iOS, macOS and Linux apps that can call `scheduleLocal` can also [show a number on the app's icon](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon) with `setAppBadge` and `clearAppBadge`. Windows apps can too. On Linux and Windows, call both only from a Contract action. Installed web apps can do both where the browser has the Badging API. `exact check` refuses both calls on Android.
 - **Record audio.** Use `@exact/media` on the web or in standalone iOS, macOS and Android apps without collections.
 
@@ -245,7 +245,43 @@ action follow(url: string):
 
 On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
 
+In a Mac app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
+
+```text
+resource caption = transcript("general") as shape string else empty()
+```
+
+In `app.rs`, send partial captions as they arrive. Each window shows the latest caption on its next frame. This example sends two captions and keeps the stream open for the next one.
+
+```rust
+use exact_app::{Error, Stream};
+
+#[derive(Default)]
+struct Rooms {
+    feed: std::sync::Mutex<Option<Stream<String>>>,
+}
+
+exact_app::export!(Rooms: transcript);
+
+impl Rooms {
+    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+        out.send(format!("{room}-draft")).await?;
+        out.send(format!("{room}-done")).await?;
+        *self.feed.lock().unwrap() = Some(out);
+        Ok(())
+    }
+}
+```
+
+Use `EveryStream<T>` if the reader needs every update in order. The [Mac collection example](../../@main/host/macos/tests/app_code_combine.rs) pairs this Rust source with an ordered counter in `app.swift`.
+
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
+
+A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+
+> Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
+
+For a live feed in an account collection, return an async iterator from the window’s [TypeScript actor](typescript.md#share-typescript-state-across-calls).
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 
