@@ -1453,7 +1453,7 @@ The point between the fingers stays under them as the photo scales.
 
 ```text
 column width=300 scale=0.5:
-  box width=300 height=120 background-color="#334455" gesture="photo-transform"
+  box width=300 height=120 background-color="-exact-fill" gesture="photo-transform"
 ```
 
 A standalone publisher reads the motion module from the path in
