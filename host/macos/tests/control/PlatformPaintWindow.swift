@@ -102,7 +102,7 @@ extension ExactMacAppDelegate {
           let under = host.views[id("under")]!
           let expected = swap ? teal : orange
           if isMacGlyphTextView(under) {
-            let colours = glyphInks(under)
+            let colours = pixels(under).keys
             if !colours.contains(where: { near($0, expected) }) {
               mismatches.append("shaped underline in \(name) got \(colours), expected \(expected)")
             }

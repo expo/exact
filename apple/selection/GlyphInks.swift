@@ -44,7 +44,6 @@ extension Snapshot {
 }
 
 extension [ExglWire.Ink] {
-  /// Neighbours in the same colours stay one part, so an underline runs through them.
   @MainActor mutating func add(
     _ bytes: Range<Int>, _ pair: (UInt32, UInt32)?, _ host: SessionView, _ scene: Snapshot,
     _ id: UInt32
@@ -53,11 +52,21 @@ extension [ExglWire.Ink] {
     ink.lines.resolve(host, scene, id)
     ink.inheritsInk = pair == nil
     guard pair != nil || ink.lines != .init() else { return }
-    if let last, last.bytes.upperBound == bytes.lowerBound,
+    add(ink)
+  }
+
+  mutating func add(_ bytes: Range<Int>, _ light: UInt32, _ dark: UInt32) {
+    add(.init(bytes: bytes, light: light, dark: dark))
+  }
+
+  /// Neighbours in the same colours stay one part, so an underline runs through them.
+  private mutating func add(_ run: ExglWire.Ink) {
+    var ink = run
+    if let last, last.bytes.upperBound == ink.bytes.lowerBound,
       last.light == ink.light, last.dark == ink.dark, last.lines == ink.lines,
       last.inheritsInk == ink.inheritsInk
     {
-      ink.bytes = last.bytes.lowerBound..<bytes.upperBound
+      ink.bytes = last.bytes.lowerBound..<ink.bytes.upperBound
       removeLast()
     }
     append(ink)
