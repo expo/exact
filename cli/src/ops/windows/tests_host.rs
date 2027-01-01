@@ -5,17 +5,19 @@ use super::{
 };
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
-    Shot, WindowsInput, WindowsStart, WindowsTestHost,
+    Shot, WindowsEnded, WindowsInput, WindowsStart, WindowsTestHost,
 };
 use std::{
+    cell::Cell,
     os::windows::ffi::OsStrExt,
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
+    Security::*,
     Storage::Xps::{PrintWindow, PW_CLIENTONLY},
-    System::{StationsAndDesktops::*, Threading::*},
+    System::{StationsAndDesktops::*, SystemServices::SECURITY_MANDATORY_MEDIUM_RID, Threading::*},
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
@@ -25,6 +27,13 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     let (exe, _) = package.host(root, package.tool(false)?, false, dir, false)?;
     fs::write(dir.join(PACKAGE), package.bytes).map_err(|e| e.to_string())?;
     let calls = package.display_calls;
+    // The folder of a component that runs by itself goes away with the command.
+    let home = match root.starts_with(dir) {
+        true => std::env::current_dir().map_err(|e| e.to_string())?,
+        false => root.to_owned(),
+    };
+    let errors = home.join(ERRORS);
+    let cases = Cell::new(0);
     Ok(Box::new(move |display| {
         let display = match display {
             Some((name, path)) if calls.contains(name) => Some(path),
@@ -32,9 +41,47 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
             None => None,
         };
         Ok(Box::new(
-            Window::open(&exe, display).map_err(|e| e.to_string())?,
+            Window::open(&exe, display, {
+                cases.set(cases.get() + 1);
+                errors.join(format!("case-{}.stderr.txt", cases.get()))
+            })
+            .map_err(|e| e.to_string())?,
         ))
     }))
+}
+
+/// The folder for the last errors of each case that did not pass.
+const ERRORS: &str = "target/exact-windows/tests";
+
+/// Whether the Vulkan loader ignores a variable that names a driver. It does so in a process
+/// whose integrity level is above medium, which this program and the app that it starts share.
+fn ignores_driver_variables() -> bool {
+    let named = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
+    named.iter().any(|name| std::env::var_os(name).is_some()) && integrity() > MEDIUM
+}
+
+const MEDIUM: u32 = SECURITY_MANDATORY_MEDIUM_RID as u32;
+
+fn integrity() -> u32 {
+    let mut token = null_mut();
+    // The label and its SID, which is at most SECURITY_MAX_SID_SIZE bytes.
+    let mut label = [0u64; 16];
+    let mut size = size_of_val(&label) as u32;
+    // SAFETY: The buffer is aligned for the label, and the SID that it points to lies in it.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return MEDIUM;
+        }
+        let at = label.as_mut_ptr().cast();
+        let read = GetTokenInformation(token, TokenIntegrityLevel, at, size, &mut size) != 0;
+        CloseHandle(token);
+        if !read {
+            return MEDIUM;
+        }
+        let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1);
+        *GetSidSubAuthority(sid, last)
+    }
 }
 
 struct Window {
@@ -49,6 +96,8 @@ struct Window {
     pressed: std::collections::BTreeMap<u16, (String, u32)>,
     /// How many times the driver asked for a still window.
     holds: usize,
+    /// Where this case's errors go if it does not pass.
+    errors: PathBuf,
 }
 
 impl Drop for Window {
@@ -70,7 +119,7 @@ impl Drop for Window {
 const LIMIT: Duration = Duration::from_secs(15);
 
 impl Window {
-    fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
+    fn open(exe: &Path, display: Option<&Path>, errors: PathBuf) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
         if let Some(path) = display {
             receipt::prepare_display(path, data.path())?;
@@ -117,6 +166,7 @@ impl Window {
                 since: 0,
                 pressed: Default::default(),
                 holds: 0,
+                errors,
             };
             let startup = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as u32,
@@ -388,6 +438,18 @@ impl Drop for Children {
 }
 
 impl WindowsTestHost for Window {
+    fn end(&mut self, passed: bool) -> WindowsEnded {
+        let canvases =
+            receipt::canvases(&self.data.path().join("shown"), ignores_driver_variables());
+        // The app can still be writing, and a line that comes later is no part of this case.
+        let from = self.data.path().join("stderr");
+        let kept = !passed && receipt::keep_errors(&from, &self.errors).unwrap_or(false);
+        WindowsEnded {
+            canvases,
+            stderr: kept.then(|| self.errors.display().to_string()),
+        }
+    }
+
     fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
         use receipt::Event;
         if let WindowsInput::Key {

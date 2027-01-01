@@ -425,7 +425,19 @@ fn run_on(
     if lines.len() > 1 {
         lose_only_its_tests(&rows, &mut findings);
     }
-    (rows, summary(&lines, &all), findings)
+    (rows, summary(&lines, &all) + &adapters(&rows), findings)
+}
+
+/// A line for each graphics adapter that drew a Rust canvas.
+fn adapters(rows: &[Value]) -> String {
+    let canvases = rows.iter().filter_map(|row| row["canvases"].as_array());
+    let named: BTreeSet<_> = canvases
+        .flatten()
+        .filter(|canvas| canvas["failed"].is_null())
+        .filter_map(|canvas| canvas["adapter"].as_str())
+        .collect();
+    let lines = named.iter().map(|name| format!("\nCanvas adapter: {name}"));
+    lines.collect()
 }
 
 /// A refusal says that nothing ran, but another file or platform did.
@@ -576,6 +588,12 @@ fn report(
         }
         if !skipped.is_empty() {
             row["skipped"] = json!(skipped);
+        }
+        if !result.canvases.is_empty() {
+            row["canvases"] = json!(result.canvases);
+        }
+        if let Some(file) = result.stderr {
+            row["stderr"] = json!(file);
         }
         if !result.held_sends.is_empty() {
             row["held_sends"] = json!(result.held_sends);
