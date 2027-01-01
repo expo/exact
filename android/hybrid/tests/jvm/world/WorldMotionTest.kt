@@ -14,7 +14,7 @@ class ExactCanvasView {
     fun gestureTransform(id: Int) = Unit
 }
 class SceneState { val nodes = mutableMapOf<Int, SceneNode>() }
-class SceneNode(val generation: Int, val shownWidth: Float, val shownHeight: Float)
+class SceneNode(val generation: Int, var shownWidth: Float, val shownHeight: Float, var alpha: Float = 1f)
 class FieldPlacement {
     val scale = 1f
     val scaleY = 1f
@@ -24,8 +24,11 @@ class FieldPlacement {
     val top = 0f
     val right = 80f
     val bottom = 48f
-    val alpha = 1f
-    fun resolve(scene: SceneState, node: SceneNode, root: Int, d: Float, transform: (Int) -> Unit) = true
+    var alpha = 1f
+    fun resolve(scene: SceneState, node: SceneNode, root: Int, d: Float, transform: (Int) -> Unit): Boolean {
+        alpha = node.alpha
+        return true
+    }
 }
 class KeyCanvas
 interface MotionOwner
@@ -90,7 +93,7 @@ object WorldMotionTest {
             if (sensor == true) {
                 fun change() {
                     check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 2))
-                    host.sendModels(session)
+                    host.turned(session, null)
                 }
                 change()
                 val first = root.views.single { it.game.canvas == "world" }.game
@@ -98,15 +101,27 @@ object WorldMotionTest {
                 check(activity.replies == 0)
                 first.reply!!.finish(false, null)
                 check("cleared" in drain())
+                val other = root.views.single { it.game === target }
+                val node = page.scene.nodes.getValue(args[4].toInt())
+                node.shownWidth = 1f
+                check(root.viewTreeObserver.draw())
+                check(activity.replies == 1 && target.reply != null) { "clipping cancelled an accepted load" }
+                node.shownWidth = 80f
+                node.alpha = 0f
+                check(root.viewTreeObserver.draw())
+                check(activity.replies == 1 && target.reply != null) { "opacity cancelled an accepted load" }
+                node.alpha = 1f
+                check(root.viewTreeObserver.draw())
                 target.reply!!.finish(true, null)
                 check("loaded" in drain())
-                val other = root.views.single { it.game === target }
-                other.visibility = android.view.View.INVISIBLE
+                node.alpha = 0f
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
                 change()
                 check("the game is not ready" in drain())
                 first.reply!!.finish(false, null)
                 drain()
-                other.visibility = android.view.View.VISIBLE
+                node.alpha = 1f
+                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.VISIBLE)
                 change()
                 host.show(rows.array().copyOf(25))
                 check("the canvas left the page" in drain() && activity.replies == 5)

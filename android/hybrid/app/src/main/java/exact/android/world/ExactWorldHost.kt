@@ -44,7 +44,6 @@ internal class ExactWorldHost {
             val d = page.density
             if (node == null || node.generation != canvas.generation ||
                 !placement.resolve(page.scene, node, 0, d, page::gestureTransform) || placement.alpha <= 0f) {
-                if (WORLD_MODELS) closeModels()
                 view.visibility = android.view.View.INVISIBLE
                 return
             }
@@ -68,7 +67,6 @@ internal class ExactWorldHost {
                 clip = android.graphics.Rect(left, top, right, bottom)
                 view.clipBounds = clip
             }
-            if (WORLD_MODELS && (right <= left || bottom <= top)) closeModels()
             view.visibility = if (right > left && bottom > top) android.view.View.VISIBLE else android.view.View.INVISIBLE
         }
     }
@@ -121,15 +119,10 @@ internal class ExactWorldHost {
     }
 
     /** On the owner thread, before posts from the same turn. */
-    fun turned(session: Long) {
-        val rows = WorldMotionNative.shown(session)
+    fun turned(session: Long, rows: ByteArray?) {
         if (rows != null) show(rows)
         else if (state == STATE_AWAITING_SCENE) show(ByteArray(0))
-        if (WORLD_MODELS) sendModels(session)
-    }
-
-    internal fun sendModels(session: Long) {
-        drainModels(session, root) { node, generation ->
+        if (WORLD_MODELS) drainModels(session, root) { node, generation ->
             val mount = mounted.find { it.canvas.node == node && it.canvas.generation == generation }
             if (mount == null || mount.canvas !in wanted || mount.view.visibility != android.view.View.VISIBLE) null
             else mount.controller(mount.game)
@@ -309,7 +302,7 @@ internal class ExactWorldPostQueue {
         worldHost: ExactWorldHost,
         scheduleRetry: () -> Unit,
     ) {
-        worldHost.turned(sessionHandle)
+        worldHost.turned(sessionHandle, WorldMotionNative.shown(sessionHandle))
         drain(sessionHandle, worldHost, scheduleRetry)
     }
 
