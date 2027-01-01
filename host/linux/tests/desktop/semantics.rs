@@ -219,6 +219,11 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
     item.state = 0;
     native.apply(item, 0, &mut Default::default());
     assert!(!gtk4::test_accessible_has_state(&native.widget, expanded));
+    let disabled = gtk4::AccessibleState::Disabled;
+    assert!(!gtk4::test_accessible_has_state(&native.widget, disabled));
+    item.state = state::ARIADISABLED;
+    native.apply(item, 0, &mut Default::default());
+    assert!(gtk4::test_accessible_has_state(&native.widget, disabled));
 }
 
 #[gtk4::test]
