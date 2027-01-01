@@ -76,6 +76,7 @@ pub(crate) fn drops_documents(
 pub(crate) struct Out {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
+    pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
     pub(crate) mask_retries: BTreeMap<String, projection::props::artwork::Retry>,
@@ -449,6 +450,10 @@ pub(crate) fn project(
                 };
                 let script = tabs.script.and(shared_script);
                 census.tab_keys = tabs.for_script(shared_script);
+                if census.prepare_requests.is_some() && all_tabs.script.is_some() {
+                    out.request_keys
+                        .insert(file.clone(), census.tab_keys.clone());
+                }
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -1199,6 +1204,7 @@ impl Out {
     fn merge(&mut self, part: Self) {
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
+        self.request_keys.extend(part.request_keys);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
         self.mask_retries.extend(part.mask_retries);
