@@ -47,6 +47,19 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
 }
 
 #[test]
+fn an_ordinary_page_beside_a_stream_does_not_keep_a_reader() {
+    let check = r#"
+const forced=new Set(),$readers=new Map();
+const row=pages({pageLimit:2,gate:()=>true,query:()=>[],request:c=>c,next:v=>v[0]});
+pageGate(row,0);
+row.active.live=()=>true;
+pageAnswer(row,row.active,{value:[null]});
+if(row.reads||row.count!==1)throw Error('expected one page without a reader');
+"#;
+    crate::tests::run_js(&format!("{}{check}", page_runtime(true, true)));
+}
+
+#[test]
 fn a_refused_cursor_replacement_keeps_the_page_and_retries_the_new_cursor() {
     let check = r#"
 const forced=new Set(),$readers=new Map(),console={error(){}},asked=[];
@@ -58,7 +71,7 @@ const row=pages({source:'batch',pageLimit:2,gate:()=>true,query:()=>[],next:v=>v
 function answer(value){
   pageGate(row,0);
   const entry=row.active;
-  entry.live=()=>true;
+  $readers.set(entry,{});
   pageAnswer(row,entry,{value});
   return entry;
 }

@@ -100,7 +100,7 @@ function pageAnswer(row,entry,answer){
   const tail=entry.page!==0;
   /*page-stream{*/const previous=row.reads?.[entry.page];
   // A refused replacement has no reader yet, but still belongs to the live chain.
-  const tracked=entry.live||row.reads;
+  const tracked=$readers.has(entry)||row.reads;
   const replace=tracked&&(previous?.next!==undefined||tail&&entry.page<row.count);
   if(!replace){
   /*}else{*//*}page-stream*/if(row.active!==entry||entry.generation!==(tail?row.committed:row.generation))return;
@@ -135,13 +135,15 @@ function pageAnswer(row,entry,answer){
       // Never edit a retained chunk or view in place. A refused turn restores both.
       const chunks=row.chunks.slice();
       chunks[page]=answer.value;
-      const later=page+1<row.count||page+1<row.reads.length||row.active?.page>page||row.follow?.page>page;
-      if(later&&!equal(previous?.next,next)){
+      // Keep a slot for every requested page, even one still waiting for its first reply.
+      const depth=Math.max(row.reads.length,(row.active?.page??0)+1);
+      if(page+1<depth&&!equal(previous?.next,next)){
         row.reads.length=page+1;
         if(row.active?.page>page)row.active=null;
         row.follow=next===null?null:{page:page+1,cursor:next};
         row.pendingMore=!!(row.follow||row.active?.page);
         if(next===null)chunks.length=page+1;
+        else row.reads.length=depth;
         pageFailures(row);
       }
       pageReset(row);

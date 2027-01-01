@@ -42,19 +42,44 @@ fn single_result(is_async: bool, result: Option<&ast::TSTypeAnnotation<'_>>) -> 
         })
 }
 
-// A literal page with ordinary fields cannot forward a reader.
-fn returns_record(f: &ast::Function<'_>) -> bool {
-    let Some([ast::Statement::ReturnStatement(ret)]) =
-        f.body.as_ref().map(|b| b.statements.as_slice())
-    else {
+fn returns_record(body: &ast::FunctionBody<'_>) -> bool {
+    matches!(body.statements.as_slice(), [ast::Statement::ReturnStatement(ret)]
+        if ret.argument.as_ref().is_some_and(plain_record))
+}
+
+// The runtime recognizes an iterator by a callable next. A cursor may have the same name.
+fn plain_record(expr: &ast::Expression<'_>) -> bool {
+    use ast::{Expression, ObjectPropertyKind};
+    let Expression::ObjectExpression(obj) = expr.get_inner_expression() else {
         return false;
     };
-    let Some(ast::Expression::ObjectExpression(obj)) = &ret.argument else {
-        return false;
-    };
-    obj.properties.iter().all(|prop| matches!(prop,
-        ast::ObjectPropertyKind::ObjectProperty(p) if !p.computed &&
-        matches!(&p.key, ast::PropertyKey::StaticIdentifier(id) if !matches!(id.name.as_str(), "next" | "__proto__"))))
+    obj.properties.iter().all(|prop| {
+        let ObjectPropertyKind::ObjectProperty(p) = prop else {
+            return false;
+        };
+        if p.computed {
+            return false;
+        }
+        match p.key.static_name().as_ref().and_then(|key| key.as_str()) {
+            None | Some("__proto__") => false,
+            Some("next" | "then") => matches!(
+                p.value.get_inner_expression(),
+                Expression::NullLiteral(_)
+                    | Expression::StringLiteral(_)
+                    | Expression::NumericLiteral(_)
+                    | Expression::BooleanLiteral(_)
+                    | Expression::ObjectExpression(_)
+                    | Expression::ArrayExpression(_)
+            ),
+            _ => true,
+        }
+    })
+}
+
+fn function_answers_once(f: &ast::Function<'_>) -> bool {
+    !f.generator
+        && (single_result(f.r#async, f.return_type.as_deref())
+            || f.body.as_deref().is_some_and(returns_record))
 }
 
 fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
@@ -67,19 +92,15 @@ fn answers_once(semantic: &oxc_semantic::Semantic<'_>, local: &str) -> bool {
         return false;
     }
     match semantic.nodes().kind(scopes.symbol_declaration(symbol)) {
-        AstKind::Function(f) => {
-            !f.generator
-                && (single_result(f.r#async, f.return_type.as_deref()) || returns_record(f))
-        }
+        AstKind::Function(f) => function_answers_once(f),
         AstKind::VariableDeclarator(var) => {
             match var.init.as_ref().map(ast::Expression::get_inner_expression) {
                 Some(ast::Expression::ArrowFunctionExpression(f)) => {
                     single_result(f.r#async, f.return_type.as_deref())
+                        || f.get_expression().is_some_and(plain_record)
+                        || matches!(&f.body, ast::ArrowFunctionBody::FunctionBody(body) if returns_record(body))
                 }
-                Some(ast::Expression::FunctionExpression(f)) => {
-                    !f.generator
-                        && (single_result(f.r#async, f.return_type.as_deref()) || returns_record(f))
-                }
+                Some(ast::Expression::FunctionExpression(f)) => function_answers_once(f),
                 _ => false,
             }
         }

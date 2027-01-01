@@ -42,6 +42,16 @@ struct State {
     /// A later page was asked for before or during the refresh in flight. Its request waits
     /// for the new first page.
     more: bool,
+    // An ordinary chain has only one request that can fail.
+    single_failure: Option<(bool, Failure)>,
+    streams: Option<Box<Streams>>,
+}
+
+#[derive(Clone, Default)]
+struct Streams {
+    // One slot per requested page, including a page still waiting for its first answer.
+    // A retry keeps the last cursor. A replacement clears it to reload the suffix.
+    next: Vec<Option<Value>>,
     readers: BTreeMap<u64, Reader>,
     failures: BTreeMap<usize, (Request, Failure)>,
     // The suffix is still visible, but its next request follows a new cursor.
@@ -59,8 +69,6 @@ struct Request {
     generation: u64,
     index: usize,
     cursor: Value,
-    /// The continuation of the last good value, also kept for a retry.
-    previous: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -105,7 +113,7 @@ impl State {
         self.pending
             .as_ref()
             .is_some_and(|r| (r.index == 0) == head)
-            || !head && (self.more || self.follow.is_some())
+            || !head && (self.more || self.following())
     }
 
     fn continuation(&self) -> Option<&Value> {
@@ -113,16 +121,37 @@ impl State {
         matches!(next, Value::Option(Some(_))).then_some(next)
     }
 
+    fn following(&self) -> bool {
+        self.streams.as_ref().is_some_and(|s| s.follow.is_some())
+    }
+
+    fn failed(&self) -> bool {
+        self.single_failure.is_some()
+            || self
+                .streams
+                .as_ref()
+                .is_some_and(|s| !s.failures.is_empty())
+    }
+
     fn failure(&self, head: bool) -> Option<&Failure> {
+        let Some(streams) = &self.streams else {
+            let (at_head, cause) = self.single_failure.as_ref()?;
+            return (*at_head == head).then_some(cause);
+        };
         let (_, cause) = if head {
-            self.failures.get(&0)?
+            streams.failures.get(&0)?
         } else {
-            self.failures.range(1..).next()?.1
+            streams.failures.range(1..).next()?.1
         };
         Some(cause)
     }
 
     fn fail(&mut self, request: Request, mut cause: Failure, streamed: bool) {
+        self.more = false;
+        let Some(streams) = &mut self.streams else {
+            self.single_failure = Some((request.index == 0, cause));
+            return;
+        };
         if streamed {
             if let Cause::Report(Value::Record(fields)) = &cause.0 {
                 let mut report = fields.to_vec();
@@ -131,8 +160,7 @@ impl State {
                 cause.0 = Cause::Report(Value::record(report));
             }
         }
-        self.more = false;
-        self.failures.insert(request.index, (request, cause));
+        streams.failures.insert(request.index, (request, cause));
     }
 }
 
@@ -205,11 +233,14 @@ impl Pages {
     }
 
     pub(super) fn has_readers(&self) -> bool {
-        !self.state.readers.is_empty()
+        self.state
+            .streams
+            .as_ref()
+            .is_some_and(|s| !s.readers.is_empty())
     }
 
     pub(super) fn reader(&self, cap: Capability) -> Option<(u64, bool)> {
-        let reader = self.state.readers.get(&cap.ticket)?;
+        let reader = self.state.streams.as_ref()?.readers.get(&cap.ticket)?;
         Some((reader.sequence, reader.lossless))
     }
 
@@ -217,7 +248,13 @@ impl Pages {
         let Some(request) = self.state.pending.clone() else {
             return false;
         };
-        self.state.readers.insert(
+        let streams = self.state.streams.get_or_insert_with(|| {
+            Box::new(Streams {
+                next: vec![None; request.index + 1],
+                ..Streams::default()
+            })
+        });
+        streams.readers.insert(
             cap.ticket,
             Reader {
                 cap,
@@ -230,7 +267,9 @@ impl Pages {
     }
 
     pub(super) fn finish(&mut self, cap: Capability) {
-        self.state.readers.remove(&cap.ticket);
+        if let Some(streams) = &mut self.state.streams {
+            streams.readers.remove(&cap.ticket);
+        }
     }
 
     pub(super) fn remaining(&self) -> (u64, usize) {
@@ -311,17 +350,19 @@ impl Pages {
         let retry = matches!(demand, Demand::Retry | Demand::MoreOrRetry)
             && !reset
             && current.pending.is_none()
-            && !current.failures.is_empty();
+            && current.failed();
         let more = matches!(demand, Demand::More | Demand::MoreOrRetry)
             || current.more && current.pending.is_none();
-        let head = reset || matches!(demand, Demand::Refresh);
+        let head = reset
+            || matches!(demand, Demand::Refresh)
+            || retry && matches!(current.single_failure, Some((true, _)));
         let index = prior.map_or(self.chunks.len(), |change| self.count(&change.delta));
         if !head
-            && (current.follow.is_none() || current.pending.is_some())
+            && (!current.following() || current.pending.is_some())
             && !retry
             && (!open
                 || current.pending.is_some()
-                || !current.failures.is_empty()
+                || current.failed()
                 || index >= self.max
                 || !more
                 || current.continuation().is_none())
@@ -358,29 +399,30 @@ impl Pages {
             if !open {
                 return Ok(reset.then(|| self.stage(state, delta, spent).question()));
             }
-            state.readers.clear();
-            state.failures.clear();
-            state.follow = None;
+            state.streams = None;
+            state.single_failure = None;
             state.more = current.pending(false);
             Request {
                 generation: state.generation,
                 index: 0,
                 cursor: Value::NONE,
-                previous: None,
             }
-        } else if let Some(follow) = state.follow.take() {
+        } else if let Some(follow) = state.streams.as_mut().and_then(|s| s.follow.take()) {
             follow
-        } else if retry {
-            let (_, (failed, _)) = state.failures.pop_first().unwrap();
+        } else if let Some(streams) = state.streams.as_mut().filter(|_| retry) {
+            let (_, (failed, _)) = streams.failures.pop_first().unwrap();
             failed
         } else {
+            state.single_failure = None;
+            if let Some(streams) = &mut state.streams {
+                streams.next.push(None);
+            }
             let cursor = state.continuation().cloned().unwrap();
             state.more = false;
             Request {
                 generation: state.committed.as_ref().unwrap().generation,
                 index,
                 cursor,
-                previous: None,
             }
         };
         let args = resource.arguments(
@@ -413,7 +455,10 @@ impl Pages {
         sample: bool,
     ) -> Result<Question, Trap> {
         let mut state = self.state.clone();
-        let reader = state.readers.remove(&ticket);
+        let reader = state
+            .streams
+            .as_mut()
+            .and_then(|s| s.readers.remove(&ticket));
         if sample && reader.is_none() {
             return Err(Trap::Malformed { pc: 0 });
         }
@@ -426,7 +471,10 @@ impl Pages {
             return Err(Trap::Malformed { pc: 0 });
         }
         let index = request.index;
-        let replace = request.previous.is_some() || index > 0 && index < self.chunks.len();
+        let replace = state
+            .streams
+            .as_ref()
+            .is_some_and(|s| s.next[index].is_some() || index > 0 && index < self.chunks.len());
         let delta = match answer {
             Err(Failure(Cause::PageLimit, _)) => return Err(Trap::ValueTooLarge { pc: 0 }),
             Err(cause) => {
@@ -458,14 +506,18 @@ impl Pages {
                     );
                     Delta::Keep
                 } else {
-                    if let Some(mut reader) = reader.filter(|_| sample) {
-                        reader.sequence += 1;
-                        reader.request.previous = Some(next.clone());
-                        state.readers.insert(ticket, reader);
+                    if let Some(streams) = &mut state.streams {
+                        if let Some(mut reader) = reader.filter(|_| sample) {
+                            reader.sequence += 1;
+                            streams.readers.insert(ticket, reader);
+                        }
                     }
                     if replace {
-                        self.replace(&mut state, request, page, next)?
+                        self.replace(&mut state, index, page, next)?
                     } else {
+                        if let Some(streams) = &mut state.streams {
+                            streams.next[index] = Some(next.clone());
+                        }
                         let costs = self.projection.project(&page, index, size)?;
                         state.committed = Some(Continuation {
                             generation: request.generation,
@@ -484,33 +536,30 @@ impl Pages {
     fn replace(
         &self,
         state: &mut State,
-        request: Request,
+        index: usize,
         page: Value,
         next: Value,
     ) -> Result<Delta, Trap> {
-        let index = request.index;
-        let changed = request.previous.as_ref() != Some(&next);
-        let later = index + 1 < self.chunks.len()
-            || state.pending.as_ref().is_some_and(|p| p.index > index)
-            || state.follow.as_ref().is_some_and(|p| p.index > index)
-            || state.failures.range(index + 1..).next().is_some();
+        let streams = state.streams.as_mut().unwrap();
+        let previous = streams.next[index].replace(next.clone());
         let mut chunks = self.chunks.clone();
         chunks[index] = page;
-        if changed && later {
-            state.readers.retain(|_, r| r.request.index <= index);
-            state.failures.retain(|i, _| *i <= index);
+        if index + 1 < streams.next.len() && previous.as_ref() != Some(&next) {
+            streams.readers.retain(|_, r| r.request.index <= index);
+            streams.failures.retain(|i, _| *i <= index);
             if state.pending.as_ref().is_some_and(|p| p.index > index) {
                 state.pending = None;
             }
             if next == Value::NONE {
-                state.follow = None;
+                streams.follow = None;
+                streams.next.truncate(index + 1);
                 chunks.truncate(index + 1);
             } else {
-                state.follow = Some(Request {
+                streams.next[index + 1..].fill(None);
+                streams.follow = Some(Request {
                     generation: state.generation,
                     index: index + 1,
                     cursor: next.clone(),
-                    previous: None,
                 });
             }
         }
@@ -597,14 +646,19 @@ pub(super) fn prepare<const F: usize>(
         }
     }
     let old = &resource.pages().ok_or(CoreFault::InvalidPlan)?.state;
-    for (&ticket, reader) in &old.readers {
-        if !change.state.readers.contains_key(&ticket) && change.spent != Some(ticket) {
-            prepared.retire(turn, reader.cap)?;
+    let mut answered = change.spent.is_some();
+    if let Some(streams) = &old.streams {
+        let kept = change.state.streams.as_ref();
+        for (&ticket, reader) in &streams.readers {
+            if change.spent == Some(ticket) {
+                answered = false;
+            } else if !kept.is_some_and(|s| s.readers.contains_key(&ticket)) {
+                prepared.retire(turn, reader.cap)?;
+            }
         }
     }
     // Reuse the ordinary resource outbox so mixed page and scalar requests
     // are released in declaration order. A landing consumes its own ticket.
-    let answered = change.spent.is_some_and(|t| !old.readers.contains_key(&t));
     let close = change.state.query.is_none()
         || !answered && change.state.pending.is_none() && resource.held.active.is_some();
     let ask = change

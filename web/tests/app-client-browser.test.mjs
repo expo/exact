@@ -719,8 +719,13 @@ component App:
   });
 });
 
-test('a page whose actor resources all have pages carries no code that asks again', () => {
-  const site = published(app('pages-reset', { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
+for (const [form, source] of [
+  ['function', 'export function batch(cursor: string | null) { return { token: null } }'],
+  ['next', 'export function batch(cursor: string | null) { return { next: null } }'],
+  ['arrow', 'export const batch = (cursor: string | null) => ({ token: null })'],
+  ['block', 'export const batch = (cursor: string | null) => { return { token: null } }'],
+]) test('an ordinary actor page omits the reader runtime, ' + form, () => {
+  const site = published(app('pages-reset-' + form, { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
     'app.contract': `type Page = { token: string? }
 routes nav:
   home "/"
@@ -738,13 +743,13 @@ component App:
     column:
       text \`\${feed.length} \${top(nav).url}\`
       button "Leave" press=leave
-`,
-    'app.ts': 'export function batch(cursor: string | null) { return { token: null } }',
+`.replaceAll('token', form === 'next' ? 'next' : 'token'),
+    'app.ts': source,
   }));
   const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
     .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
   expect(scripts).toContain('$clientOpen');
-  expect(scripts).not.toMatch(/\$client(Restart|Gates)|pageAgain/);
+  expect(/\$client(Restart|Gates)|pageAgain|row\.reads/.test(scripts)).toBe(false);
 });
 
 test('each screen and each item of a list follows its own iterator', async () => {
