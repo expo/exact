@@ -3885,21 +3885,30 @@ declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
 imports. Exact assigns each module its own Kotlin package, so two modules
 can both call their class `Hand`.
 
-A signed update pins the compiled entry for this host, source files and
-headers of its language beside it, package and lock files, and declared
-sources, include folders, libraries and local packages. Changing a screen
-keeps the digest stable when the compiled interface stays the same.
+A signed update pins the compiled code for its host. You can change a
+screen without rebuilding the app when the compiled interface and its
+inputs stay the same.
 
-List other inputs in `module.json`, including data in the module folder.
-For example, `{"code":{"inputs":["words.txt","../../shared/rates.csv"]}}`
-names two files relative to that manifest. A folder includes its contents.
-For the app's own compiled code use paths relative to `app.json`.
+Exact includes the entry, nearby sources and headers, configured sources,
+include folders, libraries, packages and lock files. It follows literal
+paths from each source, including Rust modules and `include_str!`, C and
+C++ includes and embeds, and Zig imports and embeds. It counts whole
+local crates and packages, including their local dependencies. It skips
+`target`, `.build`, `.git` and files Git ignores inside those packages.
 
-Exact checks dependencies reported by Rust, C, C++ and Swift. A build
-script or compiler plugin may read files it never reports. Zig, Laser S,
-Blood and Kotlin do not report every file they read. Declare those inputs
-too. When a Rust library uses crates, the first build writes `Cargo.lock`.
-Commit it before publishing. Release builds require it.
+List any remaining inputs in `module.json`. For example, if a macro
+computes the name of a data file, write
+`{"code":{"inputs":["words.txt","../../shared/rates.csv"]}}`.
+Paths start at the manifest. A folder includes its contents. Use
+`app.json` for the app's own code.
+
+For apps with signed updates, `exact check` and release builds compare
+these inputs with the files the compiler reports. Installed headers
+outside the repository do not count. A build script or compiler plugin
+can read files it never reports. Zig, Laser S, Blood and Kotlin also
+have incomplete reports. List any such files outside the inputs above.
+When a Rust library uses crates, the first development build writes
+`Cargo.lock`. Commit it before publishing. Release builds require it.
 
 Choose one implementation per host. A root compiled entry and a host
 adapter such as `web/index.ts` would compete for the same call. For a
@@ -4245,7 +4254,14 @@ test "Read the frame for each revision":
 If two resources read the same compiled stream, a schedule applies only
 to the resource it names. The other still calls the library. For a loop in
 `app.ts`, name the imported stream. The function runs on the supplied
-events and computes its own result.
+events and computes its own result. If the resource and the imported
+stream are both named `ticks`, `answer events "ticks"` feeds both in
+`exact test` and `exact test web`. Without a schedule both read the
+compiled stream.
+
+For Exact to recognize an app stream in C, C++, Zig, Blood or Laser S,
+the exported function itself must open the stream. A call to a helper
+that opens it leaves the stream invisible to `answer events`.
 
 ### Show each value while the loop runs
 
