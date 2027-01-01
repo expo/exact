@@ -224,81 +224,80 @@ pub(super) fn launch_identity(
     }
 }
 
-/// LLP 1240.002 D4. Start at the expanded view so an unused derive cannot
-/// hide a kept answer and component arguments reach the places that use them.
+/// LLP 1240.002 D4. A status test hides a kept answer only if the
+/// settled arm renders it and the pending arm does not.
 pub(super) fn keep_gated_by_pending(
-    root: &Component,
+    checked: &contract_types::Checked<'_>,
     repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
-    let kept: BTreeSet<_> = root
+    let root = &checked.expanded.root;
+    let kept: Bindings = root
         .resources
         .iter()
         .filter(|r| r.keep && !r.transient)
-        .map(|r| r.name.as_str())
+        .map(|r| (r.name.as_str(), Value::answer(&r.name)))
         .collect();
     if kept.is_empty() {
         return;
     }
+    let mut scope = Scope::new(root, kept);
     let mut check = Kept {
-        kept,
-        bindings: root
-            .derives
-            .iter()
-            .chain(&root.provides)
-            .map(|d| (d.name.as_str(), &d.expr))
-            .collect(),
-        repeats,
+        components: &checked.file.components,
+        lists: crate::repeats::Known::new(repeats),
+        calls: BTreeMap::new(),
         warned: BTreeSet::new(),
         out,
     };
-    let mut expressions = Vec::new();
-    for node in repeats.walk(&root.view) {
-        match node {
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => check.condition(cond, Arm::View(then), Arm::View(otherwise)),
-            Node::MatchArms {
-                outcome: Some(o),
-                arms,
-                span,
-                ..
-            } => check.outcome(
-                &o.name,
-                *span,
-                arms.iter().map(|a| (&a.pattern, Arm::View(&a.body))),
-            ),
-            _ => {}
-        }
-        expressions.extend(node.exprs());
-    }
-    let mut seen = BTreeSet::new();
-    while let Some(expr) = expressions.pop() {
-        for e in expr.walk() {
-            match e {
-                Expr::Ident(n, _) if seen.insert(n) => {
-                    expressions.extend(check.bindings.get(n.as_str()).copied())
-                }
-                Expr::Ternary(cond, yes, no, _) => {
-                    check.condition(cond, Arm::Value(yes), Arm::Value(no))
-                }
-                Expr::EnumMatch {
-                    outcome: Some(o),
-                    arms,
-                    span,
-                    ..
-                } => check.outcome(
-                    &o.name,
-                    *span,
-                    arms.iter().map(|a| (&a.pattern, Arm::Value(&a.body))),
-                ),
-                _ => {}
-            }
+    check.view(&root.view, &mut scope);
+}
+
+type Reads<'a> = BTreeSet<&'a str>;
+type Bindings<'a> = Vec<(&'a str, Value<'a>)>;
+
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Value<'a> {
+    reads: Reads<'a>,
+    // The truth value that requires this request to have settled.
+    tests: BTreeSet<(bool, &'a str, Span)>,
+}
+
+impl<'a> Value<'a> {
+    fn answer(name: &'a str) -> Self {
+        Self {
+            reads: BTreeSet::from([name]),
+            ..Self::default()
         }
     }
+}
+
+struct Scope<'a> {
+    values: BTreeMap<&'a str, Value<'a>>,
+    derives: BTreeMap<&'a str, &'a Expr>,
+    locals: Bindings<'a>,
+}
+
+impl<'a> Scope<'a> {
+    fn new(c: &'a Component, props: Bindings<'a>) -> Self {
+        Self {
+            values: props.into_iter().collect(),
+            derives: c
+                .derives
+                .iter()
+                .chain(&c.provides)
+                .map(|d| (d.name.as_str(), &d.expr))
+                .collect(),
+            locals: Vec::new(),
+        }
+    }
+}
+
+struct Kept<'a, 'b> {
+    components: &'a [Component],
+    lists: crate::repeats::Known<'b, Bindings<'a>, Reads<'a>>,
+    calls: BTreeMap<(&'a str, Bindings<'a>), Reads<'a>>,
+    warned: BTreeSet<(String, u32)>,
+    out: &'b mut Vec<LowerError>,
 }
 
 #[derive(Clone, Copy)]
@@ -307,125 +306,240 @@ enum Arm<'a> {
     Value(&'a Expr),
 }
 
-struct Kept<'a, 'b> {
-    kept: BTreeSet<&'a str>,
-    bindings: BTreeMap<&'a str, &'a Expr>,
-    repeats: &'b Repeats,
-    warned: BTreeSet<(String, u32)>,
-    out: &'b mut Vec<LowerError>,
-}
-
 impl<'a> Kept<'a, '_> {
-    fn reads(&self, arm: Arm<'a>, name: &str, payload: &[String]) -> bool {
-        let mut todo = Vec::new();
-        match arm {
-            Arm::View(nodes) => {
-                for node in self.repeats.walk(nodes) {
-                    // An outcome subject selects an arm. Only the arm body can read the answer.
-                    if !matches!(
-                        node,
-                        Node::MatchArms {
-                            outcome: Some(_),
-                            ..
-                        }
-                    ) {
-                        todo.extend(node.exprs());
-                    }
-                }
-            }
-            Arm::Value(e) => todo.push(e),
+    fn view(&mut self, nodes: &'a [Node], scope: &mut Scope<'a>) -> Reads<'a> {
+        let key = self.lists.key(nodes, || scope.locals.clone());
+        if let Some(reads) = self.lists.get(&key) {
+            return reads;
         }
-        let mut seen = BTreeSet::new();
-        while let Some(e) = todo.pop() {
-            match e {
-                Expr::Ident(n, _) => {
-                    if n == name || payload.contains(n) {
-                        return true;
-                    }
-                    if seen.insert(n) {
-                        todo.extend(self.bindings.get(n.as_str()).copied());
-                    }
-                }
-                Expr::Call(f, ..)
-                    if matches!(f.as_str(), "pending" | "current" | "failed" | "failure") => {}
-                Expr::EnumMatch {
-                    outcome: Some(_),
-                    arms,
+        let mut reads = Reads::new();
+        for node in nodes {
+            match node {
+                Node::When {
+                    cond,
+                    then,
+                    otherwise,
                     ..
-                } => todo.extend(arms.iter().map(|a| &a.body)),
-                _ => todo.extend(e.operands()),
+                } => {
+                    let test = self.value(cond, scope);
+                    let yes = self.view(then, scope);
+                    let no = self.view(otherwise, scope);
+                    self.condition(test, &yes, &no);
+                    reads.extend(yes);
+                    reads.extend(no);
+                    continue;
+                }
+                Node::MatchArms {
+                    outcome: Some(o),
+                    arms,
+                    span,
+                    ..
+                } => {
+                    reads.extend(self.outcome(
+                        &o.name,
+                        *span,
+                        arms.iter().map(|a| (&a.pattern, Arm::View(&a.body))),
+                        scope,
+                    ));
+                    continue;
+                }
+                Node::Let {
+                    name, value, body, ..
+                } => {
+                    let value = self.value(value, scope);
+                    scope.locals.push((name, value));
+                    reads.extend(self.view(body, scope));
+                    scope.locals.pop();
+                    continue;
+                }
+                Node::Use { name, args, .. } => {
+                    if let Some(child) = self.components.iter().find(|c| c.name == *name) {
+                        let props: Bindings = args
+                            .iter()
+                            .map(|a| (a.name.as_str(), self.value(&a.value, scope)))
+                            .collect();
+                        let call = (name.as_str(), props);
+                        if !self.calls.contains_key(&call) {
+                            let mut inner = Scope::new(child, call.1.clone());
+                            let rendered = self.view(&child.view, &mut inner);
+                            self.calls.insert(call.clone(), rendered);
+                        }
+                        reads.extend(&self.calls[&call]);
+                    }
+                }
+                Node::Each { list, .. } => reads.extend(self.value(list, scope).reads),
+                Node::Element {
+                    positional, attrs, ..
+                } => {
+                    let attrs = attrs
+                        .iter()
+                        .filter(|a| !contract_types::is_handler(&a.name, &a.value));
+                    for e in positional.iter().chain(attrs.map(|a| &a.value)) {
+                        reads.extend(self.value(e, scope).reads);
+                    }
+                }
+                _ => {
+                    for e in node.exprs() {
+                        reads.extend(self.value(e, scope).reads);
+                    }
+                }
+            }
+            for (body, binds) in node.scoped_child_lists() {
+                if body.is_empty() {
+                    continue;
+                }
+                let depth = scope.locals.len();
+                scope
+                    .locals
+                    .extend(binds.iter().map(|n| (n, Value::default())));
+                reads.extend(self.view(body, scope));
+                scope.locals.truncate(depth);
             }
         }
-        false
+        if key.is_some() {
+            self.lists.set(key, reads.clone());
+        }
+        reads
     }
 
-    fn condition(&mut self, cond: &'a Expr, yes: Arm<'a>, no: Arm<'a>) {
-        // A true conjunction requires both operands. A false disjunction
-        // does too. In the other direction neither operand is required.
-        for (truth, shown, other) in [(true, yes, no), (false, no, yes)] {
-            let mut todo = vec![(cond, truth)];
-            let mut seen = BTreeSet::new();
-            while let Some((e, required)) = todo.pop() {
-                match e {
-                    Expr::Ident(n, _) if seen.insert((n, required)) => {
-                        if let Some(value) = self.bindings.get(n.as_str()) {
-                            todo.push((*value, required));
-                        }
-                    }
-                    Expr::Typed(inner, ..) => todo.push((inner, required)),
-                    Expr::Unary(UnOp::Not, inner, _) => todo.push((inner, !required)),
-                    Expr::Binary(op, a, b, _)
-                        if matches!((op, required), (BinOp::And, true) | (BinOp::Or, false)) =>
-                    {
-                        todo.push((a, required));
-                        todo.push((b, required));
-                    }
-                    Expr::Call(f, args, span) if f == "pending" && !required => {
-                        if let Some(Expr::Ident(name, _)) = args.first() {
-                            if self.kept.contains(name.as_str())
-                                && self.reads(shown, name, &[])
-                                && !self.reads(other, name, &[])
-                            {
-                                self.warn(name, *span);
-                            }
-                        }
-                    }
-                    _ => {}
+    fn value(&mut self, e: &'a Expr, scope: &mut Scope<'a>) -> Value<'a> {
+        let mut value = Value::default();
+        match e {
+            Expr::Ident(n, _) => {
+                if let Some((_, local)) = scope.locals.iter().rev().find(|(name, _)| *name == n) {
+                    return local.clone();
                 }
+                // Resolve a derive once, outside the caller's local bindings.
+                if let Some(expr) = scope.derives.remove(n.as_str()) {
+                    let locals = std::mem::take(&mut scope.locals);
+                    let derived = self.value(expr, scope);
+                    scope.locals = locals;
+                    scope.values.insert(n, derived);
+                }
+                return scope.values.get(n.as_str()).cloned().unwrap_or_default();
+            }
+            Expr::Let {
+                name, value, body, ..
+            } => {
+                let bound = self.value(value, scope);
+                scope.locals.push((name, bound));
+                let result = self.value(body, scope);
+                scope.locals.pop();
+                return result;
+            }
+            Expr::Typed(inner, ..) => return self.value(inner, scope),
+            Expr::Unary(UnOp::Not, inner, _) => {
+                value = self.value(inner, scope);
+                value.tests = value
+                    .tests
+                    .into_iter()
+                    .map(|(truth, n, s)| (!truth, n, s))
+                    .collect();
+            }
+            Expr::Binary(op @ (BinOp::And | BinOp::Or), a, b, _) => {
+                for child in [a, b] {
+                    let part = self.value(child, scope);
+                    value.reads.extend(part.reads);
+                    value.tests.extend(
+                        part.tests
+                            .into_iter()
+                            .filter(|(truth, ..)| *truth == matches!(op, BinOp::And)),
+                    );
+                }
+            }
+            Expr::Call(f, args, span) if f == "pending" => {
+                if let Some(Expr::Ident(n, _)) = args.first() {
+                    if scope.values.contains_key(n.as_str()) {
+                        value.tests.insert((false, n, *span));
+                    }
+                }
+            }
+            Expr::Call(f, ..) if matches!(f.as_str(), "current" | "failed" | "failure") => {}
+            Expr::Ternary(cond, yes, no, _) => {
+                let test = self.value(cond, scope);
+                let yes = self.value(yes, scope).reads;
+                let no = self.value(no, scope).reads;
+                self.condition(test, &yes, &no);
+                value.reads.extend(yes);
+                value.reads.extend(no);
+            }
+            Expr::EnumMatch {
+                outcome: Some(o),
+                arms,
+                span,
+                ..
+            } => {
+                value.reads = self.outcome(
+                    &o.name,
+                    *span,
+                    arms.iter().map(|a| (&a.pattern, Arm::Value(&a.body))),
+                    scope,
+                );
+            }
+            _ => {
+                for (child, binds) in e.scoped_operands() {
+                    let depth = scope.locals.len();
+                    scope
+                        .locals
+                        .extend(binds.iter().map(|n| (n, Value::default())));
+                    value.reads.extend(self.value(child, scope).reads);
+                    scope.locals.truncate(depth);
+                }
+            }
+        }
+        value
+    }
+
+    fn condition(&mut self, test: Value<'a>, yes: &Reads<'a>, no: &Reads<'a>) {
+        for (truth, name, span) in test.tests {
+            let (shown, other) = if truth { (yes, no) } else { (no, yes) };
+            if shown.contains(name) && !other.contains(name) {
+                self.warn(name, span);
             }
         }
     }
 
     fn outcome(
         &mut self,
-        name: &str,
+        name: &'a str,
         span: Span,
         arms: impl Iterator<Item = (&'a MatchPattern, Arm<'a>)>,
-    ) {
-        if !self.kept.contains(name) {
-            return;
-        }
-        let mut ok = None;
-        let mut pending = None;
-        let mut fallback = None;
+        scope: &mut Scope<'a>,
+    ) -> Reads<'a> {
+        let mut reads = Reads::new();
+        let (mut ok, mut pending, mut fallback) = (None, None, false);
         for (pattern, body) in arms {
+            let depth = scope.locals.len();
+            let answer = pattern.variant_name() == Some("Ok");
+            let payload = if answer {
+                scope.values.get(name).cloned().unwrap_or_default()
+            } else {
+                Value::default()
+            };
+            scope.locals.extend(
+                pattern
+                    .bindings()
+                    .iter()
+                    .map(|n| (n.as_str(), payload.clone())),
+            );
+            let arm = match body {
+                Arm::View(nodes) => self.view(nodes, scope),
+                Arm::Value(e) => self.value(e, scope).reads,
+            };
+            scope.locals.truncate(depth);
+            let shown = arm.contains(name);
             match pattern.variant_name() {
-                Some("Ok") => ok = Some((body, pattern.bindings())),
-                Some("Pending") => pending = Some(body),
-                None => fallback = Some(body),
+                Some("Ok") => ok = Some(shown),
+                Some("Pending") => pending = Some(shown),
+                None => fallback = shown,
                 _ => {}
             }
+            reads.extend(arm);
         }
-        let Some((answer, payload)) = ok.or_else(|| fallback.map(|body| (body, &[][..]))) else {
-            return;
-        };
-        if self.reads(answer, name, payload)
-            && !pending
-                .or(fallback)
-                .is_some_and(|body| self.reads(body, name, &[]))
-        {
+        if ok.unwrap_or(fallback) && !pending.unwrap_or(fallback) {
             self.warn(name, span);
         }
+        reads
     }
 
     fn warn(&mut self, res: &str, span: Span) {

@@ -109,12 +109,21 @@ component App:
   derive ready = !pending(product)
   derive title = product.title
   derive caption = ready ? title : "…"
+  state saved: string = ""
+  action save(s: string):
+    saved = s
   view:
     column:
 "#;
     for (view, expected) in [
         ("text product.title\n      text (ready ? \"Ready\" : \"Refreshing\")", 0),
         ("text product.title\n      text (!pending(product) ? \"Ready\" : \"Refreshing\")", 0),
+        ("let label = product.title\n      if !pending(product):\n        text label", 1),
+        ("let done = !pending(product)\n      if done:\n        text product.title", 1),
+        ("if ready:\n        text product.title\n      else:\n        for product in [\"a\"] key=product:\n          text product", 1),
+        ("if ready:\n        text product.title\n      else:\n        text ([\"a\"].map(product => product).join(\",\"))", 1),
+        ("if ready:\n        text product.title\n      else:\n        if product.title != \"\":\n          text \"Waiting\"", 1),
+        ("if ready:\n        button \"Save\" press=save(product.title)", 0),
         ("text caption", 1),
         ("if product is Ok:\n        text \"Ready\"", 0),
         ("if product.title != \"\":\n        text title", 0),
@@ -141,6 +150,24 @@ component Title(value: string):
             .count();
         assert_eq!(count, expected, "{view}: {warnings:?}");
     }
+
+    let calls = "      Title(show=true, value=\"Other\")\n".repeat(7);
+    let source = format!(
+        "{app}{calls}      Title(show=ready, value=product.title)
+component Title(show: bool, value: string):
+  view:
+    column:
+      if show:
+        text value
+"
+    );
+    assert_eq!(
+        warned(&source)
+            .iter()
+            .filter(|(id, _)| id == "lower-keep-gated-by-pending")
+            .count(),
+        1
+    );
 }
 
 #[test]
