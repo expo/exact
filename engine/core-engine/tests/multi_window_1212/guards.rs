@@ -530,7 +530,13 @@ fn sibling_login_survives_a_refused_handler() {
     sibling_login_queue(false, Handler::Refuse);
 }
 
+#[test]
+fn sibling_login_ends_a_save_waiting_after_a_refused_continuation() {
+    sibling_login_queue(false, Handler::RefuseFirst);
+}
+
 enum Handler {
+    RefuseFirst,
     Count,
     Send,
     Reset,
@@ -542,10 +548,15 @@ fn sibling_login_queue(http: bool, handler: Handler) {
     use exact_plan::Value;
 
     let extra = match handler {
-        Handler::Count => "",
+        Handler::Count | Handler::RefuseFirst => "",
         Handler::Send => "\n      if next == 1:\n        send retry = save()",
         Handler::Reset => "\n      nav = reset(nav, \"/\")",
         Handler::Refuse => "\n      successes = range(next + 0.5).length",
+    };
+    let done = if matches!(handler, Handler::RefuseFirst) {
+        "successes = failures == 0 ? range(successes + 0.5).length : successes + 1"
+    } else {
+        "successes = successes + 1"
     };
     let declaration = if http {
         "source save() -> number:\n  method POST\n  url \"https://notes.example/save\"\n"
@@ -570,7 +581,7 @@ component App:
       codes = codes + e.code{extra}
   mutation retry as shape number queue then done
   action done:
-    successes = successes + 1
+    {done}
   action saveOne:
     send saved = save()
   action signOut:
@@ -617,25 +628,29 @@ component App:
     press(&mut window, "save");
     press(&mut window, "save");
     let (old, reply) = take(&mut window);
-    press(&mut other, "reset");
-    assert_eq!(window.deliver(&old, reply), Verdict::StaleGeneration);
-    let failures = if matches!(handler, Handler::Refuse) {
-        0.
+    if matches!(handler, Handler::RefuseFirst) {
+        assert_ne!(window.deliver(&old, reply), Verdict::Accepted);
+        assert!(window.take_calls().is_empty());
+        let ticket = window.next_ticket();
+        press(&mut other, "reset");
+        assert!(window.sync_auth_fence());
+        assert_eq!(window.next_ticket(), ticket);
+        assert!(window.take_calls().is_empty());
     } else {
-        2.
+        press(&mut other, "reset");
+        assert_eq!(window.deliver(&old, reply), Verdict::StaleGeneration);
+    }
+    // Only the first HTTP write could have reached the server.
+    let (failures, codes) = match handler {
+        Handler::Refuse => (0., ""),
+        Handler::RefuseFirst => (1., "error"),
+        _ if http => (2., "unknownoffline"),
+        _ => (2., "errorerror"),
     };
     assert_eq!(
         window.slot_by_name("failures"),
         Some(&Value::Number(failures))
     );
-    // Only the first HTTP write could have reached the server.
-    let codes = if matches!(handler, Handler::Refuse) {
-        ""
-    } else if http {
-        "unknownoffline"
-    } else {
-        "errorerror"
-    };
     assert_eq!(window.slot_by_name("codes"), Some(&Value::str(codes)));
     if !matches!(handler, Handler::Send) {
         press(&mut window, "save");

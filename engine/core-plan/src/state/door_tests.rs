@@ -1036,16 +1036,16 @@ component Tally(by: number):
 
 #[cfg(exact_fenced_sends)]
 #[test]
-fn a_live_refusal_does_not_hide_the_next_parallel_send() {
+fn a_fence_revokes_both_parallel_tickets_before_either_handler() {
     let mut s = recovery("parallel");
     let first = ask(&mut s);
     let second = ask(&mut s);
-    let through = s.send_count();
-    let mut row = 0;
-    assert_eq!(s.fenced_send(&mut row, through, &[]).unwrap().0, first);
-    assert_eq!(
-        s.fenced_send(&mut row, through, &[first]).unwrap().0,
-        second
-    );
-    assert!(s.fenced_send(&mut row, through, &[first, second]).is_none());
+    let rows = s.fence_sends();
+    assert_eq!(s.take_cancelled(), [first.ticket(), second.ticket()]);
+    s.settle_fenced_sends().unwrap().unwrap();
+    log(&s, "");
+    for row in rows {
+        s.step_fenced_send(row).unwrap().unwrap();
+    }
+    log(&s, "Login changedLogin changed");
 }

@@ -303,6 +303,12 @@ struct Worker {
     nested: mpsc::Receiver<modules::Dispatch>,
 }
 
+/// Both Mac workers can collect calls before a sibling changes the login.
+#[doc(hidden)]
+pub fn retain_window_calls(engine: &Interim, calls: &mut Batch) {
+    calls.retain(|call| engine.accepts_reply(&call.capability));
+}
+
 /// Applies a login change that another window made, before an answer to the earlier login is read.
 fn fence<T>(
     state: &mut T,
@@ -724,13 +730,40 @@ impl Worker {
         self.libraries.retain(|cap| engine.accepts_reply(cap));
     }
 
+    fn check_batch<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        calls: &mut Batch,
+    ) {
+        if Interim::FENCED_SENDS {
+            let (_fenced, _) = fence(state, &engine, settle);
+            #[cfg(exact_app_library)]
+            self.sync_library(engine(state), _fenced);
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+            {
+                let current = engine(state);
+                self.http.retain(|cap| current.accepts_reply(cap));
+            }
+        }
+        retain_window_calls(engine(state), calls);
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         let (turns, hook) = (session.turns, session.settle);
-        let (_fenced, _) = fence(
-            session.engine()?,
-            |s| &mut s.engine,
-            |s, _| turns.settle(s, hook),
-        );
+        let _fenced = if const {
+            Interim::FENCED_SENDS || cfg!(any(feature = "data-actor", exact_app_library))
+        } {
+            fence(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+            )
+            .0
+        } else {
+            false
+        };
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
@@ -803,17 +836,9 @@ impl Worker {
             )?;
             #[cfg(exact_app_library)]
             {
-                let (fenced, _) = fence(
-                    session.engine()?,
-                    |s| &mut s.engine,
-                    |s, _| turns.settle(s, hook),
-                );
-                let engine = &mut session.engine()?.engine;
-                _worker.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    fenced,
-                );
+                let loaded = session.engine()?;
+                let (fenced, _) = fence(loaded, |s| &mut s.engine, |s, _| turns.settle(s, hook));
+                _worker.sync_library(&loaded.engine, fenced);
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -857,8 +882,15 @@ impl Worker {
                 |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
                 actor::session_calls,
             )?;
-            let engine = &session.engine()?.engine;
-            calls.retain(|call| engine.accepts_reply(&call.capability));
+            if const { Interim::FENCED_SENDS || cfg!(exact_live_queries) } {
+                let loaded = session.engine()?;
+                _worker.check_batch(
+                    loaded,
+                    |s| &mut s.engine,
+                    |s, _| turns.settle(s, hook),
+                    &mut calls,
+                );
+            }
             Ok(calls)
         })
     }
@@ -1055,7 +1087,11 @@ pub unsafe fn exchange_origin_calls<T>(
     next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    let (_fenced, _) = fence(state, &engine, &settle);
+    let _fenced = if const { Interim::FENCED_SENDS || cfg!(feature = "data-actor") } {
+        fence(state, &engine, &settle).0
+    } else {
+        false
+    };
     let current = &*engine(state);
     #[cfg(exact_app_library)]
     worker.sync_library(current, _fenced);
@@ -1085,15 +1121,15 @@ pub unsafe fn exchange_origin_calls<T>(
     worker.exchange(|worker, answers| {
         worker.answers(state, &engine, &settle, answers)?;
         #[cfg(feature = "data-actor")]
-        let mut calls = worker.actor_calls(state, &engine, settle, next)?;
+        let mut calls = worker.actor_calls(state, &engine, &settle, next)?;
         #[cfg(not(feature = "data-actor"))]
         let mut calls = {
             let mut next = next;
             next(state)?
         };
-        // The collector can hold a batch across a login change.
-        let core = engine(state);
-        calls.retain(|call| core.accepts_reply(&call.capability));
+        if Interim::FENCED_SENDS {
+            worker.check_batch(state, engine, settle, &mut calls);
+        }
         Ok(calls)
     })
 }

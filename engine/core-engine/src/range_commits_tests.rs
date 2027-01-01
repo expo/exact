@@ -411,8 +411,9 @@ fn a_reader_press_supplies_the_selection_only_to_an_unbound_parameter() {
 
 #[test]
 fn sibling_login_withdraws_an_undelivered_edit() {
-    let mut app = open();
-    let shared = ExactApp::new(contract::compile(APP).unwrap());
+    let source = APP.replace("RangeResult then", "RangeResult queue then");
+    let mut app = open_with(&source);
+    let shared = ExactApp::new(contract::compile(&source).unwrap());
     app.host.attach_app(shared.clone(), true, || {});
     app.post(
         "note",
@@ -420,17 +421,21 @@ fn sibling_login_withdraws_an_undelivered_edit() {
         2,
         "1 3 none change #4.9.7\nxxab",
     );
-    app.host.post(Event::Native {
-        target: exact_scene::Target::new(app.revision, app.node("save"), 1),
-        kind: NativeEvent::Activate,
-        request: 0,
-        value: String::new(),
-    });
-    assert_eq!(app.host.run(), Verdict::Accepted);
+    for _ in 0..2 {
+        app.host.post(Event::Native {
+            target: exact_scene::Target::new(app.revision, app.node("save"), 1),
+            kind: NativeEvent::Activate,
+            request: 0,
+            value: String::new(),
+        });
+        assert_eq!(app.host.run(), Verdict::Accepted);
+    }
     app.host.collect_range_commits();
     assert_eq!(app.host.window.command_calls.len(), 1);
+    let next = app.host.next_ticket();
     shared.broadcast_fence(9, "/".into());
     assert!(app.host.sync_auth_fence());
+    assert_eq!(app.host.next_ticket(), next);
     assert!(app.show().is_empty());
     assert!(app.host.window.command_calls.is_empty());
 }

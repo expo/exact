@@ -40,7 +40,7 @@ impl Send {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SendId {
     seq: u64,
-    #[cfg(any(exact_fenced_sends, exact_data_actor, not(exact_core_product)))]
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
     pub accepted: u64,
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
     pub dispatched: bool,
@@ -50,7 +50,7 @@ impl SendId {
     fn new(seq: u64) -> Self {
         Self {
             seq,
-            #[cfg(any(exact_fenced_sends, exact_data_actor, not(exact_core_product)))]
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
             accepted: seq,
             #[cfg(any(exact_data_actor, not(exact_core_product)))]
             dispatched: false,
@@ -600,6 +600,80 @@ impl<
             }
         }
         self.mutations[index] = row;
+    }
+
+    /// Remove every old writer before settlement can release a queue head. The normal
+    /// failure path publishes status, keys and refreshes together on the next turn.
+    #[cfg(exact_fenced_sends)]
+    pub(super) fn withdraw_sends(
+        &mut self,
+        plan: &Plan,
+        door: &mut exact_core::door::CompletionDoor,
+    ) -> Vec<usize> {
+        let mut handlers = Vec::new();
+        let mut sends = Vec::new();
+        for (index, row) in self.mutations.iter_mut().enumerate() {
+            if row.active.is_empty() && row.waiting.is_empty() {
+                continue;
+            }
+            if row.follow {
+                let count = row.completions.0.first().map_or(0, VecDeque::len);
+                handlers.extend(core::iter::repeat_n(index, count.max(1)));
+            }
+            for (cap, id) in row.active.drain(..) {
+                let (_, target) = self.live.remove(&cap.ticket).expect("active send");
+                let _ = door.cancel(cap.record);
+                self.retired.insert(cap.ticket);
+                self.cancelled.push(cap.ticket);
+                self.events.cancelled.push(cap.ticket);
+                let sent = !self.http.iter().any(|work| work.capability == cap);
+                sends.push((id.seq, target, sent));
+            }
+            for pending in row.waiting.drain(..) {
+                let target = Target::Mutation {
+                    index,
+                    source: pending.source,
+                    fetch: pending.fetch,
+                };
+                sends.push((pending.id.seq, target, false));
+            }
+            if matches!(row.armed, Some((_, Due::Queue(_)))) {
+                row.armed = None;
+                self.due.set(index, None);
+            }
+            row.deferred = false;
+        }
+        self.http
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        self.issued
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        sends.sort_unstable_by_key(|s| s.0);
+        for (seq, target, sent) in sends {
+            let Target::Mutation {
+                index,
+                source,
+                fetch,
+            } = target
+            else {
+                unreachable!()
+            };
+            let failure = if plan.str(source) == exact_plan::SHARE_SEND {
+                Failure::retired()
+            } else {
+                if seq != DETACHED && plan.failure_action(self.declaration(index)).is_some() {
+                    handlers.push(index);
+                }
+                let code = match fetch {
+                    None => "error",
+                    Some(i) if plan.str(plan.fetches[i].method) == "socket" => "error",
+                    Some(_) if sent => "unknown",
+                    Some(_) => "offline",
+                };
+                Failure::new(code, "Login changed", "")
+            };
+            self.pending_failures.push((target, seq, failure));
+        }
+        handlers
     }
 
     pub fn mutations(
