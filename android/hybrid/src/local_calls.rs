@@ -768,7 +768,7 @@ impl Session {
     }
 
     /// Consume the ticket before delivering, including cancellation and decoding failures.
-    /// An empty reply clears the call without running a handler: its presenting screen is gone.
+    /// When the presenting screen is gone, retire a direct call or reject the actor's promise.
     pub fn complete_local_call(&mut self, id: u64, bytes: Option<Vec<u8>>, now_ms: u64) -> bool {
         self.answer_local_call(id, bytes.ok_or(None), now_ms)
     }
@@ -815,7 +815,13 @@ impl Session {
         if let Some(actor) = &mut self.data_actor {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
-                return actor.complete(&mut self.engine, id, bytes.map_err(failed));
+                let result = match bytes {
+                    Ok(reply) if reply.is_empty() => {
+                        Err(failed(Some("targetGone the screen that asked has gone")))
+                    }
+                    other => other.map_err(failed),
+                };
+                return actor.complete(&mut self.engine, id, result);
             }
         }
         let Entry::Occupied(entry) = self.local_calls.active.entry(id) else {

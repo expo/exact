@@ -23,6 +23,31 @@ fn typescript_cannot_import_a_call_that_needs_a_live_press() {
 }
 
 #[test]
+fn a_session_actor_cannot_open_a_picker() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.picker", "name": "Picker"},
+        "packages": ["@exact/photos"], "dataActor": {"scope": "session-reset", "sources": ["pick"]}}));
+    app.write(
+        "app.contract",
+        "component App:\n  resource photo = pick() as shape string else empty()\n  view:\n    text photo\n",
+    );
+    app.write(
+        "app.ts",
+        "import { pickMedia } from '@exact/photos';\nexport async function pick() { return String(await pickMedia()); }\n",
+    );
+    for host in ["android", "ios", "macos"] {
+        let error = refusal(&app, host).expect(host);
+        assert!(
+            error.contains("contract-ts-press")
+                && error
+                    .contains("`pickMedia` from `@exact/photos` must run directly from a press")
+                && error.contains("use `pickMedia` in an action in Contract"),
+            "{host}: {error}"
+        );
+    }
+}
+
+#[test]
 fn a_package_read_or_stream_belongs_in_a_resource() {
     let app = App::new();
     app.write(

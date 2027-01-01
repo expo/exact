@@ -695,6 +695,23 @@ export async function ask() {
     }
 
     #[test]
+    fn an_empty_module_reply_rejects_the_shared_promise_once() {
+        let (mut session, mut mirror, rx) = open_module_calls();
+        let ticket = next_module_calls(&mut session, &rx)[0].0 as u64;
+        assert!(session.complete_local_call(ticket, Some(vec![]), 2));
+        assert!(!session.complete_local_call(ticket, Some(text("late")), 3));
+        wait_for_texts(
+            &mut session,
+            &mut mirror,
+            &rx,
+            &[
+                "first failed targetGone the screen that asked has gone",
+                "second failed targetGone the screen that asked has gone",
+            ],
+        );
+    }
+
+    #[test]
     fn reset_cancels_the_module_call_of_the_old_actor() {
         let (mut session, mut mirror, rx) = open_module_calls();
         let old = next_module_calls(&mut session, &rx)[0].0;

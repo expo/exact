@@ -53,9 +53,13 @@ caller leaves. Each ticket carries the realm number. When a reset or fault
 retires the realm, the worker advances that number before waking the owner.
 The owner checks it before passing a call to Kotlin or accepting a reply,
 even while the retirement event is queued. It cancels only calls Kotlin
-received. The TypeScript bundle exports `__exactLocalPump` only when it retains
-a module binding. Without that export the APK omits actor module tickets,
-cancellations and ownership checks even if Contract calls Kotlin.
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the TypeScript bundle exports
+`__exactLocalPump`. A call from Contract alone needs only the providers.
 
 Ibex records the request counter after module initialization and its microtasks,
 just before it invokes the source, and again when the source first waits or
