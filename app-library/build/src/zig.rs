@@ -453,6 +453,33 @@ impl Package<'_> {
         run(cmd, "check app.zig")
     }
 
+    /// Names the NDK's C library in the form `zig libc` prints, because Zig ships none for Android.
+    fn android_libc(&self, ztarget: &str, out_dir: &Path) -> Result<PathBuf, String> {
+        let (cc, _) = crate::c::c_compiler(self.target, self.env, out_dir)?;
+        let cc = PathBuf::from(cc.get_program());
+        let usr = cc
+            .parent()
+            .and_then(Path::parent)
+            .map(|ndk| ndk.join("sysroot/usr"))
+            .filter(|usr| usr.join("include").join(ztarget).is_dir())
+            .ok_or_else(|| {
+                format!(
+                    "app.zig needs the Android NDK's C library, which is not beside {}",
+                    cc.display()
+                )
+            })?;
+        let path = out_dir.join("libc.txt");
+        let text = format!(
+            "include_dir={}\nsys_include_dir={}\ncrt_dir={}\n\
+             msvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n",
+            usr.join("include").display(),
+            usr.join("include").join(ztarget).display(),
+            usr.join("lib").join(ztarget).display(),
+        );
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
+    }
+
     pub(crate) fn build_zig(&self, source: &Path, release: bool) -> Result<Built, String> {
         let zig = find_zig(self.env)?;
         let ztarget = zig_target(self.target, self.env)?;
@@ -492,9 +519,8 @@ impl Package<'_> {
         let pic = !is_wasm && (self.target.contains("android") || self.target.contains("linux"));
         // Link libc on Linux static libraries as well as cdylibs so Zig's `std.Thread.spawn` uses
         // the host process's pthread runtime instead of raw `clone()` + Zig CRT0 TLS.
-        let link_libc = !is_wasm
-            && (self.crate_type == CrateType::Cdylib
-                || (self.target.contains("-linux-") && !self.target.contains("android")));
+        let link_libc =
+            !is_wasm && (self.crate_type == CrateType::Cdylib || self.target.contains("-linux-"));
         let mut cmd = self.configure_zig_cmd(
             &zig,
             subcmd,
@@ -509,6 +535,10 @@ impl Package<'_> {
             &deps,
             &cache_dir,
         );
+        if self.target.contains("-linux-android") {
+            cmd.arg("--libc")
+                .arg(self.android_libc(&ztarget, &out_dir)?);
+        }
         if is_wasm {
             cmd.args(["-fno-entry", "-rdynamic"]);
             for obj in &bridge_objs {
