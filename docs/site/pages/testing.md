@@ -94,7 +94,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
-| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` or [compiled app code](#answer-a-request-from-compiled-app-code) opens. |
 | `answer socket "wss://example.com/" with convex {}` | [Answers Convex queries and mutations](#test-a-convex-deployment) in memory. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
@@ -903,15 +903,15 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 
 ### Answer a request from compiled app code
 
-`exact test` runs the compiled code files beside `app.contract` — `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift` (on a Mac), and `app.kt` (through the JVM) — alone or in any combination alongside `app.ts`. `app.ts` can call [direct functions](rust.md#call-rust-from-typescript) exported by any of them. A second run without an edit skips compilation.
+`exact test` runs the compiled code files beside `app.contract`: `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr` (on a Mac or Linux), `app.blood`, `app.swift` (on a Mac), `app.kt` (through the JVM) and [`app.aln`](alien.md) (on a Mac with Apple silicon or on Linux). Use them alone, together or alongside `app.ts`, but an app can have only one of `app.kt` and `app.aln`. `app.ts` can call [direct functions](rust.md#call-rust-from-typescript) exported by any of them. A second run without an edit skips compilation.
 
-`exact test web` runs the WebAssembly build of `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, or `app.kt` in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
+`exact test web` runs the WebAssembly build of `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt` or `app.aln` in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 
 In `exact test`:
 
 - HTTP requests that compiled code sends under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests` and `expect fetch` steps as `app.ts`.
-- To give a reply in parts to `app.rs` or `app.c` code that reads it as it arrives, write `answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]`. Each `at` is a time in milliseconds from the start of the reply, so `clock +50` delivers the second part. To interrupt the reply, add `error at 80` after the list.
-- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a WebSocket that `app.rs` or `app.c` opens under a `net.websocket` grant. `expect sent "wss://chat.example.com/" == "hello"` checks the last message that the app sent to an address with this prefix.
+- To give a reply in parts to compiled code that reads it as it arrives, write `answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]`. Each `at` is a time in milliseconds from the start of the reply, so `clock +50` delivers the second part. To interrupt the reply, add `error at 80` after the list.
+- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a WebSocket that compiled code opens under a `net.websocket` grant. `expect sent "wss://chat.example.com/" == "hello"` checks the last message that the app sent to an address with this prefix.
 - An unanswered request fails the test and names its method and URL. A request that `grants` in `app.json` does not allow is refused before it leaves the app.
 - Unlike ordinary `app.ts`, compiled code can send HTTP from a resource as well as an action, and a call that waits for a held reply does not block the app’s other calls.
 - Dropping a call cancels its request. A `reload`, a sign-in or sign-out, and the end of a test close the library, so the next call starts with fresh state. `nav = reset(…)` closes it too, but not in `exact test web`.
@@ -1367,7 +1367,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. Responses use the browser’s network; scripted failures keep their kind. Nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
-| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` or [compiled app code](#answer-a-request-from-compiled-app-code) opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
@@ -1434,7 +1434,7 @@ After the file runs, Exact closes the browser and server and removes the private
 
 #### Answer the requests of `app.ts` in a browser
 
-A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or compiled app code (`app.rs`, `app.c`, `app.kt`) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
+A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) or [compiled app code](#answer-a-request-from-compiled-app-code) can send `fetch` requests, and a trusted browser source can also call `XMLHttpRequest` or `navigator.sendBeacon`. `answer fetch`, `fail fetch`, `pass fetch` and `defer fetch` match these requests, and `expect fetch` and `expect request` check them.
 
 ```contract-test
 test "Save a note and log the visit" on web:

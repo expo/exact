@@ -18,8 +18,6 @@ To learn the language, start with the [Contract guide](contract.md). Three other
 - [Test and verify an app](testing.md) covers the steps of an `app.test.contract` file.
 - [Compiler diagnostics](../../@main/contract/reference/DIAGNOSTICS.md) explains a refusal by its ID, such as `syntax-tab-indent`.
 
-### Grammar notation
-
 The grammar blocks use these marks:
 
 | Mark | Meaning |
@@ -35,8 +33,6 @@ The grammar blocks use these marks:
 `NAME` is an identifier, `STRING` a quoted string, `NUMBER` a number and `NL` the end of a line. `INDENT` opens a level of indentation and `DEDENT` closes it.
 
 `TAG` names an element and `LENGTH` is a length with its unit. A `literal` is a value written directly. A `value` can also be an expression. A `call` is a name followed by arguments in parentheses, as in `notes()` or `api.save(draft)`.
-
-### Host support
 
 A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`. In these tables, "All five" is shorthand for the web, iOS, macOS, Android and Linux; rows that also list Windows name it explicitly or write "All six". See [What Windows shows](platforms/windows.md#what-windows-shows) for the Windows alpha summary. "None yet" means that every host refuses it.
 
@@ -651,6 +647,7 @@ A route line takes these fields:
 | `activate` | `idle`, `never`, `interaction` | When the web page starts its script. |
 | `paint` | `settled`, `boot` | Defaults to `settled`. `boot` requires `render=cached` or `render=request`. Neither option enables server rendering. |
 | `pages` | A `string[]` expression or external `source` call | The parameter values to make pages for. Requires a route with exactly one path parameter (`type-route-pages`); needed for `render=build` and refused on `render=client`. |
+| `lang` | The name of a text parameter in the path, as in `lang=tag` for `/:tag/terms` | The parameter whose value selects the strings table for a built page. Use it only on a static website with a strings table and `render=build` on every route, and give `pages` a `string[]` expression, not a `source` call. See [An address for each language](contract.md#an-address-for-each-language). |
 | `scroll` | A string or template (referencing `id`) | The ID of the element that scrolls for the screen. |
 | `restore` | A resource declared in the route's component | The local resource whose answer a returning window waits for on iOS and iPadOS 27 and later. |
 | `window` | `current`, `reuse`, `single`, `new` | The window that opens the route. |
