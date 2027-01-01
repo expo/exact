@@ -589,7 +589,15 @@ component App:
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. The menu sets the size of the image. If the symbol adds meaning, give it a name, as in `image "symbol:star" alt="Favorite"`. On iOS the item's accessible name is then the symbol's name, followed by the item's text and any subtitle. Write `alt=""` for a decorative symbol. An `aria-label` on the item replaces the whole name.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. A second `text` supplies a subtitle.
+
+On iOS and macOS, put one image before the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
+
+Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
+
+Native menu rows cannot fetch network pictures. iOS refuses a network URL. On macOS, if a row names a network URL or the bundled file is missing, a page button opens a popover instead. Context menus, status menus and menu bar submenus keep the row but omit its picture.
+
+Give an image that adds meaning an `alt` name. The item’s accessible name includes it before the text and subtitle. Write `alt=""` for decoration. An `aria-label` on the item replaces the whole name.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
@@ -775,7 +783,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional `symbol:` image and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional symbol or bundled picture and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -2215,7 +2223,44 @@ component Words:
 
 ### Restore a virtualized list after opening a row
 
-A list under a [pushed screen](navigation.md) stays mounted and keeps its position. A list that an `if` removes starts again at the top. To bring it back to the same row, save the key of the first visible row and the offset within it. The key still names that row when others arrive above it.
+A list under a [pushed screen](navigation.md) stays mounted and keeps its position. When switching segments removes a list, keep a `RestoringList` in the view and change its `shown` prop. It removes the list while the other segment is open and remembers the first visible row, how much was clipped and the order of the keys.
+
+```contract
+use RestoringList, RestoringRow from "exact:lists"
+
+component Entries:
+  state keys: string[500] = range(400).map(i => `entry-${i}`)
+  state detail = ""
+
+  action openEntry(key: string):
+    detail = key
+
+  action removeEntry:
+    keys = keys.filter(k => k != detail)
+    detail = ""
+
+  action back:
+    detail = ""
+
+  view:
+    column:
+      RestoringList(name="entries", keys=keys, shown=(detail == ""), height=240, estimate=80):
+        for k in keys key=k:
+          RestoringRow(item=k):
+            button k height=80 press=openEntry(k)
+      if detail != "":
+        text detail
+        button "Delete and return" press=removeEntry
+        button "Back" press=back
+```
+
+- Give each list a unique `name`. It sets the list's `id` and `testId`. Supply up to 2,000 distinct string keys in display order. Use the same key for the loop and `RestoringRow`. Give the list its height and an estimate of a row's height.
+- If rows arrive above the saved row, it keeps its place. The list measures that row on return. If the old offset would hide the entire row, the row starts at the top.
+- If the row disappeared, the list shows the first surviving row after it in the old order, then tries the closest one before it. A replacement starts at its top, as far as the scroll range allows. With no surviving row the list starts at the beginning.
+- To discard a position when the search changes, pass `reset=query` with the current search string. Removing the component itself also discards the position.
+- Use these components on the web, macOS, Android and [iOS with resize events](contract-grammar.md#scrolling-and-layout). Linux and Windows refuse the scroll completion the list uses to release the measured row.
+
+For direct control over a scroll offset, save the key and offset yourself. This example returns to the top if the key is gone and applies the saved offset even if the row became shorter.
 
 ```contract
 component Entries:
