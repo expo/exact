@@ -79,7 +79,8 @@ pub trait FieldHost {
     fn submit(&self, field: Field, displayed: u64, revision: u64) -> Result<()>;
     unsafe fn focused(&self, hwnd: HWND) -> Result<()>;
     unsafe fn reveal_area(&self, area: RECT, top: Option<bool>) -> Result<()>;
-    unsafe fn traverse(&self, from: HWND, back: bool) -> Result<()>;
+    /// Tab leaves the field. `key` is the key data of its message.
+    unsafe fn traverse(&self, from: HWND, back: bool, key: LPARAM) -> Result<()>;
     unsafe fn install(&self) -> Result<()>;
     #[cfg(feature = "field-markdown")]
     unsafe fn save(&self, _control: &Control, _repeat: bool) -> Result<bool> {
@@ -309,6 +310,18 @@ impl Control {
                 _ => line,
             },
         })
+    }
+
+    /// Show other words for the hint of the editor that is open. It keeps its text, selection and
+    /// composition. An editor whose hint comes or goes is opened again.
+    pub fn set_hint(&self, hint: Option<&super::Hint>) -> Result<()> {
+        let Some(hint) = hint.filter(|hint| self.line.set_placeholder(&hint.text)) else {
+            return Ok(());
+        };
+        if let Some(access) = &self.access {
+            access.set_help(&hint.text);
+        }
+        unsafe { self.invalidate(WM_SIZE) }
     }
 
     pub fn set_width(&self, dips: i32) -> Result<()> {
@@ -1219,7 +1232,7 @@ impl Control {
             }
             VK_TAB => {
                 drop(active);
-                window.traverse(self.hwnd, shift)?;
+                window.traverse(self.hwnd, shift, msg.lParam)?;
             }
             #[cfg(feature = "field-markdown")]
             VK_RETURN if self.multiline && first_enter && !shift && !ctrl && count == 1 => {
