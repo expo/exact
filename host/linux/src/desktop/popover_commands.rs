@@ -31,9 +31,10 @@ impl Asked {
             named.is_some_and(|b| b.root == open.root)
         };
         let presser = open.command.and_then(|c| c.by);
-        let shows = companion.nodes.keys().copied();
-        let shows = shows.filter(|&node| companion.only_shows(node) && names(node));
-        let shows = shows.filter_map(|node| Some((node, scene.item(node)?.node.generation)));
+        let acts = |node| companion.only_shows(node) || companion.toggles(node, open);
+        let buttons = companion.nodes.keys().copied();
+        let buttons = buttons.filter(|&node| acts(node) && names(node));
+        let buttons = buttons.filter_map(|node| Some((node, scene.item(node)?.node.generation)));
         let target = |(node, generation)| Target {
             visit,
             node,
@@ -43,7 +44,7 @@ impl Asked {
             centred: companion.centred(open),
             command: open.command.is_some(),
             invoked: open.command.is_none() || names(open.opener.node),
-            keeps: presser.into_iter().chain(shows).map(target).collect(),
+            keeps: presser.into_iter().chain(buttons).map(target).collect(),
         }
     }
 }

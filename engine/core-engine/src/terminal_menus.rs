@@ -22,6 +22,9 @@ pub struct Popover {
     /// The button leaves its popover open.
     #[cfg(feature = "popover-show")]
     pub show: bool,
+    /// The button says `toggle`, and does not only leave its command out.
+    #[cfg(feature = "popover-show")]
+    pub toggle: bool,
     pub area: exact_schema::PositionArea,
     /// The box that `position-anchor` names.
     pub anchor: Option<u32>,
@@ -142,6 +145,24 @@ impl TerminalCompanion {
     pub fn only_shows(&self, button: u32) -> bool {
         let popover = self.node(button).and_then(|m| m.popover.as_ref());
         popover.is_some_and(|p| p.show)
+    }
+
+    /// Whether this button toggles the popover `open` that it names, whatever opened that. A
+    /// button that names no command moves a popover that another button opened.
+    #[cfg(feature = "popover-show")]
+    pub fn toggles(&self, button: u32, open: &Binding) -> bool {
+        let popover = self.node(button).and_then(|m| m.popover.as_ref());
+        popover.is_some_and(|p| p.target.is_some() && (p.toggle || open.command.is_some()))
+    }
+
+    /// Whether an action can open this popover: a panel or a menu. Only `interestfor` opens a
+    /// hint, and a `dialog` opens as a popover from buttons only.
+    #[cfg(feature = "popover-show")]
+    pub fn opens_from_action(&self, root: u32) -> bool {
+        self.node(root).is_some_and(|meta| {
+            meta.semantic_tag.as_deref() != Some("dialog")
+                && (self.panel(root).is_some() || meta.auto_menu)
+        })
     }
 
     /// Whether this popover has a `position-anchor`.

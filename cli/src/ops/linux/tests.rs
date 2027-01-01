@@ -1297,6 +1297,10 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             );
             let named = parts.contains(&(api::POPOVERS, api::POPOVERS_REPAIR));
             assert_eq!(named, extra == "popover action", "{runner}, {extra}");
+            // The build names the first part that a presenter lacks. This one brings the other.
+            let menus = |(part, _): &super::Part| [api::CONTEXT, api::POPOVERS].contains(part);
+            let first = parts.iter().copied().find(menus);
+            assert!(!named || first == Some((api::POPOVERS, api::POPOVERS_REPAIR)));
             let named = parts.contains(&(api::SIDEBAR, api::SIDEBAR_REPAIR));
             assert_eq!(
                 named,

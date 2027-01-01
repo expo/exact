@@ -62,10 +62,15 @@ impl<
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
         #[cfg(feature = "popover-commands")]
-        if self.companion.only_shows(binding.opener.node)
-            && self.menus.stack.iter().any(|b| b.root == binding.root)
-        {
-            return;
+        if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
+            let button = binding.opener.node;
+            if self.companion.only_shows(button) {
+                return;
+            }
+            if self.companion.toggles(button, &self.menus.stack[depth]) {
+                self.dismiss_menu(depth);
+                return;
+            }
         }
         let closes =
             panel(&self.companion, binding.root.node).and_then(|_| self.menus.closes(&binding));
@@ -122,6 +127,11 @@ impl<
         let Some(root) = named(0).flatten() else {
             return;
         };
+        // The build refuses these by their literal names. A computed name can still be theirs.
+        #[cfg(feature = "popover-commands")]
+        if !self.companion.opens_from_action(root) {
+            return;
+        }
         let open = self.menus.stack.iter().position(|b| b.root.node == root);
         if name == "hidePopover" || name == "togglePopover" && open.is_some() {
             if let Some(depth) = open {

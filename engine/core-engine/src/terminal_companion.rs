@@ -342,7 +342,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if prev
                 .popover
                 .as_ref()
-                .is_some_and(|p| p.show != shows(columns))
+                .is_some_and(|p| [p.show, p.toggle] != shows_or_toggles(columns))
             {
                 return true;
             }

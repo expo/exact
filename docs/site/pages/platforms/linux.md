@@ -377,7 +377,7 @@ component App:
 - The panel closes when its source is out of view. To open one beside something further down, call `scrollIntoView` for the source first, in the same action.
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
-- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone.
+- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
 - An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
 
 Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.

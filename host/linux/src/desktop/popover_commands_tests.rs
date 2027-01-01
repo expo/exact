@@ -114,6 +114,7 @@ const DEEP: &str = r#"component App:
         input autofocus=true aria-label="Name" value="field" height=30
         text "Card"
         button "Move" press=move width=80 height=30
+        button "Done" press=hide width=80 height=30
 "#;
 
 const OPENED: &str = " closed>open";
@@ -148,6 +149,7 @@ async fn act_on_a_deep_row() {
     paints(&hand).await;
     stands(&hand, "Card", beside("Row 8")).await;
 
+    // This press is outside the panel and closes it, so the action finds nothing open.
     hand.click("1", "Hide").await;
     gone(&hand, "Card").await;
     says(&[OPENED, CLOSED]).await;
@@ -164,6 +166,15 @@ async fn act_on_a_deep_row() {
         hand.focused("Flip").await;
     }
     let mut told = vec![OPENED, CLOSED, OPENED, CLOSED, OPENED, CLOSED];
+    says(&told).await;
+
+    // Only the action of a button in the panel can close it here.
+    hand.click("1", "Show").await;
+    hand.focused("field").await;
+    hand.click("1", "Done").await;
+    gone(&hand, "Card").await;
+    hand.focused("Show").await;
+    told.extend([OPENED, CLOSED]);
     says(&told).await;
 
     // Escape closes it, and what had the focus gets it back.
@@ -231,6 +242,8 @@ const MIXED: &str = r#"component App:
         button "Only" popovertarget="outer" popovertargetaction="show"
         button "Same" popovertarget="outer" popovertargetaction="show"
         button "Toggle" popovertarget="outer" popovertargetaction="toggle"
+        button "Menus" popovertarget="menu" popovertargetaction="toggle"
+        button "Plain" popovertarget="menu"
       text "Words" id="words" height=30
       text `Said${said}`
       column id="middle" popover="auto" toggle=told("middle") width=200 height=100:
@@ -311,6 +324,20 @@ async fn mix_actions_and_buttons() {
     hand.click("1", "Toggle").await;
     gone(&hand, "Outer").await;
     says(", outer open, outer closed").await;
+
+    // `toggle` closes what another button or an action opened, with one press.
+    hand.click("1", "Only").await;
+    hand.shows("Outer").await;
+    hand.click("1", "Toggle").await;
+    gone(&hand, "Outer").await;
+    says(", outer open, outer closed").await;
+    for button in ["Menus", "Plain"] {
+        hand.click("1", "Open").await;
+        hand.focused("First").await;
+        hand.click("1", button).await;
+        gone(&hand, "First").await;
+        says(", menu open, menu closed").await;
+    }
     hand.0.close();
 }
 
@@ -359,4 +386,87 @@ fn toggle_is_heard_before_the_next_frame() {
     let ask = crate::host::shortcut::Ask::at([40, 50, 0, 0]);
     host.ask_context(row, &ask).unwrap();
     assert_eq!(now(&host), "open");
+}
+
+fn boot(source: &str) -> crate::Host {
+    let plan = contract::compile(source).unwrap();
+    crate::Host::boot_product(plan, "/", (), (), (360, 400), api::desktop_links()).unwrap()
+}
+
+/// As in a browser, a button that toggles an open popover closes it, whatever opened it.
+#[test]
+fn a_toggle_closes_what_another_opened() {
+    let source = r#"component App:
+  state said = ""
+  action show:
+    showPopover("card", source="row")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=300 height=300:
+      row id="row":
+        button "Show" press=show testId="action"
+        button "Only" popovertarget="card" popovertargetaction="show" testId="only"
+      button "Toggle" popovertarget="card" popovertargetaction="toggle" testId="toggle"
+      button "Plain" popovertarget="card" testId="plain"
+      text said testId="said"
+      column id="card" popover="KIND" toggle=told:
+        text "Card"
+"#;
+    for kind in ["manual", "auto"] {
+        for (opens, closes) in [
+            ("action", "toggle"),
+            ("action", "plain"),
+            ("only", "toggle"),
+        ] {
+            let mut host = boot(&source.replace("KIND", kind));
+            for button in [opens, closes] {
+                host.frame().unwrap();
+                host.press(host.find(button).unwrap()).unwrap();
+            }
+            host.frame().unwrap();
+            let said = host.text("said").unwrap();
+            assert_eq!(said, " open closed", "{kind}: {opens}, {closes}");
+        }
+    }
+}
+
+/// The build cannot read a computed name, so the window refuses what the build refuses by name.
+#[test]
+fn a_computed_name_opens_no_hint_and_no_dialog() {
+    let source = r#"component App:
+  action show(name: string):
+    showPopover(name)
+  view:
+    column width=300 height=300:
+      button "Help" interestfor="tip"
+      for name in ["panel", "menu", "tip", "box"] key=name:
+        button name press=show(name) testId=`ask-${name}`
+      column id="panel" popover="auto":
+        text "Panel"
+      column id="menu" popover="auto" role="menu":
+        button "Act" role="menuitem"
+      column id="tip" ATTRIBUTES:
+        text "Tip"
+      dialog id="box" popover="auto" aria-label="Box":
+        text "Box"
+"#;
+    for hint in [r#"popover="hint""#, r#"popover="hint" role="tooltip""#] {
+        let mut host = boot(&source.replace("ATTRIBUTES", hint));
+        let mut open = |name: &str| {
+            host.frame().unwrap();
+            let ask = host.find(&format!("ask-{name}")).unwrap();
+            host.press(ask).unwrap();
+            host.frame().unwrap();
+            !host.menus.stack.is_empty()
+        };
+        for (name, opens) in [
+            ("tip", false),
+            ("box", false),
+            ("panel", true),
+            ("menu", true),
+        ] {
+            assert_eq!(open(name), opens, "{hint}: {name}");
+        }
+    }
 }
