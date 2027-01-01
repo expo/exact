@@ -719,6 +719,22 @@ component Home:
         (
             "",
             root(
+                "first(\"a\") as shape string ELSE",
+                r#"first("a") when enabled as shape string ELSE
+  state enabled = true
+  action again:
+    refresh x
+  after "again" "answer":
+    expect x is Idle || x is Pending || x is Failed || x is Ok
+    expect (x.err?.message ?? "") == ""
+    expect (x.ok ?? "") != ""
+    expect (match x { case Failed(e) => false, case Pending => false, case Ok(v) => true, case Idle => false })"#,
+            ),
+            None,
+        ),
+        (
+            "",
+            root(
                 "ELSE",
                 r#"ELSE
   requires x is Ok

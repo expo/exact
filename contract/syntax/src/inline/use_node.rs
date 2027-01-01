@@ -268,13 +268,7 @@ pub(super) fn inline_use(
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
-        // The innermost guard mounts both the screen's timers and those
-        // of the component that supplies its page element.
-        if let Some(&(tag, _)) = conditions.last() {
-            for (owner, _, _) in &mut ctx.visit_tasks[first_task..] {
-                *owner = Owner::Arm { tag, arm: 0 };
-            }
-        }
+        owned::guard_visit_tasks(ctx, first_task, &conditions);
         for (tag, cond) in conditions.into_iter().rev() {
             body = vec![Node::When {
                 tag,
@@ -729,8 +723,8 @@ fn prepare_use<'a>(
     let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
-    let visit_task =
-        framed && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c)));
+    let visit_task = framed
+        && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c, *span)));
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {

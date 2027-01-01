@@ -212,6 +212,17 @@ component Clock:
     let direct = contract::compile(&page("Clock()")).unwrap();
     let wrapped = contract::compile(&page("column:\n      Clock()")).unwrap();
     assert_eq!(direct.nodes.len() + 1, wrapped.nodes.len());
+
+    let nested = page("Clock():\n      Clock():\n        text \"inside\"")
+        .replace("component Clock:", "component Clock:\n  slot")
+        .replace(
+            "    text `${beats}`",
+            "    column:\n      text `${beats}`\n      children",
+        );
+    let file = contract_syntax::parse(&nested).unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    assert_eq!(expanded.visit_tasks.len(), 1);
+    contract::compile(&nested).unwrap();
 }
 
 const SCREEN: &str = r#"routes nav:
