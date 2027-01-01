@@ -197,7 +197,16 @@ pub(crate) fn script(
             // Capture the address before removing this script. The import runs later.
             js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
         }
-        "document.currentScript.remove();"
+        const REMOVE: &str = "document.currentScript.remove();";
+        if crate::texts::base_file(plan, census) {
+            // attach_launch schedules a microtask to retire unclaimed requests. Wait here
+            // so the opening turn can claim the replies before that microtask runs.
+            js.push_str(REMOVE);
+            js.push_str(&crate::texts::open_base(plan));
+            ""
+        } else {
+            REMOVE
+        }
     };
     if cold || census.split_regions {
         js.extend(crate::press_keys::split(plan));
@@ -261,10 +270,7 @@ pub(crate) fn script(
         .facts
         .shapes
         .get_or_init(|| crate::shapes::Shapes::select(plan, census));
-    // Before waiting for the base language, release the script while it is still current.
-    let remove_script = page.cold.actions()
-        || crate::projection::nodes::controlled(plan)
-        || crate::texts::base_file(plan, census);
+    let remove_script = page.cold.actions() || crate::projection::nodes::controlled(plan);
     if remove_script {
         if census.split_regions {
             page.region_edits
@@ -1230,10 +1236,7 @@ pub(crate) fn script(
     // Instance gates, keys and delays are read before the view commits (`clock-instances.js`).
     js.push_if(!plan.component_def_timers.is_empty(), "const timedCommit=commitView;commitView=(...args)=>{const staged=clockStage();timedCommit(...args);clockStaged=staged;};");
     js.push_if(drawing && delivery, "const drawCommit=commitView;commitView=(...args)=>{const n=drawBatch.length;try{drawCommit(...args);}catch(e){drawBatch.length=n;throw e;}finishDraw();};");
-    js.push_if(
-        platform && (controls.ordinary || !remove_script) && !crate::texts::base_file(plan, census),
-        remove,
-    );
+    js.push_if(platform && (controls.ordinary || !remove_script), remove);
     let boot::Boot {
         opening,
         asks,

@@ -66,14 +66,15 @@ const swap = (text, from, to) => {
 const servers = new Map();
 let work;
 
-// Serves an app of `pages` pages and returns its origin and a function that saves its contract.
-async function serve(pages, initial = source(pages), tables = {}) {
+// A shell also publishes the nested page as a document in its own folder.
+async function serve(pages, initial = source(pages), tables = {}, routes = {
+  web_routes: {client_shell: true},
+  web_entries: ['/nested/first'],
+}) {
   const app = join(work, `app-${pages}`);
   mkdirSync(app);
   writeFileSync(join(app, 'app.json'), JSON.stringify({
-    app: {id: 'test.dev.views', name: 'Views'}, web_routes: {client_shell: true},
-    // This page has a document of its own, in a folder.
-    web_entries: ['/nested/first'],
+    app: {id: 'test.dev.views', name: 'Views'}, ...routes,
   }));
   writeFileSync(join(app, 'app.contract'), initial);
   for (const [tag, table] of Object.entries(tables)) {
@@ -149,9 +150,53 @@ const address = (page, view) => page.evaluate(name => document.body.exactViews.p
 const taken = (page, view, before) => page.waitForFunction(
   ([name, old]) => document.body.exactViews.paths[name] !== old, [view, before]);
 
+const duplicate = '/?q=blue&q=red';
+async function checkRefusal(page) {
+  const message = page.getByText(/"reason":"Duplicate"/);
+  await message.waitFor({state: 'attached'});
+  assert.ok(await message.isVisible(), 'a duplicate parameter shows the refusal');
+}
+
 for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`${engine} keeps the opening request while loading the base language`, async () => {
+    const app = `routes nav:
+  home "/" ?q: string = "" render=client
+  other "/other" render=client
+type Reply = { value: string }
+source item() -> Reply:
+  url "https://requests.example/api/item"
+component App:
+  resource answer = item() as shape Reply else empty()
+  view:
+    main:
+      text t("title")
+      text answer.value
+      link "Other" href="/other"
+`;
+    const server = await serve('request-' + engine, app, {en: {title: 'Item'}, de: {title: 'Artikel'}}, {});
+    try {
+      await open(engine, server, duplicate, async page => {
+        await checkRefusal(page);
+        let requests = 0;
+        await page.route('https://requests.example/api/item', route => {
+          requests++;
+          return route.fulfill({json: {value: 'Ready'}, headers: {'Access-Control-Allow-Origin': '*'}});
+        });
+        await page.goto(server.origin + '/?q=blue');
+        await shows(page, 'Ready');
+        assert.equal(requests, 1);
+        const work = await page.evaluate(() => document.body.routeRequestWork);
+        assert.equal(work.promoted, 1);
+        assert.equal(work.retired, 0);
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
   test(`${engine} updates base texts in an open view without losing a draft`, async () => {
     const text = source(7)
+      .replace('home "/"', 'home "/" ?q: string = ""')
       .replace('  state min', '  state draft = ""\n  action edit(s: string):\n    draft = s\n  state min')
       .replace('      button "Home"', '      input value=draft input=edit aria-label="Draft"\n      button "Home"')
       .replaceAll('        column:\n          text `Page', '        column:\n          text t("title", n=min)\n          text t("rows", n=min)\n          text `Page');
@@ -192,6 +237,8 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
         await shows(page, 'Ab 3');
         await shows(page, '3 results');
         assert.equal(seen.loads, 1);
+        await page.goto(server.origin + duplicate);
+        await checkRefusal(page);
       });
     } finally {
       await server.stop();

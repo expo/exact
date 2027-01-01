@@ -211,6 +211,19 @@ pub(crate) fn fetch_base(plan: &Plan) -> String {
     format!("fetch({url}).then(res=>{{if(!res.ok)throw Error(res.status);return res.json()}})")
 }
 
+/// An inline preview waits here. A split shell loads the same table with its opening views.
+pub(crate) fn open_base(plan: &Plan) -> String {
+    format!(
+        concat!(
+            "let $baseTexts;for(let wait=250;;wait=Math.min(5000,wait*2)){{",
+            "try{{$baseTexts=await {read};break}}",
+            "catch(error){{console.error('Exact texts did not load',error);",
+            "await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
+        ),
+        read = fetch_base(plan)
+    )
+}
+
 pub(crate) fn assets(plan: &Plan, census: &Census, assets: &mut BTreeMap<String, Vec<u8>>) {
     if !files(plan) || plan.places.is_some_and(|(map, _)| map.language_documents()) {
         return;
@@ -246,17 +259,10 @@ fn messages(plan: &Plan, census: &Census, form: Form, js: &mut String) {
     let lookup = match form {
         Form::Page => "function $t(l,k,a){const s=$texts[l][k];".into(),
         Form::Whole if base_file(plan, census) => {
-            js.push_str(&format!("const $base={name};"));
             if census.data_regions {
-                js.push_str("const $texts={[$base]:r.exactBase};delete r.exactBase;");
-            } else {
-                let read = fetch_base(plan);
-                js.push_str(&format!(concat!(
-                    "const $texts={{}};for(let wait=250;;wait=Math.min(5000,wait*2)){{try{{$texts[$base]=await {read};break}}",
-                    "catch(error){{console.error('Exact texts did not load',error);",
-                    "await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
-                ), read = read));
+                js.push_str("const $baseTexts=r.exactBase;delete r.exactBase;");
             }
+            js.push_str(&format!("const $base={name},$texts={{[$base]:$baseTexts}};"));
             concat!(
                 "document.querySelector('style[data-exact-texts]')?.remove();",
                 "function $t(l,k,a){const t=$texts[l],s=Object.hasOwn(t,k)?t[k]:$texts[$base][k];"
