@@ -2267,6 +2267,7 @@ dependencies = [
  "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-schema",
  "exact-session",

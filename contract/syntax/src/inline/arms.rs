@@ -195,10 +195,10 @@ pub(super) fn inline_when(
         }
     };
     let in_element = enter_shown(&opened, ctx);
-    let then = inline_nodes(opened.then, subst, ctx);
+    let then = inline_children(opened.then, 0, subst, ctx);
     ctx.leave_arm(in_element);
     let in_element = enter_hidden(&mut opened, provides, span, ctx);
-    let otherwise = inline_nodes(opened.otherwise, subst, ctx);
+    let otherwise = inline_children(opened.otherwise, 1, subst, ctx);
     ctx.leave_arm(in_element);
     push_when(opened, then, otherwise, span, out);
 }
@@ -299,6 +299,32 @@ fn push_when(
         cond,
         then: then.into(),
         otherwise: otherwise.into(),
+        span,
+    });
+}
+
+#[inline(never)]
+pub(super) fn inline_match(
+    subject: &Expr,
+    some: &(String, Nodes),
+    none: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) {
+    let tag = ctx.tag();
+    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+        inline_children(&some.1, 0, subst, ctx)
+    });
+    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| {
+        inline_children(none, 1, subst, ctx)
+    });
+    out.push(Node::Match {
+        tag,
+        subject: subst_expr(subject, subst),
+        some: (some.0.clone(), body.into()),
+        none: none.into(),
         span,
     });
 }
