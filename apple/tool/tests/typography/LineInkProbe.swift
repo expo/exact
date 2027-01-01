@@ -23,7 +23,6 @@ extension Revision {
 }
 
 struct ExactSceneClipRect {}
-extension SceneTable { static var cliprect: SceneTable { .paint } }
 struct ExactScenePaint { let top, bottom: Float }
 
 struct ExactTextStroke {

@@ -97,7 +97,7 @@ enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
 enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5, image = 6 }
-enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5, label = 6, textselection = 7, paint = 8 }
+enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5, label = 6, textselection = 7, paint = 8, cliprect = 9 }
 enum SceneFlag {
   static let disabled: UInt32 = 1 << 1
   static let layoutRtl: UInt32 = 1 << 6
