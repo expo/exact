@@ -175,6 +175,7 @@ pub struct MenuRequest {
 }
 
 /// Where an authored test asks for a context menu.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MenuAt {
     /// A secondary click in the middle of the element.

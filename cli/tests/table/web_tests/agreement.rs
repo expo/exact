@@ -434,3 +434,64 @@ test "a key for an element that shows in part":
 "#;
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
+
+/// A menu step that says nothing of the place still reaches what a person would reach, and a step
+/// that expects a refusal keeps to the same rules.
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_context_menu_step_reaches_what_a_person_would() {
+    let app = r#"component App:
+  state log = ""
+  state top = 0
+  state popover = ""
+  action ask(name: string, e: PointerEvent):
+    log = `${name} ${e.clientY}`
+  action note(name: string):
+    log = name
+  action scrolled(left: number, to: number):
+    top = to
+  action turned(e: ToggleEvent):
+    popover = e.newState
+  view:
+    column width=300 height=600 flex-shrink=0:
+      scroll testId="port" width=200 height=60 flex-shrink=0 scroll=scrolled:
+        column flex-shrink=0:
+          box height=200 flex-shrink=0
+          box testId="outer" width=100 height=40 flex-shrink=0 contextmenu=note("outer"):
+            box width=100 height=40 contextmenu=ask("inner")
+          box height=200 flex-shrink=0
+          button "Off" testId="off" disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("off")
+          button "Aria" testId="aria" aria-disabled=true width=100 height=40 flex-shrink=0 contextmenu=ask("aria")
+      box position="relative" width=200 height=40 flex-shrink=0:
+        box testId="under" width=200 height=40 contextmenu=note("under")
+        box position="absolute" left=0 top=0 width=200 height=40
+      button "Open" testId="open" popovertarget="pop" width=100 height=40 flex-shrink=0
+      box testId="card" width=100 height=40 flex-shrink=0 contextmenu=note("card"):
+        box id="pop" popover="auto" margin=0 left=0 top=0 width=90 height=90 border-width=0 padding=0 toggle=turned:
+          button "Deep" width=80 height=80 contextmenu=note("deep")
+"#;
+    let suite = r#"test "a child out of view":
+  tap "outer" contextmenu
+  expect state log == "inner 30"
+test "under another element":
+  tap "under" contextmenu // wrong
+test "beside the element":
+  tap "card" contextmenu at 150 10 expect refusal // wrong
+test "an element that no key reaches":
+  tap "card" contextmenu keyboard expect refusal
+  expect state log == ""
+test "a disabled control":
+  tap "off" contextmenu expect refusal
+  tap "off" contextmenu keyboard expect refusal
+  tap "aria" contextmenu keyboard expect refusal
+  expect state top == 0
+  expect state log == ""
+  tap "aria" contextmenu keyboard // wrong
+test "inside an open popover":
+  tap "open"
+  tap "card" contextmenu at 50 -100
+  expect state log == "deep"
+  expect state popover == "open"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}

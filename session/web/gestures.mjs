@@ -109,6 +109,7 @@ function spread(host,watch,{target,scale},{x,y}){
 function focused(host,watch,{form,target,phase}){
   const node=host.node(target),menu=form==='contextmenu';
   if(!node)return {reason:'use a mounted test id',missing:true};
+  if(menu&&node.closest('[aria-disabled="true"]'))return {reason:'the control is disabled'};
   if(menu&&!node.contains(document.activeElement))node.focus({focusVisible:true});
   const at=document.activeElement;
   if(menu&&!node.contains(at))return {reason:'the element cannot have the focus. Name a control, or give it `tabindex=0`'};

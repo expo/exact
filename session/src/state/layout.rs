@@ -60,10 +60,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         node: u32,
         at: MenuAt,
         scrolled: bool,
-    ) -> Result<(), Unmeasured> {
+    ) -> Result<bool, Unmeasured> {
         let absent = |why: &str| Err(Unmeasured::Absent(why.into()));
         match self.engine.read_engine().menu_reach(node, at, scrolled) {
-            Ok(()) => Ok(()),
+            Ok(takes) => Ok(takes),
             Err(MenuMiss::Unfocusable) => {
                 absent("the element cannot have the focus. Name a control, or give it `tabindex=0`")
             }

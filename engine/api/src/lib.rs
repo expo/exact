@@ -233,6 +233,7 @@ pub enum Event {
     /// An authored request for a context menu on the current test surface.
     ContextMenu {
         node: Node,
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         at: MenuAt,
     },
     /// A resting keyboard measurement in an authored test, or release the override.

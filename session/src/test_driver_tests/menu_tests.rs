@@ -506,8 +506,8 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
     }
 }
 
-/// The element that the place falls on is asked, and the closest action and menu answer. Without an
-/// action that takes the event, a test needs no place.
+/// The element that the place falls on is asked, and the closest action and menu answer. An action
+/// that takes no event needs no place in the window.
 #[test]
 fn a_context_gesture_asks_what_is_at_its_place() {
     check(
@@ -524,7 +524,8 @@ fn a_context_gesture_asks_what_is_at_its_place() {
       box testId="off" width=100 height=40 flex-shrink=0 contextmenu=note("around"):
         button "Off" disabled=true width=40 height=40
       box height=1500 flex-shrink=0
-      box testId="low" height=40 flex-shrink=0 contextmenu=note("low")
+      box testId="low" height=40 flex-shrink=0 contextmenu=note("low"):
+        box height=40 contextmenu=note("in low")
       column id="menu" role="menu" popover="auto":
         button "Pick" press=note("picked") popovertarget="menu" popovertargetaction="hide" testId="pick"
 "#,
@@ -538,7 +539,7 @@ fn a_context_gesture_asks_what_is_at_its_place() {
   tap "off" contextmenu at 10 10
   expect state log == "around"
   tap "low" contextmenu
-  expect state log == "low"
+  expect state log == "in low"
 "#,
     );
 }
@@ -595,4 +596,46 @@ fn a_context_gesture_says_why_it_has_no_place() {
         )
         .unwrap();
     }
+}
+
+/// The turn names the action of the control inside that has the focus.
+#[test]
+fn a_menu_key_is_recorded_with_the_action_that_it_runs() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state log = ""
+  action around():
+    log = "around"
+  action inside():
+    log = "inside"
+  view:
+    box testId="card" contextmenu=around:
+      button "Chip" testId="chip" contextmenu=inside
+"#,
+    )
+    .unwrap();
+    let mode = CompileMode::Authored;
+    let steps = "test \"key\"\n  tap \"chip\" contextmenu keyboard\n  tap \"card\" contextmenu keyboard\n  expect state log == \"inside\"\n";
+    let test = parse(&dir.0, steps, mode).unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &test[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let Answer::Record(turns) = call(client, Op::Record(Range::Since(None)))? else {
+                panic!("missing journal")
+            };
+            let turn = turns
+                .iter()
+                .find(|t| t.input.to_string() == "contextmenu card keyboard")
+                .unwrap();
+            assert!(turn.handler.to_string().contains("inside"), "{turn}");
+            Ok(())
+        },
+    )
+    .unwrap();
 }

@@ -275,6 +275,7 @@ test "A key opens the menu in the middle":
 - `at 30 20` counts from the top left of the element. The closest `contextmenu` action around that place runs, and `target` is the `id` of the closest element there that has one.
 - A click gives `button` 2, `buttons` 2 and `pointerType` `"mouse"`, as Chrome does on a Mac and on Linux. `keyboard` moves the focus to the element, as Tab does, and gives `button` -1 and `buttons` 0.
 - Without `at`, the step first scrolls the boxes around the element until its middle shows. Only a browser also scrolls the page, so `exact test` reports `unknown` when the action reads the event and the place is past the bottom or right edge of the window.
+- The step fails if another element covers the place or a box clips it. The menu key also reaches a covered element, but not one that cannot have the focus or is disabled.
 - `characterRange` is `none` in `exact test`.
 - On a Mac, `exact test web` fails a step with `keyboard`, because Chrome has no menu key there. Use `exact test`.
 

@@ -14,12 +14,10 @@ pub(super) fn at(from: &MenuFrom) -> MenuAt {
 /// Scroll to the element of a `contextmenu` step as `exact test web` does. A step at a point does
 /// not scroll. Every other step is ready.
 pub(super) fn reach(client: &Client, step: &Step) -> Result<Result<(), Unmeasured>, String> {
-    let Step::Tap {
-        target,
-        form: TapForm::Contextmenu(from),
-        ..
-    } = step
-    else {
+    let (Step::Tap { target, form, .. } | Step::TapRefusal { target, form, .. }) = step else {
+        return Ok(Ok(()));
+    };
+    let TapForm::Contextmenu(from) = form else {
         return Ok(Ok(()));
     };
     // The step itself reports a target that is not there.
@@ -43,16 +41,24 @@ pub(super) fn reach(client: &Client, step: &Step) -> Result<Result<(), Unmeasure
             _ => Ok(()),
         }
     };
-    let first = ask(false)?;
-    if first.is_err() && !matches!(from, MenuFrom::Point(..)) {
+    let place = ask(false)?;
+    if place == Ok(false) || matches!(from, MenuFrom::Point(..)) {
+        return Ok(place.map(|_| ()));
+    }
+    if place.is_err() {
         reveal(true)?;
     }
     if *from == MenuFrom::Keyboard {
+        if let Err(why) = ask(true)? {
+            // The input refuses an element that cannot have the focus.
+            let refused = matches!(step, Step::TapRefusal { .. });
+            return Ok(match why {
+                Unmeasured::Absent(_) if refused => Ok(()),
+                why => Err(why),
+            });
+        }
         // The focus brings the whole element into view.
         reveal(false)?;
     }
-    match from {
-        MenuFrom::Point(..) => Ok(first),
-        _ => ask(true),
-    }
+    Ok(ask(true)?.map(|_| ()))
 }

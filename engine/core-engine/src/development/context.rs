@@ -18,41 +18,64 @@ pub enum MenuMiss {
     Unmeasured(String),
 }
 
-/// A place in the window, and the innermost element of the one that was asked there.
+/// A place in the window, and the innermost element there, if it is in the one that was asked.
 struct Asked {
     client: [f64; 2],
-    hit: Result<SlotId, MenuMiss>,
+    hit: Option<SlotId>,
+    outside: bool,
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Whether a test can ask for the menu of `node` at this place. Once the test has `scrolled`
-    /// to the node, a key reaches it also under another element.
-    pub fn menu_reach(&self, node: u32, at: MenuAt, scrolled: bool) -> Result<(), MenuMiss> {
+    /// Whether a test can ask for the menu of `node` at this place, or `false` if the input itself
+    /// refuses the element. The first ask, before the test has `scrolled` to the node, is only
+    /// about the place.
+    pub fn menu_reach(&self, node: u32, at: MenuAt, scrolled: bool) -> Result<bool, MenuMiss> {
         // The input reports an element that is not there.
-        let Some((_, id)) = self.mounted_node(node) else {
-            return Ok(());
+        let Some((session, id)) = self.mounted_node(node) else {
+            return Ok(false);
         };
+        let reader = session.reader();
+        if self.slot_inert(&reader, id)
+            || self.view.slot_disabled(&reader, id)
+            || self.aria_disabled(&reader, id)
+            || self.visible_mount(id).is_none()
+        {
+            return Ok(false);
+        }
         let key = at == MenuAt::Keyboard;
-        let id = if key {
+        let id = if key && scrolled {
             self.key_owner(id).ok_or(MenuMiss::Unfocusable)?
         } else {
             id
         };
         let heard = self.menu_owners(self.menu_hit(id, at)).0;
         let record = heard.is_some_and(|heard| self.takes_menu_record(heard));
-        if !record && !matches!(at, MenuAt::Point(_)) {
-            return Ok(());
-        }
-        if let Some(why) = self.unmeasured(node) {
+        // The place matters to an action that reads it, and to a step that names it.
+        let exact = record || matches!(at, MenuAt::Point(_));
+        let unmeasured = self.unmeasured(node);
+        let sure = unmeasured.is_none();
+        if let Some(why) = unmeasured.filter(|_| exact) {
             return Err(MenuMiss::Unmeasured(why));
         }
-        match self.menu_place(id, at).map(|asked| asked.hit) {
-            Some(Err(MenuMiss::Covered)) if key && scrolled => Ok(()),
-            Some(hit) => hit.map(|_| ()),
-            None => Err(MenuMiss::Covered),
+        let Some(asked) = self.menu_place(id, at) else {
+            return if exact {
+                Err(MenuMiss::Covered)
+            } else {
+                Ok(true)
+            };
+        };
+        if asked.outside {
+            return if exact || !scrolled {
+                Err(MenuMiss::Outside)
+            } else {
+                Ok(true)
+            };
         }
+        // A key reaches an element that another one covers.
+        let reached = asked.hit.is_some() || scrolled && (key || !sure);
+        reached.then_some(true).ok_or(MenuMiss::Covered)
     }
 
     /// The element that a key for `id` goes to: the one in it that has the focus, or itself.
@@ -98,29 +121,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let client = [corner[0] + local[0], corner[1] + local[1]];
         let window = self.viewport_sample();
         let window = [window.width, window.height].map(f64::from);
-        let hit = if (0..2).any(|i| client[i] >= window[i]) {
-            Err(MenuMiss::Outside)
-        } else {
-            // No page scrolls back past its start.
-            let hit = Some(client).filter(|at| at.iter().all(|&v| v >= 0.));
-            let hit = hit.and_then(|at| points.hit(at));
-            let hit = hit.and_then(|hit| self.view.numbers.resolve(&reader, hit));
-            hit.filter(|&hit| reader.ancestor(hit, |slot| slot == id).is_some())
-                .ok_or(MenuMiss::Covered)
-        };
+        let outside = (0..2).any(|i| client[i] >= window[i]);
+        // No page scrolls back past its start.
+        let hit = Some(client).filter(|at| at.iter().all(|&v| v >= 0.));
+        let hit = hit.and_then(|at| points.hit(at));
+        let hit = hit.and_then(|hit| self.view.numbers.resolve(&reader, hit));
+        let hit = hit.filter(|&hit| reader.ancestor(hit, |slot| slot == id).is_some());
         // A browser rounds the place of a click down to whole pixels.
         let client = client.map(f64::floor);
-        Some(Asked { client, hit })
+        Some(Asked {
+            client,
+            hit,
+            outside,
+        })
     }
 
-    /// The innermost element that is asked. A key asks the focused element itself, and so does a
-    /// click on a place that the test cannot reach.
+    /// The innermost element that is asked. A key asks the element that has the focus or gets it,
+    /// and a click that misses asks `id` itself.
     pub(super) fn menu_hit(&self, id: SlotId, at: MenuAt) -> SlotId {
         if at == MenuAt::Keyboard {
-            return id;
+            return self.key_owner(id).unwrap_or(id);
         }
         let asked = self.menu_place(id, at);
-        asked.and_then(|asked| asked.hit.ok()).unwrap_or(id)
+        asked.and_then(|asked| asked.hit).unwrap_or(id)
     }
 
     /// The closest element with a `contextmenu` action, and the closest one that names a menu.
@@ -197,7 +220,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(match menu {
             Some((owner, root)) => self.show_popover(&root, Some(owner), true, writes),
             None => {
-                let closed = self.close_popovers(&[Some(id)], (id, u32::MAX));
+                let closed = self.close_popovers(&[Some(hit)], (hit, u32::MAX));
                 self.send_toggles(closed, writes)
             }
         })
