@@ -1475,6 +1475,8 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. `refresh items` there asks again for every open visit of the screen. Another resource of the screen cannot read them in its `when` or arguments. Pass the value as a prop to a component that declares that resource.
+
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 
 ```contract
