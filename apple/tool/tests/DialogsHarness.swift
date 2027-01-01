@@ -485,6 +485,36 @@ struct DialogsMain {
     check(!host.dialogues.exposesLiveText(2), "a covered banner could announce its text")
   }
 
+  static func checkModalToPopover() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let owner = UIViewController()
+    owner.view = host
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let dialogs = host.dialogues
+    dialogs.show(1, animated: false)
+    // A fresh presenter can show the popover before the posted close runs.
+    let next = UIViewController()
+    owner.view = nil
+    next.view = host
+    window.rootViewController = next
+    // The sheet's row returns to its declared popover kind when the modal ends.
+    scene.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 1, closedby: 0)
+    scene.paint[1] = ExactScenePaint(background_light: 255)
+    UIView.performWithoutAnimation { dialogs.close(1, timing: .afterPostedTurn) }
+    dialogs.refresh(replaced: [1], animated: false)
+    dialogs.show(1, animated: false)
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    check(dialogs.stands(1), "popover did not reopen")
+    check(host.closes.count == 1, "opening a popover lost the modal close")
+    check(host.toggles == ["open,closed", "closed,open"], "switch order: \(host.toggles)")
+  }
+
   static func checkCloseTargets() {
     enum Change: CaseIterable { case revision, removed, replaced, construction }
     for retire in [false, true] {
@@ -685,6 +715,7 @@ struct DialogsMain {
     checkAlert(replaceAuthority: true)
     checkAbandonedUpdate()
     checkBannerFocus()
+    checkModalToPopover()
     checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)

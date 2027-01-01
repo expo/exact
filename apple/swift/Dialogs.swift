@@ -885,6 +885,18 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil && existing?.presentingViewController == nil
+    // Even without a UIKit transition, finish reporting the old mode before opening the new one.
+    if panel,
+      pendingPostedCloses.values.contains(where: { batch in
+        batch.contains {
+          $0.shown.target.node == id
+            && $0.shown.target.generation == presentedTarget.target.generation
+            && $0.popover == asSheet
+        }
+      })
+    {
+      return queueShow()
+    }
     let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
     guard !blockedByQueue, ready else {
       queueShow()
@@ -987,7 +999,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       dialogMenuChanged(self)
       reportStack()
-      if dialog?.kind == 3 { reportPopover(self, presentedTarget, open: true) }
+      reportPopover(self, presentedTarget, open: true)
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       cancelSheetLayout(host, controller)
@@ -1150,13 +1162,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
 
-  private func reopened(_ target: NativeTarget) -> Bool {
-    presented[target.target.node]?.shown.target.generation == target.target.generation
-  }
-  /// A popover that reopens as a modal has closed as a popover.
+  /// The same mount can switch between a modal and a popover in one action.
   private func reopened(_ item: Presentation) -> Bool {
-    reopened(item.shown)
-      && (!item.popover || presented[item.shown.target.node]?.popover == true)
+    guard let current = presented[item.shown.target.node] else { return false }
+    return current.shown.target.generation == item.shown.target.generation
+      && current.popover == item.popover
   }
   private func postClosedTargets(
     _ targets: [Presentation], timing: AlertClose, barrierSeq: UInt64 = 0
@@ -1172,30 +1182,28 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         defer {
           self.pendingPostedCloses[barrierSeq] = nil
           self.flushRetirements()
+          if self.hasPendingShow { self.retryPendingShows() }
         }
         guard let host = self.host else { return }
         for held in self.pendingPostedCloses[barrierSeq] ?? [] {
-          if held.popover {
-            reportPopover(self, held.shown, open: false)
-            continue
+          if !held.popover, let target = dialogTarget(held.shown, in: host) {
+            host.nativeInput(target, .close)
           }
-          guard let target = dialogTarget(held.shown, in: host) else { continue }
-          host.nativeInput(target, .close)
+          reportPopover(self, held.shown, open: false)
         }
       }
     } else {
       let barrier = closeBarrierSeq()
       for item in targets where !reopened(item) {
         let (seq, target, popover) = item
-        if popover {
-          reportPopover(self, target, open: false)
+        if !popover && barrier > seq {
+          deferredRetirements.append((seq, target))
           continue
         }
-        if barrier > seq {
-          deferredRetirements.append((seq, target))
-        } else if let current = dialogTarget(target, in: host) {
+        if !popover, let current = dialogTarget(target, in: host) {
           host.nativeInput(current, .close)
         }
+        reportPopover(self, target, open: false)
       }
     }
   }
@@ -1270,14 +1278,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     #endif
     guard let target = dialogTarget(captured, in: host) else { return }
     host.nativeInput(target, .close, reportError: false)
+    reportPopover(self, target, open: false)
   }
   private func flushRetirements(above minSeq: UInt64 = 0) {
     guard pending == nil, !deferredRetirements.isEmpty else { return }
     let floor = max(minSeq, closeBarrierSeq())
     let ready = floor == 0 ? deferredRetirements : deferredRetirements.filter { $0.0 > floor }
     deferredRetirements.removeAll { floor == 0 || $0.0 > floor }
-    for (_, target) in ready.sorted(by: { $0.0 > $1.0 })
-    where !reopened(target) {
+    for (seq, target) in ready.sorted(by: { $0.0 > $1.0 })
+    where !reopened((seq, target, false)) {
       postRetirement(target)
     }
   }
