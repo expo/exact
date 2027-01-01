@@ -9,7 +9,9 @@ use std::io::{self, Read};
 #[path = "../../asset-bake/tests/models/mod.rs"]
 mod files;
 
-fn mount() -> (Made<DeviceEvent>, Models, NoticeWake) {
+fn mount_with(
+    pictures: Option<exact_game_hosted::ModelPictures>,
+) -> (Made<DeviceEvent>, Models, NoticeWake) {
     let game = Registered {
         name: "preview",
         hosted: hosted_world,
@@ -19,7 +21,7 @@ fn mount() -> (Made<DeviceEvent>, Models, NoticeWake) {
     let wake = NoticeWake::default();
     let mut worker = None;
     let make = game.make_with_assets(None, None, Default::default(), None, |world| {
-        worker = Some(world.reserve_models(places, wake.clone()));
+        worker = Some(world.reserve_model_pictures(places, wake.clone(), pictures));
         assert!(world
             .reserve_models(|_| panic!("reserved twice"), wake.clone())
             .is_err());
@@ -30,7 +32,8 @@ fn mount() -> (Made<DeviceEvent>, Models, NoticeWake) {
 
 #[test]
 fn the_registered_preview_answers_once_on_each_picture() {
-    let (made, models, wake) = mount();
+    let pictures = exact_game_hosted::ModelPictures::default();
+    let (made, models, wake) = mount_with(cfg!(feature = "models").then_some(pictures.clone()));
     let Made::Ready { mut world, .. } = made else {
         panic!("fresh preview")
     };
@@ -91,6 +94,30 @@ fn the_registered_preview_answers_once_on_each_picture() {
                 bytes: vec![],
             };
             let answer = world.frame(clock, &mut frame).unwrap();
+            #[cfg(feature = "models")]
+            assert_eq!(
+                reply.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty),
+                "encoding a picture cannot answer an Android model request"
+            );
+            #[cfg(feature = "models")]
+            if answer.picture.is_some() {
+                use exact_gpu_device::Presentation;
+                pictures.receipt(clock.began, &Presentation::PresentSkipped);
+                let shown = Presentation::Presented { at: time };
+                if clock.began.0 > 0 {
+                    pictures.receipt(HostTime(clock.began.0 - 1), &shown);
+                }
+                assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+                pictures.receipt(
+                    clock.began,
+                    if expected {
+                        &shown
+                    } else {
+                        &Presentation::NotReported
+                    },
+                );
+            }
             match reply.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => continue,
                 Err(_) => panic!("closed before answering"),
@@ -110,7 +137,7 @@ fn the_registered_preview_answers_once_on_each_picture() {
 
 #[test]
 fn closing_the_preview_stops_the_stream_before_the_next_read() {
-    let (mounted, models, wake) = mount();
+    let (mounted, models, wake) = mount_with(None);
     let mut stream = io::repeat(1).take(20);
     assert!(models.read_model("stage", &mut stream, 8).is_err());
     assert_eq!(stream.limit(), 11);
@@ -149,7 +176,7 @@ fn android_workers_follow_their_own_mount() {
     use exact_android_shell::models::ModelPort;
     let port = ModelPort::default();
     assert!(port.worker().is_none());
-    let (made, models, wake) = mount();
+    let (made, models, wake) = mount_with(None);
     let retry = exact_game_android::publish_models(&port, models);
     retry();
     assert!(!wake.draw_requested());

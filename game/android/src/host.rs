@@ -100,6 +100,8 @@ pub struct AndroidFrameHost<
     next_seq: u64,
     outputs: VecDeque<Output>,
     dropped: u64,
+    #[cfg(feature = "models")]
+    pub(crate) models: exact_game_hosted::ModelPictures,
     first: FirstPicture,
     _device: std::marker::PhantomData<D>,
 }
@@ -161,6 +163,8 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, 
             next_seq,
             outputs: VecDeque::with_capacity(OUTPUTS),
             dropped: 0,
+            #[cfg(feature = "models")]
+            models: Default::default(),
             first: None,
             _device: std::marker::PhantomData,
         }
@@ -240,6 +244,13 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, 
 
     fn output(&mut self, value: Output) {
         if let Output::Reading(reading @ Reading::Picture { .. }) = &value {
+            #[cfg(feature = "models")]
+            if let Reading::Picture {
+                update, outcome, ..
+            } = reading
+            {
+                self.models.receipt(update.clock.began, outcome);
+            }
             Pictured::latch(&mut self.first, reading);
         }
         if self.outputs.len() == OUTPUTS {

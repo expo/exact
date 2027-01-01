@@ -488,6 +488,9 @@ has_world=0
 if [ -n "$world_game" ]; then
     has_world=1
     rustflags="$rustflags --cfg exact_android_world"
+    if [ "$has_world_models" = 1 ]; then
+        rustflags="$rustflags --cfg exact_world_models"
+    fi
 fi
 if [ "$has_quiet_push" = 1 ]; then
     rustflags="--cfg exact_quiet_push $rustflags"
@@ -911,6 +914,7 @@ for option in \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
     "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_world_models:world_models:Java_exact_android_WorldModelNative_*;" \
     "$has_world:world:Java_exact_android_WorldMotionNative_*;" \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
@@ -1374,6 +1378,11 @@ if [ "$has_tier2" = "1" ]; then
 fi
 if [ -n "$world_game" ]; then
     set -- "$@" "$host_dir/world/ExactWorldHost.kt"
+    if [ "$has_world_models" = 1 ]; then
+        set -- "$@" "$host_dir/world/WorldModels.kt"
+    else
+        set -- "$@" "$host_dir/world/WorldModelsStub.kt"
+    fi
 elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/$surface_keyboard" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
 fi

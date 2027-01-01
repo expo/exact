@@ -35,7 +35,7 @@ internal class ExactWorldHost {
     }
 
     private data class Canvas(val node: Int, val generation: Int, val name: String)
-    private class Mount(val canvas: Canvas, val game: ExactWorldSurface, val view: android.view.SurfaceView) {
+    private class Mount(val canvas: Canvas, val game: ExactWorldSurface, val view: android.view.SurfaceView) : ModelMount() {
         val placement = FieldPlacement()
         private var clip: android.graphics.Rect? = null
 
@@ -44,6 +44,7 @@ internal class ExactWorldHost {
             val d = page.density
             if (node == null || node.generation != canvas.generation ||
                 !placement.resolve(page.scene, node, 0, d, page::gestureTransform) || placement.alpha <= 0f) {
+                if (WORLD_MODELS) closeModels()
                 view.visibility = android.view.View.INVISIBLE
                 return
             }
@@ -67,6 +68,7 @@ internal class ExactWorldHost {
                 clip = android.graphics.Rect(left, top, right, bottom)
                 view.clipBounds = clip
             }
+            if (WORLD_MODELS && (right <= left || bottom <= top)) closeModels()
             view.visibility = if (right > left && bottom > top) android.view.View.VISIBLE else android.view.View.INVISIBLE
         }
     }
@@ -123,6 +125,15 @@ internal class ExactWorldHost {
         val rows = WorldMotionNative.shown(session)
         if (rows != null) show(rows)
         else if (state == STATE_AWAITING_SCENE) show(ByteArray(0))
+        if (WORLD_MODELS) sendModels(session)
+    }
+
+    internal fun sendModels(session: Long) {
+        drainModels(session, root) { node, generation ->
+            val mount = mounted.find { it.canvas.node == node && it.canvas.generation == generation }
+            if (mount == null || mount.canvas !in wanted || mount.view.visibility != android.view.View.VISIBLE) null
+            else mount.controller(mount.game)
+        }
     }
 
     internal fun show(bytes: ByteArray) {
@@ -194,6 +205,7 @@ internal class ExactWorldHost {
         if (old.game === surface) {
             surface = null
         }
+        if (WORLD_MODELS) old.closeModels()
         old.game.onDestroy()
         root?.removeView(old.view)
     }

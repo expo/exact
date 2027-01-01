@@ -156,7 +156,7 @@ fn world_models_and_surface_editors_select_their_own_helpers() {
         .collect();
     assert_eq!(
         active.join(" "),
-        "-keep class dev.exact.shell.WorldModels { private static native <methods>; }"
+        "-keep class dev.exact.shell.WorldModels { private static native <methods>; } -keep class exact.android.WorldModelNative { public static native <methods>; }"
     );
     let providers = include_str!("../../provider-flags.sh");
     let probe = format!(
@@ -225,6 +225,8 @@ cat "$stage/java-sources.list"
             "{files:?}"
         );
         for (file, expected) in [
+            ("/host/world/WorldModels.kt", models),
+            ("/host/world/WorldModelsStub.kt", world && !models),
             ("/host/world/SurfaceKeyboard.kt", editor),
             (
                 "/project/android/shell/models/dev/exact/shell/WorldModels.java",

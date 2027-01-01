@@ -19,7 +19,12 @@ pub(crate) fn declared(app: &serde_json::Value) -> Result<Rows> {
 
 /// The surfaces that `app.json` declares, and a row for each shader canvas of the plan.
 fn drawn(app: &serde_json::Value, plan: Option<&Plan>) -> Result<Rows> {
-    if let Some(call) = plan.map(super::model_call).transpose()?.flatten() {
+    if let Some(call) = plan
+        .map(|plan| super::model_call(plan, Some(app)))
+        .transpose()?
+        .flatten()
+    {
+        let call = &call[1..];
         reject_if!(super::parse_worlds_value(app)?.is_none() =>
             "Android {call} needs a game. Declare worlds.world in app.json or remove the call.");
     }

@@ -18,6 +18,7 @@ fn motion_answers_reach_the_game_page() {
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(std::env::join_paths([&android, &stdlib]).unwrap())
             .arg(root.join("app/src/main/java/exact/android/world/ExactWorldHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/world/WorldModels.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWorldPostQueue.kt"))
             .arg(root.join("tests/jvm/url/Native.kt"))
             .arg(root.join("tests/jvm/world"))
@@ -28,6 +29,11 @@ fn motion_answers_reach_the_game_page() {
 
     let source = r#"component App:
   mutation answer as shape string
+  mutation preview as shape bool
+  mutation clear as shape bool
+  action change:
+    send preview = loadModel("other", "stage", "https://example.org/test.model")
+    send clear = unloadModel("world", "front")
   action ask:
     postMessage("a", "other")
     postMessage("b", "other")
@@ -36,9 +42,12 @@ fn motion_answers_reach_the_game_page() {
     send answer = requestPermission("accelerometer", "other")
   view:
     column:
-      canvas surface=world() width=80 height=48
+      canvas surface=world() width=80 height=48 testId="world"
       canvas surface=other() width=80 height=48 testId="other"
       button "Shake" press=ask testId="ask"
+      button "Change" press=change testId="change"
+      text match failure(preview) { case some(why) => why.message, case none => (preview ?? false) ? "loaded" : "blank" }
+      text ((clear ?? true) ? "full" : "cleared")
       text (failed(answer) ? "failed" : answer ?? "waiting")
 "#;
     let bytes = contract::compile(source).unwrap().encode();
@@ -60,6 +69,9 @@ fn motion_answers_reach_the_game_page() {
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let ask = mirror.by_test_id("ask").unwrap();
+    let change = mirror.by_test_id("change").unwrap();
+    let world = mirror.by_test_id("world").unwrap();
+    let other = mirror.by_test_id("other").unwrap();
     run_checked(
         jdk.command("java")
             .arg("-cp")
@@ -69,7 +81,12 @@ fn motion_answers_reach_the_game_page() {
             .arg(plan)
             .arg(ask.to_string())
             .arg(mirror.nodes[&ask].generation.to_string())
-            .arg(mirror.by_test_id("other").unwrap().to_string()),
+            .arg(other.to_string())
+            .arg(world.to_string())
+            .arg(mirror.nodes[&other].generation.to_string())
+            .arg(mirror.nodes[&world].generation.to_string())
+            .arg(change.to_string())
+            .arg(mirror.nodes[&change].generation.to_string()),
         "java WorldMotionTest",
     );
 }

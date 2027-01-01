@@ -238,6 +238,9 @@ component App:
     let bad_clear = valid.replace(r#"unloadModel("world""#, r#"unloadModel("other""#);
     for (body, call) in [(source, "loadModel"), (&bad_clear, "unloadModel")] {
         let plan = contract::compile(body).unwrap();
+        let pair = json!({"worlds": {"world": "exact-game-model-preview", "other": "exact-game-model-preview"}});
+        surfaces::admit(&pair, &plan).unwrap();
+        assert!(downloads_models(&plan).unwrap());
         let why = surfaces::admit(&game, &plan).unwrap_err();
         assert!(
             why.contains(call) && why.contains("other") && why.contains("worlds.world"),
@@ -254,6 +257,7 @@ component App:
         "    if page.platform == \"web\":\n      send shown = load",
     );
     let plan = contract::compile(&guarded).unwrap();
+    assert!(!downloads_models(&plan).unwrap());
     surfaces::admit(&game, &plan).unwrap();
     for app in [plain, json!({})] {
         let why = surfaces::admit(&app, &plan).unwrap_err();

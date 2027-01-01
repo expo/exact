@@ -955,6 +955,32 @@ component App:
         canvas surface=other() width="100%" height=220
 ```
 
+**Load a model from an Android Contract button.** In the two-canvas example, change both packages in `app.json` to `exact-game-model-preview`. That game reserves a place called `stage` for a static model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
+
+```contract
+component App:
+  mutation shown as shape bool
+  action preview(url: string):
+    send shown = loadModel("other", "stage", url)
+  action clear:
+    send shown = unloadModel("other", "stage")
+  view:
+    column:
+      canvas surface=world() width="100%" height=160
+      canvas surface=other() width="100%" height=160
+      button "Preview" press=preview("https://example.org/chair.model")
+      button "Clear" press=clear
+      if pending(shown):
+        text "Loading…"
+      text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
+```
+
+Each canvas has its own places. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+
+The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the receipt confirms that the frame was queued. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
+
+For your own game, export `places` and set `models = true` in `[package.metadata.exact.world]`. For an animated model like Fox, reserve its joints with `animated_models`. Android takes converted bundles only.
+
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 
 After `onReady`, run this on a worker with the mounted `ExactWorldSurface` and the bytes from `Converted::bundle()`. Use one worker per place to keep requests in order.
@@ -970,9 +996,7 @@ class Preview {
 }
 ```
 
-Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again. Even after the reply, the display may still show the previous frame.
-
-Android Contract buttons cannot call `loadModel` or `unloadModel` yet. In a shared app, guard web calls with `if page.platform == "web"` where `page` comes from `exactPage()`. The Android build looks for the game under `worlds.world` in `app.json`. A drawing surface named `world` under `surfaces` cannot receive a model.
+Pass `null` to clear the place. The call waits for the display receipt for the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again.
 
 For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
 
