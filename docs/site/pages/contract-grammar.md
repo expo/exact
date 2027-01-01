@@ -526,7 +526,25 @@ component Recipients:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
 
-The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. In `Hi @ada.` the period stays outside the pill. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+The field shows `Hi` followed by the pill `Ada`. A prefix token starts a line or follows whitespace. It can end the text, so you can paste `@ada` into an empty field. If you type `m` after `@ada`, the field looks for a face for `@adam` and shows the source if it finds none.
+
+A punctuation mark can close a token, bare or quoted as in `@"Kim Lee"`, and stays outside the pill:
+
+- After a mark such as `.`, `,`, `?`, `)` or `"` must come a space, the end of the line or another closing mark. `Hi @ada.` has a pill and `@ada.b` has none.
+- After a full-width mark such as `，`, `。` or `」` the text can go on at once. `请找 @ada，谢谢` has a pill.
+
+A face can end in a mark itself. With faces for `@ada` and `@ada!`, the text `Hi @ada!` shows the longer one.
+
+```contract
+atom mention prefix="@"
+
+component App:
+  state faces = [AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="@\"Kim Lee\"", label="Kim", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  view:
+    column:
+      text "请找 @ada，谢谢" markup="markdown" atoms="mention" atomFaces=faces
+      text "Ask @\"Kim Lee\", then @ada." markup="markdown" atoms="mention" atomFaces=faces
+```
 
 Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
 
