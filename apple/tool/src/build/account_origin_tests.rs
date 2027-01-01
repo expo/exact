@@ -1035,6 +1035,8 @@ export async function welcome() {
     let account = admitted.origin.as_ref().unwrap();
     let hooks = swift_hooks::SwiftHooks {
         delivery: delivery::hooks(&Some(Vec::new()), &admitted.origin, None),
+        app_code: true,
+        account_view: true,
         ..Default::default()
     };
     let archive = origin_product::account_archive("rust", account.archive, account, &hooks);
@@ -1051,7 +1053,15 @@ export async function welcome() {
     let bytes = admitted.app_bytecode.unwrap();
     assert!(app_http(Some(&bytes)));
     use exact_js_ibex::IbexAppCarrier;
-    let loaded = if args.iter().any(|arg| arg.contains("exact_app_http")) {
+    let mut swift = String::new();
+    hooks.emit(&mut swift);
+    assert!(!swift.contains("exact_account_origin_install_library_http("));
+    assert!(args.iter().any(|arg| arg.contains("exact_app_library")));
+    assert!(
+        !args.iter().any(|arg| arg.contains("exact_app_http")),
+        "{args:?}"
+    );
+    let loaded = if args.iter().any(|arg| arg.contains("exact_update_http")) {
         IbexAppCarrier::verify_sending(&plan, &bytes, &[])
     } else {
         IbexAppCarrier::verify_partition(&plan, &bytes, &[])

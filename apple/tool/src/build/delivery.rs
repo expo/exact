@@ -106,24 +106,6 @@ impl LinkedValues {
     fn names(&self, reader: Option<StyleReader>) -> bool {
         reader.is_none_or(|reader| self.readers.iter().any(|name| name == reader.name()))
     }
-
-    /// The keys that the record has no name for and that the archived plan uses. The plan counts
-    /// only if the record has all its other keys: then the build linked it.
-    fn archived_readers(
-        &self,
-        plan: &exact_plan::Plan,
-    ) -> std::result::Result<std::collections::BTreeSet<String>, String> {
-        let mut own = std::collections::BTreeSet::new();
-        let mut linked = true;
-        each_style(plan, |_, key, reader| {
-            if self.names(reader) {
-                linked &= self.has_style(&key, reader);
-            } else {
-                own.insert(key);
-            }
-        })?;
-        Ok(if linked { own } else { Default::default() })
-    }
 }
 
 /// The same wire names identify a candidate's instructions on both Apple hosts.
@@ -222,7 +204,7 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
-        for id in self.style_gaps(plan, || Ok(None))?.missing {
+        for id in self.style_gaps(plan)?.missing {
             let row = plan.binding(id);
             missing(
                 row.style_id().map_or("style", |id| id.name()),
@@ -232,13 +214,8 @@ impl BuildRecord {
         Ok(())
     }
 
-    /// Keep the binding identity so a diagnostic can name its element. `archived` is the plan in
-    /// the archived app, for the readers that an older record could not name.
-    pub fn style_gaps(
-        &self,
-        plan: &exact_plan::Plan,
-        archived: impl FnOnce() -> std::result::Result<Option<exact_plan::Plan>, String>,
-    ) -> std::result::Result<StyleGaps, String> {
+    /// Keep the binding identity so a diagnostic can name its element.
+    pub fn style_gaps(&self, plan: &exact_plan::Plan) -> std::result::Result<StyleGaps, String> {
         let links = &self.links;
         let lengths = links.has_style(&length_reader_key(), None);
         let mut gaps = std::collections::BTreeMap::new();
@@ -250,24 +227,14 @@ impl BuildRecord {
             {
                 return;
             }
-            let (lacks, unnamed) = gaps.entry(id).or_insert((false, Vec::new()));
-            if links.names(reader) {
-                *lacks = true;
-            } else {
-                unnamed.push(key);
-            }
+            // A known missing key wins over an unknown reader on the same binding.
+            *gaps.entry(id).or_insert(false) |= links.names(reader);
         })?;
-        let mut own = std::collections::BTreeSet::new();
-        if gaps.values().any(|(lacks, _)| !lacks) {
-            if let Some(plan) = archived()? {
-                own = links.archived_readers(&plan)?;
-            }
-        }
         let mut out = StyleGaps::default();
-        for (id, (lacks, unnamed)) in gaps {
-            if lacks {
+        for (id, missing) in gaps {
+            if missing {
                 out.missing.push(id);
-            } else if unnamed.iter().any(|key| !own.contains(key)) {
+            } else {
                 out.unrecorded.push(id);
             }
         }
@@ -362,7 +329,7 @@ pub(super) fn record_links(
     let executable = fs::read(&product.executable)?;
     let record = BuildRecord {
         reads_script: hooks.checks_script(),
-        app_http: Some(hooks.app_http),
+        app_http: Some(hooks.ibex_http()),
         ..BuildRecord::new(&executable, bootstrap, links)
     };
     let dir = path.parent().unwrap();
@@ -1019,17 +986,21 @@ pub fn record(
 /// adds only its own code and replaces nothing the app links (P9).
 pub(super) fn link(
     args: &mut Vec<String>,
-    delivery: bool,
+    hooks: Option<&swift_hooks::SwiftHooks>,
     simulator: bool,
     refusals: bool,
 ) -> Result<()> {
-    if delivery {
+    if let Some(hooks) = hooks {
         let (cargo, flags) = archive_variant(
             catalogue::target(simulator),
             "delivery",
             None,
             false,
-            refusals,
+            Stage {
+                refusals,
+                script: hooks.checks_script(),
+                vectors: hooks.vectors,
+            },
         )?;
         let archive = core_product::run_archive(cargo, &flags, "exact_apple_delivery")?;
         args.push(archive.display().to_string());
@@ -1038,13 +1009,17 @@ pub(super) fn link(
 }
 
 /// Build the same delivery runtime on a non-UIKit Apple target.
-pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
+pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Result<PathBuf> {
     let (cargo, flags) = archive_variant(
         &plan.target,
         "delivery",
         None,
         plan.development,
-        plan.update_refusals,
+        Stage {
+            refusals: plan.update_refusals,
+            script,
+            vectors,
+        },
     )?;
     core_product::run_archive(cargo, &flags, "exact_apple_delivery")
 }
@@ -1119,7 +1094,14 @@ pub(super) fn archive_command(
     account: Option<AccountArchive<'_>>,
     development: bool,
 ) -> Result<(std::process::Command, Vec<String>)> {
-    archive_variant(target, unit, account, development, false)
+    archive_variant(target, unit, account, development, Stage::default())
+}
+
+#[derive(Default)]
+struct Stage {
+    refusals: bool,
+    script: bool,
+    vectors: bool,
 }
 
 fn archive_variant(
@@ -1127,21 +1109,21 @@ fn archive_variant(
     unit: &str,
     account: Option<AccountArchive<'_>>,
     development: bool,
-    refusals: bool,
+    stage: Stage,
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
-    // The account actor installs its own transport even in an app without compiled sources.
-    let http = account
-        .is_some_and(|a| a.app_http || (a.update_script && !a.origin.account_actor.is_empty()));
+    let http = account.is_some_and(|a| a.app_code && a.app_http);
     let suffix: String = selected([
         (development, "-development"),
         (kept, "-kept"),
         (
-            refusals || account.is_some_and(|a| a.archive.update_refusals),
+            stage.refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
         ),
+        (stage.script, "-script"),
+        (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
@@ -1316,8 +1298,15 @@ fn archive_variant(
         .unwrap_or_else(|| root.join("target/skelios").join(&name));
     let directory = target_dir.to_str().ok_or("the archive path is not UTF-8")?;
     let mut args = rust_archive_in(target, directory, &package);
-    if refusals {
-        args.extend(strings(&["--features", "refusals"]));
+    if unit == "delivery" {
+        args.push("--no-default-features".into());
+        for feature in selected([
+            (stage.refusals, "refusals"),
+            (stage.script, "script"),
+            (stage.vectors, "vectors"),
+        ]) {
+            args.extend(strings(&["--features", feature]));
+        }
     }
     let mut flags: Vec<_> = cfgs([
         (kept, "exact_kept_mutations"),
@@ -1382,6 +1371,10 @@ fn archive_variant(
             (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
             (account.update_script, "exact_update_collection"),
+            (
+                account.update_script && !app.account_actor.is_empty(),
+                "exact_update_http",
+            ),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),

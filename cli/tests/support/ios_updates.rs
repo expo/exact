@@ -3,9 +3,33 @@ use super::{
     blob, encode_hex, ios_fixture, release_record, selected_build, Pair, Verdict, CHECK, STATE,
 };
 
+fn signed(
+    f: &super::Fixture,
+    bootstrap: &[u8],
+    prior: &[(&str, &[u8])],
+    next: &[(&str, &[u8])],
+) -> Pair {
+    Pair::signed(
+        f,
+        f.root.issued_at + 15,
+        bootstrap.to_vec(),
+        [(1, prior), (2, next)],
+    )
+}
+
+fn check(pair: &Pair, record: Option<&[u8]>) -> exact_op::Envelope {
+    let mut files = pair.inputs();
+    let Some(raw) = record else {
+        return run(CHECK, &files).0;
+    };
+    files.push(("App.app/App", b"release"));
+    files.push(("linked-expressions.json", raw));
+    run(&format!("{CHECK} {}", selected_build(raw)), &files).0
+}
+
 #[test]
 fn ios_update_checks_the_store_required_by_the_bytecode() {
-    use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = r#"import { read } from "exact:secrets"
 async function label() { return await read("example") }
 export { label };"#;
@@ -18,9 +42,7 @@ export { label };"#;
         .unwrap()
         .with_secret_grants(&["secret.keep example".into()])
         .bytes;
-    let plain = compile_module("app.mjs", "export function label() { return 'Today' }")
-        .unwrap()
-        .bytes;
+    let plain = module(&["label"]);
     let plan = contract::compile(
         "component App:\n  resource title = label() as shape string\n  view:\n    text title\n",
     )
@@ -42,16 +64,13 @@ export { label };"#;
                 ("app.ibc", ibc),
             ]
         };
-        let pair = Pair::signed(
+        let pair = signed(
             &f,
-            f.root.issued_at + 15,
-            boot.to_string().into_bytes(),
-            [
-                (1, &assets(if linked { &kept } else { &plain })),
-                (2, &assets(bytes)),
-            ],
+            boot.to_string().as_bytes(),
+            &assets(if linked { &kept } else { &plain }),
+            &assets(bytes),
         );
-        let (out, _) = run(CHECK, &pair.inputs());
+        let out = check(&pair, None);
         if !linked && bytes == &kept {
             assert!(
                 out.findings
@@ -95,14 +114,11 @@ fn ios_update_accepts_controls_in_the_recovery_plan_of_an_older_build() {
         .unwrap()
         .encode();
     for prior in [&installed, &no_swipe] {
-        let pair = Pair::signed(
+        let pair = signed(
             &f,
-            f.root.issued_at + 15,
-            bootstrap.clone(),
-            [
-                (1, &[("evolution.json", STATE), ("hello.plan", prior)]),
-                (2, &[("evolution.json", STATE), ("hello.plan", &installed)]),
-            ],
+            &bootstrap,
+            &[("evolution.json", STATE), ("hello.plan", prior)],
+            &[("evolution.json", STATE), ("hello.plan", &installed)],
         );
         let mut files = pair.inputs();
         files.push(("App.app/App", b"release"));
@@ -135,24 +151,10 @@ fn ios_update_accepts_controls_in_the_recovery_plan_of_an_older_build() {
 
 #[test]
 fn ios_preparation_requires_the_staged_plans_exports() {
-    let plan = contract::compile(
-        "component App:
-  resource title = heading() as shape string else empty()
-  view:
-    text title",
-    )
-    .unwrap()
-    .encode();
-    let module = |function| {
-        let source = format!("export function {function}() {{return 'Today'}}");
-        exact_js_ibex_compile::compile_module("app.ts", &source)
-            .unwrap()
-            .bytes
-    };
+    let plan = titled("heading");
     let (f, bootstrap) = ios_fixture();
     let record = serde_json::to_vec(&release_record(&plan, &bootstrap, false)).unwrap();
-    let good = module("heading");
-    let other = module("label");
+    let (good, other) = (module(&["heading"]), module(&["label"]));
     let prior = [
         ("evolution.json", STATE),
         ("hello.plan", &plan),
@@ -163,20 +165,9 @@ fn ios_preparation_requires_the_staged_plans_exports() {
         if let Some(bytes) = bytes {
             next.push(("app.ibc", bytes));
         }
-        let pair = Pair::signed(
-            &f,
-            f.root.issued_at + 15,
-            bootstrap.clone(),
-            [(1, &prior), (2, &next)],
-        );
-        let mut files = pair.inputs();
-        files.push(("App.app/App", b"release"));
-        files.push(("linked-expressions.json", &record));
-        for command in [
-            CHECK.to_owned(),
-            format!("{CHECK} {}", selected_build(&record)),
-        ] {
-            let (out, _) = run(&command, &files);
+        let pair = signed(&f, &bootstrap, &prior, &next);
+        for build in [None, Some(record.as_slice())] {
+            let out = check(&pair, build);
             if bytes == Some(&good) {
                 assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
             } else {
@@ -191,6 +182,7 @@ fn ios_preparation_requires_the_staged_plans_exports() {
 /// The record that a build wrote before its linker named these readers.
 fn record_without_reader_names(plan: &[u8], bootstrap: &[u8], any: bool) -> Vec<u8> {
     let mut old = serde_json::to_value(release_record(plan, bootstrap, any)).unwrap();
+    old.as_object_mut().unwrap().remove("app_http");
     let links = old["links"].as_object_mut().unwrap();
     links.remove("readers");
     let later = [
@@ -206,59 +198,52 @@ fn record_without_reader_names(plan: &[u8], bootstrap: &[u8], any: bool) -> Vec<
     serde_json::to_vec(&old).unwrap()
 }
 
-#[test]
-fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
-    let (f, bootstrap) = ios_fixture();
-    let panel = r#"component App:
+const PANEL: &str = r#"component App:
   state shown = true
   view:
     view display=(shown ? "block" : "none"):
       text "Today"
 "#;
+
+#[test]
+fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
+    let (f, bootstrap) = ios_fixture();
     let moved = r#"component App:
   state shown = true
   view:
     view:
       text "Today" display=(shown ? "block" : "none")
 "#;
-    let wider = panel.replace(
+    let wider = PANEL.replace(
         "view display",
         "view padding-top=\"calc(33.333% + 8px)\" display",
     );
     let compile = |source: &str| contract::compile(source).unwrap().encode();
-    let installed = compile(panel);
-    let other = compile(&wider);
-    let damaged = b"broken".to_vec();
-    let location = "Text element 1, display at offset 11";
+    let installed = compile(PANEL);
     for any in [true, false] {
         let record = record_without_reader_names(&installed, &bootstrap, any);
-        // A display on a text evaluates a body that the fixed evaluator does not have.
-        let bodies = (!any).then_some("evaluator.body-unlinked");
-        for (source, archived, unrecorded, refusal) in [
-            (panel, Some(&installed), None, None),
-            (moved, Some(&installed), Some(location), bodies),
-            (panel, None, Some("View element 0, display"), None),
-            (panel, Some(&damaged), Some("View element 0, display"), None),
-            // A plan with values that the record lacks is not the plan of this build.
-            (panel, Some(&other), Some("View element 0, display"), None),
-            (&wider, Some(&installed), None, Some("padding-top")),
+        for (source, location, refusal) in [
+            (PANEL, "View element 0, display", None),
+            (
+                moved,
+                "Text element 1, display at offset 11",
+                (!any).then_some("evaluator.body-unlinked"),
+            ),
+            (&wider, "View element 0, display", Some("padding-top")),
         ] {
             let next = compile(source);
-            let pair = Pair::signed(
+            let pair = signed(
                 &f,
-                f.root.issued_at + 15,
-                bootstrap.clone(),
-                [
-                    (1, &[("evolution.json", STATE), ("hello.plan", &installed)]),
-                    (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
-                ],
+                &bootstrap,
+                &[("evolution.json", STATE), ("hello.plan", &installed)],
+                &[("evolution.json", STATE), ("hello.plan", &next)],
             );
             let mut files = pair.inputs();
             files.push(("App.app/App", b"release"));
             files.push(("App.app/delivery.json", &bootstrap));
             files.push(("app.contract", source.as_bytes()));
             files.push(("linked-expressions.json", &record));
-            files.extend(archived.map(|plan| ("App.app/hello.plan", plan.as_slice())));
+            files.push(("App.app/hello.plan", &installed));
             let build = selected_build(&record);
             let against = build.replace("--ios-build", "exact push ios --check --against");
             for command in [format!("{CHECK} {build}"), against] {
@@ -268,33 +253,29 @@ fn an_older_record_cannot_refuse_a_reader_that_it_could_not_name() {
                     let why = &out.findings[0].message;
                     assert!(why.contains(property), "{out:?}");
                     assert!(!why.contains("display at offset"), "{out:?}");
-                    if unrecorded.is_some() {
-                        assert!(!out.text.contains("The update can go on"), "{}", out.text);
-                        assert!(out.text.contains("unknown reader alone"), "{}", out.text);
-                    }
-                    continue;
+                } else {
+                    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+                    assert_eq!(out.result["ios_styles"]["status"], "partial");
                 }
-                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
-                assert_eq!(out.result["ios_styles"]["status"], "partial");
-                if archived == Some(&damaged) {
-                    assert!(
-                        out.text.contains("Cannot decode archived hello.plan"),
-                        "{}",
-                        out.text
-                    );
-                    assert!(out.result["ios_styles"]["archive_error"].is_string());
-                }
-                let noted = out.text.contains("too old to tell");
-                assert_eq!(noted, unrecorded.is_some(), "{}", out.text);
-                if let Some(location) = unrecorded {
-                    assert!(out.text.contains("The update can go on"), "{}", out.text);
-                    assert!(out.text.contains(location), "{}", out.text);
-                    let names = &out.result["ios_styles"]["unrecorded"];
-                    assert!(names[0].as_str().unwrap().contains(location), "{names}");
-                }
+                assert!(out.text.contains("new store build"), "{}", out.text);
+                assert!(out.text.contains(location), "{}", out.text);
+                let names = &out.result["ios_styles"]["unrecorded"];
+                assert!(names[0].as_str().unwrap().contains(location), "{names}");
             }
         }
     }
+}
+
+#[test]
+fn refused_push_describes_the_same_ios_notes() {
+    let schema = exact_cli::schema::output(exact_cli::operation("push").unwrap());
+    let results = &schema["properties"]["result"]["anyOf"];
+    let accepted = &results[1]["properties"];
+    let refused = &results[2]["properties"];
+    assert_eq!(refused["ios_http"], accepted["ios_http"]);
+    let styles =
+        |fields: &serde_json::Value| fields["ios_styles"]["properties"]["unrecorded"].clone();
+    assert_eq!(styles(refused), styles(accepted));
 }
 
 fn titled(call: &str) -> Vec<u8> {
@@ -315,7 +296,7 @@ fn module(functions: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn ios_preparation_checks_every_plan_of_the_update() {
+fn ios_preparation_checks_exports_for_both_plan_names() {
     let (f, bootstrap) = ios_fixture();
     let (view, account) = (titled("label"), titled("heading"));
     let record = serde_json::to_vec(&release_record(&view, &bootstrap, false)).unwrap();
@@ -332,20 +313,8 @@ fn ios_preparation_checks_every_plan_of_the_update() {
         prior.push(("app.ibc", &label));
         let mut next = base.to_vec();
         next.extend([("app.ibc", &code[..]), (name, plan)]);
-        let pair = Pair::signed(
-            &f,
-            f.root.issued_at + 15,
-            bootstrap.clone(),
-            [(1, &prior), (2, &next)],
-        );
-        let mut files = pair.inputs();
-        files.push(("App.app/App", b"release"));
-        files.push(("linked-expressions.json", &record));
-        let mut command = CHECK.to_owned();
-        if pinned {
-            command = format!("{command} {}", selected_build(&record));
-        }
-        let (out, _) = run(&command, &files);
+        let pair = signed(&f, &bootstrap, &prior, &next);
+        let out = check(&pair, pinned.then_some(&record));
         match refusal {
             Some(reason) => {
                 assert_eq!(out.verdict, Verdict::Findings, "{name}: {out:?}");
@@ -378,16 +347,8 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
             ("hello.plan", &prior[..]),
             ("app.ibc", &code),
         ];
-        let pair = Pair::signed(
-            &f,
-            f.root.issued_at + 15,
-            bootstrap.clone(),
-            [(1, &first), (2, &next)],
-        );
-        let mut files = pair.inputs();
-        files.push(("App.app/App", b"release"));
-        files.push(("linked-expressions.json", &raw));
-        let (out, _) = run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+        let pair = signed(&f, &bootstrap, &first, &next);
+        let out = check(&pair, Some(&raw));
         if reads && !brings {
             assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
             assert!(out.findings[0].message.contains("app.ibc"), "{out:?}");
@@ -397,8 +358,7 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
     }
 }
 
-#[test]
-fn a_prepared_http_update_needs_the_installed_transport() {
+fn http_module() -> Vec<u8> {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = r#"import { fetch } from "exact:http"
 async function label() { return (await fetch("https://api.example.test", {})).text() }
@@ -408,10 +368,15 @@ export { label };"#;
     let input = BundleInput::admit(source, range.clone(), &bindings)
         .unwrap()
         .with_http();
-    let http = compile_bundle("app.mjs", &input, Some(range))
+    compile_bundle("app.mjs", &input, Some(range))
         .unwrap()
         .with_fetch_grants(&["net.fetch https://api.example.test".into()])
-        .bytes;
+        .bytes
+}
+
+#[test]
+fn a_prepared_http_update_needs_the_installed_transport() {
+    let http = http_module();
     let (f, bootstrap) = ios_fixture();
     let plan = titled("label");
     let plain = module(&["label"]);
@@ -422,21 +387,14 @@ export { label };"#;
             ("app.ibc", code),
         ]
     };
-    let pair = Pair::signed(
-        &f,
-        f.root.issued_at + 15,
-        bootstrap.clone(),
-        [(1, &assets(&plain)), (2, &assets(&http))],
-    );
+    let pair = signed(&f, &bootstrap, &assets(&plain), &assets(&http));
+    assert_eq!(check(&pair, None).verdict, Verdict::Pass);
     let mut record = release_record(&plan, &bootstrap, true);
     record.reads_script = true;
     for linked in [Some(false), Some(true), None] {
         record.app_http = linked;
         let raw = serde_json::to_vec(&record).unwrap();
-        let mut files = pair.inputs();
-        files.push(("App.app/App", b"release"));
-        files.push(("linked-expressions.json", &raw));
-        let (out, _) = run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+        let out = check(&pair, Some(&raw));
         if linked == Some(false) {
             assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
             assert!(out.findings[0].message.contains("exact:http"), "{out:?}");
@@ -457,54 +415,56 @@ export { label };"#;
 
 #[cfg(unix)]
 #[test]
-fn an_archived_plan_must_be_regular_and_bounded_only_when_needed() {
-    use super::super::Scratch;
-    use std::{fs, os::unix::fs::symlink, process::Command, sync::mpsc, time::Duration};
-    let (_, bootstrap) = ios_fixture();
-    let source = r#"component App:
-  state shown = true
-  view:
-    view display=(shown ? "block" : "none"):
-      text "Today"
-"#;
-    let plan = contract::compile(source).unwrap().encode();
-    let old = record_without_reader_names(&plan, &bootstrap, true);
-    let current = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
-    let dir = Scratch::new(&[
-        ("App.app/App", b"release"),
-        ("App.app/delivery.json", &bootstrap),
-        ("app.contract", source.as_bytes()),
-        ("saved", &plan),
-    ]);
-    let path = dir.0.join("App.app/hello.plan");
-    let root = dir.0.clone();
-    let check = move |record: &[u8]| {
-        fs::write(root.join("linked-expressions.json"), record).unwrap();
-        let selected = selected_build(record);
-        let build = selected.strip_prefix("--ios-build ").unwrap();
-        let args = ["push", "ios", "--check", "--against", build].map(String::from);
-        exact_cli::run(&args, &root)
-    };
-    symlink(dir.0.join("saved"), &path).unwrap();
-    assert_eq!(check(&current).verdict, Verdict::Pass);
-    let link = check(&old);
-    fs::remove_file(&path).unwrap();
-    fs::File::create(&path)
+fn a_second_ios_route_keeps_the_first_routes_notes() {
+    let (mut f, bootstrap) = ios_fixture();
+    let plan = contract::compile(PANEL).unwrap().encode();
+    let record = record_without_reader_names(&plan, &bootstrap, true);
+    let http = http_module();
+    let assets = [
+        ("evolution.json", STATE),
+        ("hello.plan", &plan),
+        ("app.ibc", &http),
+    ];
+    let ios = signed(&f, &bootstrap, &assets, &assets);
+    f.root.channel = "preview".into();
+    let mut other: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+    other["origin"] = "https://updates.example/live/preview.json".into();
+    other["channel"] = "preview".into();
+    other["root_text"] = String::from_utf8(f.bootstrap().root_bytes).unwrap().into();
+    let mut preview = signed(&f, other.to_string().as_bytes(), &assets, &assets);
+    for (path, _) in &mut preview.files {
+        *path = format!("preview/{path}");
+    }
+    let mut files = ios.inputs();
+    files.extend(preview.inputs());
+    files.push(("App.app/App", b"release"));
+    files.push(("linked-expressions.json", &record));
+    files.push(("fleet.json", br#"[
+        {"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"},
+        {"route":"preview","bootstrap":"preview/delivery.json","recovery":"preview/prior/update.json"}
+    ]"#));
+    files.push((
+        "set.json",
+        br#"{"fleet":"fleet.json","changes":[
+        {"route":"ios","candidate":"next/update.json"},
+        {"route":"preview","candidate":"preview/next/update.json"}
+    ],"exclude":[]}"#,
+    ));
+    let cmd = format!(
+        "exact push --set set.json --out origin --check {}",
+        selected_build(&record)
+    );
+    let (out, _) = run(&cmd, &files);
+    let why = &out.findings[0].message;
+    assert!(
+        why.contains("route preview") && why.contains("Bootstrap digest mismatch"),
+        "{why}"
+    );
+    assert_eq!(out.result["ios_http"]["routes"], serde_json::json!(["ios"]));
+    let note = "route ios: View element 0, display";
+    assert!(out.text.contains(note), "{out:?}");
+    assert!(out.result["ios_styles"]["unrecorded"][0]
+        .as_str()
         .unwrap()
-        .set_len(exact_delivery::host::BUNDLE_JSON_LIMIT as u64 + 1)
-        .unwrap();
-    let large = check(&old);
-    fs::remove_file(&path).unwrap();
-    assert!(Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .unwrap()
-        .success());
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || send.send(check(&old)).unwrap());
-    let pipe = receive.recv_timeout(Duration::from_secs(5));
-    assert_eq!(link.verdict, Verdict::Findings, "{}", link.text);
-    assert!(link.findings[0].message.contains("hello.plan"));
-    assert!(large.findings[0].message.contains("exceeds"));
-    assert!(pipe.unwrap().findings[0].message.contains("regular"));
+        .contains(note));
 }

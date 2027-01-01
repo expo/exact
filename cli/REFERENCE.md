@@ -6255,6 +6255,13 @@ Its result, when it passes:
     "ios_http": {
       "description": "An older record cannot establish whether this build supplies exact:http.",
       "properties": {
+        "routes": {
+          "description": "Routes whose HTTP transport the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "enum": [
             "not checked"
@@ -6282,10 +6289,6 @@ Its result, when it passes:
     },
     "ios_styles": {
       "properties": {
-        "archive_error": {
-          "description": "Why the archived plan could not establish an older build's readers.",
-          "type": "string"
-        },
         "missing_bindings": {
           "description": "Counts each element and property pair with a missing style value or reader once.",
           "minimum": 0,
@@ -6298,7 +6301,7 @@ Its result, when it passes:
           ]
         },
         "unrecorded": {
-          "description": "Styles that need a reader without a name in an older build record. The check cannot tell whether the build has it.",
+          "description": "Styles the record cannot confirm, with their route in a release set.",
           "items": {
             "type": "string"
           },

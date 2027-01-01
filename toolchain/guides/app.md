@@ -710,16 +710,18 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-If the updated `app.ibc` needs `exact:http`, the check refuses a build
-that lacks the HTTP transport. Remove the request or ship a new build.
-When the record predates this check, `ios_http.status` reads
-`not checked`. Test the signed update on that build before publication.
+With `--ios-build`, the prepared check refuses an `app.ibc` that needs
+`exact:http` if the selected build lacks the TypeScript HTTP transport.
+Remove the request or ship a new build. For an older record that omits
+this field, `ios_http.status` reads `not checked`. Test the signed update
+on that build before publication.
 
-The check reads `hello.plan` or, for an app with an origin collection,
-`origin.plan`. If a manifest has both, `app.ibc` must supply the functions
-of both. The check refuses any other `.plan`
-file, because no iOS app opens it. An app with a build record opens only
-`hello.plan`, so `--ios-build` also refuses `origin.plan`.
+Without `--ios-build`, the check cannot compare transports. It checks
+TypeScript exports for plans named `hello.plan` and `origin.plan` when
+TypeScript supplies all the sources. It does not establish that a plan
+named `origin.plan` has the collection format the app needs. Other
+`.plan` files are refused. A build with a record opens only `hello.plan`,
+so `--ios-build` also refuses `origin.plan`.
 
 An installed app that loads TypeScript opens `app.ibc` from every update.
 Removing the last call from your source does not change that. The app
@@ -761,18 +763,11 @@ earlier check.
 Use a version 2 record. A missing, mismatched or expression-only record
 stops the command with `not checked`.
 
-A record lists the style readers that its version of Exact could name. If
-the update needs a reader that came later, the record cannot tell whether
-the build has it. The check then reads `hello.plan` in the archived app. A
-reader that this plan uses is in the build, so an unchanged app passes.
-Keep that file as the build wrote it, because the record holds no digest of
-it. The file must be a regular file of at most 64 MiB. The check refuses
-a symbolic link or a pipe. If the file cannot be decoded,
-`ios_styles.archive_error` gives the reason. A reader the check cannot
-confirm from either source does not by itself stop the update.
-`ios_styles.unrecorded` lists each element, property and offset. Test the
-update on that build, or make the build again with this version of Exact
-and check against the new record.
+An older record can leave some style readers unknown. The check lists
+each affected element, property and offset in `ios_styles.unrecorded`.
+This alone does not block an update. A new store build records those
+readers. For `--set`, each note names its route, even if a later route
+fails the check.
 
 Dynamic world products and separate Canvas archives have no fixed record.
 A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
@@ -814,13 +809,13 @@ On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
 launch without an app command.
 
-Before selecting a standalone iOS update, the app checks the verified
-plan against its installed engine. A build that uses vector drawings
-opens `vectors.bin` from the same release. A build that loads TypeScript,
-including an account collection, checks `app.ibc` against the staged plan.
-It loads the module with network and secret access disabled and checks
-each function that compiled app code does not supply. It never calls
-those functions during the check.
+Before selecting an update, a standalone iOS view checks the verified
+`hello.plan` against its installed engine. An account collection skips
+that engine check. On either host, an app that loads TypeScript checks
+`app.ibc` against the staged plan. It loads the module without network or
+secret access and verifies each export that compiled code does not supply.
+It never calls those functions during the check. A build that uses
+vector drawings opens `vectors.bin` from the same release.
 
 For example, changing a resource from `label()` to `heading()` requires a
 matching export in `app.ts`. If the signed update still supplies only

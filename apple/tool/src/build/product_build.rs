@@ -1107,7 +1107,7 @@ pub(super) fn link(
             &mut sources,
             &mut registry,
         );
-        if app_http && (ibex_carrier || !app_code) {
+        if hooks.ibex_http() {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(

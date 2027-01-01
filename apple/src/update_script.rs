@@ -57,7 +57,12 @@ pub unsafe extern "C" fn exact_ibex_update_loads(
             );
         }
         IbexAppCarrier::verify_update_pair::<
-            { cfg!(exact_app_http) },
+            {
+                cfg!(any(
+                    exact_update_http,
+                    all(not(exact_update_collection), exact_app_http)
+                ))
+            },
             { cfg!(exact_app_secrets) },
             { cfg!(exact_app_direct) },
         >(plan, bytes, &compiled)

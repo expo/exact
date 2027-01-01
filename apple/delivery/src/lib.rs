@@ -665,10 +665,10 @@ pub unsafe extern "C" fn exact_delivery_check_stage(
                     "hello.plan"
                 };
                 let plan = store.staged_asset(id, name)?;
-                if vectors {
+                if cfg!(feature = "vectors") && vectors {
                     store.staged_asset(id, exact_delivery::VECTORS)?;
                 }
-                let code = script
+                let code = (cfg!(feature = "script") && script)
                     .then(|| store.staged_asset(id, "app.ibc"))
                     .transpose()?;
                 let bytes = plan.as_ref();

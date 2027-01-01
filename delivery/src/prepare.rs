@@ -48,6 +48,7 @@ pub trait PlanCheck {
     /// The verified `app.ibc` carries the grants that the installed app must support.
     fn verify(
         &self,
+        route: Option<&str>,
         bootstrap_sha256: &str,
         prior: &[u8],
         plan: (&str, &[u8]),
@@ -100,7 +101,7 @@ fn check_plan_needs(
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
-    build: Option<(&dyn PlanCheck, &str)>,
+    build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
     newest: Option<(&Directory, &BundleManifest)>,
 ) -> Result<bool> {
     let ibc = next
@@ -130,9 +131,9 @@ fn check_plan_needs(
         let old = read(prior)?.unwrap_or_default();
         let latest = newest.map(read).transpose()?.flatten();
         let plan = asset(next.0, next.1, name)?;
-        if let Some((build, base)) = build {
+        if let Some((build, base, route)) = build {
             build
-                .verify(base, &old, (name, &plan), ibc.as_deref())
+                .verify(route, base, &old, (name, &plan), ibc.as_deref())
                 .map_err(invalid)?;
         }
         (needs.installed)(
@@ -517,7 +518,7 @@ pub fn compare_with(
         (&source, &old),
         (&src, &new),
         needs,
-        ios.map(|build| (build, bootstrap_sha256.as_str())),
+        ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
         None,
     )?;
 

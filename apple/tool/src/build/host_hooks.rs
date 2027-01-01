@@ -205,6 +205,10 @@ extension FocusGroup {
         Ok(())
     }
 
+    pub(in crate::build) fn ibex_http(&self) -> bool {
+        !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code)
+    }
+
     pub(in crate::build) fn checks_script(&self) -> bool {
         match self.delivery {
             DeliveryHooks::None => false,
@@ -644,8 +648,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
         let queries =
             !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
-        let ibex_http =
-            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
