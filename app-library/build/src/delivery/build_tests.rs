@@ -63,7 +63,6 @@ fn check_build(lang: Language) {
 macro_rules! delivery_test {
     ($test:ident, $lang:ident) => {
         #[test]
-        #[ignore = "builds the resource library with the host compiler"]
         fn $test() {
             check_build(Language::$lang);
         }
