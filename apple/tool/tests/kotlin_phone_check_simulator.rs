@@ -10,11 +10,7 @@
 
 #![cfg(target_os = "macos")]
 
-#[allow(dead_code)]
-#[path = "support/automation.rs"]
-mod automation;
-
-use exact_apple_tool::build;
+use exact_apple_tool::{build, simulator::Simulator};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -213,7 +209,10 @@ fn kotlin_standalone_release_phone_check_on_ios_simulator() {
         "streams",
         "refresh",
     ];
-    let results = automation::with_simulator("kotlin-phone-check", |device| {
+    // A first boot can still be migrating its disk when SpringBoard starts.
+    let mut device = Simulator::fresh_named(&format!("kotlin-phone-check-{}", std::process::id()))
+        .expect("finish booting a fresh Simulator before timing the app");
+    let results = {
         let mut results: BTreeMap<String, String> = BTreeMap::new();
         let install = Command::new("xcrun")
             .args(["simctl", "install", &device.id, dest_sim.to_str().unwrap()])
@@ -289,7 +288,8 @@ fn kotlin_standalone_release_phone_check_on_ios_simulator() {
             all_lines.join("\n")
         );
         results
-    });
+    };
+    device.delete().expect("delete the Kotlin phone Simulator");
 
     for check in expected_checks {
         let line = results
