@@ -52,19 +52,31 @@ object WorldMotionTest {
                 }
             }
             val host = ExactWorldHost()
-            if (sensor != null) {
-                val name = if (sensor) "other" else "world"
-                val rows = ByteBuffer.allocate(25).order(ByteOrder.LITTLE_ENDIAN)
-                rows.putInt(1).putInt(1).putInt(5).put(name.toByteArray()).putLong(0)
-                host.show(rows.array())
-                val activity = android.app.Activity()
-                host.attach(activity, android.widget.FrameLayout(activity), ExactCanvasView(), { _, _ -> })
+            val rows = ByteBuffer.allocate(50).order(ByteOrder.LITTLE_ENDIAN)
+            for ((id, name) in listOf(-1 to "world", args[4].toInt() to "other")) {
+                rows.putInt(id).putInt(1).putInt(5).put(name.toByteArray()).putLong(0)
             }
+            host.show(rows.array())
             check("waiting" in drain())
             check(Native.press(session, revision, args[2].toInt(), args[3].toInt(), 1))
-            if (sensor == true) mounts(session)
+            if (sensor == false) mounts(session)
             check(!host.answerMotion(session))
-            check(expected in drain()) { "Expected $expected for sensor $sensor" }
+            val activity = android.app.Activity()
+            val root = android.widget.FrameLayout(activity)
+            var answered = false
+            host.attach(activity, root, ExactCanvasView(), { _, _ -> }) {
+                answered = host.answerMotion(session)
+            }
+            check(!answered)
+            val target = root.views.single { it.game.canvas == "other" }.game
+            if (sensor == null) {
+                target.refused = true
+                target.listener.onFailure("refused")
+            } else {
+                target.sensor = sensor
+                target.listener.onReady()
+            }
+            check(answered && expected in drain()) { "Expected $expected for sensor $sensor" }
             host.onDestroy()
             Native.destroy(session)
             Native.appDestroy(app)
@@ -95,8 +107,10 @@ private fun mounts(session: Long) {
     }
     host.onStart()
     host.onResume()
-    show(1)
     host.attach(activity, root, page, { _, _ -> })
+    expect(host.postMessage("other", "boot") == ExactWorldHost.POST_FULL, "post before first list")
+    expect(observer.draw(), "empty")
+    show(1)
     val (first, second) = root.views
     check(first.game.canvas == "world" && second.game.canvas == "other")
     check(second.game.events == listOf("Start", "Resume"))
@@ -119,7 +133,7 @@ private fun mounts(session: Long) {
     check(first.game.events.last() == "two" && !queue.isNotEmpty())
     check(host.dispatchKeyEvent(android.view.KeyEvent()) && first.game.events.last() == "key")
     page.scene.nodes[1] = SceneNode(1, -2f, 48f)
-    expect(!observer.draw(), "stale layout")
+    expect(observer.draw(), "resize cancelled draw")
     expect(observer.draw() && first.layouts == 2, "repeated layout")
     host.onPause()
     host.onStop()

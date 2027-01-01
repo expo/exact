@@ -11,7 +11,9 @@ import android.widget.FrameLayout
 class ExactWorldSurface(activity: Activity, game: String, val canvas: String, val listener: Listener) {
     var full = false
     val events = mutableListOf<String>()
-    fun accelerometerAvailable(): Boolean? = canvas == "other"
+    var sensor: Boolean? = if (canvas == "world") false else null
+    var refused = false
+    fun accelerometerAvailable(): Boolean? = sensor
 
     interface Listener {
         fun onReady()
@@ -25,7 +27,11 @@ class ExactWorldSurface(activity: Activity, game: String, val canvas: String, va
         const val POST_OVERSIZED = 2
         const val POST_CLOSED = 3
     }
-    fun attachTo(layout: FrameLayout): SurfaceView = SurfaceView(this).also { layout.views.add(it) }
+    fun failed() = refused
+    fun attachTo(layout: FrameLayout, width: Int, height: Int): SurfaceView {
+        check(width == 0 && height == 0)
+        return SurfaceView(this).also { layout.views.add(it) }
+    }
     fun postMessage(text: String): Int = if (full) POST_FULL else {
         events.add(text)
         POST_ACCEPTED

@@ -1077,10 +1077,14 @@ session_jni!(Java_exact_android_WorldMotionNative_shown(
 });
 
 #[cfg(exact_android_world)]
-session_jni!(Java_exact_android_WorldMotionNative_pending(
+session_jni!(Java_exact_android_WorldMotionNative_target(
     _env, session: &Session
-) -> JBoolean, fallback(0) {
-    u8::from(session.engine.motion_target().is_some())
+) -> JLong, fallback(-1) {
+    match session.engine.motion_target() {
+        None => -1,
+        Some(None) => -2,
+        Some(Some(node)) => JLong::from(node),
+    }
 });
 
 #[cfg(exact_android_world)]

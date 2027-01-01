@@ -65,9 +65,11 @@ fn seeded_unsupported_or_malformed_worlds_declarations_fail_closed() {
         serde_json::json!({"worlds": {"world": "exact-game-drift", "other": "exact-game-drift"}});
     assert_eq!(parse_worlds_value(&pair).unwrap().unwrap().stem, "drift");
     let mut touch = pair;
+    touch["worlds"]["other"] = serde_json::json!(" exact-game-drift ");
     touch["multiTouchWorlds"] = serde_json::json!(["other"]);
     assert!(parse_worlds_value(&touch).unwrap().unwrap().multi_touch);
     for bad in [
+        serde_json::json!({ "worlds": { "world": "game", " other ": "game" } }),
         serde_json::json!({ "worlds": { "world": "game", "other": "game", "third": "game" } }),
         serde_json::json!({ "worlds": { "world": "game", "": "game" } }),
         serde_json::json!({ "worlds": { "garden": "exact-game-plant-life" } }),

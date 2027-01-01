@@ -37,7 +37,7 @@ fn motion_answers_reach_the_game_page() {
   view:
     column:
       canvas surface=world() width=80 height=48
-      canvas surface=other() width=80 height=48
+      canvas surface=other() width=80 height=48 testId="other"
       button "Shake" press=ask testId="ask"
       text (failed(answer) ? "failed" : answer ?? "waiting")
 "#;
@@ -68,7 +68,8 @@ fn motion_answers_reach_the_game_page() {
             .arg(library.canonicalize().unwrap())
             .arg(plan)
             .arg(ask.to_string())
-            .arg(mirror.nodes[&ask].generation.to_string()),
+            .arg(mirror.nodes[&ask].generation.to_string())
+            .arg(mirror.by_test_id("other").unwrap().to_string()),
         "java WorldMotionTest",
     );
 }

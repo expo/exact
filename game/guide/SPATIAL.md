@@ -934,7 +934,7 @@ cargo test --manifest-path game/Cargo.toml -p exact-game-android --features mode
 
 To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Android host, register `exact_game_model_preview::hosted_world` and set `hosted_with_assets` to `Some(exact_game_model_preview::hosted_world_with_assets)`. Call `make_with_assets` with the device’s capabilities. Pass `exact_game_model_preview::places` to `reserve_models` once, during preparation. The shader bake uses the same producers and reservation.
 
-**Two Android canvases with one game package.** To run two independent instances, give each a name in `app.json`. Keep `world` for the first. Both use the same baked shaders.
+**Two Android canvases with one game package.** To run two independent instances, give each a name in `app.json`. Keep `world` for the first. Use each name on only one visible canvas at a time. Saves and HUD records use that name. Both games use the same baked shaders.
 
 ```json
 {"app":{"id":"org.exact.twogames","name":"Two games"},"worlds":{"world":"exact-game-drift","other":"exact-game-drift"}}

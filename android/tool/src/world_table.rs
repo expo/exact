@@ -128,8 +128,6 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
             map.keys().collect::<Vec<_>>()
         );
     };
-    reject_if!(map.len() > 2 || map.iter().any(|(key, value)| key.trim().is_empty() || value != raw_val) =>
-        "Android supports world and one other named canvas running the same game. Use the same package for both.");
     let Some(package) = raw_val.as_str() else {
         bail!("app.json `worlds.world` must be a package name string, got {raw_val}");
     };
@@ -137,6 +135,10 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
     if trimmed.is_empty() {
         return Err("app.json `worlds.world` must not be empty".into());
     }
+    reject_if!(map.keys().any(|key| key.is_empty() || key.trim() != key) =>
+        "Use a nonempty canvas name without leading or trailing whitespace in worlds.");
+    reject_if!(map.len() > 2 || map.values().any(|v| v.as_str().map(str::trim) != Some(trimmed)) =>
+        "Android supports world and one other named canvas running the same game. Use the same package for both.");
     let stem = world_stem(trimmed)?;
     let multi_touch = value["multiTouchWorlds"].as_array().is_some_and(|names| {
         names

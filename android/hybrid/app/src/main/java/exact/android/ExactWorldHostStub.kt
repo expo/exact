@@ -26,7 +26,6 @@ internal class ExactWorldHost {
         onWake: () -> Unit = {},
     ) {}
 
-    fun latestRecord(): String? = null
     fun postMessage(target: String, text: String): Int = POST_ACCEPTED
     fun onStart() {}
     fun onStop() {}

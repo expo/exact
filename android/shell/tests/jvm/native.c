@@ -317,3 +317,8 @@ JNIEXPORT void JNICALL Java_dev_exact_shell_ShakeTest_reportReady(
         JNIEnv *env, jclass type, jobject host) {
     report(env, host, NULL);
 }
+
+JNIEXPORT jboolean JNICALL Java_dev_exact_shell_ExactWorldSurface_nativeTouch(
+        JNIEnv *env, jclass type, jlong handle, jobject event) {
+    return handle == 42;
+}

@@ -79,7 +79,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     long handle = 0;
     volatile boolean ready = false;
     volatile boolean destroyed = false;
-    private boolean terminalFailureReported = false;
+    private volatile boolean terminalFailureReported = false;
     private volatile long lastSurfaceDestroyMs = -1;
     private SurfaceView view;
     private final byte[] hapticKinds = new byte[MAX_PENDING_HAPTICS];
@@ -126,10 +126,20 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
     }
 
     public SurfaceView attachTo(FrameLayout parent) {
+        return attachTo(parent, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+    }
+
+    public SurfaceView attachTo(FrameLayout parent, int width, int height) {
         view = new SurfaceView(activity);
+        android.graphics.Rect clip = new android.graphics.Rect();
         view.getHolder().addCallback(this);
         view.setOnTouchListener((surface, event) -> {
             if (destroyed || activity.isDestroyed() || activity.isFinishing()) {
+                return false;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && surface.getClipBounds(clip)
+                    && (event.getX() < clip.left || event.getX() >= clip.right
+                            || event.getY() < clip.top || event.getY() >= clip.bottom)) {
                 return false;
             }
             synchronized (handleLock) {
@@ -158,12 +168,7 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
                 return insets;
             });
         }
-        parent.addView(
-                view,
-                0,
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT));
+        parent.addView(view, 0, new FrameLayout.LayoutParams(width, height));
         return view;
     }
 
@@ -172,6 +177,8 @@ public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.I
         if (!ready || destroyed) return null;
         return ExactShake.accelerometer(activity.getSystemService(android.hardware.SensorManager.class)) != null;
     }
+
+    public boolean failed() { return terminalFailureReported; }
 
     public int postMessage(String text) {
         if (text == null) {

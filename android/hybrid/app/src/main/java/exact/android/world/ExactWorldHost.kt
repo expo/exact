@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 
 private object WorldMotionNative {
     @JvmStatic external fun shown(session: Long): ByteArray?
-    @JvmStatic external fun pending(session: Long): Boolean
+    @JvmStatic external fun target(session: Long): Long
     @JvmStatic external fun answer(session: Long, ready: Boolean, available: Boolean)
 }
 
@@ -29,7 +29,7 @@ internal class ExactWorldHost {
         const val POST_OVERSIZED: Int = ExactWorldSurface.POST_OVERSIZED
         const val POST_CLOSED: Int = ExactWorldSurface.POST_CLOSED
 
-        private const val STATE_UNATTACHED = 0
+        private const val STATE_AWAITING_SCENE = 0
         private const val STATE_ATTACHED = 1
         private const val STATE_CLOSED = 2
     }
@@ -39,13 +39,13 @@ internal class ExactWorldHost {
         val placement = FieldPlacement()
         private var clip: android.graphics.Rect? = null
 
-        fun place(page: ExactCanvasView): Boolean {
+        fun place(page: ExactCanvasView) {
             val node = page.scene.nodes[canvas.node]
             val d = page.density
             if (node == null || node.generation != canvas.generation ||
                 !placement.resolve(page.scene, node, 0, d, page::gestureTransform) || placement.alpha <= 0f) {
                 view.visibility = android.view.View.INVISIBLE
-                return true
+                return
             }
             val w = (node.shownWidth * placement.scale * d).roundToInt().coerceAtLeast(0)
             val h = (node.shownHeight * placement.scaleY * d).roundToInt().coerceAtLeast(0)
@@ -68,13 +68,11 @@ internal class ExactWorldHost {
                 view.clipBounds = clip
             }
             view.visibility = if (right > left && bottom > top) android.view.View.VISIBLE else android.view.View.INVISIBLE
-            return !resized
         }
     }
 
-    @Volatile private var state = STATE_UNATTACHED
+    @Volatile private var state = STATE_AWAITING_SCENE
     @Volatile private var surface: ExactWorldSurface? = null
-    @Volatile private var latestJson: String? = null
     @Volatile private var wanted = emptyList<Canvas>()
     @Volatile private var mounted = emptyList<Mount>()
     @Volatile private var root: FrameLayout? = null
@@ -89,6 +87,7 @@ internal class ExactWorldHost {
 
     private var preDraw: ViewTreeObserver.OnPreDrawListener? = null
 
+    @Synchronized
     fun attach(
         activity: Activity,
         rootLayout: FrameLayout,
@@ -113,16 +112,17 @@ internal class ExactWorldHost {
         wake = onWake
         root = rootLayout
         preDraw = ViewTreeObserver.OnPreDrawListener {
-            var ready = true
-            for (mount in mounted) if (!mount.place(page)) ready = false
-            ready
+            for (mount in mounted) mount.place(page)
+            true
         }.also { rootLayout.viewTreeObserver.addOnPreDrawListener(it) }
         reconcile()
     }
 
     /** On the owner thread, before posts from the same turn. */
     fun turned(session: Long) {
-        WorldMotionNative.shown(session)?.let(::show)
+        val rows = WorldMotionNative.shown(session)
+        if (rows != null) show(rows)
+        else if (state == STATE_AWAITING_SCENE) show(ByteArray(0))
     }
 
     internal fun show(bytes: ByteArray) {
@@ -140,10 +140,12 @@ internal class ExactWorldHost {
         synchronized(this) {
             if (state == STATE_CLOSED) return
             wanted = shown
+            state = STATE_ATTACHED
         }
         root?.post { reconcile() }
     }
 
+    @Synchronized
     private fun reconcile() {
         if (state == STATE_CLOSED) return
         val parent = root ?: return
@@ -168,11 +170,10 @@ internal class ExactWorldHost {
 
                 override fun onRecord(json: String) {
                     if (row !in wanted) return
-                    if (row.name == "world") latestJson = json
                     record(row.name, json)
                 }
             })
-            val view = host.attachTo(parent)
+            val view = host.attachTo(parent, 0, 0)
             // The first window insets may have arrived before this canvas joined the page.
             view.requestApplyInsets()
             if (EXACT_NATIVE_VIEWS_ENABLED) view.z = -1_000_000f
@@ -184,7 +185,6 @@ internal class ExactWorldHost {
             if (resumed) host.onResume()
             host.onWindowFocusChanged(focused)
         }
-        state = STATE_ATTACHED
         wake()
     }
 
@@ -193,25 +193,27 @@ internal class ExactWorldHost {
         if (active === old) active = null
         if (old.game === surface) {
             surface = null
-            latestJson = null
         }
         old.game.onDestroy()
         root?.removeView(old.view)
     }
 
     fun answerMotion(session: Long): Boolean {
-        if (!WorldMotionNative.pending(session)) return false
-        val available = mounted.firstNotNullOfOrNull { it.game.accelerometerAvailable() }
+        val node = WorldMotionNative.target(session)
+        if (node == -1L) return false
+        val row = wanted.find { it.node.toLong() == node }
+        val available = if (row == null) null else {
+            val game = mounted.find { it.canvas == row }?.game ?: return false
+            game.accelerometerAvailable() ?: if (game.failed()) null else return false
+        }
         WorldMotionNative.answer(session, available != null, available == true)
-        return WorldMotionNative.pending(session)
+        return true
     }
-
-    fun latestRecord(): String? = latestJson
 
     fun postMessage(target: String, text: String): Int {
         if (state == STATE_CLOSED) return POST_CLOSED
         val row = wanted.find { it.name == target }
-            ?: return if (state == STATE_UNATTACHED) POST_FULL else POST_CLOSED
+            ?: return if (state == STATE_AWAITING_SCENE) POST_FULL else POST_CLOSED
         return deliver(row, text)
     }
 
@@ -250,11 +252,10 @@ internal class ExactWorldHost {
         for (mount in mounted) mount.game.onResume()
     }
 
+    @Synchronized
     fun onDestroy() {
-        synchronized(this) {
-            state = STATE_CLOSED
-            wanted = emptyList()
-        }
+        state = STATE_CLOSED
+        wanted = emptyList()
         preDraw?.let { root?.viewTreeObserver?.removeOnPreDrawListener(it) }
         preDraw = null
         for (mount in mounted) remove(mount)
