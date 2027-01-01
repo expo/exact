@@ -14,11 +14,15 @@ fn library_path() -> Result<std::path::PathBuf, String> {
 }
 
 pub(super) fn verify_and_digest(app: &api::App) -> Result<Library, String> {
+    verify_at(app, library_path()?)
+}
+
+/// Checks the library at `path` against the package, which must name one.
+pub(super) fn verify_at(app: &api::App, path: std::path::PathBuf) -> Result<Library, String> {
     let code = app
         .app_code
         .as_ref()
         .ok_or("Missing compiled app code metadata")?;
-    let path = library_path()?;
     code.check(&path)?;
     Ok((code.digest_bytes()?, path))
 }

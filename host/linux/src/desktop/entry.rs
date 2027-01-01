@@ -321,9 +321,7 @@ fn verify_queries(
     #[cfg(all(feature = "query-clock", feature = "commands"))]
     super::start::linked_transport(&app, &_plan)?;
     #[cfg(feature = "app-code")]
-    if let Some(code) = &app.app_code {
-        code.check(&worker.with_file_name(api::app_code::FILE))?;
-    }
+    super::app_code::verify_at(&app, worker.with_file_name(api::app_code::FILE))?;
     check_surfaces(&app)
 }
 
