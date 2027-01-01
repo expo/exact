@@ -94,13 +94,9 @@ impl Loader<'_, '_> {
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
         let mut collections = self.units.iter().flat_map(|u| u.file.collections());
-        let refuse_stream = match target {
-            Some("android") => actor,
-            Some("ios" | "macos") => collections.any(|c| c.partition.is_some()),
-            _ => false,
-        };
+        let refuse_stream =
+            matches!(target, Some("ios" | "macos")) && collections.any(|c| c.partition.is_some());
         if refuse_stream {
             for bindings in names.values_mut() {
                 bindings.refuse_stream = true;
@@ -544,16 +540,12 @@ impl Loader<'_, '_> {
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
                 if imported.is_some_and(|b| b.refuse_stream) {
-                    let message = if target == Some("android") {
-                        format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
+                    let host = if target == Some("macos") {
+                        "macOS"
                     } else {
-                        let host = if target == Some("macos") {
-                            "macOS"
-                        } else {
-                            "iOS"
-                        };
-                        format!("To read the stream `{}` from `{name}` in app.ts on {host}, use a device collection or an app without collections.", m.declared)
+                        "iOS"
                     };
+                    let message = format!("To read the stream `{}` from `{name}` in app.ts on {host}, use a device collection or an app without collections.", m.declared);
                     return Err(vec![locate(
                         &m.declared,
                         super::name_error("contract-module-kind", message, span),
