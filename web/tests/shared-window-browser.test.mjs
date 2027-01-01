@@ -347,3 +347,75 @@ for (const follow of [false, true]) {
     expect((await landings(page))[2]).toEqual(appended);
   });
 }
+
+// The rows of the first list need no measurement, so its edge action runs before the browser
+// measures the last rows of the others.
+const list = (id, rest, rows) => `      list testId="${id}" height=90 listStyle="none" virtualized=true ${rest}:
+        for n in range(${id === 'kept' ? 100 : 'count'}) key=n:
+          ${rows}`;
+const uneven = `column padding-bottom=(n % 2 * 4):
+            text n.toString() min-height=36`;
+const early = `component App:
+  state count = 100
+  action add:
+    count = count + 10
+  view:
+    column:
+      button "Add" press=add
+${list('fixed', 'reachend=add', 'text n.toString() height=30')}
+${list('taller', 'estimated-item-height=30', uneven)}
+${list('shorter', 'estimated-item-height=60', 'text n.toString() min-height=24')}
+${list('kept', 'estimated-item-height=30 keep-mounted=[99]', uneven)}
+`;
+const landing = (page, id) => page.getByTestId(id).evaluate(list => {
+  const last = [...list.querySelectorAll('[aria-posinset]')]
+    .find(row => row.getBoundingClientRect().bottom === list.getBoundingClientRect().bottom);
+  return [last?.ariaPosInSet, last?.ariaSetSize];
+});
+published('a jump ends at its row when rows arrive first, are shorter or are mounted', 'window-early', early, '/', async page => {
+  await settle(page);
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    for (const list of document.querySelectorAll('[data-testid]')) list.scrollTop = list.scrollHeight;
+  });
+  await page.locator('[data-testid=taller] [aria-setsize="110"]').first().waitFor();
+  await settle(page);
+  expect(await Promise.all(['taller', 'shorter', 'kept'].map(id => landing(page, id))))
+    .toEqual([['100', '110'], ['100', '110'], ['100', '100']]);
+});
+
+published('End goes to the last row before the list has drawn its rows', 'window-early', early, '/', async page => {
+  const End = async () => {
+    await page.getByTestId('taller').evaluate(list => {
+      list.tabIndex = 0;
+      list.focus();
+    });
+    await page.keyboard.press('End');
+  };
+  await page.addInitScript(() => {
+    const frame = requestAnimationFrame, held = [];
+    window.requestAnimationFrame = run => held.push(run);
+    window.draw = () => {
+      window.requestAnimationFrame = frame;
+      held.forEach(run => frame(run));
+    };
+    // This listener runs before those of the page.
+    addEventListener('keydown', () => window.beforeKey?.(), {capture: true});
+  });
+  await page.reload();
+  await End();
+  await page.waitForFunction(() => document.querySelector('[data-testid=taller]').scrollTop > 0, null, {polling: 20});
+  await page.evaluate(() => draw());
+  await page.locator('[data-testid=taller] [aria-posinset="100"]').waitFor();
+  await settle(page);
+  expect(await landing(page, 'taller')).toEqual(['100', '100']);
+
+  // Rows that arrive with the key are in the list before its next frame.
+  await page.getByTestId('taller').evaluate(list => { list.scrollTop = 0; });
+  await settle(page);
+  await page.evaluate(() => { window.beforeKey = () => document.querySelector('button').click(); });
+  await End();
+  await page.locator('[data-testid=taller] [aria-posinset="110"]').waitFor();
+  await settle(page);
+  expect(await landing(page, 'taller')).toEqual(['110', '110']);
+});

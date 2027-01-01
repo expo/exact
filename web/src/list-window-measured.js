@@ -202,29 +202,27 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}window-kept*/
     /*window-element{*/
     /*end-keys{*//*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
-      if(dirty.has(target)||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
+      if(moved()||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
       else{
         if(node.scrollTop!==travel.from)travel.late=1/0;
         travel.y=actual;
       }
     }
     /*}else{*//*}end-keys*/
-    // An edge action can rebuild the array and publish a longer rail between
-    // measurement and paint. Keep the jump if its row is still in place.
-    if(state.jump||pending.size){
-      const atEnd=actual>0&&Math.abs((state.jump||state.total+foot()-state.height)-actual)<1;
-      // A browser that snaps has moved to an item by the time the tail is measured.
-      if(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||invalid||anchor||state.pressed||
-        (state.jump?dirty.has(target):dirty.size)||
-        !atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
-      else if(!state.jump){
-        const last=rows.at(-1)?.key;
-        if(pending.has(last)&&!state.measured(last)){
-          target=rows.length-1;
-          state.jump=actual;
-        }
+    // Measuring the tail of a list at its estimated end shows a jump. Rows can arrive before that
+    // measurement, so compare with the rail of the rows before this band.
+    if(/*end-keys{*/!travel&&/*}else{*//*}end-keys*/!state.jump&&actual>0&&(pending.size||rows!==next)){
+      const last=rows.at(-1)?.key,total=rows===next?state.total:state.offsetAt(rows.length);
+      // A last row that stays mounted keeps its measurement, so its neighbours show the jump.
+      if((state.measured(last)?[...pending.keys()].some(key=>!state.measured(key)):rows!==next||pending.has(last))&&
+        Math.abs(total+foot()-state.height-actual)<1){
+        aim(rows,rows.length-1);
+        state.jump=actual;
       }
     }
+    // A browser that snaps has moved to an item by the time the tail is measured.
+    if(state.jump&&(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||invalid||anchor||state.pressed||moved()||
+      Math.abs(state.jump-actual)>=1/*loose{*/&&!state.marks/*}else{*//*}loose*/))state.jump=0;
     /*}else{*//*}window-element*/
     const y=(anchor||invalid)&&port.scrollTop;
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
@@ -298,28 +296,34 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}section-headers*/
     return changed;
   };
-  /*window-element{*/let target;
-  const bottom=()=>state.offsetAt(target+1)+foot()-state.height;
+  /*window-element{*/let target,chosen;
+  const aim=(rows,i)=>{target=i;chosen=rows[i]?.key;};
+  const moved=()=>state.keys.get(chosen)!==target;
+  const bottom=()=>Math.max(0,Math.ceil(state.offsetAt(target+1)+foot()-state.height));
   /*}else{*//*}window-element*/state.restore=(offset,d,placing)=>{
     /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
-    /*holds-end{*//*end-keys{*/if(travel?.done&&state.hold&2)target=rows.length-1;
+    /*holds-end{*//*end-keys{*/if(travel?.done&&state.hold&2)aim(rows,rows.length-1);
     /*}else{*//*}end-keys*//*}else{*//*}holds-end*//*window-element{*/
     /*end-keys{*/if(travel){
       // A correction during the browser's animation can stop it mid-list.
       if(placing||!travel.done)return travel.y;
       const end=travel.event.key==='End';
       travel=null;
-      // An edge observer can measure the last row before its neighbours arrive.
       if(!end)return /*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
-      return state.jump=Math.max(0,Math.ceil(bottom()));
+      // Rows on screen can still wait for their measurement.
+      queue();
+      return state.jump=bottom();
     }
     /*}else{*//*}end-keys*/
     if(state.jump){
       // Placement moves the slots. Only the frame can extend the rail.
-      const y=state.jump,end=bottom();
-      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y,end))/*}else{*//*}loose*/)state.jump=0;
-      // Round toward the end. The scroller clamps to its actual limit.
-      if(end>y)return placing?y:Math.ceil(end);
+      if(placing)return state.jump;
+      // The browser clamps the offset to a shorter rail, unless rows follow the chosen one.
+      const y=bottom(),clamps=y<state.jump&&target===rows.length-1;
+      // A correction can bring in rows that are not measured yet.
+      if(y!==state.jump&&!clamps){state.jump=y;queue();}
+      else if([...state.slots.keys()].every(i=>state.measured(rows[i]?.key)))state.jump=0;
+      if(!clamps)return y;
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;
@@ -365,7 +369,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(at<0||path.slice(0,at).some(e=>e.scrollHeight>e.clientHeight&&/auto|scroll/.test(getComputedStyle(e).overflowY)))return;
       // A list that has not moved by then does not have the key, and its next scroll has another cause.
       if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0){
-        target=key==='End'?rows.length-1:0;
+        aim(state.next,key==='End'?state.next.length-1:0);
         travel={event,from,late:event.timeStamp+500};
       }
     },early);
