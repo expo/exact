@@ -843,6 +843,21 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
         }
     }
     selected.facts.route_arms = Some(arms).into();
+    if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
+        use exact_kernel_style::PropId;
+        for (prop, feature) in [
+            (PropId::Atoms, "text fields with atoms"),
+            (PropId::Markup, "live Markdown"),
+        ] {
+            if selected.nodes.iter().enumerate().any(|(site, node)| {
+                projection::nodes::textarea(&selected, &node)
+                    && projection::props::has_prop(&selected, site, prop)
+                    && crate::regions::emitted_node(&selected, &node)
+            }) {
+                return Policy::Refuse(format!("--request-server cannot export {feature}"));
+            }
+        }
+    }
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }

@@ -259,8 +259,7 @@ impl Server {
         }
         let unsupported = [
             (replies.has_streams(), "event streams"),
-            (replies.atoms, "text fields with atoms"),
-            (replies.reads(), "live Markdown"),
+            (!replies.sites.is_empty(), "live Markdown"),
             (*sdui_document, "server-driven surfaces"),
             (worlds.enabled(), "game surfaces"),
             (drawings.enabled(), "drawing surfaces"),
@@ -279,7 +278,7 @@ impl Server {
         let inputs!(Replies {
             fonts, icons, field_press, atom_texts
         } omit {
-            // The feature checks above exclude live readers, atom fields and streams.
+            // Route policies exclude editors. The archive excludes live readers and streams.
             live, editor, styled, handle_sites, atoms, markdown_editor, sites, reader_inputs,
             sends, streams, files
         } tests {}) = replies;

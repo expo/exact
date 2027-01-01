@@ -981,6 +981,34 @@ component App:
 }
 
 #[test]
+fn request_export_leaves_editors_on_the_client_route() {
+    let source = edit(&[
+        ("routes nav:", "atom mention prefix=\"@\"\nroutes nav:"),
+        (
+            "render=request",
+            "render=request\n    compose \"/compose\" render=client",
+        ),
+        ("component App:", "component App:\n  state draft = \"\""),
+        (
+            "      else:",
+            r#"      elif route.name == "compose":
+        textarea aria-label="Draft" bind=draft markup="markdown" atoms="mention"
+      else:"#,
+        ),
+    ]);
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let site = release_at(app.path(), app.path().join("site"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let archive = &built.result["request_server"];
+    let file = Path::new(archive["path"].as_str().unwrap());
+    let pin = archive["sha256"].as_str().unwrap();
+    let server = load_public(&site.out, file, pin, &["lookup"]).unwrap();
+    seven(&server);
+    assert!(render_public(&server, "/compose", LIMITS, no_get, |_| panic!()).is_none());
+}
+
+#[test]
 fn request_export_names_unsupported_features_before_publishing() {
     let source = include_str!("../tests/request-adoption/app.contract");
     let surface = r#"canvas surface=meter() height=80 aria-label="Meter""#;
@@ -994,6 +1022,11 @@ fn request_export_names_unsupported_features_before_publishing() {
             "live Markdown",
             json!({"web_live_markdown":true}),
             r#"text item.name markup="markdown""#,
+        ),
+        (
+            "live Markdown",
+            json!({}),
+            r#"textarea bind=draft markup="markdown" aria-label="Draft""#,
         ),
         (
             "server-driven surfaces",
@@ -1017,7 +1050,7 @@ fn request_export_names_unsupported_features_before_publishing() {
             "        SaveButton()",
             &format!("        {view}\n        SaveButton()"),
         );
-        let source = if name == "text fields with atoms" {
+        let source = if view.starts_with("textarea") {
             source.replace(
                 "component App:",
                 "atom mention prefix=\"@\"\ncomponent App:\n  state draft = \"\"",
