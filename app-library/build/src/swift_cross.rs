@@ -800,10 +800,15 @@ impl Package<'_> {
             &c_include,
             false,
         );
-        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
-            .arg(&sdk_out)
-            .arg("-I")
-            .arg(&types_out);
+        cmd.args([
+            "-typecheck",
+            "-module-name",
+            &crate::swift::module_name(self.app),
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out);
         if has_packages {
             cmd.arg("-I").arg(&packages_out);
         }
@@ -934,15 +939,12 @@ impl Package<'_> {
             &c_include,
             release,
         );
+        let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            if symbol == crate::Language::Swift.entry_symbol() {
-                "ExactAppUser"
-            } else {
-                symbol
-            },
+            &module_name,
             "-I",
         ])
         .arg(&sdk_out)
@@ -1045,7 +1047,7 @@ impl Package<'_> {
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
-        if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
+        if let Ok(raw_dep) = fs::read_to_string(out_dir.join(format!("{module_name}.d"))) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&sysroot_canon)

@@ -15,6 +15,20 @@ use std::{
     process::Command,
 };
 
+/// Swift and the Objective-C runtime know the class by its module and type name.
+/// Dynamic libraries share an entry symbol, so the package identifies the module.
+pub(super) fn module_name(app: &Path) -> String {
+    let Some(package) = crate::provider_package(&app.join("app.swift")) else {
+        return "ExactAppUser".to_owned();
+    };
+    let name = package
+        .trim_start_matches('@')
+        .replace('_', "_u")
+        .replace('-', "_h")
+        .replace('/', "_s");
+    format!("ExactModule_{name}")
+}
+
 fn swiftc_base(
     sdk_path: &Path,
     swift_target: &str,
@@ -231,10 +245,15 @@ impl Package<'_> {
         write_changed(&entry_swift, &entry_src)?;
 
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, false);
-        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
-            .arg(&sdk_out)
-            .arg("-I")
-            .arg(&types_out);
+        cmd.args([
+            "-typecheck",
+            "-module-name",
+            &crate::swift::module_name(self.app),
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out);
         if has_packages {
             cmd.arg("-I").arg(&packages_out);
         }
@@ -337,15 +356,12 @@ impl Package<'_> {
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
+        let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            if symbol == crate::Language::Swift.entry_symbol() {
-                "ExactAppUser"
-            } else {
-                symbol
-            },
+            &module_name,
             "-I",
         ])
         .arg(&sdk_out)
@@ -447,7 +463,7 @@ impl Package<'_> {
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
-        if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
+        if let Ok(raw_dep) = fs::read_to_string(out_dir.join(format!("{module_name}.d"))) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&sdk_canon)

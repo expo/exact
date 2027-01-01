@@ -307,6 +307,11 @@ pub fn build_shared(
         link_flags.extend(built.link_flags);
         if grouped && windows {
             rust_crates.push(built.library);
+        } else if windows && !mingw && matches!(lang, Language::Rust | Language::Swift) {
+            // Rust already has one archive, including COFF import members. Each
+            // Swift library has its own module name. Rewriting those symbols
+            // would invalidate swiftc's /INCLUDE and /EXPORT directives.
+            archives.push((*lang, built.library));
         } else if found.len() > 1 {
             archives.push((
                 *lang,

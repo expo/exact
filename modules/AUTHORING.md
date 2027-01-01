@@ -3871,9 +3871,10 @@ same declaration separately. In `app.ts`, import a module's synchronous
 functions by name from `exact:app/local/item-code`, substituting the
 module's full package name.
 
-When linking several static libraries with MSVC, make `llvm-nm` and
+When mixing C or C++ with other libraries on MSVC, make `llvm-nm` and
 `llvm-objcopy` available on the path or through the Swift toolchain.
-These tools keep each library’s helpers private. Blood 0.0.28 on Windows
+These tools keep C and C++ helpers private. Each Swift library has a
+separate module name. Rust providers link into a single archive. Blood 0.0.28 on Windows
 can emit only a DLL, so put the app's Blood code in one library.
 
 Kotlin/Native links a Windows app with MinGW. When combining Kotlin
