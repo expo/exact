@@ -1280,3 +1280,52 @@ fn seeded_the_debian_package_has_the_rust_providers() {
     let worker = lines.find(|line| line.ends_with(&format!("/example.meter/{worker}")));
     assert!(worker.unwrap().starts_with("-rwxr-xr-x"), "{list}");
 }
+
+#[test]
+fn desktop_bundles_only_the_sources_of_its_platform() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let write = |name, text: &str| std::fs::write(root.join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.gate","name":"Gate"}}"#,
+    );
+    let app = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    main:
+      if page.platform == "ios":
+        Phone()
+      text "hi"
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#;
+    write("app.contract", app);
+    let phone = "export function phone() { return 'phone only'; }";
+    write("app.ts", phone);
+    let build = || super::compile(root, false, None);
+    build().unwrap();
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    write(
+        "app.contract",
+        &app.replace(
+            "  resource page",
+            "  resource title = shared() as shape string\n  resource page",
+        )
+        .replace("text \"hi\"", "text title"),
+    );
+    let both = format!("{phone}\nexport function shared() {{ return 'everywhere'; }}");
+    write("app.ts", &both);
+    build().unwrap();
+    super::super::windows::compile(root, false).unwrap();
+    write(
+        "app.ts",
+        &format!("{both}\nexport function stray() {{ return 1; }}"),
+    );
+    assert!(build().err().unwrap().contains("stray"));
+}

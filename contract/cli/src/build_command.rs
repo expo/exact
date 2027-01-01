@@ -574,8 +574,8 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     let module = dir.join("app.ts");
     let declaration = format!("{input}.d.ts");
     let refresh_local = !stdin && Path::new(&declaration).is_file();
-    let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
+    let has_module = module.exists() && !source_map.omits_script(&plan);
     if let Some(host @ ("ios" | "macos" | "android")) = target {
         source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
     }
