@@ -460,7 +460,7 @@ impl<
         #[cfg(feature = "status-item")]
         self.place_buttons();
         #[cfg(feature = "app-code")]
-        if let Some(dir) = self.calls.dev_nav_dir() {
+        if let Some(dir) = Self::saved_place(&self.engine, &self.calls) {
             if let Some(bytes) = self.engine.export_nav_snapshot() {
                 crate::app_code::write_dev_nav(dir, &bytes);
             }
@@ -737,6 +737,8 @@ impl<
                         }
                     }
                     if self.focused_field() == Some(node) {
+                        #[cfg(feature = "field-ranges")]
+                        self.field_commanded(node, &command);
                         let generation = self.snapshot.item(node).unwrap().node.generation;
                         self.aimed.push(Aim::Focused(node, generation, command));
                     }
