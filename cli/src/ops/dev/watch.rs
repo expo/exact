@@ -774,6 +774,9 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
             walk(&path, entries, data_dir);
         }
     }
+    if let Some(output) = contract::build_command::costs_path() {
+        entries.retain(|(path, _)| *path != output);
+    }
     // Every build writes to stderr. To watch a file that receives it would build without end.
     #[cfg(unix)]
     if let Some(own) = stderr_id() {

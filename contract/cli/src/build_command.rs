@@ -11,7 +11,7 @@ macro_rules! println {
 mod ts;
 
 /// How to call `contract build`.
-pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
+pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
 /// How to call `contract preflight`.
 pub const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
 
@@ -139,6 +139,7 @@ struct Options<'a> {
     json: bool,
     errors_only: bool,
     progress: bool,
+    costs: Option<&'a str>,
     map: Option<Map>,
     /// The file's text is stdin's, read as if saved at `input` (an editor's
     /// unsaved buffer): its `use` lines and diagnostics name that path.
@@ -165,6 +166,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     let (mut errors_only, mut stdin, mut profile, mut target) = (false, false, None, None);
     let (mut stdin_as, mut dev, mut skip_typecheck, mut dep_root) = (None, false, false, None);
     let mut progress = false;
+    let mut costs = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -173,6 +175,11 @@ fn options(args: &[String]) -> Option<Options<'_>> {
             "--map" if map.is_none() => map = Some(Map::Source),
             "--map-detail" if map.is_none() => map = Some(Map::Detail),
             "--progress" if !progress => progress = true,
+            "--costs" if costs.is_none() => {
+                costs =
+                    Some(args.next()?.as_str()).filter(|s| !s.is_empty() && !s.starts_with('-'));
+                costs?;
+            }
             "--stdin" if !stdin => stdin = true,
             "--dev" if !dev => dev = true,
             "--skip-typecheck" if !skip_typecheck => skip_typecheck = true,
@@ -218,7 +225,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     }
     // The build exports a source map only for the app plan; release builds always type-check.
     if (map.is_some() || entry.is_some()) && output.is_none()
-        || (map.is_some() || stdin || profile.is_some()) && entry.is_some()
+        || (map.is_some() || costs.is_some() || stdin || profile.is_some()) && entry.is_some()
         || (skip_typecheck && !dev)
     {
         return None;
@@ -229,6 +236,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
         json,
         errors_only,
         progress,
+        costs,
         map,
         stdin,
         stdin_as,
@@ -391,6 +399,26 @@ fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileErr
     }
 }
 
+const COSTS: &str = "EXACT_COMPONENT_COSTS";
+
+fn cost_path(path: impl AsRef<Path>) -> std::path::PathBuf {
+    let path = path.as_ref();
+    match (parent(path).canonicalize(), path.file_name()) {
+        (Ok(dir), Some(name)) => dir.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// Select the cost file before the command starts compiler threads or child builds.
+pub fn request_costs(path: &str) {
+    std::env::set_var(COSTS, cost_path(path));
+}
+
+/// The command's output, which a development server excludes from its inputs.
+pub fn costs_path() -> Option<std::path::PathBuf> {
+    std::env::var_os(COSTS).map(Into::into)
+}
+
 /// Runs `contract build` with the arguments after its name.
 pub fn run(args: &[String]) -> ExitCode {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
@@ -404,6 +432,29 @@ pub fn run(args: &[String]) -> ExitCode {
             2,
         );
     };
+    if let Some(path) = options.costs {
+        if let Some(out) = options.output {
+            let plan = Path::new(out);
+            let paths = [
+                plan.to_owned(),
+                format!("{out}.map.json").into(),
+                crate::package_admission_path(plan),
+                plan.with_extension("collection"),
+            ];
+            if paths.iter().any(|p| cost_path(p) == cost_path(path)) {
+                return report(
+                    &error(
+                        "contract-output-write",
+                        "Choose a --costs file separate from the plan and its sidecars.".into(),
+                        Some(path),
+                    ),
+                    options.json,
+                    1,
+                );
+            }
+        }
+        request_costs(path);
+    }
     if options.progress {
         progress::ask();
     }
@@ -439,6 +490,9 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         target,
         ..
     } = options;
+    if let Err(errors) = crate::lowered::costs::begin() {
+        return report_all(session, &errors, &[], json, 1);
+    }
     // A game's surface arguments are checked apart: against a declaration older than the
     // game's Rust they are warnings, never hiding the compile's own refusals.
     let advised = match session.compile_path_for_build(Path::new(input), profile, target) {
@@ -682,7 +736,6 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             plan.regions.len(),
             bytes.len()
         );
-        // Every use is inlined: name what the plan's size is made of.
         if let Some(map) = &map {
             let code = map.component_code_costs(&plan);
             let top: Vec<_> = code
@@ -719,7 +772,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
 
 // A reader observes either complete output. Only a temporary file this
 // invocation successfully created is removed on failure.
-fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::CompileError> {
+pub(crate) fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::CompileError> {
     let temporary = format!("{path}.{}.tmp", std::process::id());
     let refusal =
         |cause: std::io::Error| error("contract-output-write", cause.to_string(), Some(path));

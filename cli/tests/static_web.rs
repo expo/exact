@@ -593,3 +593,30 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     }));
     refused("absent", "toolchain.archive-unavailable");
 }
+
+#[test]
+fn dev_writes_contract_costs_beside_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.example.costs","name":"Costs"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"ok\"\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--json", "--costs", "costs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["result"]["rebuilds"], 1);
+    let text = std::fs::read_to_string(app.path().join("costs.jsonl")).unwrap();
+    let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+    assert_eq!(total["kind"], "total");
+    assert_eq!(total["nodes"], 1);
+}

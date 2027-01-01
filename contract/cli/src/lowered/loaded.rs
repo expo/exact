@@ -145,6 +145,17 @@ pub(super) fn compile_loaded_once(
     }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
+    // Only one of the two concurrent programs can supply the published plan.
+    let mut costs = if every_arm && !checking {
+        None
+    } else {
+        crate::build_command::costs_path().map(|path| costs::Report::new(path, app_root, &sources))
+    };
+    let capture = if costs.is_some() && !capture.is_mapped() {
+        CaptureSites::Mapped
+    } else {
+        capture
+    };
     // An untargeted check validates the common plan before checking each named host.
     let common = requested_host.is_none() && checking;
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
@@ -274,6 +285,7 @@ pub(super) fn compile_loaded_once(
             None,
             targets,
             BTreeMap::new(),
+            costs.as_mut(),
         )
         .map(ordinary)
         .map_err(|all| {
@@ -281,6 +293,9 @@ pub(super) fn compile_loaded_once(
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
+        if let (Some(report), Some(sites)) = (costs, &sites) {
+            report.finish(&file, &plan, sites)?;
+        }
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
         return Ok((LoweredPlan::Ordinary(plan), map));
     }
@@ -587,6 +602,7 @@ pub(super) fn compile_loaded_once(
                 holes_out,
                 targets,
                 declared_views,
+                costs.as_mut(),
             );
             warned.extend(own.into_iter().map(|e| sources.resolve(e)));
             compiled
@@ -602,6 +618,7 @@ pub(super) fn compile_loaded_once(
             holes_out,
             targets,
             declared_views,
+            costs.as_mut(),
         ),
     };
     // An earlier try can leave errors that are not this result's.
@@ -657,6 +674,13 @@ pub(super) fn compile_loaded_once(
         }
         account => account,
     };
+    if let (Some(report), Some(sites)) = (costs, &sites) {
+        let plan = match &lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(plan, _) => plan.plan(),
+        };
+        report.finish(&file, plan, sites)?;
+    }
     // A web build counts the warnings that `exact check web` shows.
     let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
     if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
