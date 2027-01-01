@@ -317,6 +317,9 @@ pub fn run(request: &Request) -> Outcome {
         if saved || manual || last_poll.elapsed() >= interval {
             last_poll = Instant::now();
             let mut scan = last_poll;
+            if let Some(server) = &mut server {
+                server.collect_ios(&mut inputs);
+            }
             inputs.rebuild(manual, |inputs| {
                 // A save during the build that a person asked for starts another, which is a save's.
                 let manual = inputs.changed().is_none();
@@ -357,6 +360,9 @@ pub fn run(request: &Request) -> Outcome {
                 }
                 scan = Instant::now();
             });
+            if let Some(server) = &mut server {
+                server.advance_ios();
+            }
             interval = poll_interval(
                 server.is_some(),
                 macos.active || android.active || phone.is_some() || ios.active_sim.is_some(),

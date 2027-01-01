@@ -138,6 +138,7 @@ pub enum SourceTarget {
     Macos = 2,
     Ios = 4,
     Android = 8,
+    IosPreview = 16,
 }
 
 pub struct InputWatch {
@@ -451,6 +452,25 @@ impl InputWatch {
     }
 
     pub fn observe(&mut self, target: SourceTarget, paths: Vec<PathBuf>, complete: bool) {
+        self.observe_since(target, paths, complete, self.captured);
+    }
+
+    pub(super) fn observe_preview(
+        &mut self,
+        paths: Vec<PathBuf>,
+        complete: bool,
+        started: SystemTime,
+    ) {
+        self.observe_since(SourceTarget::IosPreview, paths, complete, started);
+    }
+
+    fn observe_since(
+        &mut self,
+        target: SourceTarget,
+        paths: Vec<PathBuf>,
+        complete: bool,
+        started: SystemTime,
+    ) {
         let target = target as u8;
         if complete {
             self.readers.retain(|_, readers| {
@@ -486,7 +506,7 @@ impl InputWatch {
                 .is_err()
             {
                 let stamp = probe(path);
-                if unchanged(path, &self.root, self.captured - TIME_STEP) {
+                if unchanged(path, &self.root, started - TIME_STEP) {
                     imports.push((path.clone(), stamp));
                 }
             }
