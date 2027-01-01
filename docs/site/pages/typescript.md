@@ -161,6 +161,67 @@ An `async` function works on every host. An `async` function can `await` an oper
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On iOS and macOS this needs a standalone app without collections. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In a macOS app or iOS development app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. Reset navigation on sign-out to close them all.
 
+Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
+
+```json
+{
+  "app": { "id": "dev.exact.workspace", "name": "Workspace" },
+  "packages": ["local/workspace"],
+  "dataActor": { "scope": "session-reset", "sources": ["preview"] }
+}
+```
+
+Declare the stream in `modules/workspace/module.contract`. The test needs this file and supplies its own frames, so you can run it before writing the provider.
+
+```text
+type Frame = { workspace: string, cbor: bytes }
+module:
+  stream frames(workspace: string): Frame lossless(2)
+```
+
+In `app.ts`, the preview stops after one frame. The other reader keeps showing revisions. Here each frame contains a two-byte CBOR integer.
+
+```ts
+import { frames } from "local/workspace";
+
+export async function* revision(workspace: string) {
+  for await (const { cbor } of frames({ workspace })) {
+    yield cbor[1];
+  }
+}
+
+export async function preview(): Promise<number> {
+  for await (const { cbor } of frames({ workspace: "preview" })) {
+    return cbor[1];
+  }
+  return 0;
+}
+```
+
+In `app.contract`, give each reader its own resource.
+
+```contract
+component App:
+  resource latest = revision("notes") as shape number else empty()
+  resource first = preview() as shape number else empty()
+  view:
+    column:
+      text `Revision ${latest}, preview ${first}` testId="revision"
+```
+
+Run `exact test --target ios` or `exact test --target macos` with this in `app.test.contract`. Each subscription gets the same two frames on the test clock. The test supplies the bytes in Base64.
+
+```contract-test
+test "Closing the preview leaves the notes reader running":
+  answer events "frames" with [at 0 {"workspace":"notes","cbor":"GCk="}, at 10 {"workspace":"notes","cbor":"GCo="}]
+  expect text "revision" == "Revision 41, preview 41"
+  clock +10
+  expect text "revision" == "Revision 42, preview 41"
+  expect sent frames times == 2
+```
+
+To try these readers alongside a device collection or an account partition, run `exact test` without a target. The test supplies the events. Apple builds and tests with an Apple target still refuse the stream import alongside a collection.
+
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
 - It cannot read `exactTime()` or `exactViewport()`. Only an app with [`dataActor`](#keep-a-client-on-linux) can import `exact:http` or keep secrets.
@@ -175,7 +236,13 @@ In an [account app](sign-in.md#keep-records-per-account), each window has its ow
 
 The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a development build. Release support awaits a run on a physical iPhone. For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos --release` for a Mac release. On either Apple host, omit `delivery.json`. The app binary fixes which sources share state and whether it includes WebSocket support. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
-For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection. The APK fixes the source list. An Android actor can keep a client and await `exact:http` for a resource. When you declare `dataActor` on Android, keep WebSockets, secret storage and native module calls out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
+For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection. The APK fixes the source list.
+
+An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
+
+To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, before the first `await`. Module initialization and later continuations receive no press. For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
+
+When you declare `dataActor` on Android, keep WebSockets, secret storage and module streams out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 32 distinct names. Export each one from `app.ts`.
 
@@ -582,7 +649,7 @@ With `dataActor` in the browser, `app.ts` cannot import npm packages or send HTT
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. `exact test` runs it too, except in an account app, which you try in the built app. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
+On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. To try it in an account app, run `exact test` without a target. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
 
 A [paginated resource](contract.md#load-more-pages) opens a separate iterator for each loaded page. On Android, a source in `dataActor` can yield pages itself. If `app.ts` reads a [module stream](../../@main/modules/AUTHORING.md#read-a-stream-in-appts), leave `dataActor` out of `app.json` on Android.
 

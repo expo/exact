@@ -333,6 +333,7 @@ pub(super) fn link_and_finalize(
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
+        hooks.bar_space, "a bottom bar that can name a native view", "BarSpace.swift" => ["BarSpace"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
         hooks.glass_unions, "-exact-glass-union", "GlassUnions.swift" => ["GlassUnions", "exact_snapshot_glass_union"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
@@ -437,6 +438,10 @@ pub(super) fn link_and_finalize(
         share_target::package(ctx, &opts, &entitlements)?;
     }
     watch::package(ctx, &opts, &entitlements)?;
+    if !ctx.shared_host {
+        exact_apple_stamp::stamp::ios_resources(ctx.app_dir, ctx.manifest, Some(ctx.bundle))
+            .map_err(|(_, error)| Failure::check(error.message))?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
