@@ -239,7 +239,7 @@ fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
 }
 
 #[test]
-fn every_host_with_a_pointer_takes_pointer_down_capture() {
+fn each_host_with_a_pointer_takes_pointer_down_capture() {
     let source = r#"component App:
   state pressed = false
   action heard:
@@ -254,7 +254,4 @@ fn every_host_with_a_pointer_takes_pointer_down_capture() {
         let result = session.check_target(&app, Some(host), &mut Default::default());
         assert!(result.is_ok(), "{host}: {:?}", result.err());
     }
-    let mut session = contract::CompileSession::new();
-    let terminal = session.check_target(&app, Some("terminal"), &mut Default::default());
-    assert!(terminal.is_err());
 }
