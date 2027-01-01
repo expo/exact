@@ -40,6 +40,7 @@ pub(crate) fn graphql<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> +
 /// Established scalar string/bool requests keep their delivered closure.
 pub(crate) fn carried(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
     plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
+        || plan.fetch_server(f).is_some()
         || !f.headers.is_empty()
         || !plan.str(f.pointer).is_empty()
         || !matches!(plan.str(f.body), "" | "json")
@@ -146,6 +147,15 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
     })
 }
 
+/// The helpers that the requests of `plan` call.
+pub(crate) fn request_helpers_js(plan: &Plan) -> String {
+    let server = plan.fetches.iter().any(|f| plan.fetch_server(f).is_some());
+    format!("{REQUEST_HELPERS}{}", pick(server, SERVER_HELPER))
+}
+
+/// `exact_plan::server_address`, which throws `why` where that returns nothing.
+const SERVER_HELPER: &str = r"function $server(v,why){const at=v.replace(/\/$/,'');if(!/^https:\/\/([a-z\d.-]+|\[[a-f\d:.]+])(:\d{1,5})?(\/(?!\.\.?(\/|$))[\w.~%!$&'()*+,;=:@-]+)*$/i.test(at)||!/^https/.test(at)||!URL.canParse(at))throw Error(why,{cause:'error'});return at}";
+
 pub(crate) const REQUEST_HELPERS: &str = "const $encode=v=>encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());function $jsonNumber(n){if(!Number.isFinite(n))throw Error('source argument is not finite');return String(n)}function $headers(h){for(const [n,v]of h)if(/[\\r\\n\\0]/.test(v))throw Error('the header `'+n+'` would have a line break');return h}";
 
 /// The member of a request that `route_requests` reads for its timer.
@@ -205,7 +215,17 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
     } else {
         body
     };
-    let mut url = template(plan.str(f.url), &names, true)?;
+    let url = plan.str(f.url);
+    let mut url = match plan.fetch_server(f) {
+        Some(server) => {
+            let why = quote(&exact_plan::not_a_server(server));
+            let i = names.iter().position(|n| *n == server);
+            let i = i.ok_or("source template parameter")?;
+            let path = template(&url[server.len() + 2..], &names, true)?;
+            format!("$server(args[{i}],{why})+{path}")
+        }
+        None => template(url, &names, true)?,
+    };
     if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {
         // Resolve against the document origin even when markup supplies a different base URL.
         let message = quote(exact_plan::Plan::MISSING_SERVING_ORIGIN);

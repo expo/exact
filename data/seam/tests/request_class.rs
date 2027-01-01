@@ -194,3 +194,34 @@ fn a_declared_body_leaves_out_a_parameter_only_a_header_names() {
     let auth = ("Authorization".to_string(), "Bearer t0k".to_string());
     assert!(request.headers.contains(&auth));
 }
+
+#[test]
+fn an_argument_can_name_the_server_and_its_grant_is_that_server() {
+    use exact_data_seam::fetches::declared_request;
+    use exact_plan::builder::PlanBuilder;
+    use exact_plan::{Plan, TypeKind, Value};
+
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    let load = b.source("load", &[string, string], string);
+    let url = "{server}/items/{id}";
+    let any = Plan::ANY_HTTPS_ORIGIN;
+    b.fetch(load, "GET", url, any, &["server", "id"], &[], "", "", "");
+    let plan = b.finish().expect("valid plan");
+    let sent = |server: &str| {
+        let args = [Value::str(server), Value::str("a b")];
+        declared_request(&plan, "load", &args, |_| None)
+    };
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
+    for (address, server) in table["good"].as_object().unwrap() {
+        let request = sent(address).unwrap();
+        let server = server.as_str().unwrap();
+        assert_eq!(request.url, format!("{server}/items/a%20b"));
+        let origin = server.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+        assert_eq!(request.grants, Some(format!("net.fetch {origin}")));
+    }
+    for address in table["bad"].as_array().unwrap() {
+        assert!(sent(address.as_str().unwrap()).is_err(), "{address}");
+    }
+}

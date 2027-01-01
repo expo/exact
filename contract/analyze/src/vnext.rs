@@ -54,6 +54,15 @@ fn command_capability(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The origin that a URL names, or `https:` for one whose server is an argument, which
+/// `http("https:")` permits.
+fn reached(url: &str) -> Result<String, String> {
+    if url == "https:" || url.starts_with('{') {
+        return Ok("https:".into());
+    }
+    contract_types::normalize_http_origin(url)
+}
+
 /// Verify that when `file` declares an explicit `app Root uses [...]` header,
 /// every HTTP `source` origin, `routes` table, timer `task`/`sequence`, `persist`/
 /// `keep`/`collection` storage use, and capability-bearing host command or module
@@ -78,7 +87,7 @@ pub(crate) fn check_capabilities(
     for cap in &app.capabilities {
         match cap {
             AppCapability::Http(origin, span) => {
-                match contract_types::normalize_http_origin(origin) {
+                match reached(origin) {
                     Ok(norm) => {
                         http_origins.insert(norm);
                     }
@@ -130,9 +139,10 @@ pub(crate) fn check_capabilities(
             let Some(SourceWord::Quoted(url) | SourceWord::Bare(url)) = line.words.first() else {
                 continue;
             };
-            match contract_types::normalize_http_origin(url) {
+            match reached(url) {
                 Ok(norm) => {
-                    if !http_origins.contains(&norm) {
+                    let any = norm.starts_with("https:") && http_origins.contains("https:");
+                    if !any && !http_origins.contains(&norm) {
                         errors.push(AnalyzeError {
                             id: "analyze-undeclared-capability",
                             message: format!(

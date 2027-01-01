@@ -129,3 +129,40 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
         );
     }
 }
+
+#[test]
+fn an_argument_can_name_the_server() {
+    let plan = contract::compile(
+        r#"type Item = { id: string }
+api account:
+  url "{server}/v1"
+  source add(server: string, id: string) -> Item:
+    post "/items/{id}"
+    body json
+component App:
+  mutation added as shape Item
+  action save:
+    send added = account.add("https://one.example", "a")
+  view:
+    button "Save" press=save
+"#,
+    )
+    .unwrap();
+    let row = &plan.fetches[0];
+    assert_eq!(plan.str(row.origin), "https:");
+    let sent = |server: &str| request(&plan, row, &[Value::str(server), Value::str("a b")], None);
+    let table: Json =
+        serde_json::from_str(include_str!("../../../plan/tests/server_addresses.json")).unwrap();
+    for (address, server) in table["good"].as_object().unwrap() {
+        let sent = sent(address).ok().unwrap();
+        let server = server.as_str().unwrap();
+        assert_eq!(sent.url, format!("{server}/v1/items/a%20b"));
+        assert_eq!(sent.body, br#"{"id":"a b"}"#);
+    }
+    for address in table["bad"].as_array().unwrap() {
+        let error = sent(address.as_str().unwrap()).err();
+        let error = error.unwrap_or_else(|| panic!("{address} is sent"));
+        let why = error.message().unwrap_or_default().to_owned();
+        assert!(why.ends_with(&exact_plan::not_a_server("server")), "{why}");
+    }
+}

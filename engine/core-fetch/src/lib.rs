@@ -60,6 +60,7 @@ fn request(
             "",
         ));
     }
+    let server = plan.fetch_server(row);
     let push_arg = |name: &str, url_encode: bool, out: &mut String| -> Option<()> {
         if name == "operation" && plan.fetch_uses_operation(row) {
             out.push_str(exact_plan::OPERATION_MARKER);
@@ -78,6 +79,9 @@ fn request(
                 }
             }
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            value if url_encode && out.is_empty() && server == Some(name) => {
+                out.push_str(exact_plan::server_address(value.as_str()?)?)
+            }
             value if url_encode => encode_into(value.as_str()?, out),
             value => out.push_str(value.as_str()?),
         }
@@ -85,11 +89,11 @@ fn request(
     };
     let url =
         expand(plan.str(row.url), |name, out| push_arg(name, true, out)).ok_or_else(|| {
-            Failure::new(
-                "error",
-                &format!("{source}: an argument its URL names is not text"),
-                "",
-            )
+            let why = match server {
+                Some(name) => format!("{source}: {}", exact_plan::not_a_server(name)),
+                None => format!("{source}: an argument its URL names is not text"),
+            };
+            Failure::new("error", &why, "")
         })?;
     let mut headers = Vec::with_capacity(plan.fetch_parts(row.headers).size_hint().0 + 2);
     for (name, expression) in plan.fetch_parts(row.headers) {

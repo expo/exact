@@ -1,11 +1,12 @@
 // Native fetch and native event dispatch run the engine's recorded journey.
 import {test,expect} from 'bun:test';
-import {readFileSync,mkdtempSync,rmSync,existsSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync,existsSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {documentFor} from './routes-publication.mjs';
+import {publishedPage} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
 async function until(read,want){for(let i=0;i<100;i++){if(await read()===want)return;await Bun.sleep(10)}expect(await read()).toBe(want)}
 import {seeds,seed} from './sources-seeds.mjs';
@@ -477,6 +478,72 @@ test('a bad read leaves the page interactive and a corrected argument starts one
       await Promise.all([page.waitForResponse(url), page.getByTestId('correct').click()]);
       expect(sent, name).toEqual([url]);
       await page.close();
+    }
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);
+
+test('a request goes to the server that its argument names, or nowhere', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-servers-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.servers","name":"Servers"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `type Item = { id: string }
+api account:
+  url "{server}/v1"
+  source read(server: string, id: string) -> Item:
+    get "/items/{id}"
+  source add(server: string, id: string) -> Item:
+    post "/items"
+    body json
+
+component App:
+  state server = ""
+  state asked = ""
+  resource item = account.read(asked, "a b") when asked != "" as shape Item else empty(id="none")
+  mutation added as shape Item
+  action edit(value: string):
+    server = value
+  action read:
+    asked = server + ""
+  action save:
+    send added = account.add(server, "new")
+  view:
+    column:
+      textarea value=server input=edit testId="server" aria-label="Server"
+      button "Read" press=read testId="read"
+      button "Save" press=save testId="save"
+      text (match failure(item) { case some(f) => f.message, case none => item.id }) testId="item"
+      text (match failure(added) { case some(f) => f.message, case none => match added { case some(i) => i.id, case none => "" } }) testId="added"
+`);
+    browser = await suiteBrowser();
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [];
+    await page.route(url => url.host !== 'app.test', route => {
+      const request = route.request(), headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'};
+      if (request.method() === 'OPTIONS') return route.fulfill({headers});
+      sent.push([request.method(), request.url(), request.postData()]);
+      return route.fulfill({headers, json: {id: request.url()}});
+    });
+    const text = id => page.getByTestId(id).textContent();
+    const {good, bad} = JSON.parse(readFileSync(resolve(root, 'plan/tests/server_addresses.json')));
+    const why = ': `server` is not the address of a server, such as https://example.com';
+    for (const [address, server] of [...Object.entries(good), ...bad.map(address => [address])]) {
+      sent.length = 0;
+      await page.getByTestId('server').fill(address);
+      await page.getByTestId('save').click();
+      if (address) await page.getByTestId('read').click();
+      if (server) {
+        const at = new URL(server).href.replace(/\/$/, '') + '/v1/items';
+        await until(() => text('item'), at + '/a%20b');
+        await until(() => text('added'), at);
+        expect(sent.toSorted()).toEqual([['GET', at + '/a%20b', null], ['POST', at, '{"id":"new"}']]);
+      } else {
+        if (address) await until(async () => (await text('item')).endsWith(why), true);
+        await until(async () => (await text('added')).endsWith(why), true);
+        expect(sent, address).toEqual([]);
+      }
     }
   } finally {
     await browser?.close();

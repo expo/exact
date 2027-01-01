@@ -453,7 +453,8 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 
 /// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
 /// request depends on such a source, on a package operation, or on the window or the clock of the
-/// reader. A guard cannot read such a resource: its resources take no argument.
+/// reader. The browser also asks a source whose server is an argument, since a visitor could
+/// choose an address that only this server can reach. A guard cannot read such a resource: its resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
@@ -463,7 +464,9 @@ fn needs_browser(
     if private(resource) {
         return true;
     }
-    if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
+    if (plan.fetch_named(plan.str(resource.source)))
+        .is_some_and(|f| plan.answers_picture(f) || plan.fetch_server(f).is_some())
+    {
         return true;
     }
     let codes = if plan.module_named(plan.str(resource.source)).is_some() {

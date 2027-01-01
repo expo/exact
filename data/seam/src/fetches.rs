@@ -38,7 +38,7 @@ pub fn decode_reply_of(
         Outcome::Response(Response { status, body, .. }) => {
             return Err(DataError::Failed(
                 FailureCode::Error,
-                format!("{source}: HTTP {status} from {}", plan.str(row.origin)),
+                format!("{source}: HTTP {status} from {}", plan.fetch_place(row)),
                 declared::http_refusal(plan, row, &body),
             ))
         }
@@ -81,18 +81,38 @@ pub fn request_of(
         ));
     }
     let names: Vec<&str> = plan.fetch_parts(row.params).map(|(n, _)| n).collect();
+    let mut server = plan.fetch_server(row);
     let url = template::expand(plan.str(row.url), |part| match part {
-        Part::Param(name) => template::argument(&names, args, name).map(|t| template::encode(&t)),
+        Part::Param(name) => {
+            let text = template::argument(&names, args, name)?;
+            // The first part of the template is the server.
+            match server.take() {
+                Some(_) => exact_plan::server_address(&text).map(str::to_owned),
+                None => Some(template::encode(&text)),
+            }
+        }
         Part::Secret(_) => None,
     })
-    .ok_or_else(|| {
-        DataError::BadArguments(format!("{source}: an argument its URL names is not text"))
+    .ok_or_else(|| match plan.fetch_server(row) {
+        Some(name) => failed(
+            FailureCode::Error,
+            format!("{source}: {}", exact_plan::not_a_server(name)),
+        ),
+        None => DataError::BadArguments(format!("{source}: an argument its URL names is not text")),
     })?;
     let mut request = Request::get(&url);
     request.method = plan.str(row.method).to_string();
     // Its own origin is its scope: a redirect elsewhere is refused as
     // for any request (D3).
-    request.grants = Some(format!("net.fetch {}", plan.str(row.origin)));
+    let origin = match plan.fetch_server(row) {
+        Some(_) => {
+            let host = "https://".len();
+            let end = url[host..].find('/').map_or(url.len(), |at| host + at);
+            &url[..end]
+        }
+        None => plan.str(row.origin),
+    };
+    request.grants = Some(format!("net.fetch {origin}"));
     for (name, value) in plan.fetch_parts(row.headers) {
         let mut absent = None;
         let filled = template::expand(value, |part| match part {

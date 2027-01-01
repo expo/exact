@@ -456,10 +456,12 @@ pub(crate) fn script(
     }
     js.push(';');
     let handlers = !plan.mutation_failures.is_empty();
-    let preparation_failures = (handlers || sources::queued(plan))
-        && plan.fetches.iter().any(|f| {
-            !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
-        });
+    let prepares = handlers || sources::queued(plan);
+    let preparation_failures = plan.fetches.iter().any(|f| {
+        plan.fetch_server(f).is_some()
+            || prepares
+                && (!f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN)
+    });
     if crate::resource::sources::extended(plan) {
         let mut helpers = crate::resource::sources::helpers(plan);
         if preparation_failures {

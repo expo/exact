@@ -283,6 +283,19 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
     assert!(page.html.contains(">40.5 3<"), "{page:?}");
 }
 
+/// A visitor must not choose the address that the server asks.
+#[test]
+fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
+    let source = edit(&[
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(page.left_out, BTreeSet::from(["shelf".to_owned()]));
+}
+
 #[test]
 fn a_list_whose_next_page_depends_on_a_read_of_the_browser_stays_there() {
     let source = edit(&[

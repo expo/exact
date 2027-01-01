@@ -1,0 +1,34 @@
+{
+  "good": {
+    "https://one.example": "https://one.example",
+    "https://one.example/": "https://one.example",
+    "https://Two.example:8443/base/v1.0/": "https://Two.example:8443/base/v1.0",
+    "https://[2001:db8::1]:444/a%20b": "https://[2001:db8::1]:444/a%20b",
+    "https://192.0.2.7/~me": "https://192.0.2.7/~me"
+  },
+  "bad": [
+    "",
+    "one.example",
+    "http://one.example",
+    "HTTPS://one.example",
+    "ftp://one.example",
+    "https://",
+    "https:///path",
+    "https://me:pw@one.example",
+    "https://one.example?x=1",
+    "https://one.example#x",
+    "https://one.example//a",
+    "https://one.example/a/../b",
+    "https://one.example/./a",
+    "https://one.example\\a",
+    "https://one .example",
+    "https://one.example/a b",
+    "https://one.example/ä",
+    "https://one.example:port",
+    "https://one.example:70000",
+    "https://one.example:",
+    "https://[2001:db8::1",
+    " https://one.example",
+    "https://one.example\n"
+  ]
+}

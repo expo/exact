@@ -256,7 +256,22 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    let destination = if socket && !serving {
+                    let server = url
+                        .strip_prefix('{')
+                        .and_then(|rest| rest.split_once('}'))
+                        .filter(|_| !socket && !serving && decl.profile == SourceProfile::Shape);
+                    let destination = if let Some((server, path)) = server {
+                        match param(server) {
+                            Some(i) if params[i] != Ty::String => Err(format!(
+                                "`{server}` is a `{}`. Declare it as a `string` that holds the address of a server",
+                                params[i]
+                            )),
+                            _ if !path.starts_with('/') => Err(format!(
+                                "Write the path right after `{{{server}}}`, as in `{{{server}}}/items`"
+                            )),
+                            _ => Ok(exact_plan::Plan::ANY_HTTPS_ORIGIN.to_owned()),
+                        }
+                    } else if socket && !serving {
                         // Both transports use the same authority syntax and default ports.
                         let http = url.to_ascii_lowercase().replacen("ws", "http", 1);
                         origin(&http).map(|o| o.replacen("http", "ws", 1))
