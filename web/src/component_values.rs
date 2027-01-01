@@ -1,11 +1,10 @@
-//! Keeps the values of one use of a shared component apart from those of another
-//! (LLP 1172.007.000 D5).
+//! Pairs each call's value props with its action props (LLP 1172.007.000 D5).
 //!
 //! The plan has one body for a shared component, so the graph has one vertex for a prop that
-//! many uses fill. The body is closed (LLP 1243.002 D1): it names no state or action outside it,
-//! so a value that enters through a prop leaves through the action props of the same use alone.
-//! The state of a body belongs to one use too, so this also holds for a value that waits in a
-//! slot of the body between two events.
+//! many calls fill. A closed body names no outside state or action (LLP 1243.002 D1).
+//! A value that enters through a prop can return through the action props of that call alone,
+//! even if a local slot holds it between events. A value that originates inside the body,
+//! such as input from a password field, can reach the caller through any use.
 use super::Graph;
 use crate::plan::Plan;
 use std::collections::{HashMap, HashSet};

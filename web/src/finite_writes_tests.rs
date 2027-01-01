@@ -148,6 +148,45 @@ component Press
 }
 
 #[test]
+fn only_the_callback_forwarded_a_quotient_gets_a_finite_check() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state count = 2
+  state saved = 0
+  action computed(quotient: number):
+    saved = quotient
+  action literal(constant: number):
+    saved = constant
+  action next:
+    count = count + 1
+  view:
+    column:
+      Pair(divisor=count, first=computed, second=literal)
+      Pair(divisor=count + 1, first=computed, second=literal)
+      button "Next" press=next
+      text saved.toString()
+
+component Pair(divisor: number, first: action(number), second: action(number)):
+  view:
+    column:
+      Press(value=1 / divisor, hit=first)
+      Press(value=7, hit=second)
+
+component Press(value: number, hit: action(number)):
+  action submit:
+    hit(value)
+  view:
+    button "Go" press=submit
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(r#""quotient")"#));
+    assert!(!html.contains(r#""constant")"#));
+}
+
+#[test]
 fn cached_derives_check_only_possible_numbers() {
     let (_dir, mut request) = crate::regressions_tests::fixture(
         r#"type Label = { title: string, count: number }
