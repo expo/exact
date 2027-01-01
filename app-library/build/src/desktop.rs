@@ -245,6 +245,13 @@ pub fn build_shared(
     let mut dependencies = std::collections::BTreeSet::new();
     let mut blood = None;
     let windows = target.contains("windows-msvc");
+    // Kotlin/Native supplies the MinGW linker and C runtime on Windows.
+    let mingw = windows && langs.contains(&Language::Kotlin);
+    let runtime_target = if mingw {
+        "x86_64-pc-windows-gnu"
+    } else {
+        target
+    };
     let many_kotlin = langs
         .iter()
         .filter(|&&lang| lang == Language::Kotlin)
@@ -257,7 +264,14 @@ pub fn build_shared(
             continue;
         }
         let grouped = many_rust && *lang == Language::Rust;
-        let built = pkg.for_source(source, |library| {
+        let provider = match lang {
+            Language::Rust | Language::C => Package {
+                target: runtime_target,
+                ..pkg
+            },
+            _ => Package { ..pkg },
+        };
+        let built = provider.for_source(source, |library| {
             if grouped && windows {
                 let prep = library.prepare_rust(release, symbol)?;
                 let mut cargo = library.cargo_command(&prep, "rustc", release);
@@ -304,7 +318,14 @@ pub fn build_shared(
     if !rust_crates.is_empty() {
         archives.push((
             Language::Rust,
-            rust_archive(root, work, target, &rust_crates, dependencies, release)?,
+            rust_archive(
+                root,
+                work,
+                runtime_target,
+                &rust_crates,
+                dependencies,
+                release,
+            )?,
         ));
     }
     if let Some(source) = blood {
@@ -315,7 +336,10 @@ pub fn build_shared(
         return Ok(files);
     }
 
-    if target.contains("windows-msvc") && langs.contains(&Language::Kotlin) {
+    if mingw {
+        if langs.contains(&Language::Rust) {
+            link_flags.push("-lntdll".into());
+        }
         let tools = crate::kotlin_native::find_kotlin_native_tools(env)?;
         let objects: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
         crate::kotlin_native_desktop::link_desktop_kn_cdylib(

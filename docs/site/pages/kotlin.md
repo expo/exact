@@ -2,7 +2,7 @@
 
 Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows. A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
+Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin/Native uses MinGW. To combine Kotlin with Rust there, install the matching Rust target with `rustup target add x86_64-pc-windows-gnu` in the Exact checkout. Kotlin cannot be in one Windows app with Swift or Blood. Each source or direct function belongs to one file.
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 

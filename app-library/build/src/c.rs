@@ -74,6 +74,13 @@ pub(crate) fn c_compiler(
         ar.arg("ar");
         return Ok((cc, Some(ar)));
     }
+    if target.ends_with("windows-gnu") {
+        let tools = crate::kotlin_native::find_kotlin_native_tools(env)?;
+        let mut cc = crate::kotlin_native_desktop::desktop_kn_cc(target, &tools, env)?;
+        let ar = Command::new(Path::new(cc.get_program()).with_file_name("ar.exe"));
+        cc.args(["-std=c11", "-ffunction-sections", "-fdata-sections"]);
+        return Ok((cc, Some(ar)));
+    }
     let lower = target.replace('-', "_");
     let mut cc = Command::new(find_unix_cc(target, env));
     cc.args([
@@ -425,13 +432,13 @@ impl Package<'_> {
             let dep = obj_dir.join(format!("u{idx}.d"));
             let (mut cc, _) = c_compiler(self.target, self.env, &out_dir)?;
             cc.arg("-I")
-                .arg(&types_dir)
+                .arg(msvc_path(&types_dir))
                 .arg("-I")
-                .arg(&abi_include)
+                .arg(msvc_path(&abi_include))
                 .arg("-I")
-                .arg(&c_include);
+                .arg(msvc_path(&c_include));
             for inc in &cfg.includes {
-                cc.arg("-I").arg(inc);
+                cc.arg("-I").arg(msvc_path(inc));
             }
             for flag in &cfg.flags {
                 cc.arg(flag);
@@ -448,7 +455,7 @@ impl Package<'_> {
             cc.args(["-MMD", "-MF"])
                 .arg(&dep)
                 .arg("-c")
-                .arg(unit)
+                .arg(msvc_path(unit))
                 .arg("-o")
                 .arg(&obj);
             run(cc, "compile app.c")?;
