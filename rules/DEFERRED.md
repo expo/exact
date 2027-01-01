@@ -270,10 +270,12 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
-  waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
+  waiver of 2026-12-23 lets 1 to 256 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -523,6 +525,8 @@ than the beta still needs that reason answered.
   with one window, including HTTP sends from reply handlers. Other hosts refuse it.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner also released Spotlight routes and local reminders with
+  `tapUrl` for macOS apps with a local collection under the same waiver.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
   children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
@@ -539,7 +543,8 @@ than the beta still needs that reason answered.
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
   stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
-  (LLP 1271.002 D9).
+  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app
+  (LLP 1271.005 D17).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

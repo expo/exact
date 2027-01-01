@@ -360,8 +360,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like =
-                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like = crate::carried::draws_text(kind)
+                || (cfg!(exact_native) && kind == Kind::Button)
+                || typeset::underlines_inside(kind, style);
             #[cfg(exact_platform_paint)]
             helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
@@ -1031,6 +1032,20 @@ impl<const SELECT: u32> Sites<SELECT> {
             let extend = crate::carried::image_edges(row).map_err(fault)?;
             if extend != 0 {
                 side(sides, exact_scene::BoxEdges::new(node, extend));
+            }
+        }
+        // The Apple image companion supplies the image later. Its font belongs
+        // to the core snapshot that the bar and the button both read.
+        #[cfg(not(exact_canvas_images))]
+        if SELECT & exact_core_plan::IMAGES != 0 && site.node_type == NodeType::Image as u8 {
+            if let Some(layout) = row.layout.filter(|l| l.text.font()) {
+                if row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"))
+                {
+                    side(sides, Font::new(node, layout.text.size(layout.font_size)));
+                }
             }
         }
         #[cfg(exact_canvas_images)]

@@ -30,6 +30,7 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
         } else if own.phone || saves {
@@ -241,6 +242,10 @@ extension FocusGroup {
                 self.uniform,
                 out,
             );
+        }
+        if self.tier2_text && !self.appearance {
+            // GlyphInks can link without the fallback from Style.swift.
+            out.push_str("@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? { nil }\n");
         }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);
@@ -579,7 +584,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.images && self.row_recycle && self.image_companion => [include_str!("../../../swift/ImageLookahead.swift")];
             self.images && self.appearance => ["@MainActor @inline(__always) func notifyScrollRebalanceImages(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n"];
             self.images && !self.grouped_rows => ["@inline(__always) func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }\n"];
-            self.images && self.button => [
+            self.button_symbols => [
                 include_str!("../../../image-pipeline/ButtonSymbol.swift"),
                 "@MainActor @inline(__always) func buttonSymbolIdentityHook(_ view: SessionView, _ button: SceneButton) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }\n\
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
@@ -588,7 +593,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_modes => [include_str!("../../../image-pipeline/SymbolModes.swift")];
             self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
-            self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
+            self.symbol_replace && self.button_symbols => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
