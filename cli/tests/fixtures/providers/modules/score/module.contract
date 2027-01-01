@@ -1,0 +1,2 @@
+module:
+  read points(n: number) -> number
