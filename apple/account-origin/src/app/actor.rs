@@ -13,7 +13,7 @@ use std::net::{IpAddr, ToSocketAddrs};
 #[derive(Default)]
 struct Transport {
     caller: Option<(Weak<Inbox>, DoorCapability)>,
-    actor: Weak<()>,
+    actor: Option<Weak<()>>,
     reader: Option<Weak<()>>,
     calls: Weak<HttpCalls<()>>,
 }
@@ -58,10 +58,13 @@ impl HttpTransport for Transport {
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let stopped = || CarrierError::Transport("Account request cancelled".into());
         let (inbox, capability) = self.caller.as_ref().ok_or_else(stopped)?;
-        // A buffered hop ends on either actor reset or its own deadline.
         let _hop;
-        let owner = if req.streaming {
-            self.reader.as_ref().unwrap_or(&self.actor).clone()
+        let owner = if let Some(actor) = &self.actor {
+            if req.streaming {
+                self.reader.as_ref().unwrap_or(actor).clone()
+            } else {
+                actor.clone()
+            }
         } else {
             let token = Arc::new(());
             let owner = Arc::downgrade(&token);
@@ -132,6 +135,30 @@ pub(super) fn install(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String>
 struct Requests {
     actor: Arc<()>,
     calls: Vec<Weak<HttpCalls<()>>>,
+}
+
+impl Requests {
+    fn owner(&mut self, timed: bool, calls: &Arc<HttpCalls<()>>) -> Option<Weak<()>> {
+        if !timed {
+            return Some(Arc::downgrade(&self.actor));
+        }
+        self.calls.retain(|calls| calls.strong_count() > 0);
+        self.calls.push(Arc::downgrade(calls));
+        None
+    }
+}
+
+#[test]
+fn ordinary_requests_share_the_actor_without_deadline_registrations() {
+    let mut requests = Requests::default();
+    let calls = Arc::new(HttpCalls::default());
+    let actor = Arc::downgrade(&requests.actor);
+    for _ in 0..8 {
+        assert!(requests.owner(false, &calls).unwrap().ptr_eq(&actor));
+    }
+    assert_eq!(requests.calls.capacity(), 0);
+    assert!(requests.owner(true, &calls).is_none());
+    assert_eq!(requests.calls.len(), 1);
 }
 
 impl Drop for Requests {
@@ -297,11 +324,9 @@ impl Actor {
             });
             let owner = Arc::new(HttpCalls::default());
             owner.issue(0, ());
-            self.requests.calls.retain(|calls| calls.strong_count() > 0);
-            self.requests.calls.push(Arc::downgrade(&owner));
             let transport = Transport {
                 caller: self.caller.clone(),
-                actor: Arc::downgrade(&self.requests.actor),
+                actor: self.requests.owner(fetch.has_deadline(), &owner),
                 reader,
                 calls: Arc::downgrade(&owner),
             };
@@ -309,7 +334,18 @@ impl Actor {
             let issued = instance.clone();
             if std::thread::Builder::new()
                 .spawn(move || {
+                    let wake = transport
+                        .caller
+                        .as_ref()
+                        .filter(|_| fetch.has_deadline())
+                        .map(|(inbox, _)| inbox.clone());
                     fetch.dispatch(Arc::new(transport), owner, |reply| {
+                        // The actor can catch a timeout without finishing its call.
+                        if reply.timed_out() {
+                            if let Some(queue) = wake.as_ref().and_then(Weak::upgrade) {
+                                queue.wake();
+                            }
+                        }
                         if let Some(sender) = sender.upgrade() {
                             let _ = sender.send(Work::Fetched(reply, issued.clone()));
                         }

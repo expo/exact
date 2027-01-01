@@ -45,13 +45,29 @@ enum Event {
 
 /// The numbers name the promise that the reply settles.
 pub struct FetchReply(ActorInstance, usize, Event);
-pub struct Fetch(ActorInstance, usize, SendRequest);
+
+impl FetchReply {
+    pub fn timed_out(&self) -> bool {
+        matches!(self.2, Event::Timeout(_))
+    }
+}
+
+struct Slot {
+    number: u8,
+    timed: bool,
+}
+
+pub struct Fetch(ActorInstance, Slot, SendRequest);
 
 impl Fetch {
+    pub fn has_deadline(&self) -> bool {
+        self.1.timed
+    }
+
     pub fn send(self, transport: Arc<dyn HttpTransport>) -> FetchReply {
         let mut reply = None;
         (self.2)(transport, None, &mut |event| reply = Some(event));
-        FetchReply(self.0, self.1, reply.unwrap())
+        FetchReply(self.0, self.1.number.into(), reply.unwrap())
     }
 
     /// Keep the transport on this thread. Only an explicit pull may start a body read.
@@ -62,7 +78,7 @@ impl Fetch {
         mut post: impl FnMut(FetchReply),
     ) {
         (self.2)(transport, Some(owner), &mut |event| {
-            post(FetchReply(self.0.clone(), self.1, event))
+            post(FetchReply(self.0.clone(), self.1.number.into(), event))
         });
     }
 }
@@ -154,7 +170,7 @@ pub(super) struct Exchanges {
     out: BTreeMap<usize, Option<Arc<Progress>>>,
     // DNS can outlive a rejected promise. Count its worker until it exits.
     retiring: Vec<Weak<()>>,
-    requests: VecDeque<(usize, SendRequest)>,
+    requests: VecDeque<(Slot, SendRequest)>,
     readers: BTreeMap<u64, Reader>,
     next_id: u64,
 }
@@ -433,7 +449,11 @@ impl CapabilityResolver for Resolver {
                         };
                         serve(response, owner, post);
                     });
-                    exchanges.requests.push_back((number, send));
+                    let slot = Slot {
+                        number: number.try_into().unwrap(),
+                        timed: deadline.is_some(),
+                    };
+                    exchanges.requests.push_back((slot, send));
                     Ok(promise)
                 }),
             )
@@ -495,8 +515,8 @@ impl IbexActorRuntime {
     /// The oldest request that the host has not sent yet.
     pub fn take_fetch(&self) -> Option<Fetch> {
         let http = self.realm.as_ref()?.http.as_ref()?;
-        let (number, send) = http.lock().unwrap().requests.pop_front()?;
-        Some(Fetch(self.instance(), number, send))
+        let (slot, send) = http.lock().unwrap().requests.pop_front()?;
+        Some(Fetch(self.instance(), slot, send))
     }
 
     pub fn complete_fetch(&mut self, reply: FetchReply) {
