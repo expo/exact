@@ -76,6 +76,11 @@ pub enum FieldAction {
     /// A person pulled a scroller from its top, or asked for the same with a key.
     #[cfg(feature = "pull-input")]
     Refresh,
+    /// A popover opened or closed.
+    #[cfg(feature = "popover-input")]
+    Popover {
+        open: bool,
+    },
 }
 
 /// The part of a paragraph that is selected. An empty one has no text and no lines.
@@ -172,6 +177,30 @@ pub struct MenuRequest {
     pub buttons: u8,
     /// The focused element, for a key.
     pub focus: Option<Node>,
+}
+
+/// Where an authored test asks for a context menu.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MenuAt {
+    /// A secondary click in the middle of the element.
+    Middle,
+    /// A secondary click at a point of its border box.
+    Point([f64; 2]),
+    /// The menu key, after the focus moves to the element.
+    Keyboard,
+}
+
+/// How far an authored test scrolls to an element.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum RevealTo {
+    /// Just into view.
+    Nearest,
+    Middle,
+    /// To the element in it that a key goes to: to the middle if nothing of that shows, otherwise
+    /// just into view.
+    Key,
 }
 
 /// The mouse as it comes over an element or leaves it.
