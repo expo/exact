@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone)]
 pub(in crate::inline) struct Provided {
     pub(in crate::inline) name: String,
@@ -37,42 +40,45 @@ impl Provided {
 }
 
 /// Providers bypass view placement. Share repeated reads before substitution,
-/// including a derive that gives an injected record a local name.
+/// including a derive that gives an injected record a local name. An expression
+/// past the placement budgets, such as a large static table, stays as written.
 pub(super) fn place(
+    bindings: &[Binding],
+    origin: Origin,
     c: &Component,
     subst: &mut Subst<'_, Expr>,
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
-) -> Result<Vec<Provided>, SyntaxError> {
+) -> Vec<Provided> {
     let inputs = std::cell::OnceCell::new();
-    c.provides
-        .iter()
-        .map(|b| {
-            if !matches!(&b.expr, Expr::Call(n, ..) if ctx.records.contains(n))
-                && !matches!(&b.expr, Expr::RecordUpdate { .. })
-            {
-                return Ok(Provided::new(b, subst, Origin::View));
-            }
-            let names = inputs.get_or_init(|| {
-                let mut names = shared.clone();
-                for d in &c.derives {
-                    if let Some(e) = subst.map().get(&d.name) {
-                        if computed(e) && shared_reads::shareable(e, ctx) {
-                            names.insert(d.name.clone());
-                        }
+    let place = |b: &Binding| {
+        if !matches!(&b.expr, Expr::Call(n, ..) if ctx.records.contains(n))
+            && !matches!(&b.expr, Expr::RecordUpdate { .. })
+        {
+            return Provided::new(b, subst, origin);
+        }
+        let names = inputs.get_or_init(|| {
+            let mut names = shared.clone();
+            for d in &c.derives {
+                if let Some(e) = subst.map().get(&d.name) {
+                    if computed(e) && shared_reads::shareable(e, ctx) {
+                        names.insert(d.name.clone());
                     }
                 }
-                names
-            });
-            let expr = derives::share_props(&b.expr, names, &c.name)?;
-            Ok(Provided {
-                name: b.name.clone(),
-                value: subst_expr(&expr, subst),
-                origin: Origin::View,
-                request: status::request(subst, &b.expr),
-            })
-        })
-        .collect()
+            }
+            names
+        });
+        let Ok(expr) = derives::share_props(&b.expr, names, &c.name) else {
+            return Provided::new(b, subst, origin);
+        };
+        Provided {
+            name: b.name.clone(),
+            value: subst_expr(&expr, subst),
+            origin,
+            request: status::request(subst, &b.expr),
+        }
+    };
+    bindings.iter().map(place).collect()
 }
 
 pub(in crate::inline) fn root_providers(
