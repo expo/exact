@@ -56,6 +56,26 @@ pub(super) fn with_countdown(app: &Path, module: &Path) -> impl Fn(u32) {
 }
 
 #[cfg(target_os = "macos")]
+fn serve_until(server: &mut DevServer, inputs: &mut InputWatch, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        server.collect_ios(inputs);
+        server.advance_ios(true);
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn applied(runner: &mut IosRunner, revision: &str) -> bool {
+    runner.report_live().is_some_and(|report| {
+        assert_eq!(report.applied.as_deref(), Some(revision));
+        assert_eq!(report.refused, None);
+        true
+    })
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "requires a disposable EXACT_SIM, EXACT_DEV_EMIT_IOS=on-demand and a free loopback EXACT_IOS_LIVE_SERVER origin"]
 fn a_linked_host_without_routes_follows_an_external_launch() {
@@ -109,26 +129,11 @@ private final class Label: LocalMeter_MeterLabel {
     runner.stamp_and_launch(host).unwrap();
     let id = ios::bundle_id(dir, &runner.preflight(io::sink()).unwrap()).unwrap();
     let mut inputs = InputWatch::new(dir);
-    let mut applies = |runner: &mut IosRunner, server: &mut DevServer, revision: &str| {
-        let start = Instant::now();
-        loop {
-            if let Some(report) = runner.report_live() {
-                assert_eq!(report.applied.as_deref(), Some(revision));
-                assert_eq!(report.refused, None);
-                break;
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(60),
-                "waiting for {revision}"
-            );
-            server.collect_ios(&mut inputs);
-            server.advance_ios(true);
-            thread::sleep(Duration::from_millis(50));
-        }
-    };
     let first = server.rebuild();
     assert!(first.passed, "{}", first.summary);
-    applies(&mut runner, &mut server, &first.revision);
+    serve_until(&mut server, &mut inputs, || {
+        applied(&mut runner, &first.revision)
+    });
 
     runner.toggle_logs().unwrap();
     let logs = runner.log_child.as_ref().unwrap().id();
@@ -136,6 +141,11 @@ private final class Label: LocalMeter_MeterLabel {
     write("app.contract", &source.replace("first", "second"));
     let second = server.rebuild();
     assert!(second.passed, "{}", second.summary);
+    let version = format!("{origin}/__exact_dev/ios/version");
+    serve_until(&mut server, &mut inputs, || {
+        exact_apple_tool::run_in(dir, "curl", &["-s".into(), version.clone()]).unwrap()
+            == second.revision
+    });
     let launched =
         exact_apple_tool::simulator::simctl(&["launch", "--terminate-running-process", &sim, &id])
             .unwrap();
@@ -153,7 +163,9 @@ private final class Label: LocalMeter_MeterLabel {
     let pid = runner.launched_pid.unwrap();
     assert!(launched.trim().ends_with(&format!(" {pid}")), "{launched}");
     assert_ne!(runner.log_child.as_ref().unwrap().id(), logs);
-    applies(&mut runner, &mut server, &second.revision);
+    serve_until(&mut server, &mut inputs, || {
+        applied(&mut runner, &second.revision)
+    });
     runner.stop_logs();
     exact_apple_tool::simulator::simctl(&["uninstall", &sim, &id]).unwrap();
 }
