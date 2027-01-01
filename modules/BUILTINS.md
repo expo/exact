@@ -148,7 +148,7 @@ together. See [how to keep a date selected when the week moves](../docs/site/pag
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
-| `accessibilityTextSize` | `bool` | iOS | `false` |
+| `accessibilityTextSize` | `bool` | iOS, Android | `false` |
 | `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
@@ -529,6 +529,10 @@ A missing metadata file (HTTP 404) counts as no change. A failed check
 leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
+
+On a standalone Mac app with `delivery.json`, call [`relaunch()`](../toolchain/guides/app.md#sign-a-mac-update)
+when `staged` is true. The app can cancel the quit. If it approves, the
+installed app opens the selected release and restores its windows.
 
 Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
