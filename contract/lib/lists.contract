@@ -26,15 +26,30 @@ component RestoringList(name: string, keys: string[2000], shown: bool, height: n
   action hide:
     if saved != reset:
       anchor = none
+      saved = reset
+    elif match anchor {
+      case some(k) => keys.includes(k),
+      case none => false
+    }:
+      previous = keys
     pending = true
     placing = false
   task save when !shown key=reset:
     change(hide)
 
-  derive target = !pending || saved != reset ? none : match anchor {
+  derive target = !shown || !pending || saved != reset ? none : match anchor {
     case none => none,
     case some(k) => keys.includes(k) ? anchor : neighbor(previous, previous.indexOf(k), `|${keys.map(key => token(key)).join("|")}|`)
   }
+  action resume:
+    if saved != reset || (pending && target == none):
+      saved = reset
+      anchor = none
+      pending = false
+      placing = false
+  task restore when shown key=reset:
+    change(resume)
+
   derive pinned = match (placing ? anchor : target) {
     case some(k) => [k],
     case none => []
@@ -46,11 +61,8 @@ component RestoringList(name: string, keys: string[2000], shown: bool, height: n
   action measured(item: string, size: number):
     if pending && shown && size > 0:
       let goal = target
-      if goal == none:
-        pending = false
-        anchor = none
-      elif goal == some(item):
-        let depth = anchor == goal && within < size ? within : 0
+      if goal == some(item):
+        let depth = anchor == goal && within >= 0 && within < size ? within : 0
         previous = keys
         anchor = goal
         within = depth
