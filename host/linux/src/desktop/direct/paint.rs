@@ -193,32 +193,42 @@ impl Model {
                 (0, 0, false)
             }
         };
-        let r = field_box(c, r);
         ctx.save().map_err(|e| e.to_string())?;
+        // A large hint reaches into the padding.
         path(ctx, r);
         ctx.clip();
+        let r = field_box(c, r);
         let place = |layout: &pango::Layout| {
             let (_, logical) = layout.pixel_extents();
             let y = r.y + (r.h - logical.height()).div_euclid(2) - logical.y();
             (y, logical)
         };
+        let (y, logical) = place(&layout);
         let hint = c.meta.placeholder.as_deref().filter(|h| !h.is_empty());
         if let Some(hint) = hint.filter(|_| layout.text().is_empty()) {
+            let baseline = layout.baseline();
             let layout = layout.copy();
             layout.set_ellipsize(pango::EllipsizeMode::End);
             layout.set_width(r.w.saturating_mul(pango::SCALE));
-            let pair = c.meta.preferences.as_ref();
-            let tint = pair.and_then(|p| p.placeholder_colour);
+            let prefs = c.meta.preferences.as_ref();
+            let tint = prefs.and_then(|p| p.placeholder_colour);
+            let size = prefs.and_then(|p| p.placeholder_size).unwrap_or(0);
             // An attribute would win over the color set for this text.
             let attrs = text::attrs(c);
             let ink = tint.map_or(crate::frame::faded(ink, 128), |p| c.palette.pick(p));
-            text::Run::opening(0, ink).apply(&attrs, 0);
+            text::Run::opening(size.into(), ink).apply(&attrs, 0);
             layout.set_attributes(Some(&attrs));
             layout.set_text(hint);
-            ctx.move_to(r.x.into(), place(&layout).0.into());
+            // Letters of another size stand on the baseline of the text.
+            let top = match size {
+                0 => place(&layout).0,
+                _ => y + (baseline - layout.baseline()).div_euclid(pango::SCALE),
+            };
+            ctx.move_to(r.x.into(), top.into());
             show_layout(ctx, &layout);
         }
-        let (y, logical) = place(&layout);
+        path(ctx, r);
+        ctx.clip();
         let mut x = r.x;
         if let Some(e) = editor {
             let at = layout.cursor_pos(cursor as i32).0.x() / pango::SCALE;

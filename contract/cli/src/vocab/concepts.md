@@ -1858,7 +1858,8 @@ Without a colour, the platform chooses one.
 
 On the web, size the hint independently with `font-size=16`, a length token
 with one value across modes and platforms, or a choice such as `font-size=(compact ? 14 : 16)`.
-Omit the size on other hosts to use the field's font.
+On iOS, macOS and Linux, and on a single-line Android input, write a whole number from 1 to 127.
+Omit the size to use the field's font. Windows and the terminal refuse it.
 
 ```contract
 style Field

@@ -1,4 +1,5 @@
-//! Keep the hint below the native caret and outside the document.
+//! The hint of a field: its colour and size in an entry, and its drawing in a text area, below the
+//! native caret and outside the document.
 use super::*;
 
 glib::wrapper! {
@@ -16,6 +17,7 @@ struct AreaData {
 struct Hint {
     text: String,
     ink: Option<u32>,
+    size: Option<u8>,
     edit: std::rc::Weak<FieldEdit>,
     layout: Option<(u32, pango::Layout)>,
 }
@@ -57,6 +59,11 @@ impl TextViewImpl for AreaData {
             let layout = view.create_pango_layout(Some(&hint.text));
             layout.set_wrap(pango::WrapMode::WordChar);
             layout.set_ellipsize(pango::EllipsizeMode::End);
+            if let Some(size) = hint.size {
+                let attrs = pango::AttrList::new();
+                attrs.insert(pixels(size));
+                layout.set_attributes(Some(&attrs));
+            }
             (serial, layout)
         });
         if *version != serial {
@@ -106,13 +113,9 @@ pub(super) fn apply(view: &TextView, c: &Control, edit: &Rc<FieldEdit>) {
         }
         return;
     };
-    let ink = c
-        .meta
-        .preferences
-        .as_ref()
-        .and_then(|p| p.placeholder_colour)
-        .map(|v| c.palette.pick(v));
-    if let Some(old) = hint.borrow_mut().as_mut().filter(|old| old.text == text) {
+    let (ink, size) = look(c);
+    let same = |old: &&mut Hint| old.text == text && old.size == size;
+    if let Some(old) = hint.borrow_mut().as_mut().filter(same) {
         if old.ink != ink {
             old.ink = ink;
             view.queue_draw();
@@ -122,9 +125,131 @@ pub(super) fn apply(view: &TextView, c: &Control, edit: &Rc<FieldEdit>) {
     hint.replace(Some(Hint {
         text: text.into(),
         ink,
+        size,
         edit: Rc::downgrade(edit),
         layout: None,
     }));
     view.update_property(&[Property::Placeholder(text)]);
     view.queue_draw();
+}
+
+/// The colour and the font size that the author gives the hint.
+fn look(c: &Control) -> (Option<u32>, Option<u8>) {
+    let prefs = c.meta.preferences.as_ref();
+    let pair = prefs.and_then(|p| p.placeholder_colour);
+    let size = prefs.and_then(|p| p.placeholder_size);
+    (pair.map(|pair| c.palette.pick(pair)), size)
+}
+
+/// A size in pixels, which the system's text size does not change.
+fn pixels(size: u8) -> pango::AttrSize {
+    pango::AttrSize::new_size_absolute(i32::from(size) * pango::SCALE)
+}
+
+/// The look of an entry's hint, which GTK shows in a label over the empty text.
+pub(super) struct Line {
+    label: Label,
+    css: RefCell<css::Background>,
+    look: Cell<(Option<u32>, Option<u8>)>,
+    settings: RefCell<Vec<glib::SignalHandlerId>>,
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        for handler in self.settings.take() {
+            self.label.settings().disconnect(handler);
+        }
+    }
+}
+
+pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
+    let text = field.delegate().and_downcast::<gtk4::Text>().unwrap();
+    // GTK makes another label when a hint comes back.
+    let label = text.first_child().and_downcast::<Label>();
+    let Some(label) = label.filter(|w| w.css_name() == "placeholder") else {
+        *kept = None;
+        return;
+    };
+    let look = look(c);
+    if kept.as_ref().is_none_or(|line| line.label != label) {
+        *kept = None;
+        if look == (None, None) {
+            return;
+        }
+        *kept = Some(Rc::new(Line {
+            label,
+            css: Default::default(),
+            look: Default::default(),
+            settings: Default::default(),
+        }));
+    }
+    let line = kept.as_ref().unwrap();
+    line.look.set(look);
+    if look.1.is_some() && line.settings.borrow().is_empty() {
+        line.follow(field, &text);
+    }
+    line.style(&text);
+}
+
+impl Line {
+    /// Keep a sized hint in its place as the field around it changes.
+    fn follow(self: &Rc<Self>, field: &Entry, text: &gtk4::Text) {
+        // The theme's font, which a field without a size has, follows the system's text size.
+        let settings = self.label.settings();
+        for name in ["gtk-xft-dpi", "gtk-font-name"] {
+            let (line, text) = (Rc::downgrade(self), text.downgrade());
+            let handler = settings.connect_notify_local(Some(name), move |_, _| {
+                if let (Some(line), Some(text)) = (line.upgrade(), text.upgrade()) {
+                    line.style(&text);
+                }
+            });
+            self.settings.borrow_mut().push(handler);
+        }
+        // Large letters reach into the padding and end at the field's edge, as in a browser. Typed
+        // text stays in its own box, where it scrolls.
+        field.set_overflow(gtk4::Overflow::Hidden);
+        let clip = |overflow| {
+            move |label: &Label| {
+                let text = label.parent();
+                text.inspect(|text| text.set_overflow(overflow));
+            }
+        };
+        self.label.connect_map(clip(gtk4::Overflow::Visible));
+        self.label.connect_unmap(clip(gtk4::Overflow::Hidden));
+        if self.label.is_mapped() {
+            text.set_overflow(gtk4::Overflow::Visible);
+        }
+    }
+
+    fn style(&self, text: &gtk4::Text) {
+        use std::fmt::Write;
+        let (ink, size) = self.look.get();
+        let mut css = String::new();
+        if let Some(ink) = ink {
+            write!(css, "color: #{ink:08x};").unwrap();
+        }
+        if let Some(size) = size {
+            // The label centres its line. These margins give it the room of a line of the text on
+            // the same baseline, so the hint changes neither the baseline nor the field's height.
+            let context = text.create_pango_context();
+            let metrics = context.metrics(None, None);
+            let px = |units: i32| (f64::from(units) / f64::from(pango::SCALE)).round() as i32;
+            let (ascent, descent) = (px(metrics.ascent()), px(metrics.descent()));
+            let layout = pango::Layout::new(&context);
+            layout.set_text(&self.label.text());
+            let attrs = self.label.attributes().and_then(|attrs| attrs.copy());
+            let attrs = attrs.unwrap_or_default();
+            attrs.insert(pixels(size));
+            layout.set_attributes(Some(&attrs));
+            let (top, height) = (px(layout.baseline()), layout.pixel_size().1);
+            write!(
+                css,
+                "font-size: {size}px; margin-top: {}px; margin-bottom: {}px;",
+                ascent - top,
+                descent - (height - top)
+            )
+            .unwrap();
+        }
+        self.css.borrow_mut().apply(&self.label, css);
+    }
 }
