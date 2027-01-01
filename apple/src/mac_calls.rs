@@ -303,6 +303,21 @@ struct Worker {
     nested: mpsc::Receiver<modules::Dispatch>,
 }
 
+/// Applies a login change that another window made, before an answer to the earlier login is read.
+fn fence<T>(
+    state: &mut T,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
+) -> (bool, bool) {
+    let before = engine(state).next_turn_index();
+    let fenced = engine(state).sync_auth_fence();
+    let settled = before != engine(state).next_turn_index();
+    if settled {
+        settle(state, before);
+    }
+    (fenced, settled)
+}
+
 impl Worker {
     fn start(
         plan: impl Into<WorkerPlan>,
@@ -697,10 +712,15 @@ impl Worker {
     }
 
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
+        let (turns, hook) = (session.turns, session.settle);
+        let (_fenced, _) = fence(
+            session.engine()?,
+            |s| &mut s.engine,
+            |s, _| turns.settle(s, hook),
+        );
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
-            let fenced = engine.sync_auth_fence();
             if !self.libraries.has_plan() {
                 self.libraries.set_plan(engine.plan());
                 self.libraries
@@ -709,7 +729,7 @@ impl Worker {
                 self.libraries.sync_account(
                     engine.navigation_epoch(),
                     engine.account_seal(),
-                    fenced,
+                    _fenced,
                 );
             }
             self.libraries.retain(|cap| engine.accepts_reply(cap));
@@ -755,8 +775,6 @@ impl Worker {
                 settle(loaded);
             }
         }
-        #[cfg(feature = "data-actor")]
-        actor::fence_session(session)?;
         #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
         for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
@@ -1031,8 +1049,7 @@ pub unsafe fn exchange_origin_calls<T>(
     next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    #[cfg(feature = "data-actor")]
-    actor::fence(state, &engine, &settle);
+    fence(state, &engine, &settle);
     let current = &*engine(state);
     #[cfg(exact_app_library)]
     {
@@ -1434,3 +1451,12 @@ fn worker_uses_the_windows_decode_and_checks_replacement_bytes() {
         body.to_bytes()
     );
 }
+
+#[cfg(all(
+    test,
+    feature = "ibex-carrier",
+    feature = "app-modules",
+    not(feature = "data-actor"),
+    not(exact_app_library)
+))]
+mod ordinary_tests;

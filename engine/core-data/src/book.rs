@@ -602,7 +602,7 @@ book! {
         }
     }
 
-    #[cfg(any(not(exact_core_no_std), not(exact_core_product), exact_push_wakes, exact_data_actor))]
+    #[cfg(any(exact_fenced_sends, not(exact_core_product), exact_push_wakes, exact_data_actor))]
     fn send_count(&self) -> u64 {
         self.sent
     }
@@ -625,7 +625,7 @@ book! {
         self.update_wakes(Some((root, before)));
     }
 
-    #[cfg(any(not(exact_core_no_std), exact_data_actor, not(exact_core_product)))]
+    #[cfg(any(exact_fenced_sends, exact_data_actor, not(exact_core_product)))]
     fn old_send(
         &self,
         index: &mut usize,
@@ -651,7 +651,7 @@ book! {
     }
 
     // Failing a queue head can issue its successor before the host drains work.
-    #[cfg(not(exact_core_no_std))]
+    #[cfg(exact_fenced_sends)]
     fn withdraw_unissued(&mut self, cap: Capability) -> bool {
         let before = self.http.len();
         self.http.retain(|work| work.capability != cap);

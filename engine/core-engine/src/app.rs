@@ -837,6 +837,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
         self.hear_reset(remaining);
+        #[cfg(exact_fenced_sends)]
         if let Some(sent) = through {
             self.fail_fenced_sends(sent);
         }
@@ -880,16 +881,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    #[cfg(exact_fenced_sends)]
     fn fail_fenced_sends(&mut self, through: u64) {
         use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Reply};
         let mut row = 0;
         while let Some(session) = self.session.as_mut() {
-            let Some((record, source, unsent)) = session.fenced_send(&mut row, through) else {
+            let Some((record, unsent)) = session.fenced_send(&mut row, through) else {
                 break;
             };
-            let reply = if session.is_http(record) {
+            let reply = if let Some(exact_core_plan::WorkTarget::Mutation {
+                fetch: Some(index),
+                ..
+            }) = session.work_target(record)
+            {
                 Reply::Failed {
-                    kind: if unsent {
+                    kind: if self.plan.str(self.plan.fetches[index].method) == "socket" {
+                        FailureKind::Status
+                    } else if unsent {
                         FailureKind::Unsent
                     } else {
                         FailureKind::Network
@@ -897,13 +905,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     message: "Login changed".into(),
                 }
             } else {
-                let message = format!("{}: [js:retired]", self.plan.str(source));
-                Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, message)))
+                Reply::Called(Err(CallFailure::new(
+                    CallFailureKind::Unavailable,
+                    "Login changed",
+                )))
             };
             let cap = self.capability(record);
-            self.deliver_reply(&cap, reply);
-            if self.accepts_reply(&cap) {
-                break;
+            let verdict = self.deliver_reply(&cap, reply);
+            if verdict != exact_engine_api::Verdict::Accepted {
+                if self.accepts_reply(&cap) {
+                    row += 1;
+                    continue;
+                }
+                // A refused handler spends its reply but defers the next head.
+                // Open it here so a later clock cannot send it under the new login.
+                if let Some(session) = self.session.as_mut() {
+                    if matches!(session.due(), Some((_, exact_core_plan::Due::Queue(i))) if i == row)
+                    {
+                        let opened = session.run_due();
+                        self.record_root_state(opened);
+                    }
+                }
             }
         }
     }
@@ -918,10 +940,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // A released queue head gets a fresh ticket even when accepted before the fence.
+        #[cfg(exact_fenced_sends)]
         let through = self.session.as_ref().map_or(0, |s| s.send_count());
+        #[cfg(not(exact_fenced_sends))]
+        let through = 0;
         self.window.seen_auth_epoch = epoch;
         #[cfg(not(exact_core_no_std))]
         self.calls.clear_decoder();
+        #[cfg(exact_live_streams)]
+        self.calls.live.reset();
+        #[cfg(exact_activities)]
+        self.window.activity_sends.clear();
+        #[cfg(any(exact_world_models, exact_world_motion))]
+        self.window
+            .surface_messages
+            .retain(|command| matches!(command, crate::data::SurfaceCommand::Post(_)));
         #[cfg(exact_restoration_state)]
         self.reset_window_values();
         self.discard_window_launches();

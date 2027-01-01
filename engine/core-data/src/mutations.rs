@@ -40,7 +40,7 @@ impl Send {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SendId {
     seq: u64,
-    #[cfg(any(not(exact_core_no_std), exact_data_actor, not(exact_core_product)))]
+    #[cfg(any(exact_fenced_sends, exact_data_actor, not(exact_core_product)))]
     pub accepted: u64,
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
     pub dispatched: bool,
@@ -50,7 +50,7 @@ impl SendId {
     fn new(seq: u64) -> Self {
         Self {
             seq,
-            #[cfg(any(not(exact_core_no_std), exact_data_actor, not(exact_core_product)))]
+            #[cfg(any(exact_fenced_sends, exact_data_actor, not(exact_core_product)))]
             accepted: seq,
             #[cfg(any(exact_data_actor, not(exact_core_product)))]
             dispatched: false,

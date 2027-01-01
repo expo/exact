@@ -146,10 +146,7 @@ fn queued_reset(run: fn(&mut Session, &mut Worker), sibling_reset: bool, source:
     assert_eq!(read(&mut s, "actor"), "failed 0");
     assert_eq!(read(&mut s, "failures"), "2");
     if source == "mixed" {
-        assert_eq!(
-            read(&mut s, "reasons"),
-            "ordinary: [js:retired]countCalls: [js:retired]"
-        );
+        assert_eq!(read(&mut s, "reasons"), "Login changedLogin changed");
     }
     press(&mut s, "save");
     run(&mut s, &mut w);
