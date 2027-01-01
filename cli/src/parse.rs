@@ -323,6 +323,10 @@ fn declared(grammar: &Grammar, op: Option<&OpSpec>, word: &str) -> bool {
 fn read_arg(spec: &ArgSpec, value: &str, cwd: &Path) -> Result<Arg, String> {
     match (spec.kind, spec.range) {
         (ArgKind::String, _) if spec.many => Ok(Arg::Strings(vec![value.to_string()])),
+        (ArgKind::String, _) if matches!(spec.name, "max-memory" | "max-sites") => {
+            contract::budget::Limits::default().set(spec.name, value)?;
+            Ok(Arg::String(value.to_owned()))
+        }
         // Every command compares the same spelling of a distribution profile.
         (ArgKind::String, _) if spec.name == "profile" => {
             Ok(Arg::String(value.to_ascii_lowercase()))
@@ -610,6 +614,13 @@ fn dropping(
 
 fn unknown_flag(grammar: &Grammar, op: &OpSpec, line: &CommandLine, at: usize) -> Diagnostic {
     let word = &line.argv[at];
+    if op.verb == "test" && word == "--chrome" {
+        return refusal(
+            ids::CLI_UNKNOWN_FLAG,
+            "Hostless tests have no window chrome. Remove `--chrome platform` and run `exact test --target macos` to test the Mac app logic.".into(),
+            line.token(at),
+        ).fix(help_fix(Some(op.verb)));
+    }
     let flags = grammar.flag_names(Some(op));
     let d = refusal(
         ids::CLI_UNKNOWN_FLAG,

@@ -24,7 +24,7 @@ Choose a section by ID prefix.
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
-- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
+- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `compile-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
 
 ## Syntax A to K
 
@@ -658,7 +658,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -10429,7 +10429,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-build-usage`
 
 ```text
-usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
+usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
 ```
 
 ### `contract-event-handler`
@@ -10572,8 +10572,8 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
 To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
+To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -10706,7 +10706,9 @@ component A:
 
 ### `contract-output-write`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+Choose a --costs file separate from the plan and its sidecars.
+```
 
 ### `contract-package-unnamed`
 
@@ -11512,6 +11514,7 @@ Remove `…`. `…` opens the system's picker, which gives the app only the cont
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
+Use a positive whole number of sites without a decimal point.
 Use a value allowed by the manifest schema.
 Use at most … array entries.
 Use ….
@@ -11654,8 +11657,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`…` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
-`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"`, `"macos"` or `"linux"`.
 ```
 
 ### `mouse-detail-target`

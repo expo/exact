@@ -12,12 +12,15 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
-use crate::host::motion_ends::{tracks, Ends, Track};
+use crate::host::motion_ends::{tracks, Ends, Tracks};
 
 #[cfg(feature = "uniform")]
 mod drawn;
+mod menus;
 mod start;
 mod turn;
+pub(super) use menus::Lifted;
+use menus::Veiled;
 pub(super) use start::{zero, Clock};
 use start::{Follow, Timeline};
 use turn::Place;
@@ -129,7 +132,7 @@ impl Motion {
 
     #[cfg(test)]
     pub fn timeline(&self) -> Option<NamedTimeline> {
-        self.timeline.drag().map(|f| f.timeline)
+        self.timeline.drag().map(Follow::binding)
     }
 
     pub fn read(
@@ -202,6 +205,9 @@ pub(super) trait Play {
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
     fn lose(&self, gone: &[Element]);
+    /// The account on the screen has changed. What still leaves goes now, and no action awaits it.
+    #[cfg(feature = "account")]
+    fn retire(&self);
     /// Whether the box plays an exit now that its element is gone.
     fn exits(&self, target: Target) -> bool;
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
@@ -221,69 +227,7 @@ pub(super) trait Play {
     fn plays(&self) -> Rc<dyn uniform::Plays>;
 }
 
-pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
-
-/// An open menu. The window lifts it out of the boxes around it, which can still hide it.
-pub(super) struct Lifted {
-    root: Target,
-    /// Each of these boxes, and whether its style shows it.
-    around: Vec<(u64, Option<bool>)>,
-}
-
-impl Lifted {
-    pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Vec<Self> {
-        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
-        let menus = surface.view.menus.into_iter();
-        let open = menus.flat_map(|m| m.stack.iter().chain(m.hint.as_deref()));
-        open.filter_map(|b| {
-            let around = companion.hiders(scene, b.root.node).filter_map(|id| {
-                let style = companion.node(id)?.motion.as_ref()?;
-                let generation = scene.item(id)?.node.generation;
-                Some((numbered(generation, id), style.visible))
-            });
-            let around: Vec<_> = around.collect();
-            let root = Target {
-                visit,
-                node: b.root.node,
-                generation: b.root.generation,
-            };
-            (!around.is_empty()).then_some(Self { root, around })
-        })
-        .collect()
-    }
-}
-
-/// The widget of a menu that its `visibility` or a box around it can hide.
-struct Veiled {
-    key: u64,
-    widget: Widget,
-    /// The GTK popover around a hint, which draws a surface of its own.
-    surface: Option<Widget>,
-    around: Vec<(u64, Option<bool>)>,
-    /// The app keeps it from a screen reader, also while it is visible.
-    unread: bool,
-}
-
-impl Veiled {
-    /// A frame gives the widget its state again, so what is hidden hides again after each.
-    fn hide(&self, hidden: bool) {
-        // A menu that its keyframes hid while it was hidden here gets no focus back from them.
-        if hidden || !self.widget.is_child_visible() || !self.widget.can_focus() {
-            self.widget.set_child_visible(!hidden);
-            self.widget.set_can_focus(!hidden);
-            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
-            native::spoken(&self.widget).update_state(&[state]);
-        }
-        self.surface(hidden);
-    }
-
-    fn surface(&self, hidden: bool) {
-        if let Some(surface) = &self.surface {
-            surface.set_opacity(if hidden { 0. } else { 1. });
-            surface.update_state(&[gtk4::accessible::State::Hidden(hidden)]);
-        }
-    }
-}
+pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2], f64)>;
 
 pub(super) struct Moved {
     widget: Widget,
@@ -644,9 +588,11 @@ struct State {
 }
 
 /// What the box plays now.
-fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Vec<Track> {
+fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Tracks {
     let moved = boxes.get(&key);
-    moved.map_or_else(Vec::new, |m| tracks(engine, key, &SLOTS, m.list.as_ref()))
+    moved.map_or_else(Tracks::default, |m| {
+        tracks(engine, key, &SLOTS, m.list.as_ref())
+    })
 }
 
 impl State {
@@ -774,15 +720,15 @@ impl State {
     }
 
     /// What the box plays, if an action can await it.
-    fn tracks(&self, key: u64) -> Vec<Track> {
+    fn tracks(&self, key: u64) -> Tracks {
         match self.ends {
             Some(_) => played(&self.engine, &self.boxes, key),
-            None => Vec::new(),
+            None => Tracks::default(),
         }
     }
 
     /// Note what a change of the box started or took over.
-    fn changed(&mut self, key: u64, before: Vec<Track>) {
+    fn changed(&mut self, key: u64, before: Tracks) {
         let after = self.tracks(key);
         if let Some(ends) = &mut self.ends {
             ends.1.change(key, before, after);
@@ -964,12 +910,18 @@ impl Player {
     }
 
     /// The animations that follow this element go where its drag is, without the clock.
+    #[cfg(test)]
     pub(super) fn drag(&self, source: Target, translation: [f64; 2]) {
+        self.drag_at(source, translation, 0.);
+    }
+
+    fn drag_at(&self, source: Target, translation: [f64; 2], percent: f64) {
         let source = key(source);
         let mut state = self.state.borrow_mut();
         if !state.sources.contains(&source) {
             return;
         }
+        state.engine.set_swipe_percent(source, percent);
         state.drag(source, translation);
         if state.draw() {
             self.request_pose();
@@ -1250,6 +1202,7 @@ impl Player {
             state.sources.insert(source);
             state.engine.set_drag_timeline(source, Some(horizontal));
             // A frame ends the drag. A change of the setting does not.
+            state.engine.set_swipe_percent(source, 0.);
             state.drag(source, rest);
         }
         state.animate(key, restart);
@@ -1338,6 +1291,17 @@ impl Play for Rc<Player> {
         discard(over);
     }
 
+    #[cfg(feature = "account")]
+    fn retire(&self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(ends) = &mut state.ends {
+            ends.1 = Ends::default();
+        }
+        let gone = state.release(|_, _, _| true);
+        drop(state);
+        discard(gone);
+    }
+
     fn exits(&self, target: Target) -> bool {
         let state = self.state.borrow();
         let exit = state.boxes.get(&key(target)).map(|m| &m.exit);
@@ -1349,7 +1313,12 @@ impl Play for Rc<Player> {
         let target = key(target);
         let played = state.tracks(target);
         let back = state.back(target);
-        let State { engine, boxes, .. } = &mut *state;
+        let State {
+            engine,
+            boxes,
+            ends,
+            ..
+        } = &mut *state;
         let Some(moved) = boxes.get_mut(&target) else {
             return;
         };
@@ -1358,6 +1327,9 @@ impl Play for Rc<Player> {
         };
         if back.is_none() {
             let _ = engine.play_exit(target, &moved.exit);
+            if let Some(ends) = ends {
+                ends.1.cut(target);
+            }
         }
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
@@ -1461,9 +1433,9 @@ impl Play for Rc<Player> {
 
     fn dragged(&self) -> Dragged {
         let player = Rc::downgrade(self);
-        Rc::new(move |source, translation| {
+        Rc::new(move |source, translation, percent| {
             if let Some(player) = player.upgrade() {
-                player.drag(source, translation);
+                player.drag_at(source, translation, percent);
             }
         })
     }

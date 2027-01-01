@@ -401,22 +401,29 @@ fn capture(
 ) -> String {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
-    // Only fields in the opening markup can receive edits before activation.
-    let mut fields = BTreeSet::new();
+    // A request answer can add fields to the published markup before the boot runs.
+    let mut tags = cold.request_fields;
     for tag in markup.split(|&b| b == b'<').skip(1) {
-        match tag.split(|&b| b == b' ' || b == b'>').next() {
-            Some(b"input") => fields.insert("input:not([type=file])"),
-            Some(b"select") => fields.insert("select"),
-            Some(b"textarea") => fields.insert("textarea"),
-            _ => continue,
-        };
+        tags.include(
+            tag.split(|&b| b == b' ' || b == b'>')
+                .next()
+                .unwrap_or_default(),
+        );
     }
+    let fields = resource::comma(
+        [
+            (tags.input, "input:not([type=file])"),
+            (tags.select, "select"),
+            (tags.textarea, "textarea"),
+        ]
+        .into_iter()
+        .filter_map(|(present, selector)| present.then_some(selector)),
+    );
     let named = media || cold.deferred || !setup.is_empty() || !fields.is_empty();
     let values = if fields.is_empty() {
         "[]".to_owned()
     } else {
-        let selector = resource::comma(fields);
-        format!("[...r.querySelectorAll('{selector}')].map(n=>[n,n.value,n.checked])")
+        format!("[...r.querySelectorAll('{fields}')].map(n=>[n,n.value,n.checked])")
     };
     format!(
         concat!(
@@ -775,22 +782,24 @@ pub(crate) fn split(
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
     let mut views = BTreeMap::new();
+    let mut kept = census.kept_split.take();
     let mut shared = if shell || modules.len() > 1 {
-        super::data_library::share(&modules, &RUNTIME_NAMES, true)?
+        super::data_library::share(&modules, &RUNTIME_NAMES, true, kept.as_mut())?
     } else {
         None
     };
     let mut split = None;
     if let Some((library, rest)) = &shared {
-        split = super::data_arms::split(library, rest, &mut views, plan, census)?;
+        split = super::data_arms::split(library, rest, &mut views, plan, census, kept.as_mut())?;
         // The entries of a table stand apart only for views to take them.
         if views.is_empty() && !shell && library.contains(super::derive_tables::APART) {
-            shared = super::data_library::share(&modules, &RUNTIME_NAMES, false)?;
+            shared = super::data_library::share(&modules, &RUNTIME_NAMES, false, None)?;
             if let Some((library, _)) = &shared {
                 super::data_arms::parses(library)?;
             }
         }
     }
+    census.kept_split = kept;
     let library = match shared {
         Some((library, rest)) => {
             modules = rest;

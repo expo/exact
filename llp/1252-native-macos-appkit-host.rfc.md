@@ -481,6 +481,12 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection drains committed clipboard writes from the engine of
+its window. Text and picture commands share their order. A picture
+identifies the mounted node and generation so the AppKit writer can
+discard a stale capture. The builder checks `clipboard.write` before
+linking the writer. Account windows refuse both commands.
+
 The Origin session has no field submit entry. Both `exact check macos` and
 `exact build macos` report each field's `submit` handler and suggest moving
 the action to a button's `press` handler.
@@ -684,6 +690,7 @@ release window and a virtualized list on the worker.
 
 4. **Layer-backed bitmap-free AppKit views + `Revision::replaces` recycling + responsive scrolling safety:**
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous` (`.circular` where two continuous corners with a border do not fit on an edge, because Core Animation then draws straight lines outside the curve in an image), and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
+   - Plans with dashed or dotted edges link the shared Apple stroke painter. A change to the pattern alone invalidates the retained border, including when the last patterned edge becomes solid. Fit the strokes to the current bounds and raster widths. In `border_patterns_on_appkit`, count ink transitions on all four sides of a rounded box and on a divider before and after it widens. A solid control has no gaps.
    - Labels, images, videos and fields share the box renderer's border geometry. Use the full box for paint. For a visible stroke narrower than one device pixel, draw one pixel or half the available span, whichever is smaller. Preserve wider strokes. Keep the authored width until layout supplies bounds. Refit edges and corners on resize, window attachment and backing scale changes, including for shaped labels. Lay out label text and selectable paragraphs inside the padding and border. Clip glyphs and inline link targets to this content box. Painted labels without insets keep their centered placement. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap when only the border or background color changes. The scroll action tests recolor a one-point underline and check that the same edge layer shows the new color over the same glyphs. Widen the label from 72 to 96 points and check that the edge follows it. Recycling detaches the edge. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
    - A box or text view with a background transition reads the destination in `updateLayer()` after AppKit coalesces pending display work. Use the backing layer or its separate fill, including the shape layer for per-corner radii. Keep the initial paint immediate and reverse from the displayed color. Reuse clears the previous generation’s timing and fill history. A transform row can enable or cancel a background transition without changing the paint. Reconfigure the box or label whenever either the old or new policy includes the background.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
@@ -2552,6 +2559,17 @@ Request a read-only mapping for bundled bytecode and image assets when
 Foundation can safely map the file.
 LLP 1258.002 covers signed updates.
 
+A local collection can use stateless TypeScript and app-owned Swift calls
+in the same window. Pin the bytecode once at launch. Give the worker
+the plan already decoded for that window from the collection envelope.
+Route Swift calls to its module instances and ordinary calls to its
+worker. Settle replies through the collection engine so an action that
+writes a row observes the same ordering as a press. A window without
+TypeScript needs no script carrier. In an account window the account
+door owns the actor. It dispatches compiled sources separately and
+does not install their libraries in the actor. Refuse direct imports
+from `exact:app` and `exact:table` there before linking.
+
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
 these commands populate an empty cache from the platform packages.
@@ -2614,8 +2632,16 @@ A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
 
-A standalone app with one window can put one `beforeunload` listener on a
-permanent root view. Finish composition and commit the current edit before
+Each standalone window can put one `beforeunload` listener on a
+permanent root view. Close consults only that window's session. Quit reviews
+live sessions in creation order, including hidden windows. Approval advances
+to the next session without closing a window. Cancellation ends the review.
+A second Quit cannot restart a pending review. While a window decides,
+ignore Close and `close()` in other windows. Dismiss sheets on all windows
+only after the last approval. Refuse the listener with `host.macos.document`
+so AppKit retains save review for edited packages. Refuse it with embedded
+routes because their sessions have no window delegate to review them.
+Finish composition and commit the current edit before
 asking about a close or quit. A veto also prevents hiding the window. If the
 app declares `cancelClose()`, hold a vetoed quit with `.terminateLater`
 until `close()` approves or `cancelClose()` declines. Otherwise cancel
@@ -2623,7 +2649,8 @@ immediately so a veto alone cannot stall logout. During a deferred quit,
 deliver HTTP replies and timer wakes in AppKit's modal loop because the
 main dispatch queue can be blocked. The AppKit tests
 `beforeunload_reviews_close_and_quit` and `beforeunload_kept_http` check
-marked text, both replies and an HTTP save during quit.
+marked text, a cancellation in the second window, approval in both windows
+and an HTTP save during quit.
 
 During workspace review (LLP 1115.002), suspend edits and cancel timer
 wakes in each window. When the workspace binds Save, also hold the live

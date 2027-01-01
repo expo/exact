@@ -15,6 +15,7 @@ struct PreviewKey {
 }
 
 pub(super) struct MacosRunner {
+    kotlin: app_code::KotlinNativeDevCompiler,
     pub(super) store: Option<preview::Store>,
     pub(super) data_dir: Option<PathBuf>,
     pub(super) sharing: Option<Sharing>,
@@ -78,6 +79,7 @@ impl MacosRunner {
             generation: 0,
             current_bundle: None,
             current_executable: None,
+            kotlin: Default::default(),
             code: None,
             running: None,
             preview_key: None,
@@ -293,7 +295,7 @@ impl MacosRunner {
             minimum: &state.minimum,
             plan: None,
         };
-        let built = match code_build.compile_bundle() {
+        let built = match code_build.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return Some(Err(why.into())),
         };
@@ -492,6 +494,44 @@ impl Drop for MacosRunner {
             Self::prune_generation_bundle(&self.cache_dir, bundle);
         }
     }
+}
+
+pub(super) fn report_macos_error(request: &Request, error: BuildError) {
+    if matches!(
+        error,
+        BuildError::Source(_)
+            | BuildError::Presentation(_)
+            | BuildError::Tool(_)
+            | BuildError::GroupIdentity(_)
+            | BuildError::GroupProfile(_)
+            | BuildError::ExternalSigning
+    ) {
+        for refusal in macos_refusals(request, error) {
+            eprint!("{}", exact_diag::render(&refusal));
+        }
+    } else {
+        eprintln!("exact dev (macOS): {error}");
+    }
+}
+
+pub(super) fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
+    let mut found = match error {
+        BuildError::Source(findings) => findings,
+        error @ (BuildError::Presentation(_)
+        | BuildError::GroupProfile(_)
+        | BuildError::GroupIdentity(_)
+        | BuildError::ExternalSigning) => {
+            crate::ops::release::macos_refusal(request, true, error).findings
+        }
+        BuildError::Tool(log) => {
+            vec![crate::module_error(&request.cwd, &log, &request.argv)
+                .unwrap_or_else(|| refused(log, None))]
+        }
+        error => vec![refused(error.to_string(), None)],
+    };
+    found.iter_mut().for_each(contract::budget::from_host);
+    explain_shapes(&request.cwd, "macos", &mut found);
+    found
 }
 
 #[cfg(all(test, unix))]

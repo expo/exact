@@ -25,7 +25,21 @@ pub(super) fn fits_beside(whole: &contract_syntax::Expanded) -> bool {
     nodes.take(NODES_BESIDE + 1).count() <= NODES_BESIDE
 }
 
-type Compiled = Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>>;
+type Candidate = (LoweredPlan, Option<SourceMap>, Option<Box<costs::Report>>);
+pub(super) type Compiled = Result<Candidate, Vec<CompileError>>;
+
+/// The worker can measure a plan before the other arms pass. Only the chosen plan gets a total.
+fn accept(
+    (plan, map, report): Candidate,
+    refused: &sources::Refused,
+) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
+    if let Some(report) = report {
+        if refused.errors.is_empty() && refused.data_words.is_empty() {
+            report.publish()?;
+        }
+    }
+    Ok((plan, map))
+}
 
 /// The compile of the selected program that ran beside the whole one, with what it adds to the
 /// context when it counts.
@@ -115,7 +129,8 @@ pub(super) fn compile_loaded_lowered_with_holes(
         let compiled = compile_loaded_once(
             cx, path, app_root, file, sources, target, warned, holes_out, refused,
         )?;
-        return serving.map(|()| compiled);
+        serving?;
+        return accept(compiled, refused);
     }
     let checking = holes_out.is_some();
     let known = checked.filter(|checked| {
@@ -189,7 +204,7 @@ pub(super) fn compile_loaded_lowered_with_holes(
                     file: selected,
                 });
             }
-            return whole;
+            return accept(whole?, refused);
         }
         whole?;
         selected
@@ -220,14 +235,20 @@ pub(super) fn compile_loaded_lowered_with_holes(
         }
     };
     let result = first.or_else(|errors| {
-        if refuse_whole {
+        if refuse_whole || errors.iter().any(|e| e.id == crate::budget::ID) {
             return Err(errors);
         }
         own.clear();
         let mut sources = sources;
         sources.select_map_layers(&file);
         let whole = compile(cx, file, sources, &mut own).inspect(|_| took_whole = true);
-        whole.map_err(|_| errors)
+        whole.map_err(|all| {
+            if all.iter().any(|e| e.id == crate::budget::ID) {
+                all
+            } else {
+                errors
+            }
+        })
     });
     cx.took_whole = took_whole;
     // Leaving out an arm adds no list steps. The compile of the whole program names their limits,
@@ -239,7 +260,7 @@ pub(super) fn compile_loaded_lowered_with_holes(
     } else {
         cx.target_warnings = own;
     }
-    result
+    accept(result?, refused)
 }
 
 /// [`declare_inferred_types`] from the whole program, for a reader that does not lower it.

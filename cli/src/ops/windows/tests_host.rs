@@ -104,9 +104,8 @@ const LIMIT: Duration = Duration::from_secs(15);
 impl Window {
     fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
-        if let Some(path) = display {
-            receipt::prepare_display(path, data.path())?;
-        }
+        let mut vars: Vec<_> = std::env::vars_os().collect();
+        receipt::stage_displays(display, data.path(), &mut vars)?;
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
             data.path().file_name().unwrap().to_string_lossy()
@@ -115,7 +114,6 @@ impl Window {
         .chain([0])
         .collect();
         let program: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut vars: Vec<_> = std::env::vars_os().collect();
         for key in ["LOCALAPPDATA", "APPDATA", "EXACT_TEST_DIRECTORY"] {
             vars.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
             vars.push((key.into(), data.path().as_os_str().to_owned()));
@@ -341,26 +339,30 @@ fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Probl
             Err(failed("CreateDIBSection"))
         } else {
             let old = SelectObject(dc, bitmap);
-            let printed =
-                PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 && GdiFlush() != 0;
-            let shot = if printed {
-                let (width, height) = (width as usize, height as usize);
+            let (width, height) = (width as usize, height as usize);
+            let shot = receipt::printed(|fill| {
                 let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
-                let whole = drawn.map_or(Ok(()), |file| {
-                    let drawn = fs::read(file).map_err(|e| e.to_string())?;
-                    let children = Children::of(hwnd)?;
+                for range in receipt::crop_rows(rows.len(), width, crop)? {
+                    rows[range].fill(fill);
+                }
+                if PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) == 0
+                    || GdiFlush() == 0
+                {
+                    return Err(failed("PrintWindow"));
+                }
+                let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
+                if let Some(file) = &drawn {
+                    let drawn = fs::read(file).map_err(|e| unread(&e.to_string()))?;
+                    let children = Children::of(hwnd).map_err(|why| unread(&why))?;
                     receipt::under(rows, width, &drawn, |x, y| children.cover(x, y))
-                });
-                whole
-                    .map_err(|why| unread(&why))
-                    .and_then(|()| receipt::cut(rows, width, crop))
-                    .map(|rgb| Shot {
-                        width: crop.size.0,
-                        rgb,
-                    })
-            } else {
-                Err(failed("PrintWindow"))
-            };
+                        .map_err(|why| unread(&why))?;
+                }
+                receipt::cut(rows, width, crop)
+            })
+            .map(|rgb| Shot {
+                width: crop.size.0,
+                rgb,
+            });
             SelectObject(dc, old);
             shot
         };

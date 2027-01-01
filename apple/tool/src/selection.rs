@@ -618,6 +618,18 @@ pub(crate) fn stepper(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_stepper(plan))
 }
 
+/// Whether the history of a module's view can take the Back of a native bar.
+pub(crate) fn widget_back(plan: &Plan, canvas: bool, resident: bool) -> bool {
+    !canvas
+        && (resident
+            || exact_core_plan::back_guards_required(plan) && uikit_navigation_chrome(plan))
+}
+
+/// Whether a bottom bar can reserve space in the scroll view of a module.
+pub(crate) fn bar_space(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
+    !canvas && (all_controls || exact_core_plan::bar_reaches_native_view(plan))
+}
+
 pub(crate) fn color_well(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_plan::needs_color_well(plan))
 }
@@ -776,6 +788,16 @@ pub(crate) fn row_menus(plan: &Plan) -> bool {
 
 pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
+}
+
+/// Whether a popover of the plan handles `toggle`.
+pub(crate) fn popover_toggle(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Toggle)
+            && has_prop(plan, &node, PropId::Popover)
+    })
 }
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {

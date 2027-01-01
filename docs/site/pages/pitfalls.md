@@ -524,10 +524,47 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+
+To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
+
+```sh
+contract check app.contract --max-sites 400000 --json
+contract build app.contract --max-memory 8GiB -o out.plan
+exact build web --max-memory 8GiB
+exact dev web --max-sites 400000 --max-memory 8GiB
+```
+
+Both limits are off by default. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
+
+- `--max-sites` limits one expansion at a time. Use the `sites` count from `--progress`. A shared component can serve many calls with one body. A repeated `children` fill counts at each placement. The count starts over for the next expansion.
+- `--max-memory` takes a positive whole number of bytes, optionally followed by `B`, `KiB`, `MiB` or `GiB`. It measures the compiler process on the machine running the build. On macOS it reads physical footprint, which can differ from the RSS in `--progress`. On Linux it reads resident memory and on Windows private bytes. Exact samples during expansion, on each selection pass and during lowering. Memory can cross the limit between samples. A reading can be unavailable, and other processes have their own memory use. Keep the external guard.
+
+A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far.
+
+Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
+
+```sh
+contract build app.contract --target web --costs costs.jsonl --json -o out.plan
+contract check app.contract --costs costs.jsonl
+exact dev web --costs costs.jsonl
+```
+
+Choose a separate file for the report. Each build replaces it, including on a save in `exact dev`. The file contains one JSON object per line. The first gives `version` 1. The compiler writes its decisions before lowering and replaces them if it selects a different plan. Until a `total` line appears, the decisions are provisional. The file leaves `--json` output alone.
+
+Match `component` declarations to `call` sites by `id`. Both give the name, file, line and column. The counts `shared` and `copied` describe calls in the compiled bodies. One line can account for several calls if its parent is copied or has a body for each placement. A `mixed` component shares some calls and has copies elsewhere. Start with the largest copies and follow the `reason` and `blocker` on each call.
+
+- For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
+- For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
+- For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
+
 Add `--progress` to see how far a build gets:
 
 ```sh
-contract build app.contract --target web --json --progress 2> progress.txt
+contract build app.contract --target web --dev --json -o output.plan --progress 2> progress.txt
 ```
 
 `contract check` takes the flag too. The compiler writes each line to stderr as it works, so if you stop the build, the file still has the lines up to that point:
@@ -540,20 +577,20 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
 - `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
-- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once. After `lower`, every copy in the plan counts.
+- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once in `nodes`, and so does what equal calls share. After `lower`, every copy in the plan counts.
 
 The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
 | `load` | Reads the files. |
-| `check` | Copies every component into its calls and checks the types. Branches share one copy of `children` where they can. |
+| `check` | Copies every component into its calls and checks the types. Branches share one copy of `children` where they can. On a large page, so do equal calls. |
 | `analyze` | Checks the rules that need the whole app. |
 | `evaluate` | Runs asserts and lists the pages of `pages=`. |
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Copies the view again, with the shared bodies left out. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
+| `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
@@ -561,6 +598,17 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+To include the web publisher, run this in the app directory.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.txt
+grep '"boundary":"web_publish"' progress.txt
+```
+
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+
+Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
 A line with `components` and `fills` tells what multiplies. For four `Frame`s around each other that each draw `children` in two branches, `check` writes this:
 
@@ -571,6 +619,8 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15
 `sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply.
 
 When `held` is much smaller than `sites`, several branches share the same content. The compiler checks its types once where the names and types in scope agree. It also checks each shared style input once. A plan can still grow with `sites` because each branch can mount its own state and actions. Compare `nodes` after `check` and after `lower` to see the difference.
+
+When `held` is close to `sites`, most places already need their own nodes. Compare `rss_mib` at the end of `check`, `select` and `lower`. The same children can count toward `nodes` in both `check` and `select` while taking space only once. For example, if one row gets a merged label, the text in a sibling row can still use the checked nodes.
 
 When only the padding changes and the content should keep its state, put the condition on the column. This keeps one place for the button in the plan.
 
@@ -593,4 +643,4 @@ component Frame(wide: bool):
 
 For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
-A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.
+A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.
