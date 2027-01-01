@@ -204,7 +204,7 @@ impl Builds {
 }
 
 /// The path as seen from `cwd`.
-fn shown<'a>(cwd: &Path, file: &'a Path) -> &'a Path {
+pub(super) fn shown<'a>(cwd: &Path, file: &'a Path) -> &'a Path {
     let within = |cwd: &Path| file.strip_prefix(cwd).ok();
     within(cwd)
         .or_else(|| within(&cwd.canonicalize().ok()?))
@@ -282,7 +282,9 @@ fn hosted(
         let cases: Vec<_> = cases.collect();
         let rows: Vec<_> = match driver {
             Driver::Web(publish) => web_test::run(publish, &file.app, &cases, findings).collect(),
-            Driver::Windows(publish) => windows_test::run(publish, &file.app, &cases, findings),
+            Driver::Windows(publish) => {
+                windows_test::run(publish, cwd, &file.app, &cases, findings)
+            }
             Driver::Ios(launch) => ios_test::run(launch, &file.app, &cases, findings),
         };
         let mut results = rows.into_iter();
