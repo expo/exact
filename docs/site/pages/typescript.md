@@ -157,6 +157,54 @@ An `async` function works on every host. An `async` function can `await` an oper
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On iOS and macOS this needs a standalone app without collections. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In a macOS app or iOS development app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. Reset navigation on sign-out to close them all.
 
+Listing one source in `dataActor` leaves the other sources independent. For example, put `"dataActor": {"scope": "session-reset", "sources": ["preview"]}` in `app.json` and list `"local/workspace"` in `packages`. In `modules/workspace/module.contract`, declare a stream of workspace notifications.
+
+```text
+type Frame = { workspace: string, cbor: bytes }
+module:
+  stream frames(workspace: string): Frame lossless(2)
+```
+
+In `app.ts`, the preview stops after one frame. The other reader keeps showing revisions. Here each frame contains a two-byte CBOR integer.
+
+```ts
+import { frames } from "local/workspace";
+
+export async function* revision(workspace: string) {
+  for await (const { cbor } of frames({ workspace })) {
+    yield cbor[1];
+  }
+}
+
+export async function preview(): Promise<number> {
+  for await (const { cbor } of frames({ workspace: "preview" })) {
+    return cbor[1];
+  }
+  return 0;
+}
+```
+
+```text
+component App:
+  resource latest = revision("notes") as shape number else empty()
+  resource first = preview() as shape number else empty()
+  view:
+    text `Revision ${latest}, preview ${first}` testId="revision"
+```
+
+Run `exact test --target ios` or `exact test --target macos` with this in `app.test.contract`. Each subscription gets the same two frames on the test clock. The test supplies the bytes in Base64.
+
+```contract-test
+test "Closing the preview leaves the notes reader running":
+  answer events "frames" with [at 0 {"workspace":"notes","cbor":"GCk="}, at 10 {"workspace":"notes","cbor":"GCo="}]
+  expect text "revision" == "Revision 41, preview 41"
+  clock +10
+  expect text "revision" == "Revision 42, preview 41"
+  expect sent frames times == 2
+```
+
+To try these readers alongside a device collection or an account partition, run `exact test` without a target. The test supplies the events. Apple builds and tests with an Apple target still refuse the stream import alongside a collection.
+
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
 - It cannot read `exactTime()` or `exactViewport()`. Only an app with [`dataActor`](#keep-a-client-on-linux) can import `exact:http` or keep secrets.

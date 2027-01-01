@@ -3,14 +3,20 @@ use std::fs;
 use std::path::Path;
 
 /// The failures of each test, or none without the TypeScript tools.
-fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
+fn failures(app: &Path, suite: &str, target: Option<&str>) -> Option<Vec<Vec<String>>> {
     fs::write(app.join("app.test.contract"), suite).unwrap();
-    let out = exact_cli::run(&["test".into()], app);
+    let mut args = vec!["test".into()];
+    if let Some(host) = target {
+        args.extend(["--target".into(), host.into()]);
+    }
+    let out = exact_cli::run(&args, app);
     if exact_js_ts_build::Tools::resolve().is_err() {
         assert!(out.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
         return None;
     }
-    let tests = out.result["tests"].as_array().unwrap();
+    let tests = out.result["tests"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{target:?}: {:?}", out.findings));
     let words = |test: &serde_json::Value| {
         assert!(test["unknown"].is_null(), "{:?}", out.findings);
         serde_json::from_value(test["failures"].clone())
@@ -26,7 +32,7 @@ fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
 }
 
 fn passes(app: &Path, suite: &str) {
-    if let Some(failed) = failures(app, suite) {
+    if let Some(failed) = failures(app, suite, None) {
         assert!(failed.iter().all(Vec::is_empty), "{failed:#?}");
     }
 }
@@ -184,6 +190,61 @@ test "A function that answers once":
   expect no failures
 "#;
     passes(dir.path(), &format!("{suite}{reset}"));
+    fs::write(dir.path().join("app.contract"), with_notes(PAGE)).unwrap();
+    passes(dir.path(), reset);
+}
+
+#[test]
+fn signing_in_again_starts_a_fresh_reader_beside_an_account_collection() {
+    let page = with_notes(
+        r#"  partition account keep-sealed
+type Account = { state: string, subject: string, error: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+type Total = { bytes: number, last: string }
+component App:
+  resource account = exactAccount() as shape Account
+  resource size = received(account.subject) when account.state == "signed-in" as shape Total else empty()
+  mutation started as shape AuthOutcome
+  mutation ended as shape AuthOutcome
+  action signIn:
+    send started = exactSignIn()
+  action signOut:
+    send ended = exactSignOut()
+  view:
+    column:
+      text `${account.state} ${size.bytes}` testId="size"
+      button "Sign in" press=signIn testId="login"
+      button "Sign out" press=signOut testId="logout"
+"#,
+    );
+    let (received, _) = SCRIPT.split_once("export async function whole").unwrap();
+    let dir = app(&page, received, MODULE);
+    let mut settings: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/app.json"
+    ))
+    .unwrap();
+    settings["packages"] = serde_json::json!(["local/link"]);
+    settings["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["received"]});
+    fs::write(dir.path().join("app.json"), settings.to_string()).unwrap();
+    passes(
+        dir.path(),
+        r#"test "A new login gets a new subscription":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "logout"
+  expect text "size" == "signed-out 0"
+  tap "login"
+  expect sent packets times == 2
+  clock +5
+  expect text "size" == "signed-in 1"
+  clock +5
+  expect text "size" == "signed-in 2"
+  expect no failures
+"#,
+    );
 }
 
 /// A reader of the shared session goes on in a turn that another call or a timer began.
@@ -320,7 +381,26 @@ export async function* single() {
   expect sent packets times == 3
   expect no failures
 "#;
+    for target in [None, Some("ios"), Some("macos")] {
+        if let Some(failed) = failures(dir.path(), suite, target) {
+            assert!(failed.iter().all(Vec::is_empty), "{target:?}: {failed:#?}");
+        }
+    }
+    fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
+}
+
+fn with_notes(page: &str) -> String {
+    format!(
+        r#"type Note = {{ id: string, title: string }}
+collection notes: Note key id origin:
+  order (id)
+{page}      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+    )
 }
 
 #[test]
@@ -340,16 +420,7 @@ fn the_guides_examples_pass() {
     passes(dir.path(), &suite);
     fs::write(dir.path().join("app.json"), block(example, "json")).unwrap();
     passes(dir.path(), &suite);
-    let collection = format!(
-        r#"type Note = {{ id: string, title: string }}
-collection notes: Note key id origin:
-  order (id)
-{page}      list virtualized=true height=96 estimated-item-height=48:
-        for n in notes:
-          row height=48:
-            text n.title
-"#
-    );
+    let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
 
@@ -375,7 +446,7 @@ test "a generator without a wait":
   tap "move"
   expect text "plain" == "plain"
 "#;
-    let Some(failed) = failures(dir.path(), suite) else {
+    let Some(failed) = failures(dir.path(), suite, None) else {
         return;
     };
     for (failed, expected) in failed.iter().zip([
@@ -658,7 +729,7 @@ export async function* received(room: string) {
   tap \"count\"
   expect no failures
 ";
-    let failed = failures(app(sent, &cast, MODULE).path(), suite).unwrap();
+    let failed = failures(app(sent, &cast, MODULE).path(), suite, None).unwrap();
     assert!(
         failed[0][0].contains("Only a resource can show each value"),
         "{failed:?}"

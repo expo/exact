@@ -146,7 +146,8 @@ pub(super) fn compile_loaded_once(
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
     // An untargeted check validates the common plan before checking each named host.
-    let common = requested_host.is_none() && checking;
+    // An untargeted test runs the actor itself for either kind of collection.
+    let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
     let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
