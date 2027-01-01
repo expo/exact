@@ -2,7 +2,8 @@
 //! (LLP 1183.007 L6): the model in a place that a mounted game reserves.
 use super::Plan;
 use crate::routes::select_template;
-use exact_plan::{bytecode::Instruction, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
+use exact_plan::{bytecode::Instruction, Opcode, StrId};
+use exact_plan::{LOADED_MODEL, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND};
 
 /// Whether `op` fills or empties a place for a mutation, which hears how it ended.
 pub(crate) fn sent(plan: &Plan, op: &Instruction) -> bool {
@@ -30,8 +31,20 @@ pub(crate) fn check(plan: &Plan, source: &str, args: &[String]) -> Result<(), St
 pub(crate) fn script(plan: &Plan) -> String {
     let account = crate::admission::auth::declared(plan);
     let script = select_template(include_str!("world-model.js"), "account", account);
-    let call = "moveModel(model,args)";
-    let answer = crate::test_hooks::source_call(plan, "model", "args", call, "entry");
+    // The mutations that hear a model's animations too.
+    let types = (plan.mutations.iter()).map(|row| plan.str(plan.type_(row.ty).name));
+    let listed: Vec<_> = (types.enumerate())
+        .filter(|(_, name)| *name == LOADED_MODEL)
+        .map(|(index, _)| index.to_string())
+        .collect();
+    let script = select_template(&script, "clips", !listed.is_empty());
+    let list = format!("[{}]", listed.join(","));
+    let script = script.replace("clipMutations", &list);
+    let call = match listed.is_empty() {
+        true => "moveModel(model,args)".to_owned(),
+        false => format!("moveModel(model,args,{list}.includes(entry.mutation))"),
+    };
+    let answer = crate::test_hooks::source_call(plan, "model", "args", &call, "entry");
     script.replace(&format!("{call}.then"), &format!("{answer}.then"))
 }
 
