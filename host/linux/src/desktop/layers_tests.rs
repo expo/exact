@@ -180,15 +180,19 @@ impl Hand {
                 let hand = Self(window);
                 // A test that failed during a press left the button of the display down.
                 xdotool(&["mouseup", "1"]).await;
-                hand.run(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"])
-                    .await;
-                // The display knows of the focus before GTK does.
-                hand.eventually(|window| window.is_active()).await;
+                hand.take_focus().await;
+                hand.run(&["windowmove", "%1", "0", "0"]).await;
                 return Some(hand);
             }
             glib::timeout_future(Duration::from_millis(20)).await;
         }
         None
+    }
+
+    /// Give the window the keyboard. Without a window manager, X gives it to no window after a
+    /// dialog closes.
+    pub async fn take_focus(&self) {
+        focus::give(&self.0).await.unwrap();
     }
 
     pub async fn run(&self, args: &[&str]) {
@@ -211,12 +215,21 @@ impl Hand {
 
     /// Move the pointer to a part of the width of `widget`, and then do the rest.
     pub async fn over(&self, widget: &Widget, across: f32, then: &[&str]) {
+        self.drawn().await;
         let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
         let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
         let y = (y + h / 2 + dy as i32).to_string();
         self.run(&[&["mousemove", "--window", "%1", &x, &y], then].concat())
             .await;
+    }
+
+    /// Wait for the next frame. A change of the page moves its boxes only then.
+    pub async fn drawn(&self) {
+        let clock = self.0.frame_clock().unwrap();
+        let frame = clock.frame_counter();
+        self.0.queue_draw();
+        self.eventually(|_| clock.frame_counter() > frame).await;
     }
 
     pub async fn key(&self, key: &str) {
@@ -400,6 +413,8 @@ async fn copy_selected_words() {
     hand.shows("Copy").await;
     assert!(!copies(), "nothing is selected");
     hand.key("Escape").await;
+    // An open menu takes the next click.
+    hand.eventually(|_| shown("Copy").is_none()).await;
 
     select("Kept words", 4);
     hand.click("3", "Kept words").await;
@@ -417,6 +432,7 @@ async fn copy_selected_words() {
     let copied = hand.0.clipboard().read_text_future().await.unwrap();
     assert_eq!(copied.as_deref(), Some("Free"));
 
+    hand.eventually(|_| shown("Copy").is_none()).await;
     hand.click("3", "Cover words").await;
     hand.shows("Card words").await;
     glib::timeout_future(Duration::from_millis(200)).await;
@@ -639,7 +655,8 @@ async fn reach_the_last_row_of_a_tall_menu() {
     let port = first.ancestor(gtk4::ScrolledWindow::static_type()).unwrap();
     let port = port.downcast::<gtk4::ScrolledWindow>().unwrap();
     let axis = port.vadjustment();
-    assert_eq!((axis.upper(), axis.page_size()), (160., 100.));
+    hand.eventually(|_| (axis.upper(), axis.page_size()) == (160., 100.))
+        .await;
     // The focus brings its row into view, and a click reaches the row there.
     hand.key("End").await;
     hand.focused("Fourth").await;
