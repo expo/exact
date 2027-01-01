@@ -393,6 +393,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_canvas_visibility"),
         (true, DYNAMIC),
         (host.phone, "exact_phone_saves"),
+        (host.config.native_measure, "exact_native_measure"),
         (true, "exact_layout_pan"),
         (true, "exact_pinch"),
         (true, "exact_selection_events"),
@@ -842,6 +843,7 @@ pub struct CoreArchivePlan {
     pub shared_streams: bool,
     pub lossless_changes: bool,
     pub app_module_views: bool,
+    pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
@@ -930,6 +932,7 @@ pub struct CoreArchivePlan {
     pub text_size_limit: bool,
     pub text_line_ink: bool,
     pub forget: bool,
+    pub picture_cache: bool,
     pub root_settings: bool,
     pub restoration_state: bool,
     pub kept_mutations: bool,
@@ -1139,6 +1142,8 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.picture_cache, "exact_picture_cache"),
+        (plan.native_measure, "exact_native_measure"),
         (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),

@@ -466,6 +466,7 @@ class MacMenuView: SceneSelectView {
             true,
             selected.archive_plan.images,
             selected.account.is_some(),
+            selected.picture_cache.as_ref(),
         );
     }
     crate::links_uniform::emit_uniform_links(selected, &mut swift);
@@ -1403,10 +1404,8 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = platformPair(host, snapshot, id, true) ?? snapshot.textInk(id)
-  var inks: [ExglWire.Ink] = []
-  snapshot.visitGlyphTexts(id) { child, bytes in
-    let pair = platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
-    if let (light, dark) = pair { inks.add(bytes, light, dark) }
+  let inks = snapshot.glyphInks(host, id) { child, _ in
+    platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
   }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
