@@ -783,7 +783,8 @@ export async function engine({
           ? written && parseFloat(style.height) !== heights.get(id)?.[0]
           : style.height !== el.$height)) placeHeight(id, el);
       if (style.translate === el.$translate && !(written && Object.keys(live ?? {}).length)) return;
-      // The page plays its own transitions. The engine only ends a return to the old place.
+      /*kneeRange{*/if (!live?.translate) el.$range = null;
+      /*}else{*//*}kneeRange*/// The page plays its own transitions. The engine only ends a return to the old place.
       observe(id, transformValues(el), 'environment');
       for (const prop in live) style[prop] = live[prop][1];
       el.$translate = style.translate;

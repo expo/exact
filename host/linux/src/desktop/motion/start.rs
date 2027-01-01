@@ -31,6 +31,13 @@ pub(super) struct Follow {
 }
 
 impl Follow {
+    pub(super) fn binding(self) -> NamedTimeline {
+        match self.timeline {
+            NamedTimeline::Source(id) if self.knee => NamedTimeline::Knee(id),
+            other => other,
+        }
+    }
+
     pub(super) fn read(
         scene: &exact_scene::Snapshot,
         companion: &TerminalCompanion,
@@ -135,13 +142,7 @@ impl State {
         let moved = &self.boxes[&key];
         let mut list = moved.animations.clone();
         let timeline = moved.timeline;
-        let bound = timeline.drag().map(|f| {
-            let source = match f.timeline {
-                NamedTimeline::Source(id) if f.knee => NamedTimeline::Knee(id),
-                other => other,
-            };
-            (source, f.range)
-        });
+        let bound = timeline.drag().map(|f| (f.binding(), f.range));
         if self.still && bound.is_none() {
             crate::end_at_once(&mut list);
         }

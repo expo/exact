@@ -78,6 +78,14 @@ pub(super) struct Held {
 }
 
 impl Rest {
+    pub fn new(origin: Origin) -> Self {
+        Self {
+            origin: Cell::new(origin),
+            held: Cell::default(),
+            resizes: Cell::default(),
+        }
+    }
+
     pub fn origin(&self) -> Origin {
         self.origin.get()
     }
@@ -207,9 +215,11 @@ impl Drag {
             Some(at) => held.offset = [at.x as f32, at.y as f32],
             None => {}
         }
-        held.swipe = self
-            .runtime
-            .swipe_percent(u64::from(self.target.node), held.offset[0].into());
+        held.swipe = self.runtime.swipe_percent(
+            &self.engine,
+            u64::from(self.target.node),
+            held.offset[0].into(),
+        );
         held
     }
 
@@ -313,11 +323,7 @@ pub(super) fn attach(
     follow: Option<motion::Dragged>,
 ) -> Result<Rc<Rest>, String> {
     let pose = photo::Pose::from_control(c)?;
-    let rest = Rc::new(Rest {
-        origin: Cell::new(Origin { pose, deliveries }),
-        held: Cell::default(),
-        resizes: Cell::default(),
-    });
+    let rest = Rc::new(Rest::new(Origin { pose, deliveries }));
     let (kind, spec) = c
         .meta
         .dataset

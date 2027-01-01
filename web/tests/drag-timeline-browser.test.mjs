@@ -33,7 +33,7 @@ component App:
       text result testId="result"
       column timeline-scope="--grade":
         if shown:
-          box testId="card" width=400 height=100 gesture="swipe(both, knee=25%)" swiperight=good -exact-drag-timeline="--grade x":
+          box testId="card" translate=(result == "Good" ? "16px 0px" : "0px 0px") width=400 height=100 gesture="swipe(both, knee=25%)" swiperight=good -exact-drag-timeline="--grade x":
             box testId="right" class=Mark animation-range="0px 64px":
               box testId="own" width=10 height=10 animation="dim 1s linear both"
             box testId="late" class=Mark animation="fade 1s linear 1s both" animation-range="0px 64px"
@@ -126,6 +126,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
       near((await inOneFrame('card', 'full')).opacity, 1);
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent === 'Good');
+
+      const rest = await inOneFrame('card', 'full');
+      near(rest.x, 16);
+      near(rest.opacity, 0);
 
       // The release spring moves the sheet and what follows it in the same frames.
       await page.emulateMedia({reducedMotion: 'no-preference'});

@@ -120,7 +120,8 @@ impl Engine {
             (None, None) => return,
         }
         for i in 0..self.timelines.bound.len() {
-            if self.timelines.bound[i].1 == NamedTimeline::Source(node) {
+            if matches!(self.timelines.bound[i].1, NamedTimeline::Source(s) | NamedTimeline::Knee(s) if s == node)
+            {
                 self.seek_timeline(i);
             }
         }

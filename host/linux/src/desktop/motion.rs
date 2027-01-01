@@ -129,7 +129,7 @@ impl Motion {
 
     #[cfg(test)]
     pub fn timeline(&self) -> Option<NamedTimeline> {
-        self.timeline.drag().map(|f| f.timeline)
+        self.timeline.drag().map(Follow::binding)
     }
 
     pub fn read(

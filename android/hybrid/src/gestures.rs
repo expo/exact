@@ -356,7 +356,9 @@ impl HybridGestureSession {
                     .x;
                 self.engine.set_swipe_percent(
                     source,
-                    self.runtime.swipe_percent(source, x).unwrap_or_default(),
+                    self.runtime
+                        .swipe_percent(&self.engine, source, x)
+                        .unwrap_or_default(),
                 );
                 NamedTimeline::Knee(source)
             } else {

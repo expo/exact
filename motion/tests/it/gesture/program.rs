@@ -1248,6 +1248,7 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
             ("swipe(both, knee=64)", -40.0, -40.0, false),
         ] {
             let (mut rt, mut eng) = session(swipe);
+            assert_eq!(rt.swipe_percent(&eng, 41, origin), Some(0.));
             let held = hold(&mut rt, &mut eng, by);
             assert!((held.x - origin - shown).abs() < 1e-9, "{swipe}: {held:?}");
             assert_eq!(release(&mut rt, &mut eng, by), commits, "{swipe} by {by}");
@@ -1263,6 +1264,7 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         assert_eq!(eng.value(41, Property::Translate), Some(held));
         assert!(!release(&mut rt, &mut eng, 52.0));
         assert_eq!(settle(&mut eng), moved);
+        assert_eq!(rt.swipe_percent(&eng, 41, moved.x), Some(0.));
 
         // Lowering the knee under a drag from rest keeps the rubber band on both sides.
         let returned = [("both", 48., 48.), ("right", -200., -40.)].map(|(side, by, shown)| {
@@ -1284,6 +1286,10 @@ fn a_swipe_measures_from_the_authored_place_and_returns_to_it() {
         hold(&mut rt, &mut eng, 100.0);
         assert!(release(&mut rt, &mut eng, 112.0));
         assert_eq!(settle(&mut eng), authored(origin + 110.0));
+        assert_eq!(
+            rt.swipe_percent(&eng, 41, origin + 110.),
+            Some(110. * 100. / 64.)
+        );
         // Changing the knee while closing an open card still tracks the finger one for one.
         assert_eq!(hold(&mut rt, &mut eng, -10.), authored(origin + 100.));
         assert!(rt.retune(41, swipe, "swipe(both, knee=40, commit=110)"));
