@@ -329,7 +329,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if opens_browser(plan) {
         protocol.push_str("-links");
     }
-    if exact_core_link::plan_links_windows(plan, &["https://"]) {
+    if links_windows(plan) {
         protocol.push_str("-windows");
     }
     if super::remote::asks_by_post(plan) {
@@ -415,6 +415,11 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
 /// Whether an action or a link opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
     exact_core_link::plan_opens_windows(plan, &["https://"])
+}
+
+/// Whether a link opens another window.
+pub fn links_windows(plan: &Plan) -> bool {
+    exact_core_link::plan_links_windows(plan, &["https://"])
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.

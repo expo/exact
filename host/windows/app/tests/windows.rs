@@ -23,6 +23,7 @@ const WAIT: Duration = Duration::from_secs(20);
 const NOTES: &str = r#"routes nav:
   home "/" Home
   note "/note/:id" ?filter: string = "" Note
+  tool "/tool/:name" Tool window=single
 component App:
   view:
     column:
@@ -57,6 +58,9 @@ component Home:
       link "Plain" href=path("note", "4") testId="plain"
       link "Both" href=path("note", "5") press=add testId="both"
       text `${count}` testId="count"
+      link "Pen" href=path("tool", "pen") window="auto" testId="pen"
+      link "Brush" href=path("tool", "brush") window="auto" testId="brush"
+      link "Auto" href=path("note", "6") window="auto" testId="auto"
 component Note(id: string, filter: string):
   state count = 0
   action add:
@@ -71,6 +75,9 @@ component Note(id: string, filter: string):
       button "Home" press=home testId="home"
       button "Done" press=done testId="done"
       text `${count}` testId="count"
+component Tool(name: string):
+  view:
+    text "0" testId="count"
 "#;
 
 /// The windows after the sign-in belong to the person who signed in.
@@ -380,6 +387,19 @@ fn a_link_opens_the_window_that_it_or_the_person_names() {
     desktop.send(1, Event::Click("plain", false));
     // The page below it keeps its count, which is found first.
     desktop.page(1, "/note/4", 1);
+}
+
+#[test]
+fn the_line_of_a_route_decides_for_an_automatic_link() {
+    let desktop = Desktop::launched(3);
+    desktop.press(1, "pen");
+    desktop.see(Shown::Opened(2, 1, "/tool/pen".into()));
+    desktop.page(2, "/tool/pen", 0);
+    desktop.press(1, "brush");
+    desktop.see(Shown::Front(2));
+    desktop.page(2, "/tool/brush", 0);
+    desktop.press(1, "auto");
+    desktop.see(Shown::Opened(3, 2, "/note/6".into()));
 }
 
 #[test]

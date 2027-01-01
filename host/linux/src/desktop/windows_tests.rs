@@ -491,6 +491,7 @@ fn a_window_alone_follows_its_focus() {
 const LINKS: &str = r#"routes nav:
   home "/" Home
   note "/notes/:id" Note
+  tool "/tools/:name" Tool window=single
 component App:
   view:
     column:
@@ -508,6 +509,12 @@ component Home:
         text "New"
       link href="/notes/1" window="reuse" testId="reuse":
         text "Reuse"
+      link href="/tools/pen" window="auto" testId="single":
+        text "Single"
+      link href="/tools/brush" window="auto" testId="other":
+        text "Other"
+      link href="/notes/5" window="auto" testId="auto":
+        text "Auto"
       link href="/notes/3" testId="plain":
         text "Plain"
       link href="/notes/4" press=pressed testId="both":
@@ -522,6 +529,11 @@ component Note(id: string):
       head title=`Note ${id}`
       text `Note ${id}`
       button "Again" press=again testId="again"
+component Tool(name: string):
+  view:
+    column width=300:
+      head title=`Tool ${name}`
+      text `Tool ${name}`
 "#;
 
 /// Press a link of [`LINKS`] and tell what it asks of the windows and where its own window is then.
@@ -574,6 +586,9 @@ fn a_link_opens_the_window_that_it_or_the_person_names() {
     assert_eq!(press("blank", 0), "new /notes/1, at /");
     assert_eq!(press("new", 0), "new /notes/2, at /");
     assert_eq!(press("reuse", 0), "reuse /notes/1, at /");
+    // The line of the route decides for `auto`.
+    assert_eq!(press("single", 0), "reuse /tools/pen, at /");
+    assert_eq!(press("auto", 0), "new /notes/5, at /");
     assert_eq!(press("plain", 0), "at /notes/3");
     assert_eq!(press("plain", 1), "at /notes/3");
     assert_eq!(press("plain", CONTROL), "new /notes/3, at /");
@@ -584,13 +599,42 @@ fn a_link_opens_the_window_that_it_or_the_person_names() {
     assert_eq!(middle(LINKS, "both"), "new /notes/4, at /");
 
     // The program of an app that opens no window runs only one.
-    let alone = LINKS
+    let alone = alone();
+    assert!(!api::opens_windows(&contract::compile(&alone).unwrap()));
+    assert_eq!(middle(&alone, "plain"), "at /");
+}
+
+/// [`LINKS`] without a link or an action that opens another window.
+fn alone() -> String {
+    LINKS
         .replace(" target=\"_blank\"", "")
         .replace(" window=\"new\"", "")
         .replace(" window=\"reuse\"", "")
-        .replace("    openWindow(path(\"note\", id), reuse=true)\n", "");
-    assert!(!api::opens_windows(&contract::compile(&alone).unwrap()));
-    assert_eq!(middle(&alone, "plain"), "at /");
+        .replace(" window=\"auto\"", "")
+        .replace("    openWindow(path(\"note\", id), reuse=true)\n", "")
+}
+
+/// A link listens for the middle button only in an app whose program runs several windows.
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_link_hears_the_middle_button_only_where_windows_open_on_a_display() {
+    use super::super::layers::tests::{in_window, labelled, Hand};
+    let hand = async {
+        let app = Hand::opened("Plain").await;
+        let text = labelled(app.0.upcast_ref(), "Plain").unwrap();
+        let around = std::iter::successors(Some(text), |w| w.parent());
+        let clicks = around.flat_map(|w| {
+            let all = w.observe_controllers();
+            (0..all.n_items()).filter_map(move |i| all.item(i))
+        });
+        let clicks = clicks.filter_map(|c| c.downcast::<gtk4::GestureClick>().ok());
+        let middle = clicks.filter(|c| c.button() == gdk::BUTTON_MIDDLE).count();
+        assert_eq!(middle, 0);
+        app.0.close();
+    };
+    let name =
+        "windows::tests::a_link_hears_the_middle_button_only_where_windows_open_on_a_display";
+    in_window(name, contract::compile(&alone()).unwrap(), hand);
 }
 
 /// A page that asks for a window and closes its own reports both at once.
@@ -680,6 +724,15 @@ async fn use_links() {
     Hand::opened("Note 2").await;
     click("Reuse", &["click", "1"]).await;
     first.eventually(|window| window.is_active()).await;
+    click("Single", &["click", "1"]).await;
+    let tool = Hand::opened("Tool pen").await;
+    click("Other", &["click", "1"]).await;
+    let shows = |window: &Window| labelled(window.upcast_ref(), "Tool brush").is_some();
+    tool.eventually(|window| window.is_active() && shows(window))
+        .await;
+    count(4).await;
+    tool.0.close();
+    count(3).await;
     // A middle click that ends beside its link opens nothing.
     click("Plain", &["mousedown", "2"]).await;
     click("Both", &["mouseup", "2"]).await;

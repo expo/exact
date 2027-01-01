@@ -731,7 +731,7 @@ pub(in super::super) fn click(button: &impl IsA<Widget>) -> Option<gtk4::Gesture
 
 /// Whether the worker needs the mouse of a press. A link needs it to know that Control was held.
 pub(super) fn hears_mouse(c: &Control) -> bool {
-    c.meta.mouse_press || cfg!(feature = "commands") && c.meta.href.is_some()
+    c.meta.mouse_press || c.apart
 }
 
 pub(in super::super) fn button_release(

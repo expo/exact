@@ -177,7 +177,7 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
     });
     widget.add_controller(gesture);
     #[cfg(feature = "commands")]
-    if c.meta.href.is_some() {
+    if c.apart {
         middle(widget, target, tx);
     }
     if stops(c) {

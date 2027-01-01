@@ -941,7 +941,9 @@ impl Native {
                 };
                 if c.meta.href.is_some() {
                     pressed::ignore_space(front(&widget));
-                    #[cfg(feature = "commands")]
+                }
+                #[cfg(feature = "commands")]
+                if c.apart {
                     pressed::middle(front(&widget), target, &input);
                 }
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
