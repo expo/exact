@@ -10429,7 +10429,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-build-usage`
 
 ```text
-usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
+usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
 ```
 
 ### `contract-event-handler`
@@ -10706,7 +10706,9 @@ component A:
 
 ### `contract-output-write`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+Choose a --costs file separate from the plan and its sidecars.
+```
 
 ### `contract-package-unnamed`
 
@@ -11654,8 +11656,7 @@ iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` in
 ### `model-target`
 
 ```text
-`…` answers `…` without the model's animations. Declare the mutation as `shape bool`, or call it only where the `platform` field of `exactPage()` is `"web"` or `"android"`.
-`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"` or `"macos"`.
+`…` does not answer `…` yet. Call it only where the `platform` field of `exactPage()` is `"web"`, `"android"`, `"ios"`, `"macos"` or `"linux"`.
 ```
 
 ### `mouse-detail-target`

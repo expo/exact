@@ -21,6 +21,31 @@ pub(super) struct Asked {
     pub reply: Option<String>,
 }
 
+/// What became of a key that a native editor offered to the page.
+#[cfg(feature = "native-fields")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offered {
+    /// No action has heard it. The editor can take it, and what it leaves is a new key.
+    Unheard,
+    /// The actions heard it, and the editor can take it.
+    Heard,
+    /// An action kept it from the editor.
+    Taken,
+}
+
+fn steps_back(name: &str, held: Held) -> bool {
+    name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control)
+}
+
+fn refreshes(name: &str, held: Held) -> bool {
+    cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default()
+}
+
+/// Whether a focused field keeps this key from the shortcuts.
+fn types_in_field(name: &str, held: Held) -> bool {
+    name != "Escape" && !refreshes(name, held) && !(held.control || held.meta)
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -520,8 +545,7 @@ impl<
         locks: u8,
     ) -> Result<bool, String> {
         self.prevented = false;
-        let top = self.companion.open_modals.last();
-        let dialog = top.and_then(|id| self.companion.dialog(id));
+        let dialog = self.top_dialog();
         self.engine.dispatch_display_key(
             focus,
             dialog,
@@ -533,6 +557,53 @@ impl<
         Ok(self.prevented || self.closed)
     }
 
+    fn top_dialog(&self) -> Option<u32> {
+        let top = self.companion.open_modals.last();
+        top.and_then(|id| self.companion.dialog(id))
+    }
+
+    /// Whether an action on the field or around it hears a key before the field does.
+    #[cfg(feature = "native-fields")]
+    pub fn captures_keys(&self, field: u32) -> bool {
+        self.engine.captures_keys(field, self.top_dialog())
+    }
+
+    /// A native editor asks before it takes a key. `keycapture` and `keydown` hear the key now,
+    /// so a key that the editor then leaves goes to [`Host::stroke_offered`]. A key that an open
+    /// menu or a shortcut takes goes to [`Host::stroke`] as before.
+    #[cfg(feature = "native-fields")]
+    pub fn offer_key(
+        &mut self,
+        name: &str,
+        mut held: Held,
+        repeat: bool,
+    ) -> Result<Offered, String> {
+        let locks = std::mem::take(&mut held.locks);
+        let typed = types_in_field(name, held);
+        let menu = (name == "Escape" || steps_back(name, held)) && self.last_automatic().is_some();
+        if menu || self.answers(name, held, typed).is_some() {
+            return Ok(Offered::Unheard);
+        }
+        let taken = self.dispatch_key(self.live_focus(), name, held, repeat, locks)?;
+        Ok(if taken {
+            Offered::Taken
+        } else {
+            Offered::Heard
+        })
+    }
+
+    /// A key that the page heard through [`Host::offer_key`] and that the editor left does what it
+    /// does by itself.
+    #[cfg(feature = "native-fields")]
+    pub fn stroke_offered(
+        &mut self,
+        name: &str,
+        held: Held,
+        repeat: bool,
+    ) -> Result<After, String> {
+        self.stroke_from(name, held, repeat, true)
+    }
+
     /// A keyboard key (`KeyboardEvent.key`) and its modifiers act on the presented frame.
     /// An open menu takes Escape, Browser Back and Alt+Left before these steps.
     ///
@@ -542,14 +613,25 @@ impl<
     /// 2. The page's `keydown` handlers hear it, and one that calls `preventDefault()`
     ///    keeps it.
     /// 3. With reorder steps enabled, Ctrl+Up or Ctrl+Down moves a focused handle's row.
-    /// 4. With `focus-groups`, an arrow, Home or End moves the focus within its toolbar or grid.
-    ///    An arrow in a radio group focuses and presses the next button.
+    /// 4. With `focus-groups`, an arrow, Home or End moves the focus within its toolbar, grid,
+    ///    listbox or tree, and a letter to a label in the last two. An arrow in a radio group
+    ///    focuses and presses the next button.
     /// 5. The key does what it does on the web. Tab moves the focus to the next stop and
     ///    Shift+Tab to the one before. A key that types joins a focused field's text, and
     ///    Backspace takes its last character. Enter and Space press a focused control.
     ///    Escape dismisses an open dialog. The Back key, and Alt with the left arrow, go
     ///    one step back. The arrows, Page Up, Page Down, Home and End scroll.
-    pub fn stroke(&mut self, name: &str, mut held: Held, repeat: bool) -> Result<After, String> {
+    pub fn stroke(&mut self, name: &str, held: Held, repeat: bool) -> Result<After, String> {
+        self.stroke_from(name, held, repeat, false)
+    }
+
+    fn stroke_from(
+        &mut self,
+        name: &str,
+        mut held: Held,
+        repeat: bool,
+        offered: bool,
+    ) -> Result<After, String> {
         // Lock keys belong to the record but do not change a shortcut or a navigation key.
         let locks = std::mem::take(&mut held.locks);
         #[cfg(feature = "pointer-events")]
@@ -564,21 +646,19 @@ impl<
         if self.choice_key(name, held)? {
             return Ok(self.after());
         }
-        let back = name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control);
+        let back = steps_back(name, held);
         if (back || name == "Escape") && self.menu_back(repeat) {
             self.settle()?;
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
-        let refresh = cfg!(feature = "pull-refresh") && name == "F5" && held == Held::default();
-        let typed =
-            field(self).is_some() && name != "Escape" && !refresh && !(held.control || held.meta);
+        let typed = field(self).is_some() && types_in_field(name, held);
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]
         let canvas = self.live_focus().and_then(|node| self.kind(node)) == Some(Kind::Canvas);
-        if self.heard(name, held, repeat, typed, locks)? || modifier {
+        if !offered && self.heard(name, held, repeat, typed, locks)? || modifier {
             self.stale |= reveal;
             return Ok(self.after());
         }
@@ -606,12 +686,12 @@ impl<
             return Ok(self.after());
         }
         #[cfg(feature = "focus-groups")]
-        if self.group_key(name, held)? {
+        if self.group_key(name, held, repeat)? {
             self.settle()?;
             return Ok(self.after());
         }
         #[cfg(feature = "pull-refresh")]
-        if refresh && !repeat {
+        if refreshes(name, held) && !repeat {
             self.refresh_by_key()?;
             self.settle()?;
             return Ok(self.after());
@@ -667,7 +747,7 @@ impl<
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
     /// it goes on from that node's place in the page. With `dialogs`, Tab resumes from
     /// that place even after the focused node is gone. With `focus-groups`, a toolbar,
-    /// a grid and a radio group are one stop each.
+    /// a grid, a radio group, a listbox and a tree are one stop each.
     pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
