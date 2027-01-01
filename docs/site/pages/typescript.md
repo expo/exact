@@ -1124,7 +1124,7 @@ const client = convexAccount(import.meta.env.CONVEX_URL, keptInCookie("messages"
 - **Keep `account()` and `resume()` in the root component.** `resume` asks the server at each start, also on a first visit.
 - **Tabs share one sign-in, and one at a time asks for its next token.** Signing out in one tab closes the connection in the others. Before a sign-out, the tab asks the server whose cookie it is. If somebody else has signed in since, their session stays and the tab shows their account.
 - **If a sign-out gets no answer,** `failed(left)` lets the app warn the person, because only the server can remove the cookie. The next start of the page finishes the sign-out before it shows an account.
-- **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open.
+- **Scripts on the page cannot read the cookie,** but they can still send requests with it while the page is open. Better Auth also returns its session token in the answer to a sign-in. The example drops it.
 - **Use `keptInCookie` only on the web, in a session actor,** as with `keptInStorage`.
 
 ### Read a reply as it arrives
