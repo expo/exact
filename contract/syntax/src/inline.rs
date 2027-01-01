@@ -61,7 +61,9 @@ pub use arms::settled;
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
-pub use owned::{draws_window_rows, inlines_shared_calls, or_shared, Refusal, COPIES};
+pub use owned::{
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+};
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
@@ -448,6 +450,9 @@ pub fn expand_selective_sites_with_guards(
         sites,
         Root::Selection(&checked.root.view),
     );
+    if called.excess().is_some() {
+        return (expanded, called.components, root_errors);
+    }
     if !dead_empty_guards.is_empty() {
         for c in called.components.iter_mut().skip(1) {
             if compiled.contains(&c.name) {
@@ -749,6 +754,7 @@ fn expand_once<'a>(
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
         count_at: usize::MAX,
+        progress_at: usize::MAX,
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -975,6 +981,7 @@ struct Ctx<'a> {
     sites: usize,
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
+    progress_at: usize,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
@@ -1153,8 +1160,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        if ctx.sites >= ctx.count_at {
-            ctx.count();
+        if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
+            ctx.site_depth -= usize::from(is_site);
+            break;
         }
         match n {
             Node::Use {
@@ -1171,7 +1179,16 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 } else {
                     let blocked = ctx.row_blocked;
                     ctx.row_blocked |= rows;
+                    let first = ctx.instances.len() + 1;
                     vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    // The call itself stands once. Its retained loop represents
+                    // both checked copies of each instance in the rows.
+                    if rows && ctx.parts_fill(name) && first < ctx.instances.len() {
+                        ctx.times.resize(ctx.instances.len(), 1);
+                        for times in &mut ctx.times[first..] {
+                            *times *= 2;
+                        }
+                    }
                     ctx.row_blocked = blocked;
                 }
             }
