@@ -39,11 +39,7 @@ pub(super) fn link(
         reference,
     } = options;
     let (platform, sdk_name, _) = catalogue::names(simulator);
-    let flavor = if development {
-        "development"
-    } else {
-        "release"
-    };
+    let flavor = swift(development, "development", "release");
     let admission::Admitted {
         compiled,
         origin,
@@ -1217,13 +1213,15 @@ pub(super) fn link(
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
         own.config.uikit.simulator_saves = saves;
-        if own.phone || own.config.uikit.simulator_saves {
+        hooks.linked_live = simulator && own.module_host
+            || saves && resident::Resident::live_server(false, false).is_some();
+        if hooks.linked_live {
+            sources.swift(true, "development/LiveReload");
+        } else if own.phone || saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
             sources.swift(true, "phone/SessionSaves");
-            sources.swift(
-                true,
-                swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves"),
-            );
+            let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
+            sources.swift(true, client);
             header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {

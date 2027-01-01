@@ -1329,6 +1329,7 @@ pub(super) fn compile_and_link(
         let counted = ctx.probe.is_some_and(|p| p.name == "counted");
         args.extend(swift_defines(host_defines(&hooks, &ctx.flags)));
         args.extend(swift_defines([
+            (hooks.linked_live, "LINKED_LIVE"),
             (ctx.piece == "image_reports", "IMAGE_REPORTS"),
             (transport, "TRANSPORT"),
             // This flag links didMoveToWindow even without navigation or a canvas.

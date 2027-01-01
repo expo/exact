@@ -235,16 +235,42 @@ pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>
 }
 
 // Standalone builds overwrite the same directory. Keep the link token and
-// resource digests from launch, including any app bytecode.
+// resource digests from launch. Only the HTTP client can replace bytecode.
 pub(super) fn edit_key(bundle: &Path) -> Option<String> {
     if !bundle.join(actor::EDIT_LINK).is_file() {
         return None;
     }
-    let files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    let mut files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    if super::Resident::live_server(false, false).is_some() {
+        files.retain(|(name, _)| name != Path::new("app.ibc"));
+    }
     Some(exact_toolchain::digest(format!("{files:?}").as_bytes()))
 }
 
+// The server can finish before the native build. Authorize exactly the bytes
+// that passed the running executable's link and resource checks.
+pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<()> {
+    let digest =
+        |name| std::fs::read(bundle.join(name)).map(|bytes| exact_toolchain::digest(&bytes));
+    let ibc = match digest("app.ibc") {
+        Ok(value) => Some(value),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    let approval = serde_json::json!({
+        "origin": origin, "plan": digest("hello.plan")?, "sites": digest("hello.sites")?, "ibc": ibc
+    });
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut file, &approval)?;
+    file.persist(dir.join("live.json"))
+        .map_err(|err| err.error)?;
+    Ok(())
+}
+
 pub(super) fn publish_linked(dir: &Path, bundle: &Path) -> Result<()> {
+    if let Some(origin) = super::Resident::live_server(false, false) {
+        return authorize_live(dir, bundle, &origin);
+    }
     send_edit(dir, &edit(bundle, false)?)
 }
 

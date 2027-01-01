@@ -717,7 +717,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                      \x20   return (try? loadBundledPlan()).flatMap {{ IbexCarrierHost.loadBundled(plan: $0) }}\n\
                      \x20 }}"
                 );
-            } else if self.resident {
+            } else if self.resident || self.linked_live {
                 out.push_str(
                     "  func prepareIbexCarrier() -> AnyObject? {\n\
     if let rev = LiveDevReloader.attached(to: self)?.currentRevision {\n\
