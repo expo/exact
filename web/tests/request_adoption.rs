@@ -251,6 +251,45 @@ fn split() -> String {
     )
 }
 
+fn controls() -> String {
+    let state = r#"  state draft = ""
+  state checked = false
+  state choice = "a"
+  state failures = 0
+  state loads = 0
+  action edit(value: string):
+    draft = value
+  action tick(value: bool):
+    checked = value
+  action choose(value: string):
+    choice = value
+  action fail(message: string):
+    failures = failures + 1
+  action loaded:
+    loads = loads + 1
+  action again"#;
+    let view = r#"        if item.name != "":
+          input aria-label="Search" value=draft input=edit
+          input type="checkbox" checked=checked change=tick aria-label="Ready"
+          select value=choice change=choose aria-label="Choice":
+            option "Alpha" value="a"
+            option "Beta" value="b"
+          details:
+            summary "More"
+            text "Extra"
+          scroll height=40 overflow="auto" testId="pane":
+            column height=300 flex-shrink=0:
+              text "Tall"
+          image "/missing.png" loading="eager" alt="Missing" error=fail
+          image "/picture.svg" loading="eager" alt="Picture" load=loaded
+          text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        SaveButton()"#;
+    replace(
+        FIXTURE,
+        &[("  action again", state), ("        SaveButton()", view)],
+    )
+}
+
 /// The state of the root, which makes a session of another kind.
 fn root_state() -> String {
     let source = replace(
@@ -354,6 +393,7 @@ fn publish_request_adoption() {
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
         ("root", root_state()),
+        ("controls", controls()),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
         ("shared", mutation(FIXTURE)),

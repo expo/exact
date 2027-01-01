@@ -139,6 +139,8 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
 pub(crate) struct Picks {
     /// The start leaves each control the place in the source that it has in the document.
     pub still: bool,
+    /// The answer can mount a choice inside a condition.
+    pub request: bool,
 }
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts

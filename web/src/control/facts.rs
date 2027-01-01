@@ -83,7 +83,10 @@ impl ColdControls {
             // A press reads the text that a field had, so the page keeps that text too.
             picks: self
                 .picked
-                .or((self.pressed && self.mounted_reader).then_some(Picks { still: true }))
+                .or((self.pressed && self.mounted_reader).then_some(Picks {
+                    still: true,
+                    request: false,
+                }))
                 .filter(|_| keeps),
             press_point: keeps && self.press_point,
             routed: self.routed,

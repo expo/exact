@@ -10,7 +10,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-let work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+let resume, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -42,9 +42,15 @@ beforeAll(async () => {
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
     if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
+    if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
-    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))}).end(read(file));
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))});
+    const html = read(file);
+    if (kind !== 'controls') return void response.end(html);
+    const cut = html.indexOf('<script type="application/json" data-exact-answers');
+    resume = () => { resume = null; response.end(html.slice(cut)); };
+    response.write(html.slice(0, cut));
   });
 }, 600000);
 afterAll(() => {
@@ -66,13 +72,38 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
-    await page.goto(site.origin + address, {waitUntil: 'networkidle'});
+    await page.goto(site.origin + address, {waitUntil: session === 'controls' ? 'commit' : 'networkidle'});
     await check(page, reads);
     assert.deepEqual(errors, []);
   } finally {
+    resume?.();
     await context.close();
   }
 }
+
+test('activation keeps edits and media events on elements added by an answer', () => visit(async page => {
+  await page.getByLabel('Ready').press('Space');
+  await page.getByLabel('Choice').press('b');
+  await page.locator('summary').press('Enter');
+  await page.getByTestId('pane').evaluate(n => n.scrollTop = 42);
+  const field = page.getByLabel('Search');
+  await field.pressSequentially('ab');
+  await field.press('ArrowLeft');
+  await page.waitForFunction(() => document.images.length === 2 && [...document.images].every(n => n.complete), null, {polling: 20});
+  const snapshot = () => field.evaluate(n => [
+    n.value, n.selectionStart, n.selectionEnd, n === document.activeElement,
+    document.querySelector('[type=checkbox]').checked, document.querySelector('select').value,
+    document.querySelector('details').open, document.querySelector('[data-testid=pane]').scrollTop,
+  ]);
+  const before = await snapshot();
+  assert.deepEqual(before, ['ab', 1, 1, true, true, 'b', true, 42]);
+  resume();
+  await page.waitForLoadState('load');
+  assert.deepEqual(await snapshot(), before);
+  await page.getByTestId('save').click();
+  assert.equal(await page.getByTestId('save').textContent(), 'Saved');
+  assert.equal(await page.getByTestId('result').textContent(), 'ab true b 1 1');
+}, {session: 'controls'}));
 
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
