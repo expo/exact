@@ -6,6 +6,7 @@ use crate::{
 };
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{Code, EventKind, NodesId, NodesRow};
+use std::collections::BTreeSet;
 
 pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type != NodeType::Pressable as u8
@@ -17,6 +18,35 @@ pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
                 "button" | "a" | "input" | "textarea" | "select" | "option" | "summary"
             )
         })
+}
+
+/// The browser activates native controls. A focusable press widget already has our Enter handler.
+/// Include containers around component calls and slot fills as well as around their bodies.
+pub(crate) fn return_targets(plan: &Plan) -> BTreeSet<usize> {
+    let controls: Vec<_> = plan
+        .view_nodes()
+        .filter_map(|(site, node)| {
+            let native = node.node_type == NodeType::Pressable as u8
+                || node.node_type == NodeType::Control as u8
+                    && nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button");
+            let custom = || {
+                widget(plan, &node)
+                    && (props::has_prop(plan, site, PropId::TabIndex) || can_stop(plan, site))
+            };
+            (native || custom()).then_some(site)
+        })
+        .collect();
+    let mut targets = BTreeSet::new();
+    for (mut parent, _) in plan.places_of(&controls).0 {
+        while let Some(id) = parent {
+            if !targets.insert(id.0 as usize) {
+                break;
+            }
+            parent = crate::mode::parent(plan, &plan.node(id));
+        }
+    }
+    targets.extend(controls);
+    targets
 }
 
 pub(crate) fn selected(plan: &Plan) -> bool {

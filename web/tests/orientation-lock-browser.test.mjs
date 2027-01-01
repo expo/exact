@@ -1,4 +1,4 @@
-/** `orientationlock` in a page's real full screen, with a stand-in for the screen that turns. */
+/** Screen requests on visible routes, with stand-ins for the display and its orientation. */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -88,7 +88,9 @@ beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'orientation-lock-'));
   const split = source.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail');
   const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%"');
-  for (const [name, contract] of [['app', source], ['split', split], ['fluid', fluid]]) {
+  const wake = source.replaceAll('orientationlock=', 'wakelock=')
+    .replace('"landscape"', '"screen"').replace('"portrait"', '"screen"').replace('"portrait-primary"', '"none"');
+  for (const [name, contract] of [['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
     mkdirSync(join(work, name));
     writeFileSync(join(work, name, 'app.contract'), contract);
     writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
@@ -116,7 +118,7 @@ function phone() {
 
 async function open(run, init = phone, app = 'app') {
   const page = await publishedPage(join(work, app), join(work, `site${site++}`), browser, { init });
-  const errors = [], warnings = [];
+  const errors = (await page.pageErrors()).map(error => error.message), warnings = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => message.text().startsWith('orientationlock') && warnings.push(message.text()));
   const press = name => page.getByRole('button', { name, exact: true }).click();
@@ -289,3 +291,66 @@ test.serial('a refused or missing lock says so once, and a replaced one says not
     expect(await page.evaluate(() => typeof screen.orientation)).toBe('undefined');
   }, () => Object.defineProperty(Screen.prototype, 'orientation', { configurable: true, value: undefined }));
 }, 60000);
+
+function display() {
+  const log = window.log = [];
+  Object.defineProperty(document, 'visibilityState', {get: () => window.visibility ?? 'visible'});
+  window.show = state => {
+    window.visibility = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  let next = 0;
+  Object.defineProperty(navigator, 'wakeLock', {value: {
+    async request(type) {
+      const id = ++next;
+      log.push(type + id);
+      if (window.deny) throw new DOMException('no', 'NotAllowedError');
+      if (window.wait) await new Promise(resolve => { window.grant = resolve; });
+      return {async release() { log.push('release' + id); }};
+    },
+  }});
+}
+
+test('visible holders share a screen wake lock across routes and visibility changes', () => open(async ({ page, press, log }) => {
+  expect(await log()).toEqual(['screen1']);
+  await press('also screen');
+  await press('toggle');
+  expect(await log()).toEqual([]);
+  await press('also none');
+  expect(await log()).toEqual(['release1']);
+  await press('toggle');
+  expect(await log()).toEqual(['screen2']);
+  await press('sheet');
+  expect(await log()).toEqual([]);
+  await press('done');
+  await press('detail');
+  expect(await log()).toEqual(['release2']);
+  await press('back');
+  expect(await log()).toEqual(['screen3']);
+  await page.evaluate(() => show('hidden'));
+  expect(await log()).toEqual(['release3']);
+  await page.evaluate(() => show('visible'));
+  expect(await log()).toEqual(['screen4']);
+}, display, 'wake'));
+
+test('a late wake grant cannot outlive its request or release the next one', () => open(async ({ page, press, log }) => {
+  await press('none');
+  await page.evaluate(() => { window.wait = true; });
+  await press('screen');
+  await page.evaluate(() => { show('hidden'); window.wait = false; show('visible'); grant(); });
+  expect(await log()).toEqual(['screen1', 'release1', 'screen2', 'screen3', 'release2']);
+  await press('none');
+  expect(await log()).toEqual(['release3']);
+  await page.evaluate(() => { window.deny = true; });
+  await press('screen');
+  await press('also screen');
+  expect(await log()).toEqual(['screen4']);
+}, display, 'wake'));
+
+
+test('a page without the wake API still handles presses', () => open(async ({ page, press }) => {
+  await press('toggle');
+  expect(await page.getByText('Clip').isVisible()).toBe(false);
+  await press('toggle');
+  expect(await page.getByText('Clip').isVisible()).toBe(true);
+}, () => Object.defineProperty(navigator, 'wakeLock', {value: undefined}), 'wake'));

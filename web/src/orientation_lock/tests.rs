@@ -25,3 +25,18 @@ fn an_embedded_module_lets_go_when_it_ends() {
     let end = "'abort',()=>{document.removeEventListener('fullscreenchange',turn);";
     assert!(module.contains(end), "{module}");
 }
+
+#[test]
+fn wake_and_orientation_select_their_own_scripts() {
+    let html = crate::expr_tests::build(&page("wakelock=\"screen\"")).unwrap();
+    assert!(html.contains("data-exact-wakelock=\"screen\"") && html.contains("wakeLock.request("));
+    assert!(!html.contains("orientation.lock(") && !html.contains("/*covered*/"));
+    for other in [
+        "width=100",
+        "wakelock=\"none\"",
+        "orientationlock=\"portrait\"",
+    ] {
+        let html = crate::expr_tests::build(&page(other)).unwrap();
+        assert!(!html.contains("wakeLock") && !html.contains("wakelock"));
+    }
+}

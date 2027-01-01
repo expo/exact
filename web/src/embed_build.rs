@@ -563,6 +563,7 @@ function __faces(doc,signal){{\n\
         crate::scroll_zoom::SCRIPT,
         crate::image_fade::SCRIPT,
         crate::orientation_lock::SCRIPT,
+        crate::wakelock::SCRIPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
         crate::view_that_fits::SCRIPT,

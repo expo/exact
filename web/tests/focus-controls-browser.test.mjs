@@ -1255,6 +1255,34 @@ const formats = `export function formats(selected: string) {
 }`;
 const {published, publish: publishPage} = publishedPages();
 for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} Return activates each tab once and bare focus asks the window`, 'return-' + engine, `component App:
+  state calls = 0
+  action choose:
+    calls = calls + 1
+    focus()
+  view:
+    column -exact-return-presses="descendants":
+      row role="tablist":
+        button "Home" role="tab" rel="" press=choose
+        button "Find" role="tab" rel="search action" press=choose
+      text "Again" role="button" press=choose
+      text calls.toString() id="calls"
+`, '/', async page => {
+    await page.evaluate(() => {
+      const focus = window.focus.bind(window);
+      window.asked = [];
+      window.focus = () => {
+        asked.push(document.querySelector('#calls').textContent);
+        focus();
+      };
+    });
+    for (const name of ['Home', 'Find', 'Again']) {
+      expect(await page.locator('button[rel],[returnpresses],[-exact-return-presses]').count()).toBe(0);
+      await page.getByText(name, {exact:true}).press('Enter');
+    }
+    expect(await page.evaluate(() => asked)).toEqual(['1', '2', '3']);
+  }, [], {}, engine);
+
   published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
     const move = async (key, label) => {
       await page.keyboard.press(key);
