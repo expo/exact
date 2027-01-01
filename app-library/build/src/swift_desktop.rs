@@ -604,7 +604,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let swift_root = self.root.join("app-library/swift");
+        let swift_root = msvc_path(&self.root.join("app-library/swift"));
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
@@ -721,7 +721,7 @@ impl Package<'_> {
             release,
         )?;
 
-        let swift_root = self.root.join("app-library/swift");
+        let swift_root = msvc_path(&self.root.join("app-library/swift"));
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
