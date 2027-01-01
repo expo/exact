@@ -128,7 +128,7 @@ impl Ctx<'_> {
         values: &BTreeMap<String, Expr>,
         span: Span,
     ) -> bool {
-        let Some(budget) = self.file.budget() else {
+        let Some(budget) = self.file.monitor() else {
             return false;
         };
         let mut inputs = c.props.iter().chain(&c.injects);

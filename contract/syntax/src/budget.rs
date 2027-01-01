@@ -90,12 +90,18 @@ impl std::fmt::Debug for Budget {
 impl File {
     /// The monitor, only on a compile with a requested budget.
     pub fn budget(&self) -> Option<&Budget> {
+        let requested = |b: &&Budget| b.0.sites.is_some() || b.0.memory.is_some();
+        self.monitor().filter(requested)
+    }
+
+    /// The monitor that [`MAX_EXPRESSIONS`] is refused through, on every attached compile.
+    pub(crate) fn monitor(&self) -> Option<&Budget> {
         self.vnext()?.budget.as_ref()
     }
 
     /// The first refusal, even when a candidate was discarded.
     pub fn excess(&self) -> Option<&Excess> {
-        self.budget()?.0.excess.get()
+        self.monitor()?.0.excess.get()
     }
 }
 
