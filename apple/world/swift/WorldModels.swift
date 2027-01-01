@@ -2,6 +2,7 @@ import Foundation
 
 /// One per canvas. Close before releasing the canvas handle.
 @MainActor final class WorldModels {
+  static let placeLimit = 2
   typealias Answer = (Bool, String?) -> Void
   private let configuration: URLSessionConfiguration
   private let submissions = DispatchQueue(label: "Exact.WorldModels")
@@ -26,7 +27,7 @@ import Foundation
     if let url, url.scheme?.lowercased() != "https" || url.host?.isEmpty != false {
       return answer(false, "Use an HTTPS address for the model.")
     }
-    guard active[place] != nil || active.count < 2 else {
+    guard active[place] != nil || active.count < Self.placeLimit else {
       return answer(false, "Wait for a model request to finish before starting another place.")
     }
     let handle = Array(place.utf8).withUnsafeBufferPointer {

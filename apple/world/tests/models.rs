@@ -256,6 +256,8 @@ fn swift_canvas_replaces_bounds_and_cancels_downloads() {
             "-swift-version",
             "5",
             "swift/WorldModels.swift",
+            "swift/ModelCanvas.swift",
+            "tests/swift/ModelCanvasTests.swift",
             "tests/swift/WorldModelsTests.swift",
             "-o",
         ])

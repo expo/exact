@@ -975,7 +975,7 @@ component App:
       text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
 ```
 
-Each canvas has its own places. Wait for the game to be ready before pressing Preview. A request to a missing or hidden canvas fails. On Android you can reveal a mounted canvas and load a model in the same action. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS and macOS the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 

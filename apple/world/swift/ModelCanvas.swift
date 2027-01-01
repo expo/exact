@@ -7,10 +7,32 @@
 /// Only a game in a product with model sends owns a download controller.
 @MainActor final class ModelCanvas: ModelCanvasBase {
   private var downloads: WorldModels?
+  private var waiting: [(place: String, url: URL?, answer: WorldModels.Answer)] = []
 
   private func cancelModels() {
     downloads?.close()
     downloads = nil
+    let pending = waiting
+    waiting.removeAll()
+    for request in pending { request.answer(false, "The canvas closed.") }
+  }
+
+  // Mount returns a handle before the frame thread installs the game's places.
+  // The input readiness wake also announces that installation.
+  private func ready(_ handle: OpaquePointer) -> Bool {
+    var enabled = false
+    return exact_world_gamepad_ready(handle, &enabled)
+  }
+
+  override func drainWorldOutputs() {
+    super.drainWorldOutputs()
+    guard let handle else { return cancelModels() }
+    guard let downloads, !waiting.isEmpty, ready(handle) else { return }
+    let pending = waiting
+    waiting.removeAll()
+    for request in pending {
+      downloads.send(handle, place: request.place, url: request.url, answer: request.answer)
+    }
   }
 
   #if os(macOS)
@@ -33,11 +55,6 @@
       if window == nil { cancelModels() }
       super.didMoveToWindow()
     }
-
-    override func drainWorldOutputs() {
-      super.drainWorldOutputs()
-      if handle == nil { cancelModels() }
-    }
   #endif
 
   fileprivate func sendModel(
@@ -57,7 +74,16 @@
     }
     let controller = downloads ?? WorldModels()
     downloads = controller
-    controller.send(handle, place: place, url: url, answer: answer)
+    if waiting.isEmpty && ready(handle) {
+      return controller.send(handle, place: place, url: url, answer: answer)
+    }
+    if let index = waiting.firstIndex(where: { $0.place == place }) {
+      waiting.remove(at: index).answer(false, "Another request replaced this model.")
+    }
+    guard waiting.count < WorldModels.placeLimit else {
+      return answer(false, "Wait for a model request to finish before starting another place.")
+    }
+    waiting.append((place, url, answer))
   }
 }
 
