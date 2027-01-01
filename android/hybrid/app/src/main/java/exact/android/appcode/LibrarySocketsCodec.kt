@@ -271,15 +271,7 @@ internal fun canParseCompleteWsFrame(buf: ByteArray, start: Int, end: Int): Bool
     return payloadLen >= 0L && avail.toLong() >= headerLen.toLong() + payloadLen
 }
 
-/** What one socket connects with. [messageLimit] is the most bytes that an incoming message may have. */
-internal class WsSpec(
-    val url: String,
-    val headers: List<Pair<String, String>>,
-    val protocols: List<String>,
-    val messageLimit: Int,
-)
-
-internal fun decodeWsSpec(buf: ByteBuffer): WsSpec? {
+internal fun decodeWsSpec(buf: ByteBuffer): Triple<String, List<Pair<String, String>>, List<String>>? {
     val slice = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
     fun readInt(): Int? = if (slice.remaining() >= 4) slice.int else null
     fun readStr(): String? {
@@ -304,8 +296,7 @@ internal fun decodeWsSpec(buf: ByteBuffer): WsSpec? {
     for (i in 0 until pCount) {
         protocols.add(readStr() ?: return null)
     }
-    val messageLimit = readInt() ?: return null
-    return if (slice.remaining() == 0 && messageLimit > 0) WsSpec(url, headers, protocols, messageLimit) else null
+    return if (slice.remaining() == 0) Triple(url, headers, protocols) else null
 }
 
 internal fun encodeWsHeaders(headers: List<Pair<String, String>>): ByteArray {

@@ -90,7 +90,7 @@ mod app_library_services;
 mod app_library_sockets;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
-#[cfg(all(feature = "data-actor", exact_app_sockets))]
+#[cfg(all(feature = "data-actor", exact_app_sockets, exact_app_http))]
 mod data_actor;
 #[cfg(exact_dynamic_colours)]
 mod dynamic_colours;

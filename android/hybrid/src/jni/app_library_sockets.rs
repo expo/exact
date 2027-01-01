@@ -2,7 +2,7 @@
 //! (`LibrarySocketsFactory` / `LibrarySocketsPool`, LLP 1279 step 5b, P9, P12).
 
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
-#[cfg(feature = "data-actor")]
+#[cfg(all(feature = "data-actor", exact_app_http))]
 use super::window::JniCallback;
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
@@ -10,7 +10,7 @@ use super::{
     FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS,
     FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
 };
-#[cfg(feature = "data-actor")]
+#[cfg(all(feature = "data-actor", exact_app_http))]
 use crate::data_actor::ActorRoute;
 #[cfg(exact_app_library)]
 use crate::Session;
@@ -36,24 +36,10 @@ const WS_BINARY: i32 = 2;
 const WS_PING: i32 = 3;
 const WS_PONG: i32 = 4;
 
-/// The longest message that an app library can receive.
-const LIBRARY_MESSAGE_LIMIT: usize = 64 << 20;
-
 pub(super) struct WsPoolState {
-    #[cfg(feature = "data-actor")]
+    #[cfg(all(feature = "data-actor", exact_app_http))]
     pub(super) route: Option<ActorRoute>,
     sockets: Mutex<BTreeMap<u64, OnWsEvent>>,
-}
-
-impl WsPoolState {
-    /// The client ends a connection whose message is longer, before it keeps the bytes.
-    fn message_limit(&self) -> usize {
-        #[cfg(feature = "data-actor")]
-        if self.route.is_some() {
-            return exact_js_ibex::actor::sockets::MESSAGE_LIMIT;
-        }
-        LIBRARY_MESSAGE_LIMIT
-    }
 }
 
 struct JniSocketsFactory {
@@ -126,13 +112,13 @@ unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JM
 impl JniSocketsFactory {
     fn open_client(
         &self,
-        #[cfg(feature = "data-actor")] route: Option<ActorRoute>,
+        #[cfg(all(feature = "data-actor", exact_app_http))] route: Option<ActorRoute>,
     ) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
         let guard = unsafe { ScopedEnv::attach(self.vm) }
             .ok_or("could not attach JVM thread for WebSocket pool")?;
         let env = guard.raw();
         let state = Arc::new(WsPoolState {
-            #[cfg(feature = "data-actor")]
+            #[cfg(all(feature = "data-actor", exact_app_http))]
             route,
             sockets: Mutex::default(),
         });
@@ -230,12 +216,7 @@ fn push_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&s.as_bytes()[..len as usize]);
 }
 
-fn encode_connect_spec(
-    url: &str,
-    headers: &[(String, String)],
-    protocols: &[String],
-    message_limit: usize,
-) -> Vec<u8> {
+fn encode_connect_spec(url: &str, headers: &[(String, String)], protocols: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     push_str(&mut out, url);
     out.extend_from_slice(&(headers.len() as u32).to_le_bytes());
@@ -247,7 +228,6 @@ fn encode_connect_spec(
     for p in protocols {
         push_str(&mut out, p);
     }
-    out.extend_from_slice(&(message_limit as u32).to_le_bytes());
     out
 }
 
@@ -306,12 +286,7 @@ impl AsyncWebSocketClient for JniSocketsClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, on_event);
-        let spec = encode_connect_spec(
-            &req.url,
-            &req.headers,
-            &req.protocols,
-            self.state.message_limit(),
-        );
+        let spec = encode_connect_spec(&req.url, &req.headers, &req.protocols);
         let Some(guard) = (unsafe { ScopedEnv::attach(self.vm) }) else {
             if let Some(sink) = self
                 .state
@@ -586,7 +561,7 @@ pub(crate) unsafe fn factory_from_jni(
     });
     Ok(Arc::new(move || {
         factory.open_client(
-            #[cfg(feature = "data-actor")]
+            #[cfg(all(feature = "data-actor", exact_app_http))]
             None,
         )
     }))
@@ -604,7 +579,7 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
 
 /// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial. Throws
 /// when `factory` is not a `LibrarySocketsFactory`.
-#[cfg(feature = "data-actor")]
+#[cfg(all(feature = "data-actor", exact_app_http))]
 pub(super) unsafe fn routed_sockets(
     env: JNIEnv,
     factory: JObject,
@@ -624,17 +599,10 @@ pub(super) unsafe fn routed_sockets(
     Some(move |route| factory.open_client(Some(route)))
 }
 
-#[cfg(all(test, feature = "data-actor"))]
 #[test]
-fn each_socket_opens_with_the_message_limit_of_its_owner() {
-    let limit = |route| {
-        let sockets = Mutex::default();
-        let limit = WsPoolState { route, sockets }.message_limit();
-        let spec = encode_connect_spec("ws://a/", &[], &[], limit);
-        u32::from_le_bytes(*spec.last_chunk().unwrap())
-    };
-    assert_eq!(limit(None), 64 << 20);
-    assert_eq!(limit(Some(Arc::new(|_| Ok(Vec::new())))), 1 << 20);
+fn connect_spec_ends_after_the_protocols() {
+    let spec = encode_connect_spec("ws://a/", &[], &[]);
+    assert_eq!(spec, b"\x07\0\0\0ws://a/\0\0\0\0\0\0\0\0");
 }
 
 #[no_mangle]

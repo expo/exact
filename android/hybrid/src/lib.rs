@@ -96,7 +96,7 @@ pub mod library_http;
 pub mod library_services;
 #[cfg(all(exact_app_secrets, exact_rust_sources))]
 pub use kept_secrets::query_secrets;
-#[cfg(all(feature = "data-actor", exact_app_http, exact_local_calls))]
+#[cfg(all(feature = "data-actor", exact_local_calls))]
 pub mod data_actor;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion, exact_page_keyframes))]
 mod keyframes;
@@ -646,7 +646,7 @@ impl Session {
             activity_sends: Vec::new(),
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
-            #[cfg(all(feature = "data-actor", exact_app_http, exact_local_calls))]
+            #[cfg(all(feature = "data-actor", exact_local_calls))]
             data_actor: inputs.data_actor.map(data_actor::Actor::new),
             #[cfg(all(exact_app_http, feature = "ibex-carrier", exact_local_calls))]
             app_http: Default::default(),

@@ -272,6 +272,16 @@ export async function count() {
     for (grant, script) in [
         (
             "secret.keep",
+            r#"export const grants = "secret.keep token"
+export function count() { return 1 }"#,
+        ),
+        (
+            "net.websocket",
+            r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+        ),
+        (
+            "secret.keep",
             r#"import { read } from "exact:secrets";
 export const grants = "secret.keep token";
 export async function count() { return ((await read("token")) ?? "").length }"#,
@@ -338,7 +348,15 @@ export function count() { return new WebSocket("wss://api.example.test").readySt
     );
     write("app.contract", APP);
     write("app.ts", "import {read} from 'local/localdata'; export async function count() { return await read() }");
-    refused(dir, "android", "remove dataActor");
+    fs::create_dir_all(dir.join("modules/localdata/android")).unwrap();
+    write(
+        "modules/localdata/android/Localdata.kt",
+        "package exact.local.localdata\n\nsuspend fun read(): Double = 1.0\n",
+    );
+    // `exact check` also warns on a machine without the compiler of Android builds.
+    let mut android = findings(dir, &["check", "android"]);
+    android.retain(|s| !s.contains("exact-ts-build"));
+    assert_eq!(android, [""; 0]);
     manifest(actor.clone());
     fs::remove_file(dir.join("app.ts")).unwrap();
     write("app.ibc", "stale");

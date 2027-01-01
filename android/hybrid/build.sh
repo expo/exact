@@ -461,7 +461,7 @@ else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
-[ "$app_code_http" != 1 ] && [ "${has_data_actor:-0}" != 1 ] || has_app_http=1
+[ "$app_code_http" != 1 ] && [ "$has_actor_sockets" != 1 ] || has_app_http=1
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
 if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
 if [ "$app_vectors" = "1" ]; then
@@ -755,10 +755,10 @@ fi
 if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
-# Requests of `app.ts` share the queue of the calls to app-owned modules.
 if [ "$has_local_calls" = 1 ] || [ "${has_data_actor:-0}" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
+    [ "${has_data_actor:-0}" = 0 ] || [ "$has_local_calls$actor_modules" = 11 ] || rustflags="--cfg exact_no_actor_modules $rustflags"
 fi
 host_app_code=0
 if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
@@ -1205,14 +1205,6 @@ fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
-has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
-has_ibex_http=0
-[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
-has_library_http=0
-[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
-has_library_sockets=0
-[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
-[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"

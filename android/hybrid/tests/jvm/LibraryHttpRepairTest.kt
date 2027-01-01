@@ -1,7 +1,14 @@
 package exact.android
 
+import exact.android.LibraryHttpTest.Req
+import exact.android.LibraryHttpTest.decodeHeaders
+import exact.android.LibraryHttpTest.encodeHead
+import exact.android.LibraryHttpTest.encodeWsSpec
+import exact.android.LibraryHttpTest.readClientWsFrame
+import exact.android.LibraryHttpTest.readRequest as readReq
+import exact.android.LibraryHttpTest.upgrade
+import exact.android.LibraryHttpTest.writeServerWsFrame as writeWsFrame
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -16,7 +23,6 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -39,43 +45,6 @@ object LibraryHttpRepairTest {
 
     private data class RawEv(val kind: Int, val status: Int, val data: ByteArray, val extra: Long)
     private data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
-
-    private fun encodeHead(
-        url: String,
-        method: String,
-        headers: List<Pair<String, String>> = emptyList(),
-    ): ByteBuffer {
-        val parts = ArrayList<ByteArray>()
-        parts.add(url.toByteArray(StandardCharsets.UTF_8))
-        parts.add(method.toByteArray(StandardCharsets.UTF_8))
-        for ((k, v) in headers) {
-            parts.add(k.toByteArray(StandardCharsets.UTF_8))
-            parts.add(v.toByteArray(StandardCharsets.UTF_8))
-        }
-        val total = 4 + parts.sumOf { 4 + it.size }
-        val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(parts[0].size).put(parts[0])
-        buf.putInt(parts[1].size).put(parts[1])
-        buf.putInt(headers.size)
-        for (i in 2 until parts.size) buf.putInt(parts[i].size).put(parts[i])
-        buf.flip()
-        return buf
-    }
-
-    private fun decodeHeaders(bytes: ByteArray?): List<Pair<String, String>> {
-        if (bytes == null || bytes.isEmpty()) return emptyList()
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val count = buf.int
-        val out = ArrayList<Pair<String, String>>(count)
-        repeat(count) {
-            val kl = buf.int
-            val k = ByteArray(kl).also(buf::get).toString(StandardCharsets.UTF_8)
-            val vl = buf.int
-            val v = ByteArray(vl).also(buf::get).toString(StandardCharsets.UTF_8)
-            out.add(k to v)
-        }
-        return out
-    }
 
     private fun encodeTransferSpec(
         id: String,
@@ -102,123 +71,6 @@ object LibraryHttpRepairTest {
         return buf
     }
 
-    private fun encodeWsSpec(
-        url: String,
-        headers: List<Pair<String, String>> = emptyList(),
-        protocols: List<String> = emptyList(),
-        messageLimit: Int = 64 shl 20,
-    ): ByteBuffer {
-        val urlB = url.toByteArray(StandardCharsets.UTF_8)
-        val hParts = headers.flatMap { listOf(it.first.toByteArray(), it.second.toByteArray()) }
-        val pParts = protocols.map { it.toByteArray() }
-        val total = 4 + urlB.size + 4 + hParts.sumOf { 4 + it.size } + 4 + pParts.sumOf { 4 + it.size } + 4
-        val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(urlB.size).put(urlB)
-        buf.putInt(headers.size)
-        for (p in hParts) buf.putInt(p.size).put(p)
-        buf.putInt(pParts.size)
-        for (p in pParts) buf.putInt(p.size).put(p)
-        buf.putInt(messageLimit)
-        buf.flip()
-        return buf
-    }
-
-    private data class Req(val method: String, val path: String, val headers: List<Pair<String, String>>, val body: ByteArray)
-
-    private fun readReq(input: BufferedInputStream): Req? {
-        val head = ByteArrayOutputStream()
-        var m = 0
-        while (true) {
-            val b = input.read()
-            if (b < 0) return null
-            head.write(b)
-            m = when {
-                (m == 0 || m == 2) && b == '\r'.code -> m + 1
-                (m == 1 || m == 3) && b == '\n'.code -> m + 1
-                b == '\r'.code -> 1
-                else -> 0
-            }
-            if (m == 4) break
-        }
-        val lines = head.toString("ISO-8859-1").split("\r\n")
-        val first = lines[0].split(" ")
-        if (first.size < 2) return null
-        val hdrs = ArrayList<Pair<String, String>>()
-        var cl = 0
-        for (i in 1 until lines.size) {
-            val c = lines[i].indexOf(':')
-            if (c > 0) {
-                val k = lines[i].substring(0, c).trim()
-                val v = lines[i].substring(c + 1).trim()
-                hdrs.add(k to v)
-                if (k.equals("content-length", true)) cl = v.toIntOrNull() ?: 0
-            }
-        }
-        val body = ByteArray(cl)
-        var got = 0
-        while (got < cl) {
-            val n = input.read(body, got, cl - got)
-            if (n < 0) return null
-            got += n
-        }
-        return Req(first[0], first[1], hdrs, body)
-    }
-
-    private fun upgrade(req: Req, out: OutputStream) {
-        val key = req.headers.single { it.first.equals("sec-websocket-key", true) }.second
-        val digest = MessageDigest.getInstance("SHA-1")
-            .digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".toByteArray())
-        val proof = Base64.getEncoder().encodeToString(digest)
-        val response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
-            "Connection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n\r\n"
-        out.write(response.toByteArray())
-        out.flush()
-    }
-
-    private fun writeWsFrame(out: OutputStream, op: Int, payload: ByteArray) {
-        out.write(0x80 or (op and 0x0F))
-        when {
-            payload.size <= 125 -> out.write(payload.size)
-            payload.size <= 65535 -> {
-                out.write(126)
-                out.write((payload.size ushr 8) and 0xFF)
-                out.write(payload.size and 0xFF)
-            }
-            else -> {
-                out.write(127)
-                val l = payload.size.toLong()
-                for (s in 56 downTo 0 step 8) out.write(((l ushr s) and 0xFF).toInt())
-            }
-        }
-        out.write(payload)
-        out.flush()
-    }
-
-    private fun readClientWsFrame(input: BufferedInputStream): Pair<Int, ByteArray>? {
-        val b0 = input.read()
-        if (b0 < 0) return null
-        val b1 = input.read()
-        if (b1 < 0) return null
-        val op = b0 and 0x0F
-        val masked = (b1 and 0x80) != 0
-        var len = (b1 and 0x7F).toLong()
-        if (len == 126L) len = ((input.read() shl 8) or input.read()).toLong()
-        else if (len == 127L) {
-            len = 0L
-            repeat(8) { len = (len shl 8) or (input.read().toLong() and 0xFF) }
-        }
-        val mask = if (masked) ByteArray(4) { input.read().toByte() } else null
-        val data = ByteArray(len.toInt())
-        var got = 0
-        while (got < data.size) {
-            val n = input.read(data, got, data.size - got)
-            if (n < 0) return null
-            got += n
-        }
-        if (mask != null) for (i in data.indices) data[i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
-        return op to data
-    }
-
     @JvmStatic
     fun main(args: Array<String>) {
         check(validWsText("typing".toByteArray()))
@@ -236,6 +88,7 @@ object LibraryHttpRepairTest {
             "item16_transfer_manual_redirect_strips_auth_and_enforces_grants" to ::testItem16TransferManualRedirect,
             "item18_ws_close_handshake_drains_5_msgs" to ::testItem18WsCloseHandshake,
             "item19_ws_50_messages_and_close_20ms_reader" to ::testItem19Ws50MessagesAndClose,
+            "ws_reset_during_send" to ::testResetDuringSend,
             "ws_message_limit" to ::testWsMessageLimit,
             "ws_host_and_port" to ::testWsHostAndPort,
             "item20_http_and_ws_error_kinds_401_503_utf8" to ::testItem20ErrorKindsAndWs401503,
@@ -608,6 +461,49 @@ object LibraryHttpRepairTest {
         return head.put(((if (fin) 0x80 else 0) or opcode).toByte()).put(127).putLong(length.toLong()).array()
     }
 
+    private fun testResetDuringSend() {
+        val server = ServerSocket(0, 2, loopback).apply { soTimeout = 5000 }
+        val resume = CountDownLatch(1)
+        val events = LinkedBlockingQueue<Pair<Long, Int>>()
+        val pool = NioLibrarySocketsPool(
+            14L,
+            { _, id, kind, _, code, _, _ ->
+                events.offer(id to if (kind == 4) code else kind)
+                // Hold the selector in the second handshake until the first peer resets.
+                if (id == 2L && kind == 1) check(resume.await(10, TimeUnit.SECONDS))
+            },
+            {},
+        )
+        fun connect(id: Long): Socket {
+            pool.connect(id, encodeWsSpec("ws://127.0.0.1:${server.localPort}/"))
+            val peer = server.accept().apply { soTimeout = 5000 }
+            upgrade(readReq(BufferedInputStream(peer.getInputStream()))!!, peer.getOutputStream())
+            check(events.poll(5, TimeUnit.SECONDS) == (id to 1))
+            return peer
+        }
+        try {
+            connect(1).use { first ->
+                connect(2).use { second ->
+                    pool.send(1, 1, 1, ByteBuffer.wrap("lost".toByteArray()))
+                    first.setSoLinger(true, 0)
+                    first.close()
+                    resume.countDown()
+                    val end = events.poll(5, TimeUnit.SECONDS)
+                    check(end == (1L to 1006)) { "expected only socket 1 to close with 1006, got $end" }
+                    pool.send(2, 2, 1, ByteBuffer.wrap("alive".toByteArray()))
+                    val (_, bytes) = readClientWsFrame(BufferedInputStream(second.getInputStream()))!!
+                    check(String(bytes) == "alive")
+                    check(events.poll(5, TimeUnit.SECONDS) == (2L to 3))
+                    connect(3).close()
+                }
+            }
+        } finally {
+            resume.countDown()
+            pool.close()
+            server.close()
+        }
+    }
+
     private fun testWsMessageLimit() {
         val limit = 1 shl 20
         val half = ByteArray(600 * 1024)
@@ -643,9 +539,10 @@ object LibraryHttpRepairTest {
                 13L,
                 { _, _, k, al, ai, d1, d2 -> events.offer(WsEv(k, al, ai, d1 ?: ByteArray(0), d2 ?: ByteArray(0))) },
                 {},
+                messageLimit = messageLimit,
             )
             try {
-                pool.connect(1L, encodeWsSpec("ws://127.0.0.1:${server.localPort}/", messageLimit = messageLimit))
+                pool.connect(1L, encodeWsSpec("ws://127.0.0.1:${server.localPort}/"))
                 pool.read(1L, 1)
                 check(events.poll(5, TimeUnit.SECONDS)?.kind == 1)
                 val ev = events.poll(5, TimeUnit.SECONDS)

@@ -12,13 +12,26 @@ const EXPORTS: [&str; 2] = [
 ];
 
 /// What a confined module asks for beyond HTTP, in words for the author.
-fn asked(module: &[u8]) -> Result<Vec<&'static str>> {
+fn asked(module: &[u8], release: Option<&Path>) -> Result<Vec<&'static str>> {
     let sockets = exact_js_ibex::socket_grants(module).map_err(|e| e.to_string())?;
     let secrets = exact_js_ibex::secret_grants(module).map_err(|e| e.to_string())?;
-    let asked = [
-        (!sockets.is_empty(), "`net.websocket`"),
-        (!secrets.is_empty(), "`secret.keep`"),
-    ];
+    // Bundling drops unused grants. Release admission also covers the declaration.
+    let (mut sockets, mut secrets) = (!sockets.is_empty(), !secrets.is_empty());
+    if let Some(entry) = release.map(|app| app.join("app.ts")) {
+        match std::fs::read_to_string(&entry) {
+            Ok(text) => {
+                if let Some(grants) =
+                    exact_js_admit::check_app_grants(&text).map_err(|e| e.message)?
+                {
+                    sockets |= !grants.sockets.is_empty();
+                    secrets |= !grants.secrets.is_empty();
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", entry.display())),
+        }
+    }
+    let asked = [(sockets, "`net.websocket`"), (secrets, "`secret.keep`")];
     Ok(asked.into_iter().filter(|a| a.0).map(|a| a.1).collect())
 }
 
@@ -29,7 +42,7 @@ pub fn admit(app: &Path, module: &[u8], development: bool) -> Result<bool> {
     if manifest.data_actor().is_empty() {
         return Ok(false);
     }
-    let asked = asked(module)?;
+    let asked = asked(module, (!development).then_some(app))?;
     if asked.is_empty() {
         return Ok(false);
     }
@@ -64,7 +77,7 @@ pub(crate) fn check(
         "Only a development APK gives WebSockets to dataActor. Remove {NATIVE} from DEX");
     if let Some((manifest, module)) = app {
         let asked = match module.filter(|_| !manifest.data_actor().is_empty()) {
-            Some(module) => asked(module)?,
+            Some(module) => asked(module, None)?,
             None => Vec::new(),
         };
         reject_if!(!host_dev && !asked.is_empty() =>

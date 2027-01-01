@@ -45,7 +45,7 @@ object LibraryHttpTest {
         val extra: Long,
     )
 
-    private fun encodeHead(
+    internal fun encodeHead(
         url: String,
         method: String,
         headers: List<Pair<String, String>> = emptyList(),
@@ -72,7 +72,7 @@ object LibraryHttpTest {
         return buf
     }
 
-    private fun decodeHeaders(bytes: ByteArray?): List<Pair<String, String>> {
+    internal fun decodeHeaders(bytes: ByteArray?): List<Pair<String, String>> {
         if (bytes == null || bytes.isEmpty()) return emptyList()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val count = buf.int
@@ -87,14 +87,14 @@ object LibraryHttpTest {
         return out
     }
 
-    private data class Req(
+    internal data class Req(
         val method: String,
         val path: String,
         val headers: List<Pair<String, String>>,
         val body: ByteArray,
     )
 
-    private fun readRequest(input: BufferedInputStream): Req? {
+    internal fun readRequest(input: BufferedInputStream): Req? {
         val head = ByteArrayOutputStream()
         var matched = 0
         while (true) {
@@ -794,7 +794,18 @@ object LibraryHttpTest {
         }
     }
 
-    private fun encodeWsSpec(
+    internal fun upgrade(req: Req, out: java.io.OutputStream) {
+        val key = req.headers.single { it.first.equals("sec-websocket-key", true) }.second
+        val digest = MessageDigest.getInstance("SHA-1")
+            .digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".toByteArray())
+        val proof = Base64.getEncoder().encodeToString(digest)
+        val response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n\r\n"
+        out.write(response.toByteArray())
+        out.flush()
+    }
+
+    internal fun encodeWsSpec(
         url: String,
         headers: List<Pair<String, String>> = emptyList(),
         protocols: List<String> = emptyList(),
@@ -806,19 +817,18 @@ object LibraryHttpTest {
             parts.add(v.toByteArray(StandardCharsets.UTF_8))
         }
         val protoB = protocols.map { it.toByteArray(StandardCharsets.UTF_8) }
-        val total = 4 + urlB.size + 4 + parts.sumOf { 4 + it.size } + 4 + protoB.sumOf { 4 + it.size } + 4
+        val total = 4 + urlB.size + 4 + parts.sumOf { 4 + it.size } + 4 + protoB.sumOf { 4 + it.size }
         val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(urlB.size).put(urlB)
         buf.putInt(headers.size)
         for (p in parts) buf.putInt(p.size).put(p)
         buf.putInt(protoB.size)
         for (p in protoB) buf.putInt(p.size).put(p)
-        buf.putInt(64 shl 20)
         buf.flip()
         return buf
     }
 
-    private fun writeServerWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
+    internal fun writeServerWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
         out.write(0x80 or (opcode and 0x0F))
         when {
             payload.size <= 125 -> out.write(payload.size)
@@ -837,7 +847,7 @@ object LibraryHttpTest {
         out.flush()
     }
 
-    private fun readClientWsFrame(input: BufferedInputStream): Pair<Int, ByteArray>? {
+    internal fun readClientWsFrame(input: BufferedInputStream): Pair<Int, ByteArray>? {
         val b0 = input.read()
         if (b0 < 0) return null
         val b1 = input.read()

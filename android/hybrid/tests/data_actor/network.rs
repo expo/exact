@@ -443,6 +443,20 @@ fn connects(page: &Page, id: u64) -> OnWsEvent {
 }
 
 #[test]
+fn an_abnormal_close_has_no_peer_reason() {
+    let (mut page, sink) = talking(WAIT);
+    page.server.tell(
+        &sink,
+        WsEvent::Closed {
+            code: 1006,
+            reason: "connection closed unexpectedly".into(),
+            clean: false,
+        },
+    );
+    page.until(0, "open v1|close 1006 |");
+}
+
+#[test]
 fn a_socket_talks_until_its_closing_handshake() {
     let (mut page, sink) = talking(WAIT);
     let bytes = vec![7; 3];

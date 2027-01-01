@@ -1,3 +1,13 @@
+# Select the network clients for this app, even when the development host links more.
+has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
+has_ibex_http=0
+[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
+has_library_http=0
+[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
+has_library_sockets=0
+[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
+[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
+
 # build.sh sources this loop to append each Kotlin host file or its stub to the compiler arguments.
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")

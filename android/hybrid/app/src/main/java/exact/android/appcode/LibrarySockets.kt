@@ -95,6 +95,7 @@ internal class NioLibrarySocketsPool(
     sslContextProvider: () -> SSLContext = { SSLContext.getInstance("TLS").apply { init(null, null, null) } },
     private val connectTimeoutMs: Long = 30_000L,
     private val closeTimeoutMs: Long = 5_000L,
+    private val messageLimit: Int = if (ACTOR_SOCKETS) 1 shl 20 else 64 shl 20,
     private val proxySelectorProvider: () -> ProxySelector? = { ProxySelector.getDefault() },
 ) : LibrarySocketsPool {
     private val sslContext by lazy(sslContextProvider)
@@ -137,7 +138,9 @@ internal class NioLibrarySocketsPool(
     private sealed class Cmd {
         class Connect(
             val id: Long,
-            val spec: WsSpec,
+            val url: String,
+            val headers: List<Pair<String, String>>,
+            val protocols: List<String>,
         ) : Cmd()
         class Resolved(
             val id: Long,
@@ -170,7 +173,6 @@ internal class NioLibrarySocketsPool(
         val isTls: Boolean,
         val headers: List<Pair<String, String>>,
         val protocols: List<String>,
-        val messageLimit: Int,
         val clientKey: String,
         var connectDeadlineNs: Long,
     ) {
@@ -287,7 +289,7 @@ internal class NioLibrarySocketsPool(
             }
             return
         }
-        commands.offer(Cmd.Connect(id, parsed))
+        commands.offer(Cmd.Connect(id, parsed.first, parsed.second, parsed.third))
         selector.wakeup()
     }
 
@@ -388,18 +390,11 @@ internal class NioLibrarySocketsPool(
                     if (!key.isValid) continue
                     when (val att = key.attachment()) {
                         is DialAttempt -> handleDialAttemptReady(att)
-                        is Conn -> {
-                            try {
-                                if (key.isValid && key.isWritable) handleWrite(att)
-                                if (key.isValid && key.isReadable) handleRead(att)
-                            } catch (t: Throwable) {
-                                val msg = t.message ?: t.javaClass.simpleName
-                                if (att.wsOpened) {
-                                    terminateClosed(att, 1006, msg, clean = false)
-                                } else {
-                                    failConn(att, classifyWsError(t), 0, msg, null)
-                                }
-                            }
+                        is Conn -> try {
+                            if (key.isValid && key.isWritable) handleWrite(att)
+                            if (key.isValid && key.isReadable) handleRead(att)
+                        } catch (t: Throwable) {
+                            connectionError(att, t)
                         }
                     }
                 }
@@ -427,6 +422,21 @@ internal class NioLibrarySocketsPool(
         }
     }
 
+    private fun connectionError(conn: Conn, t: Throwable) {
+        val message = t.message ?: t.javaClass.simpleName
+        if (conn.wsOpened) terminateClosed(conn, 1006, message, clean = false)
+        else failConn(conn, classifyWsError(t), 0, message, null)
+    }
+
+    // A queued command can write before the selector reports a peer reset.
+    private inline fun onSocket(id: Long, command: () -> Unit) {
+        try {
+            command()
+        } catch (e: IOException) {
+            conns[id]?.let { connectionError(it, e) }
+        }
+    }
+
     private fun drainCommands(): Boolean {
         while (true) {
             val cmd = commands.poll() ?: return false
@@ -435,9 +445,9 @@ internal class NioLibrarySocketsPool(
                 is Cmd.Connect -> startConnect(cmd)
                 is Cmd.Resolved -> handleResolved(cmd)
                 is Cmd.TlsTasksDone -> handleTlsTasksDone(cmd)
-                is Cmd.Send -> handleSendCmd(cmd)
-                is Cmd.Read -> handleReadCmd(cmd)
-                is Cmd.Close -> handleCloseCmd(cmd)
+                is Cmd.Send -> onSocket(cmd.id) { handleSendCmd(cmd) }
+                is Cmd.Read -> onSocket(cmd.id) { handleReadCmd(cmd) }
+                is Cmd.Close -> onSocket(cmd.id) { handleCloseCmd(cmd) }
                 is Cmd.Drop -> {
                     conns.remove(cmd.id)?.let { c ->
                         c.terminated = true
@@ -450,8 +460,7 @@ internal class NioLibrarySocketsPool(
 
     private fun startConnect(cmd: Cmd.Connect) {
         try {
-            val spec = cmd.spec
-            val uri = URI(spec.url)
+            val uri = URI(cmd.url)
             val scheme = uri.scheme?.lowercase() ?: throw IOException("missing scheme")
             val isTls = when (scheme) {
                 "wss" -> true
@@ -471,7 +480,7 @@ internal class NioLibrarySocketsPool(
             val clientKey = Base64.getEncoder().encodeToString(entropy)
             val deadlineNs = System.nanoTime() + connectTimeoutMs.coerceAtLeast(1L) * 1_000_000L
             val conn = Conn(
-                cmd.id, uri, host, port, isTls, spec.headers, spec.protocols, spec.messageLimit, clientKey, deadlineNs,
+                cmd.id, uri, host, port, isTls, cmd.headers, cmd.protocols, clientKey, deadlineNs,
             )
             conns[cmd.id] = conn
 
@@ -497,7 +506,7 @@ internal class NioLibrarySocketsPool(
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
                         val ordered = if (ACTOR_SOCKETS) {
-                            actorAddresses(poolCtx, spec.url, ::acquireRef, ::releaseRef)
+                            actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef)
                         } else {
                             interleaveHappyEyeballs(InetAddress.getAllByName(host)).map { InetSocketAddress(it, port) }
                         }
@@ -1131,7 +1140,7 @@ internal class NioLibrarySocketsPool(
         }
         val live = conn.recvEnd - conn.recvStart
         val required = live.toLong() + len.toLong()
-        val longest = conn.messageLimit + 128L * 1024L
+        val longest = messageLimit + 128L * 1024L
         if (required > longest) {
             throw IOException("WebSocket receive buffer exceeded limit")
         }
@@ -1270,8 +1279,8 @@ internal class NioLibrarySocketsPool(
             }
             // The header names the length, so a message over the limit ends here, before its bytes are kept.
             val before = if (opcode == OP_CONT) conn.fragOut.size() else 0
-            if (payloadLen < 0L || payloadLen > conn.messageLimit - before) {
-                protocolCloseAndFail(conn, 1009, "A WebSocket message takes at most ${conn.messageLimit shr 20} MiB")
+            if (payloadLen < 0L || payloadLen > messageLimit - before) {
+                protocolCloseAndFail(conn, 1009, "A WebSocket message takes at most ${messageLimit shr 20} MiB")
                 return
             }
             val totalLong = headerLen.toLong() + payloadLen

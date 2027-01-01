@@ -34,10 +34,10 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 #### Android session driver
 
-A development APK is compiled with the names of the retained sources. Calls
-wait until the launcher has given the session its HTTP client, its WebSocket
-client and a wake callback. If the worker cannot start, the owner wakes and
-fails the calls already waiting. One worker runs calls, iterator pulls, replies
+The first call starts the worker. Only an app that uses the network waits
+for the launcher to install its clients. A queued call keeps the scope that
+issued it, so a reset before launch cancels it too. If the worker cannot start,
+the owner wakes and fails the calls already waiting. One worker runs calls, iterator pulls, replies
 and socket events. Between jobs it checks silent sockets and gives one due
 timer a turn, so a busy queue cannot starve either.
 The owner changes the reply queue on every navigation reset, before asking
@@ -60,7 +60,9 @@ compiled libraries, which asks Rust for the addresses and port to dial. Rust res
 name and applies the address check of `exact:http` with the `net.websocket`
 grants, so the connection cannot follow a second lookup or a proxy elsewhere.
 The client counts the fragments of a message and closes with code 1009 past 1 MiB,
-before it copies them. At most one message of a socket waits for the worker. A socket that is silent
+before it copies them. A write that fails closes only its own connection.
+The actor reports code 1006 with an empty reason when a connection ends
+without a closing handshake. At most one message of a socket waits for the worker. A socket that is silent
 for 60 seconds gets a ping, and ends when 60 more bring nothing. `exact:secrets`
 encrypts each saved secret with a key from Android Keystore. Rotation keeps
 the activity, so the session and its actor survive.
@@ -69,9 +71,30 @@ Installed hosts, host packs, the Play profile and apps with signed updates
 refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
 app code or `rust.module` cannot have WebSockets or secrets in the actor.
 
-Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
-through the Android session and inspect the deltas sent to the view with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all data_actor::`.
+The window owner sends the module calls of the actor to Kotlin, through the
+queue that the other calls of `app.ts` use. A call belongs to the realm, because
+several sources can await the same promise. It therefore continues when its first
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the TypeScript bundle exports
+`__exactLocalPump`. A call from Contract alone needs only the providers.
+
+Ibex records the request counter after module initialization and its microtasks,
+just before it invokes the source, and again when the source first waits or
+returns. Only requests issued between those points carry the press that started
+the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated bindings for `@exact/location` and `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_app_sockets --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 

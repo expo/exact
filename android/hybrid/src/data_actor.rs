@@ -1,26 +1,45 @@
 //! The app.ts module that `dataActor` keeps for a session (LLP 1192 D1). It runs on a worker of its
 //! own, which also carries its timers, requests and WebSockets. A reset gives the worker a new
 //! [`Scope`] and a new channel for its answers, so nothing of the old one can arrive.
-use crate::app_http::{OwnerWake, Sender};
-use crate::{core_engine::CoreEngine, Session};
+#[cfg(exact_app_http)]
+use crate::app_http::Sender;
+use crate::{core_engine::CoreEngine, local_calls::LocalCalls, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
-use exact_js_ibex::actor::{http::FetchReply, ActorOperation, ActorRead, ActorTicket};
-use exact_js_ibex::IbexAppCarrier;
+#[cfg(exact_app_http)]
+use exact_js_ibex::actor::http::FetchReply;
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
+#[cfg(not(exact_no_actor_modules))]
+use exact_js_ibex::{
+    actor::{ActorInstance, ActorOperation},
+    LocalRequest,
+};
+use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
+#[cfg(exact_app_http)]
 use exact_service_http::HttpCalls;
+#[cfg(exact_app_http)]
 use exact_service_sockets::{AsyncWebSocketClient, WsEvent};
 use std::collections::BTreeMap;
+#[cfg(exact_app_http)]
 use std::net::{IpAddr, SocketAddr};
+#[cfg(not(exact_no_actor_modules))]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, Weak};
+use std::sync::{mpsc, Arc};
+#[cfg(exact_app_http)]
+use std::sync::{Mutex, MutexGuard, Weak};
+#[cfg(any(test, exact_app_http))]
 use std::time::Duration;
 
 mod work;
+type OwnerWake = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(exact_app_http)]
 /// The addresses that a WebSocket to this URL may dial. The client dials these and does not look
 /// the name up again. A lookup can block.
 pub type ActorRoute = Arc<dyn Fn(&str) -> Result<Vec<SocketAddr>, String> + Send + Sync>;
 
+#[cfg(exact_app_http)]
 /// How the module opens WebSockets.
 pub struct ActorSockets {
     /// The addresses of a host name.
@@ -32,26 +51,41 @@ pub struct ActorSockets {
     pub silence: Duration,
 }
 
+#[cfg(exact_app_http)]
 type MakeSockets =
     dyn Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync;
 
 enum Job {
-    /// Start over in this scope, and answer here.
     Reset(Arc<Scope>, mpsc::Sender<Vec<Event>>),
-    Call(Call<Capability>),
-    /// Ask an iterator for its next value, or end it.
-    Pull(ActorTicket, bool),
+    #[cfg(exact_app_http)]
     Socket(u64, WsEvent),
+    #[cfg(exact_app_http)]
     Fetched(FetchReply),
-    /// A call that this host does not carry, and why.
-    Refused(ActorOperation, String),
-    /// Close the sockets and stop.
     End,
+    Call {
+        call: Call<Capability>,
+        #[cfg(not(exact_no_actor_modules))]
+        activation: u64,
+    },
+    Pull(ActorTicket, bool),
+    #[cfg(not(exact_no_actor_modules))]
+    Completed(ActorOperation, Result<Vec<u8>, CallFailure>),
 }
 
 enum Event {
     Answer(u64, Reply),
     Read(u64, ActorTicket, ActorRead),
+    #[cfg(not(exact_no_actor_modules))]
+    Request(ModuleTicket, LocalRequest, u64),
+    #[cfg(not(exact_no_actor_modules))]
+    /// The realm ended, and nothing waits for the module calls it made.
+    Ended,
+}
+
+#[cfg(not(exact_no_actor_modules))]
+struct ModuleTicket {
+    operation: ActorOperation,
+    realm: u64,
 }
 
 struct Pending {
@@ -64,10 +98,12 @@ struct Pending {
 #[derive(Default)]
 struct Scope {
     over: AtomicBool,
+    #[cfg(exact_app_http)]
     requests: Mutex<Vec<Weak<HttpCalls<()>>>>,
 }
 
 impl Scope {
+    #[cfg(exact_app_http)]
     /// What the scope still owns. A panic of the worker leaves it usable.
     fn requests(&self) -> MutexGuard<'_, Vec<Weak<HttpCalls<()>>>> {
         self.requests.lock().unwrap_or_else(|e| e.into_inner())
@@ -75,11 +111,14 @@ impl Scope {
 
     /// Cancel the requests, even while the worker is busy.
     fn end(&self) {
+        #[cfg(exact_app_http)]
         let requests = self.requests();
         self.over.store(true, Ordering::Release);
+        #[cfg(exact_app_http)]
         Self::cancel(requests);
     }
 
+    #[cfg(exact_app_http)]
     fn cancel(mut requests: MutexGuard<'_, Vec<Weak<HttpCalls<()>>>>) {
         for request in requests.drain(..).filter_map(|r| r.upgrade()) {
             request.retain(|_| false);
@@ -90,6 +129,7 @@ impl Scope {
         self.over.load(Ordering::Acquire)
     }
 
+    #[cfg(exact_app_http)]
     /// Hand something to the network, unless the scope is over. An end waits for `send`, so nothing
     /// of the scope leaves after it.
     fn sends(&self, send: impl FnOnce()) {
@@ -99,6 +139,7 @@ impl Scope {
         }
     }
 
+    #[cfg(exact_app_http)]
     /// The owner of one more request, or nothing after the end.
     fn request(&self) -> Option<Arc<HttpCalls<()>>> {
         let mut requests = self.requests();
@@ -113,7 +154,7 @@ impl Scope {
     }
 }
 
-type Idle = (mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>);
+type Idle = (Arc<Scope>, mpsc::Receiver<Job>, mpsc::Sender<Vec<Event>>);
 
 /// The session's end of a worker. Dropping it ends the module.
 struct Worker {
@@ -122,6 +163,12 @@ struct Worker {
     jobs: mpsc::Sender<Job>,
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
+    /// Module calls by the ticket that Kotlin holds. Several callers can await one of them,
+    /// so each lives as long as the realm, even when its first caller leaves.
+    #[cfg(not(exact_no_actor_modules))]
+    operations: BTreeMap<u64, ModuleTicket>,
+    #[cfg(not(exact_no_actor_modules))]
+    realm: Arc<AtomicU64>,
     /// What the thread takes when it starts. A launch can call before the host has a network.
     idle: Option<Idle>,
 }
@@ -141,13 +188,18 @@ impl Worker {
     fn new(epoch: u64) -> Self {
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
+        let scope = Arc::<Scope>::default();
         Self {
             epoch,
-            scope: Arc::default(),
+            scope: scope.clone(),
             jobs,
             events,
             pending: BTreeMap::new(),
-            idle: Some((asked, answers)),
+            #[cfg(not(exact_no_actor_modules))]
+            operations: BTreeMap::new(),
+            #[cfg(not(exact_no_actor_modules))]
+            realm: Arc::default(),
+            idle: Some((scope, asked, answers)),
         }
     }
 }
@@ -161,8 +213,10 @@ impl Drop for Worker {
 
 /// What every worker of the session shares.
 struct Host {
+    #[cfg(exact_app_http)]
     /// The client of `exact:http`. The worker starts once there is one.
     http: Option<Sender<()>>,
+    #[cfg(exact_app_http)]
     sockets: Option<Arc<ActorSockets>>,
     wake: OwnerWake,
     /// The worker posted something since the last wake.
@@ -173,6 +227,12 @@ pub(crate) struct Actor {
     sources: Vec<String>,
     host: Host,
     worker: Option<Worker>,
+    /// Tickets increase across resets. Kotlin can only cancel calls it has received.
+    #[cfg(not(exact_no_actor_modules))]
+    sent_through: u64,
+    /// Tickets of module calls that Kotlin has yet to cancel.
+    #[cfg(not(exact_no_actor_modules))]
+    revoked: Vec<u64>,
 }
 
 fn failed(message: &str) -> Reply {
@@ -190,12 +250,18 @@ impl Actor {
         Box::new(Self {
             sources,
             host: Host {
+                #[cfg(exact_app_http)]
                 http: None,
+                #[cfg(exact_app_http)]
                 sockets: None,
                 wake,
                 posted: Arc::default(),
             },
             worker: None,
+            #[cfg(not(exact_no_actor_modules))]
+            sent_through: 0,
+            #[cfg(not(exact_no_actor_modules))]
+            revoked: Vec::new(),
         })
     }
 
@@ -208,10 +274,14 @@ impl Actor {
         engine: &mut CoreEngine,
         app: &IbexAppCarrier,
         call: Call<Capability>,
+        _activation: u64,
     ) -> bool {
+        #[cfg(exact_app_http)]
         if call.capability.info().kind() != exact_engine_api::Kind::OneShot {
-            let why = "A source of dataActor answers only one-shot calls";
-            engine.deliver(&call.capability, failed(why));
+            engine.deliver(
+                &call.capability,
+                failed("Use a one-shot call for actor HTTP"),
+            );
             return true;
         }
         let progressed = self.reconcile(engine);
@@ -221,7 +291,12 @@ impl Actor {
         self.start(app);
         let worker = self.worker.as_mut().unwrap();
         let cap = call.capability.clone();
-        if worker.jobs.send(Job::Call(call)).is_err() {
+        let job = Job::Call {
+            call,
+            #[cfg(not(exact_no_actor_modules))]
+            activation: _activation,
+        };
+        if worker.jobs.send(job).is_err() {
             engine.deliver(&cap, failed("dataActor worker closed"));
             self.close(engine);
             return true;
@@ -237,17 +312,19 @@ impl Actor {
         progressed
     }
 
-    /// Start the worker once a call waits and the host has a network.
+    /// Only a worker that uses the network waits for the launcher.
     fn start(&mut self, app: &IbexAppCarrier) {
         let host = &self.host;
-        let (Some(http), Some(worker)) = (&host.http, &mut self.worker) else {
+        #[cfg(exact_app_http)]
+        if host.http.is_none() {
             return;
-        };
-        worker.start(host, |worker, (asked, answers)| {
-            work::spawn(host, http, app, worker, asked, answers)
-        });
+        }
+        if let Some(worker) = &mut self.worker {
+            worker.start(host, |worker, idle| work::spawn(host, app, worker, idle));
+        }
     }
 
+    #[cfg(exact_app_http)]
     pub fn install_http(&mut self, http: Sender<()>, app: Option<&IbexAppCarrier>) {
         self.host.http = Some(http);
         if let Some(app) = app {
@@ -262,6 +339,8 @@ impl Actor {
 
     fn close(&mut self, engine: &mut CoreEngine) {
         if let Some(mut worker) = self.worker.take() {
+            #[cfg(not(exact_no_actor_modules))]
+            self.revoked.extend(worker.operations.keys());
             for pending in std::mem::take(&mut worker.pending).into_values() {
                 engine.deliver(&pending.cap, failed("dataActor worker closed"));
             }
@@ -283,6 +362,9 @@ impl Actor {
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
         let pending = std::mem::take(&mut worker.pending);
+        #[cfg(not(exact_no_actor_modules))]
+        self.revoked
+            .extend(std::mem::take(&mut worker.operations).into_keys());
         if worker
             .jobs
             .send(Job::Reset(worker.scope.clone(), tx))
@@ -322,19 +404,19 @@ impl Actor {
         disconnected
     }
 
-    pub fn drain(&mut self, engine: &mut CoreEngine) {
+    pub fn drain(&mut self, engine: &mut CoreEngine, _calls: &mut LocalCalls) -> bool {
         if self.reconcile(engine) {
-            return;
+            return true;
         }
         let Some(worker) = &mut self.worker else {
-            return;
+            return false;
         };
         let batch = match worker.events.try_recv() {
             Ok(batch) => batch,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.close(engine);
-                return;
+                return true;
             }
         };
         // Collect only what was waiting on entry. A pull can immediately post another value.
@@ -348,6 +430,20 @@ impl Actor {
                         engine.deliver(&p.cap, reply);
                     }
                 }
+                #[cfg(not(exact_no_actor_modules))]
+                Event::Request(ticket, request, activation) => {
+                    let id = _calls.queue(
+                        &request.package,
+                        &request.operation,
+                        &request.args,
+                        activation,
+                    );
+                    worker.operations.insert(id, ticket);
+                }
+                #[cfg(not(exact_no_actor_modules))]
+                Event::Ended => self
+                    .revoked
+                    .extend(std::mem::take(&mut worker.operations).into_keys()),
                 Event::Read(id, ticket, read) => {
                     let Some(p) = worker.pending.get_mut(&id) else {
                         // Only an unseen open still needs cancellation. For a queued
@@ -356,7 +452,7 @@ impl Actor {
                             && worker.jobs.send(Job::Pull(ticket, true)).is_err()
                         {
                             self.close(engine);
-                            return;
+                            return true;
                         }
                         continue;
                     };
@@ -393,7 +489,7 @@ impl Actor {
                         && worker.jobs.send(Job::Pull(ticket, cancel)).is_err()
                     {
                         self.close(engine);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -402,15 +498,139 @@ impl Actor {
             }
         }
         self.reset(engine);
+        true
     }
 }
 
+#[cfg(not(exact_no_actor_modules))]
+impl Actor {
+    /// The worker can retire a realm before the window receives its Ended event.
+    pub fn awaits(&self, engine: &CoreEngine, ticket: u64) -> bool {
+        self.worker.as_ref().is_some_and(|w| {
+            w.epoch == engine.navigation_epoch()
+                && w.operations
+                    .get(&ticket)
+                    .is_some_and(|call| call.realm == w.realm.load(Ordering::Acquire))
+        })
+    }
+
+    pub fn revokes(&self) -> bool {
+        !self.revoked.is_empty()
+    }
+
+    pub fn take_revoked(&mut self) -> Vec<u64> {
+        let mut revoked = std::mem::take(&mut self.revoked);
+        revoked.retain(|id| *id <= self.sent_through);
+        revoked
+    }
+
+    pub fn dispatch(&mut self, engine: &CoreEngine, ticket: u64) -> bool {
+        if !self.awaits(engine, ticket) {
+            return false;
+        }
+        self.sent_through = ticket;
+        true
+    }
+
+    pub fn complete(
+        &mut self,
+        engine: &mut CoreEngine,
+        ticket: u64,
+        result: Result<Vec<u8>, CallFailure>,
+    ) -> bool {
+        let Some(worker) = &mut self.worker else {
+            return false;
+        };
+        let Some(call) = worker.operations.remove(&ticket) else {
+            return false;
+        };
+        if worker
+            .jobs
+            .send(Job::Completed(call.operation, result))
+            .is_err()
+        {
+            self.close(engine);
+            return false;
+        }
+        true
+    }
+}
+
+#[cfg(exact_app_http)]
 impl Session {
     /// Give the module of `dataActor` its WebSockets. Call this before
     /// [`Session::install_app_http`], which starts the worker.
     pub fn install_actor_sockets(&mut self, sockets: ActorSockets) {
         if let Some(actor) = &mut self.data_actor {
             actor.host.sockets = Some(Arc::new(sockets));
+        }
+    }
+}
+
+impl Session {
+    /// Call on the session owner after the worker posts a wake.
+    pub fn wake_data_actor(&mut self, now_ms: u64) {
+        self.pump_loader(now_ms);
+    }
+}
+
+fn retire(vm: &mut IbexActorRuntime) {
+    vm.retire();
+    vm.take_replies();
+    vm.take_reads();
+    vm.take_diagnostics();
+    #[cfg(exact_app_http)]
+    while vm.take_fetch().is_some() {}
+    vm.take_sockets();
+}
+
+#[cfg(not(exact_no_actor_modules))]
+#[derive(Default)]
+struct ModuleRequests {
+    realm: Arc<AtomicU64>,
+    issued_by: Option<ActorInstance>,
+}
+
+#[cfg(not(exact_no_actor_modules))]
+impl ModuleRequests {
+    fn retire(&mut self) {
+        self.realm.fetch_add(1, Ordering::Release);
+        self.issued_by = None;
+    }
+
+    fn check_realm(&mut self, vm: &IbexActorRuntime, batch: &mut Vec<Event>) {
+        if self
+            .issued_by
+            .as_ref()
+            .is_some_and(|old| *old != vm.instance())
+        {
+            self.retire();
+            batch.push(Event::Ended);
+        }
+    }
+
+    fn finish_turn(
+        &mut self,
+        vm: &mut IbexActorRuntime,
+        activated: Option<(u64, std::ops::RangeInclusive<u64>)>,
+        batch: &mut Vec<Event>,
+        dispatched: std::io::Result<()>,
+    ) {
+        if dispatched.is_err() {
+            vm.retire();
+        }
+        self.check_realm(vm, batch);
+        for (operation, request) in vm.take_requests() {
+            self.issued_by.get_or_insert_with(|| vm.instance());
+            let press = activated
+                .as_ref()
+                .filter(|(_, ids)| ids.contains(&request.id))
+                .map_or(0, |(press, _)| *press);
+            let ticket = ModuleTicket {
+                operation,
+                realm: self.realm.load(Ordering::Relaxed),
+            };
+            batch.push(Event::Request(ticket, request, press));
         }
     }
 }
