@@ -157,7 +157,17 @@ An `async` function works on every host. An `async` function can `await` an oper
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On iOS and macOS this needs a standalone app without collections. On Android use an app without `dataActor`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In a macOS app or iOS development app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. Reset navigation on sign-out to close them all.
 
-Listing one source in `dataActor` leaves the other sources independent. For example, put `"dataActor": {"scope": "session-reset", "sources": ["preview"]}` in `app.json` and list `"local/workspace"` in `packages`. In `modules/workspace/module.contract`, declare a stream of workspace notifications.
+Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
+
+```json
+{
+  "app": { "id": "dev.exact.workspace", "name": "Workspace" },
+  "packages": ["local/workspace"],
+  "dataActor": { "scope": "session-reset", "sources": ["preview"] }
+}
+```
+
+Declare the stream in `modules/workspace/module.contract`. The test needs this file and supplies its own frames, so you can run it before writing the provider.
 
 ```text
 type Frame = { workspace: string, cbor: bytes }
@@ -184,12 +194,15 @@ export async function preview(): Promise<number> {
 }
 ```
 
-```text
+In `app.contract`, give each reader its own resource.
+
+```contract
 component App:
   resource latest = revision("notes") as shape number else empty()
   resource first = preview() as shape number else empty()
   view:
-    text `Revision ${latest}, preview ${first}` testId="revision"
+    column:
+      text `Revision ${latest}, preview ${first}` testId="revision"
 ```
 
 Run `exact test --target ios` or `exact test --target macos` with this in `app.test.contract`. Each subscription gets the same two frames on the test clock. The test supplies the bytes in Base64.
@@ -576,7 +589,7 @@ With `dataActor` in the browser, `app.ts` cannot import npm packages or send HTT
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
-On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. `exact test` runs it too, except in an account app, which you try in the built app. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
+On the web, on Linux, in a standalone Android APK built from source, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a resource can keep receiving answers from a source in `dataActor.sources`. To try it in an account app, run `exact test` without a target. Return an async iterator directly. Each value must match the resource shape. Exact waits for one value at a time and keeps the last one when the iterator finishes. An empty iterator or a rejected read sets `failure`. Each mutation takes one answer.
 
 A [paginated resource](contract.md#load-more-pages) opens a separate iterator for each loaded page. On Android, a source in `dataActor` can yield pages itself. If `app.ts` reads a [module stream](../../@main/modules/AUTHORING.md#read-a-stream-in-appts), leave `dataActor` out of `app.json` on Android.
 

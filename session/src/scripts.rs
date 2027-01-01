@@ -7,7 +7,7 @@ pub(crate) mod loops;
 pub(crate) mod sockets;
 
 use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
-use crate::state::{Seen, State};
+use crate::state::{ActorEpoch, Seen, State};
 use crate::test_driver::NativeAnswers as Local;
 use crate::test_faults::{refused, Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
@@ -355,10 +355,7 @@ pub(crate) trait Door {
     fn publish(&mut self, ticket: Ticket, read: ActorRead) -> bool;
     /// A function reads the stream `source` for the call `ticket`.
     fn reads(&mut self, ticket: Ticket, source: String, args: Vec<u8>);
-    /// It grows with each reset of navigation, which ends the actor.
-    fn epoch(&self) -> u64;
-    /// It grows with each sign-in, sign-out, or account identity change.
-    fn account_epoch(&self) -> u64;
+    fn epoch(&self) -> ActorEpoch;
     fn now_ms(&self) -> f64;
     /// The reply to a request, or `None` while the session holds it.
     fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply>;
@@ -377,7 +374,6 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         if let Some(scripts) = &mut scripts {
             let restarted = std::mem::take(&mut state.restarted);
             scripts.end(|ticket| !restarted && state.live(ticket));
-            scripts.follow_navigation(state.epoch(), faults);
             scripts.advance(state, faults);
         }
         let Some(ready) = state.next_released() else {
@@ -434,7 +430,7 @@ fn thrown(reply: &Reply) -> Option<&str> {
 #[derive(Default)]
 struct Session {
     sources: Vec<String>,
-    epoch: u64,
+    epoch: ActorEpoch,
     /// The calls it has not answered, by key.
     calls: BTreeMap<u64, (Call, Option<ActorTicket>)>,
     /// Its requests whose replies the session holds, by number.
@@ -476,7 +472,7 @@ pub(crate) struct Scripts {
 }
 
 impl Scripts {
-    /// The functions that `actor` names share one module, which a reset of navigation ends.
+    /// The functions that `actor` names share one module for the life of the actor.
     pub fn new(script: Script, actor: Vec<String>, hear: ModuleNotice) -> Self {
         Self {
             parked: None,
@@ -554,6 +550,7 @@ impl Scripts {
 
     /// Run calls in order until one waits for a reply that the session holds.
     pub(crate) fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
+        self.follow_epoch(door.epoch(), faults);
         let mut budget = exact_core_plan::TIMER_FIRE_LIMIT;
         while self.parked.is_none() {
             match self.queue.pop_front() {
@@ -636,12 +633,13 @@ impl Scripts {
         }
     }
 
-    /// Reset the actor when navigation was reset.
-    pub(crate) fn follow_navigation(&mut self, epoch: u64, faults: Option<&Faults>) {
-        let same = std::mem::replace(&mut self.actor.epoch, epoch) == epoch;
-        if !same && !self.actor.sources.is_empty() {
-            self.reset_actor(faults);
+    fn follow_epoch(&mut self, epoch: ActorEpoch, faults: Option<&Faults>) -> bool {
+        if epoch == self.actor.epoch || self.actor.sources.is_empty() {
+            return false;
         }
+        self.actor.epoch = epoch;
+        self.reset_actor(faults);
+        true
     }
 
     /// The calls asked after this run on the new module.
@@ -740,9 +738,7 @@ impl Scripts {
         }
         // A value can make a guard reset navigation. Retire this turn before taking
         // the replacement calls that the reset released.
-        let epoch = door.epoch();
-        if epoch != self.actor.epoch {
-            self.follow_navigation(epoch, faults);
+        if self.follow_epoch(door.epoch(), faults) {
             return;
         }
         if turn.ended && !reset {

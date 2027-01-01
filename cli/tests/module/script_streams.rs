@@ -32,8 +32,12 @@ fn failures(app: &Path, suite: &str, target: Option<&str>) -> Option<Vec<Vec<Str
 }
 
 fn passes(app: &Path, suite: &str) {
-    if let Some(failed) = failures(app, suite, None) {
-        assert!(failed.iter().all(Vec::is_empty), "{failed:#?}");
+    passes_on(app, suite, None);
+}
+
+fn passes_on(app: &Path, suite: &str, target: Option<&str>) {
+    if let Some(failed) = failures(app, suite, target) {
+        assert!(failed.iter().all(Vec::is_empty), "{target:?}: {failed:#?}");
     }
 }
 
@@ -200,10 +204,9 @@ fn signing_in_again_starts_a_fresh_reader_beside_an_account_collection() {
         r#"  partition account keep-sealed
 type Account = { state: string, subject: string, error: string }
 type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
-type Total = { bytes: number, last: string }
 component App:
   resource account = exactAccount() as shape Account
-  resource size = received(account.subject) when account.state == "signed-in" as shape Total else empty()
+  resource size = received("birds") when account.state == "signed-in" as shape number else empty()
   mutation started as shape AuthOutcome
   mutation ended as shape AuthOutcome
   action signIn:
@@ -212,12 +215,21 @@ component App:
     send ended = exactSignOut()
   view:
     column:
-      text `${account.state} ${size.bytes}` testId="size"
+      text `${account.state} ${size}` testId="size"
       button "Sign in" press=signIn testId="login"
       button "Sign out" press=signOut testId="logout"
 "#,
     );
-    let (received, _) = SCRIPT.split_once("export async function whole").unwrap();
+    let received = r#"import { packets } from "local/link";
+
+let bytes = 0;
+export async function* received(room: string) {
+  for await (const packet of packets({ room })) {
+    bytes += packet.body.length;
+    yield bytes;
+  }
+}
+"#;
     let dir = app(&page, received, MODULE);
     let mut settings: serde_json::Value = serde_json::from_str(include_str!(
         "../../../contract/tests/fixtures/account/app.json"
@@ -242,6 +254,21 @@ component App:
   expect text "size" == "signed-in 1"
   clock +5
   expect text "size" == "signed-in 2"
+  expect no failures
+test "Reading the account again keeps the byte count until the subject changes":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":false,"code":"cancelled","message":"","retryable":false}
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "login"
+  expect sent packets times == 1
+  clock +5
+  expect text "size" == "signed-in 2"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  tap "login"
+  expect sent packets times == 2
+  expect text "size" == "signed-in 1"
   expect no failures
 "#,
     );
@@ -382,9 +409,7 @@ export async function* single() {
   expect no failures
 "#;
     for target in [None, Some("ios"), Some("macos")] {
-        if let Some(failed) = failures(dir.path(), suite, target) {
-            assert!(failed.iter().all(Vec::is_empty), "{target:?}: {failed:#?}");
-        }
+        passes_on(dir.path(), suite, target);
     }
     fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
@@ -403,14 +428,42 @@ collection notes: Note key id origin:
     )
 }
 
+fn block(text: &str, language: &str) -> String {
+    let (_, rest) = text
+        .split_once(&format!("```{language}\n"))
+        .unwrap_or_else(|| panic!("Missing {language} block in the example"));
+    rest.split_once("```").unwrap().0.to_owned()
+}
+
+#[test]
+fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
+    let guide = include_str!("../../../docs/site/pages/typescript.md");
+    let section = guide.split_once("## Wait for a promise\n").unwrap().1;
+    let example = section.split("\n## ").next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir_all(app.join("modules/workspace")).unwrap();
+    let page = block(example, "contract");
+    let suite = block(example, "contract-test");
+    fs::write(app.join("app.json"), block(example, "json")).unwrap();
+    fs::write(
+        app.join("modules/workspace/module.contract"),
+        block(example, "text"),
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), block(example, "ts")).unwrap();
+    fs::write(app.join("app.contract"), &page).unwrap();
+    for target in ["ios", "macos"] {
+        passes_on(app, &suite, Some(target));
+    }
+    fs::write(app.join("app.contract"), with_notes(&page)).unwrap();
+    passes(app, &suite);
+}
+
 #[test]
 fn the_guides_examples_pass() {
     let guide = include_str!("../../../modules/AUTHORING.md");
     let section = |heading: &str| guide.split_once(&format!("### {heading}\n")).unwrap().1;
-    let block = |text: &str, language: &str| {
-        let (_, rest) = text.split_once(&format!("```{language}\n")).unwrap();
-        rest.split_once("```").unwrap().0.to_owned()
-    };
     let example = section("Show each value while the loop runs");
     let page = block(example, "contract");
     let script = block(example, "ts");
