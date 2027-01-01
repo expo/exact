@@ -132,7 +132,7 @@ fn check_release_and_retirement<const CALLS: bool>() {
                 source: exact_plan::StrId(0),
                 fetch: None,
                 work: Ok(call()),
-                seq,
+                id: SendId::new(seq),
             },
         ));
     }
@@ -207,7 +207,7 @@ fn a_finished_reply_releases_its_wake() {
         source: exact_plan::StrId(0),
         fetch: None,
         work: Err(Failure::retired()),
-        seq: 2,
+        id: SendId::new(2),
     }));
     data.inherit_wake(1, 1);
     assert!(data.sends_pending(0, 1));

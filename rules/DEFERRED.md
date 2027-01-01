@@ -276,6 +276,8 @@ than the beta still needs that reason answered.
   Android APKs built from source.
   Development APKs add WebSockets and secrets protected by Android Keystore.
   Release APKs refuse both grants by name.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
