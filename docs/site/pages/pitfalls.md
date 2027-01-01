@@ -515,7 +515,7 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. The passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
 
 ```sh
 contract build app.contract --target web --json --progress 2> progress.txt
@@ -544,7 +544,7 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Copies the view again, with the shared bodies left out. |
+| `select` | Copies the view again, with the shared bodies left out. A pass with `"places":0` copies `children` in several branches once. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |

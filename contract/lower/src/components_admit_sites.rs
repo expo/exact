@@ -197,6 +197,14 @@ pub(crate) fn propagate_dimension_props(
 
 pub(crate) type Selection = (contract_syntax::Expanded, Vec<Component>);
 
+/// The largest selection, in nodes, that stays in memory beside another to save its expansion.
+const KEPT_NODES: usize = 16_384;
+
+/// Whether a selection is small enough to stay beside the next, and has the nodes of each place.
+pub(crate) fn keeps(ex: &contract_syntax::Expanded) -> bool {
+    !ex.repeats && Node::walk(&ex.root.view).nth(KEPT_NODES).is_none()
+}
+
 /// A removed element tree adds no calls, declarations or region tags. Keep the
 /// expanded calls and their argument substitutions, then check their contexts again.
 pub(crate) fn prune_elements(

@@ -7,7 +7,7 @@
 //! ([`Expanded::repeats`]).
 
 use super::owned::{framed_row, keyed_mount};
-use super::{Ctx, Expanded, Owner};
+use super::{arms::Places, Ctx, Expanded, Owner};
 use crate::{Node, Span};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -42,6 +42,8 @@ pub(super) struct Drawn {
     instances: Range<usize>,
     /// How often each of these instances stands in this draw.
     times: Vec<usize>,
+    /// [`Expanded::use_parents`] of the calls that these nodes retain.
+    use_parents: Vec<u32>,
     copies: BTreeMap<Span, usize>,
 }
 
@@ -54,6 +56,8 @@ pub(super) struct Drawing {
     sites: usize,
     /// The first instance that this draw makes.
     instance: usize,
+    /// The first call that it retains.
+    call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
 }
@@ -71,7 +75,7 @@ pub(super) fn count(drawing: &mut [Drawing], instance: u32, span: Span, first: b
 impl Ctx<'_> {
     /// Whether a draw can hold the nodes of an earlier one in this expansion.
     pub(super) fn repeats_fill(&self, name: &str) -> bool {
-        self.mode.repeats() && self.parts_fill(name)
+        self.mode.places() != Places::Own && self.parts_fill(name)
     }
 
     fn place(&self) -> Place {
@@ -144,6 +148,7 @@ impl Ctx<'_> {
         {
             *times += more;
         }
+        self.use_parents.extend_from_slice(&drawn.use_parents);
         out.extend_from_slice(&drawn.nodes);
         true
     }
@@ -157,6 +162,7 @@ impl Ctx<'_> {
             names: *self.counter,
             sites: self.sites,
             instance: self.instances.len(),
+            call: self.use_parents.len(),
             copies: BTreeMap::new(),
         };
         self.drawing.push(drawing);
@@ -180,12 +186,34 @@ impl Ctx<'_> {
             sites: self.sites - draw.sites,
             times: self.times[instances.clone()].to_vec(),
             instances,
+            use_parents: self.use_parents[draw.call..].to_vec(),
             copies: draw.copies,
         }))
     }
 }
 
+/// The most thunks that an expansion for the checks keeps. Each holds its expression with every
+/// argument and derived value written out, so in a large page they can take as much memory as
+/// the view.
+const CHECKED_THUNKS: usize = 4_096;
+
+impl Ctx<'_> {
+    /// Whether to record another thunk ([`Expanded::thunks_left_out`]).
+    pub(super) fn records_thunks(&mut self) -> bool {
+        if self.mode.places() == Places::Checked && self.thunks.len() >= CHECKED_THUNKS {
+            self.thunks = Vec::new();
+            self.thunks_left_out = true;
+        }
+        !self.thunks_left_out
+    }
+}
+
 impl Expanded {
+    /// Whether lowering has to expand the page again: places share nodes, or thunks are missing.
+    pub fn for_checks(&self) -> bool {
+        self.repeats || self.thunks_left_out
+    }
+
     /// At how many places instance `at` stands.
     pub fn times(&self, at: usize) -> usize {
         self.times.get(at).copied().unwrap_or(1)
