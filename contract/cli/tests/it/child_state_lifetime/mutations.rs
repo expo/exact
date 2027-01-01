@@ -884,3 +884,19 @@ fn a_refresh_follows_a_forwarded_resource_but_refuses_a_copy_or_two_aliases() {
         "type-refreshes-duplicate"
     );
 }
+
+#[test]
+fn a_child_cannot_refresh_other_rows_through_an_input() {
+    for binding in [
+        "  view:\n    Save(id=id, latest=latest)\ncomponent Save(id: string, latest: string):",
+        "  provide:\n    latest = latest\n  view:\n    Save(id=id)\ncomponent Save(id: string):\n  inject:\n    latest: string",
+    ] {
+        let source = QUEUED.replace("  mutation saved", &format!("{binding}\n  mutation saved"));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-place", "{error}");
+        assert!(error.message.contains("list resource in the root"), "{error}");
+        let (app, rows) = source.split_once("      for id in").unwrap();
+        let (_, visits) = rows.split_once("      outlet").unwrap();
+        contract::compile(&format!("{app}      outlet{visits}")).unwrap();
+    }
+}

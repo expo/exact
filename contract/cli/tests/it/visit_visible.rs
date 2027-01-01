@@ -439,4 +439,12 @@ fn a_childs_refusal_names_the_timer_option_and_where_to_keep_it() {
         );
         assert!(!err.message.contains("outside the web"));
     }
+    let both = child.replace(
+        "every(1000, beat)",
+        "every(1000, beat, wait=idle, max=500)\n  task pulse mount:\n    every(1000, beat, tolerance=50)",
+    );
+    let error = contract::compile(&both).unwrap_err();
+    for option in ["wait", "max", "tolerance"] {
+        assert!(error.message.contains(&format!("`{option}=`")), "{error}");
+    }
 }

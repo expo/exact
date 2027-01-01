@@ -2376,7 +2376,9 @@ component Editor:
     button "Save" press=save testId="save"
 ```
 
-When you call the editor yourself, write `Editor(entries=notes)` and declare `entries: string[]` as a prop. You can forward that name through other components. Passing `notes.slice(0)` gives the editor a value it cannot refresh. Pass the resource and slice it in the editor instead.
+When you call the editor yourself, write `Editor(entries=notes)` and declare `entries: string[]` as a prop. You can forward that name through other components. A view `let`, a prop default and an expression such as `notes.slice(0)` supply only a value. Pass the resource and slice it in the editor instead.
+
+If a screen owns the resource, the save refreshes every open visit of that screen. A row in a `for` can pass its answer to a child for display. To let the child refresh the list, declare the list resource in the root and pass it directly.
 
 ### Data from a file at build time
 

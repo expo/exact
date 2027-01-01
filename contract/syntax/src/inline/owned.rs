@@ -892,6 +892,17 @@ pub(super) fn lift(
                 lifted(r, n)
             } else if c.props.iter().chain(&c.injects).any(|p| &p.name == r) {
                 match inputs.and_then(|args| args.get(r)) {
+                    // A mutation refreshes every visit of a screen (LLP 1212 D2).
+                    // A row input names just one answer of its list.
+                    Some(status::Request::Read(target, Some(_)))
+                        if !ctx.visits.contains_key(target) =>
+                    {
+                        ctx.refuse("syntax-child-request-place", format!(
+                            "`{}` receives one row through `{r}`. To refresh the whole list, declare a list resource in the root and pass the save action to the child.",
+                            c.declared_name()
+                        ), *at);
+                        continue;
+                    }
                     Some(status::Request::Read(target, _)) => target.clone(),
                     value => {
                         let at = match value {
@@ -1067,14 +1078,16 @@ pub(super) fn lift_tasks(
                 ));
             }
             if !timer.options.is_empty() {
-                let options = timer
-                    .options
-                    .iter()
-                    .map(|(option, ..)| format!("`{option}=`"))
-                    .collect::<Vec<_>>();
+                let mut names = Vec::new();
+                for (option, ..) in c.tasks.iter().flat_map(|t| &t.options) {
+                    let option = format!("`{option}=`");
+                    if !names.contains(&option) {
+                        names.push(option);
+                    }
+                }
                 frame.push_str(&format!(
-                    " To keep the task here, remove {}.",
-                    options.join(" and ")
+                    " To keep tasks here, remove {} from all tasks in `{name}`.",
+                    names.join(", ")
                 ));
             }
         }
