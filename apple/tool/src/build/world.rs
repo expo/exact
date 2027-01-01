@@ -876,16 +876,18 @@ fn isolate_symbols(
     let symbols = symbols.or_else(|_| xcrun(&["nm", "-U", "--no-llvm-bc"], &[archive]));
     world_audit::audit_archive_symbols(&symbols?)?;
     #[cfg(target_os = "macos")]
-    let (isolated, exports, shared) = {
+    let (isolated, exports) = {
+        use native_views::library::UNWINDER;
         let isolated = out_dir.join("world-table-isolated.o");
         let mut select = vec!["-exported_symbol", "_exact_world_*"];
         if share_unwinder {
-            select.extend(["-exported_symbol", native_views::library::UNWINDER]);
+            select.extend(["-exported_symbol", UNWINDER]);
         }
         select.push("-force_load");
         let mut exports = prelink(archive, target, None, &select, &isolated)?;
-        let shared = share_unwinder && exports.remove(native_views::library::UNWINDER);
-        (isolated, exports, shared)
+        reject_if!(share_unwinder && !exports.remove(UNWINDER) =>
+            "isolated world object is missing {UNWINDER}. Rebuild the world with unwinding enabled.");
+        (isolated, exports)
     };
     #[cfg(not(target_os = "macos"))]
     let _ = share_unwinder;
@@ -906,7 +908,7 @@ fn isolate_symbols(
     world_audit::audit_object_bytes(&obj_bytes, &excluded, &marker_refs)?;
 
     #[cfg(target_os = "macos")]
-    if shared {
+    if share_unwinder {
         native_views::library::yield_unwinder(&isolated, obj_bytes)?;
     }
     Ok(isolated)

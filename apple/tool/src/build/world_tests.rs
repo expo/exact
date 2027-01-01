@@ -678,7 +678,15 @@ pub extern "C" fn exact_world_close() {}
     ];
     prelink(&archive, target, None, &core, &dir.join("app.o"))?;
     let header = "bool exact_world_mount(void); void exact_world_close(void);";
-    let world = isolate_symbols(&archive, target, dir, &[], &[], header, true)?;
+    let share = |input: &Path| isolate_symbols(input, target, dir, &[], &[], header, true);
+
+    let private = dir.join("private.o");
+    let select = ["-exported_symbol", "_exact_world_*", "-force_load"];
+    prelink(&archive, target, None, &select, &private)?;
+    let error = share(&private).unwrap_err().to_string();
+    assert!(error.contains("_rust_eh_personality"), "{error}");
+
+    let world = share(&archive)?;
     let globals = xcrun(&["nm", "-gUm"], &[&world])?;
     assert!(
         globals.contains("weak external _rust_eh_personality"),
