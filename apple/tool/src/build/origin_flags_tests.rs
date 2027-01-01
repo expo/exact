@@ -70,8 +70,9 @@ fn a_collection_links_script_parts_only_beside_its_script() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 29] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 30] = [
         (|p| p.data_actor.push("read".into()), "exact_data_actor"),
+        (|p| p.script_streams = true, "exact_data_actor"),
         (|p| p.app_socket = true, "exact_app_socket"),
         (
             |p| {

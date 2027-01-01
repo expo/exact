@@ -82,10 +82,19 @@ fn collection(source: &str) -> contract::CompiledCollection {
         "app.json",
         r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
     );
-    write(
-        "modules/recorder/module.contract",
-        "module:\n  async record(title: string) -> string\n",
-    );
+    let mut module = String::from("module:\n  async record(title: string) -> string\n");
+    if source.contains("titlesFor(") {
+        module.push_str("  stream titles: string lossless(2)\n");
+        write(
+            "app.ts",
+            r#"import { titles } from "local/recorder"
+export async function* titlesFor(room: string) {
+  for await (const title of titles()) yield title
+}
+"#,
+        );
+    }
+    write("modules/recorder/module.contract", &module);
     write(
         "modules/recorder/macos/Recorder.swift",
         "final class RecorderModule: ExactModule {}\n",
@@ -99,6 +108,39 @@ fn collection(source: &str) -> contract::CompiledCollection {
     app
 }
 
+unsafe fn start(
+    raw: *mut c_void,
+    code: &[u8],
+    store: &mpsc::Receiver<()>,
+) -> (*mut c_void, mpsc::Receiver<()>) {
+    let (wake, woken) = mpsc::channel::<()>();
+    // `MacCalls` passes no plan bytes for a collection, so the window has to supply its plan.
+    let worker = exact_origin_calls_start(
+        raw,
+        ptr::null(),
+        0,
+        code.as_ptr(),
+        code.len(),
+        ptr::null(),
+        Box::into_raw(Box::new(wake)).cast(),
+        notify,
+        release,
+    );
+    assert!(!worker.is_null());
+    assert!(exact_origin_view_live_clock(raw, now));
+    open(raw, false);
+    while (&*raw.cast::<Presentation>())
+        .started
+        .engine
+        .0
+        .collection_opening()
+    {
+        store.recv_timeout(Duration::from_secs(10)).unwrap();
+        (*raw.cast::<Presentation>()).pump();
+    }
+    (worker, woken)
+}
+
 #[test]
 fn a_collection_answers_typescript_that_awaits_a_swift_module() {
     let app = collection(APP);
@@ -106,32 +148,8 @@ fn a_collection_answers_typescript_that_awaits_a_swift_module() {
         .unwrap()
         .bytes;
     let (raw, _directory, store) = mounted_with_wakes(&app);
-    let (wake, woken) = mpsc::channel::<()>();
     unsafe {
-        // `MacCalls` passes no plan bytes for a collection, so the window has to supply its plan.
-        let worker = exact_origin_calls_start(
-            raw,
-            ptr::null(),
-            0,
-            code.as_ptr(),
-            code.len(),
-            ptr::null(),
-            Box::into_raw(Box::new(wake)).cast(),
-            notify,
-            release,
-        );
-        assert!(!worker.is_null());
-        assert!(exact_origin_view_live_clock(raw, now));
-        open(raw, false);
-        while (&*raw.cast::<Presentation>())
-            .started
-            .engine
-            .0
-            .collection_opening()
-        {
-            store.recv_timeout(Duration::from_secs(10)).unwrap();
-            (*raw.cast::<Presentation>()).pump();
-        }
+        let (worker, woken) = start(raw, &code, &store);
         let mut calls = Vec::<(u64, String)>::new();
         let mut answered = false;
         loop {
@@ -211,31 +229,8 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
     .unwrap()
     .bytes;
     let (raw, _directory, store) = mounted_with_wakes(&app);
-    let (wake, woken) = mpsc::channel::<()>();
     unsafe {
-        let worker = exact_origin_calls_start(
-            raw,
-            ptr::null(),
-            0,
-            code.as_ptr(),
-            code.len(),
-            ptr::null(),
-            Box::into_raw(Box::new(wake)).cast(),
-            notify,
-            release,
-        );
-        assert!(!worker.is_null());
-        assert!(exact_origin_view_live_clock(raw, now));
-        open(raw, false);
-        while (&*raw.cast::<Presentation>())
-            .started
-            .engine
-            .0
-            .collection_opening()
-        {
-            store.recv_timeout(Duration::from_secs(10)).unwrap();
-            (*raw.cast::<Presentation>()).pump();
-        }
+        let (worker, woken) = start(raw, &code, &store);
         let press = |id: &str| {
             let e = &mut (&mut *raw.cast::<Presentation>()).started.engine.0;
             let Ok(Answered::Node(Some(node))) = e.sync(Question::Find { test_id: id.into() })
@@ -262,5 +257,133 @@ fn cancelled_answer_cannot_consume_the_next_handlers_write() {
         exact_apple_session::mac_calls::exact_mac_calls_close(worker);
         exact_origin_view_free(raw);
         assert_eq!(unsaved, 1);
+    }
+}
+
+#[cfg(all(feature = "windows", feature = "script-streams"))]
+#[test]
+fn a_reset_and_close_in_one_window_leave_the_other_reader_live() {
+    use exact_engine_api::{Answered, Question};
+    unsafe extern "C" fn measure(
+        _: *const exact_scene::MeasureRun,
+        _: usize,
+        _: *const exact_scene::MeasureParagraph,
+        _: *const u8,
+        _: usize,
+        _: f32,
+        metrics: *mut exact_scene::Metrics,
+    ) {
+        *metrics = exact_scene::Metrics {
+            width: 40.,
+            height: 45.,
+            baseline: 24.,
+        };
+    }
+    let app = collection(
+        r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  resource name = titlesFor("general") when nav.tab == "home" as shape string else empty()
+  action resetPage:
+    nav = reset(nav, path("home"))
+  action leave:
+    nav = select(nav, "saved")
+  view:
+    column:
+      button "Reset" press=resetPage testId="reset"
+      button "Leave" press=leave testId="leave"
+      text name
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#,
+    );
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        r#"
+let finish;
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "");
+  if (!reply) return false;
+  finish(JSON.parse(reply.slice(reply.indexOf(":+") + 2))[0]);
+  return true;
+}
+export async function* titlesFor(room) {
+  const id = __exact_turn_host("@stream local/recorder#titles", "{}");
+  for (;;) {
+    yield await new Promise(resolve => { finish = resolve; });
+    __exact_turn_host("@next", id);
+  }
+}
+"#,
+    )
+    .unwrap()
+    .bytes;
+    let (first, _dir, store) = mounted_with_wakes(&app);
+    unsafe {
+        let until = |raw: *mut c_void, worker, wakes: &mpsc::Receiver<()>, value: Option<&str>| {
+            let mut calls = Vec::<(u64, String)>::new();
+            loop {
+                for _ in 0..2 {
+                    modules::exact_origin_modules_take(
+                        raw,
+                        ptr::from_mut(&mut calls).cast(),
+                        false,
+                        receive,
+                        cancel,
+                    );
+                    assert!(exact_origin_app_calls_pump(worker, raw));
+                }
+                if let Some(text) = value {
+                    if (&*raw.cast::<Presentation>())
+                        .started
+                        .engine
+                        .0
+                        .resource("name")
+                        == Some(&Value::str(text))
+                    {
+                        return 0;
+                    }
+                } else if let Some((id, _)) = calls.first() {
+                    return *id;
+                }
+                wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+        };
+        let publish = |raw, id, text: &[u8]| {
+            modules::exact_origin_modules_publish(raw, id, text.as_ptr(), text.len(), &mut false)
+        };
+        let (a, wa) = start(first, &code, &store);
+        let x = until(first, a, &wa, None);
+        let second = windows::exact_origin_view_join(first, 2, 400., 700., 1., measure);
+        assert!(!second.is_null());
+        let (b, wb) = start(second, &code, &store);
+        let y = until(second, b, &wb, None);
+        assert!(publish(first, x, br#""one""#));
+        until(first, a, &wa, Some("one"));
+        let press = |raw: *mut c_void, id: &str| {
+            let engine = &mut (&mut *raw.cast::<Presentation>()).started.engine.0;
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+            else {
+                panic!("{id}")
+            };
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        };
+        press(first, "reset");
+        assert!(!publish(first, x, br#""late""#));
+        exact_apple_session::mac_calls::exact_mac_calls_close(a);
+        exact_origin_view_free(first);
+        assert!(publish(second, y, br#""two""#));
+        until(second, b, &wb, Some("two"));
+        press(second, "leave");
+        assert!(!publish(second, y, br#""late""#));
+        exact_apple_session::mac_calls::exact_mac_calls_close(b);
+        exact_origin_view_free(second);
     }
 }

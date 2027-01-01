@@ -517,6 +517,7 @@ fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
     }
     fs::write(app.join("app.contract"), with_notes(&page)).unwrap();
     passes(app, &suite);
+    passes_on(app, &suite, Some("macos"));
 
     let mut settings: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     settings["auth"] = account_settings()["auth"].take();

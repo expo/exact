@@ -2568,6 +2568,11 @@ before delivering the next reply. A cancelled turn discards only its own
 writes. A window without
 TypeScript needs no script carrier.
 
+A TypeScript import of a module stream selects the stream adapter and
+iterator support for the collection archive. Send each pull and cancellation
+through the issuing window’s module inbox. A reset retires its readers
+without closing those of another window (LLP 1172.008.003 D3).
+
 When the manifest names actor sources, give each local collection window
 its own session actor. A row commit preserves the actor and its sockets.
 Retire its requests and subscriptions on navigation reset or window close.
