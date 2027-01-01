@@ -427,10 +427,8 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         };
         loop {
             remaining -= 1;
-            let (answer, committed) = self.draw(update, &mut binding, remaining > 0)?;
-            if !committed
-                || self.lost
-                || self.ledger.full()
+            let answer = self.draw(update, &mut binding, remaining > 0)?;
+            if binding.is_none()
                 || self.host.monotonic().0 >= deadline
                 || wake.interrupted()
                 || self.notices.pending() != 0
@@ -446,7 +444,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         update: FrameTiming,
         binding: &mut Option<<H::Executor as FrameExecutor<D>>::Binding>,
         may_repeat: bool,
-    ) -> Result<(FrameAnswer, bool), Failed> {
+    ) -> Result<FrameAnswer, Failed> {
         let d = self.device.as_mut().unwrap();
         let fits = self.host.fits(d, self.pixels);
         // The world takes the storage of the frame before.
@@ -519,7 +517,13 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                     && r.body == ReplyBody::Committed
             })
         });
-        if self.apply_replies(batch) {
+        let lost = self.apply_replies(batch);
+        // Keep the binding only while another submit is possible. Recheck
+        // the deadline and notices after the host and world callbacks.
+        if !committed || lost || self.ledger.full() {
+            *binding = None;
+        }
+        if lost {
             self.lose()?;
         }
         if !self.lost && self.hz != Some(answer.max_hz) {
@@ -551,7 +555,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         if self.next != Next::Frame || self.ledger.full() {
             self.updates(false)?;
         }
-        Ok((answer, committed))
+        Ok(answer)
     }
 
     /// A skip names the surface its picture was drawn for, which a later window may replace.

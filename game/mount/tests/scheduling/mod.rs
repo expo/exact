@@ -923,12 +923,9 @@ fn continuous_update(h: Host, clock: FrameClock, elapsed: u64, resize: bool) -> 
 
 #[test]
 fn continuous_startup_reuses_an_update_only_after_a_committed_upload() {
-    for (hold, elapsed, repeats, expected) in [
-        (false, 0, 0, 2),
-        (true, 0, 0, 1),
-        (false, P, 0, 1),
-        (false, 0, 40, 32),
-    ] {
+    for (hold, elapsed, repeats, expected) in
+        [(true, 0, 0, 1), (false, P, 0, 1), (false, 0, 40, 32)]
+    {
         let h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
         h.trace.borrow_mut().hold_commits = hold;
         h.trace.borrow_mut().repeat_writes = repeats;
@@ -936,6 +933,9 @@ fn continuous_startup_reuses_an_update_only_after_a_committed_upload() {
         let t = trace.borrow();
         assert_eq!(t.frames.len(), expected);
         assert_eq!(t.bindings_released, 1);
+        if hold {
+            assert_eq!(t.releases_at_rate, [1]);
+        }
         assert_eq!(
             t.delivered
                 .iter()
@@ -973,4 +973,58 @@ fn continuous_uploads_after_a_picture_take_separate_updates() {
     assert_eq!(t.frames.len(), 2);
     assert_eq!(t.repeat_writes, 1);
     assert_eq!(t.bindings_released, 2);
+}
+
+fn assert_each_submission_committed(t: &script::Trace) {
+    let commits = t
+        .delivered
+        .iter()
+        .filter(|r| r.body == ReplyBody::Committed)
+        .map(|r| (r.submission, r.generation));
+    assert!(commits.eq(t
+        .frames
+        .iter()
+        .map(|(id, generation, _)| (*id, *generation))));
+}
+
+#[test]
+fn continuous_startup_presents_on_the_second_update() {
+    let Host {
+        mut mount,
+        mut handle,
+        trace,
+        ..
+    } = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+    let next = trace.clone();
+    trace.borrow_mut().update = Some(clock(0, 0, P));
+    trace.borrow_mut().on_frame = Some(Box::new(move || {
+        let after = next.clone();
+        next.borrow_mut().on_update = Some(Box::new(move |_| {
+            let mut t = after.borrow_mut();
+            assert_eq!(t.bindings_released, 1);
+            assert_eq!(t.frames.len(), 2);
+            assert_each_submission_committed(&t);
+            assert!(t.frames.iter().all(|(_, _, f)| f.picture().is_none()));
+            t.update = Some(clock(P, P, P));
+            t.on_update = Some(Box::new(move |_| {
+                handle.unmount(WallTime(1), false).unwrap()
+            }));
+        }));
+    }));
+    mount.run(BOUND).unwrap();
+    let t = trace.borrow();
+    assert_eq!(t.bindings_released, 2);
+    assert_eq!(t.frames.len(), 3);
+    assert!(t.frames[2].2.picture().is_some());
+    assert_each_submission_committed(&t);
+}
+
+#[test]
+fn startup_forecast_uses_only_the_remaining_interval() {
+    for (target, elapsed, expected) in [(P / 2, P / 2 - 1, 2), (P / 2, P / 2, 1), (3 * P, P, 1)] {
+        let h = Host::mount(r#"{"uploads":2}"#, None, Format::Rgba8Unorm).unwrap();
+        h.trace.borrow_mut().forecast = true;
+        let trace = continuous_update(h, clock(P, target, P), elapsed, false);
+        assert_eq!(trace.borrow().frames.len(), expected);
+    }
 }

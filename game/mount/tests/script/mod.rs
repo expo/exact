@@ -36,6 +36,8 @@ pub struct Trace {
     pub now: u64,
     pub wall: u64,
     pub update: Option<FrameClock>,
+    pub forecast: bool,
+    pub releases_at_rate: Vec<usize>,
     pub waits: usize,
     pub wake: Option<NoticeWake>,
     pub rate: Vec<u32>,
@@ -178,6 +180,11 @@ impl FrameExecutor<Observed> for Script {
         Ok(match t.update.take() {
             Some(clock) => {
                 t.now = clock.began.0;
+                let kind = if t.forecast {
+                    TargetKind::Forecast
+                } else {
+                    TargetKind::Display
+                };
                 let binding = Binding(self.trace.clone());
                 if let Some(f) = t.after_binding.take() {
                     drop(t);
@@ -186,7 +193,7 @@ impl FrameExecutor<Observed> for Script {
                 Wait::Update {
                     target: clock.target.0,
                     period: clock.period,
-                    kind: TargetKind::Display,
+                    kind,
                     binding,
                 }
             }
@@ -218,6 +225,8 @@ impl FrameExecutor<Observed> for Script {
     fn rate(&mut self, _: &mut Observed, surface: SurfaceId, hz: NonZeroU32) -> Result<(), String> {
         let mut t = self.trace.borrow_mut();
         assert_eq!(surface, t.attach_as.unwrap_or(SURFACE));
+        let released = t.bindings_released;
+        t.releases_at_rate.push(released);
         t.rate.push(hz.get());
         Ok(())
     }
