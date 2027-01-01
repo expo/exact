@@ -173,7 +173,9 @@ The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a d
 
 For Android, run `exact build android` from a source checkout on macOS or Linux. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android refuses `dataActor` in an app with a collection. The APK fixes the source list.
 
-An Android actor can keep a client, await `exact:http` for a resource and await the `async` operations of app-owned modules and `@exact/*` packages. For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
+An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
+
+To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, before the first `await`. Module initialization and later continuations receive no press. For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
 
 When you declare `dataActor` on Android, keep WebSockets, secret storage and module streams out of `app.ts` and its imports, even in exports outside the actor. You cannot import `exact:app` or `exact:table` there either.
 

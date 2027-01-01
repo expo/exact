@@ -3,12 +3,6 @@
 use super::*;
 
 impl IbexActorRuntime {
-    /// For a request from the last turn, did the caller make it before its first wait?
-    /// After that point another caller's continuation can run in the same turn.
-    pub fn before_first_wait(&self, operation: &ActorOperation) -> bool {
-        operation.0 == self.instance && operation.1 <= self.own.1
-    }
-
     /// The calls that can have opened the stream of this request, which the last turn made. The
     /// stream ends with the last of them. Empty for another request, and for a stream that is
     /// closed or that no call waits for.
@@ -24,9 +18,9 @@ impl IbexActorRuntime {
         if !host.is_some_and(|host| host.borrow().reads(request)) {
             return Vec::new();
         }
-        let call = self.own.0;
+        let (call, last) = self.own;
         let calls = || realm.pending.iter().map(|p| &p.ticket);
-        let own = self.before_first_wait(operation) && calls().any(|ticket| ticket.id == call);
+        let own = request <= last && calls().any(|ticket| ticket.id == call);
         let calls = calls().filter(|ticket| !own || ticket.id == call);
         calls.cloned().collect()
     }

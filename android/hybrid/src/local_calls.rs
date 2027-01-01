@@ -221,7 +221,7 @@ impl LocalCalls {
 
     /// Whether calls wait for Kotlin. Any pump can take them from a session actor, and only
     /// the host's drain passes them on.
-    #[cfg(all(feature = "data-actor", not(exact_no_module_calls)))]
+    #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
     pub(crate) fn has_pending(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -229,7 +229,8 @@ impl LocalCalls {
     /// Frame a call for Kotlin under a new ticket. The caller keeps what waits for the ticket.
     pub(crate) fn queue(&mut self, package: &str, name: &str, args: &[u8], activation: u64) -> u64 {
         let id = self.next();
-        let mut frame = id.to_le_bytes().to_vec();
+        let mut frame = Vec::with_capacity(24 + package.len() + name.len() + args.len());
+        frame.extend_from_slice(&id.to_le_bytes());
         frame.extend_from_slice(&activation.to_le_bytes());
         for s in [package, name] {
             frame.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -685,15 +686,15 @@ impl Session {
                 .continuations
                 .retain(|ticket, _| calls.active.contains_key(ticket));
         }
-        #[cfg(all(feature = "data-actor", not(exact_no_module_calls)))]
+        #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
         for id in self.data_actor.iter_mut().flat_map(|a| a.take_revoked()) {
             bytes.extend_from_slice(&8u32.to_le_bytes());
             bytes.extend_from_slice(&(-(id as i64)).to_le_bytes());
         }
         for (id, frame) in calls.pending.drain(..) {
-            #[cfg(all(feature = "data-actor", not(exact_no_module_calls)))]
+            #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
             let actor = (self.data_actor.as_mut()).is_some_and(|a| a.dispatch(&self.engine, id));
-            #[cfg(any(not(feature = "data-actor"), exact_no_module_calls))]
+            #[cfg(any(not(feature = "data-actor"), exact_no_actor_modules))]
             let actor = false;
             if actor || calls.active.contains_key(&id) {
                 bytes.extend_from_slice(&(frame.len() as u32).to_le_bytes());
@@ -810,7 +811,7 @@ impl Session {
             }
             return true;
         }
-        #[cfg(all(feature = "data-actor", not(exact_no_module_calls)))]
+        #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
         if let Some(actor) = &mut self.data_actor {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {

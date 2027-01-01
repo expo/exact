@@ -1186,14 +1186,6 @@ fn standalone_actor_binds_the_manifest_sources_to_one_apk() {
     fs::write(app.join("app.json"), r#"{"app":{"id":"test.actor","name":"Reader"},"dataActor":{"scope":"session-reset","sources":["notes","count"]}}"#).unwrap();
     let plan = contract::compile("component App:\n  view:\n    text \"Reader\"\n").unwrap();
     fs::write(app.join("app.plan"), plan.encode()).unwrap();
-    let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
-        .current_dir(app)
-        .args(["stage-native-views", "app.plan", ".", "providers"])
-        .output()
-        .unwrap();
-    assert!(staged.status.success(), "{staged:?}");
-    fs::write(app.join("providers.meta"), staged.stdout).unwrap();
-
     let build = include_str!("../../hybrid/build.sh");
     let calls = &build[build.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()
         ..build.find("host_app_code=0").unwrap()];
@@ -1201,7 +1193,7 @@ fn standalone_actor_binds_the_manifest_sources_to_one_apk() {
     let options = &options[options.rfind("for option in").unwrap()..];
     let probe = format!(
         r#"set -e
-stage=. drawn= all_features=1 has_local_calls=0 has_ibc=1 has_app_http=0
+stage=. drawn= all_features=1 has_ibc=1
 . "$1"
 {calls}
 {options}
@@ -1209,9 +1201,37 @@ sh -c 'echo "$EXACT_ANDROID_ACTOR"'
 echo "$all_features $rustflags $cargo_feature_flags"
 "#
     );
-    for installed in ["0", "1"] {
+    let stage = |exports: &[&str]| {
+        fs::write(
+            app.join("app.bundle.json"),
+            serde_json::json!({ "exports": exports }).to_string(),
+        )
+        .unwrap();
+        let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .current_dir(app)
+            .args(["stage-native-views", "app.plan", ".", "providers"])
+            .output()
+            .unwrap();
+        assert!(staged.status.success(), "{staged:?}");
+        staged.stdout
+    };
+    let plain = stage(&["notes", "count"]);
+    let module = stage(&["notes", "count", "__exactLocalPump"]);
+    for (installed, kotlin, script) in [
+        ("1", false, false),
+        ("0", false, false),
+        ("0", true, false),
+        ("0", true, true),
+    ] {
+        fs::write(
+            app.join("providers.meta"),
+            if script { &module } else { &plain },
+        )
+        .unwrap();
         let out = std::process::Command::new("/bin/sh")
             .current_dir(app)
+            .env("has_app_http", if kotlin && !script { "1" } else { "0" })
+            .env("has_local_calls", if kotlin { "1" } else { "0" })
             .env("installed", installed)
             .env_remove("EXACT_ANDROID_ACTOR")
             .args([
@@ -1231,6 +1251,8 @@ echo "$all_features $rustflags $cargo_feature_flags"
         } else {
             assert!(out.status.success(), "{out:?}");
             let flags = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(flags.contains("exact_no_module_calls"), !kotlin, "{flags}");
+            assert_eq!(flags.contains("exact_no_actor_modules"), !script, "{flags}");
             assert!(flags.starts_with("notes,count\n0 "), "{flags}");
             assert!(
                 flags.contains("--cfg exact_local_calls")

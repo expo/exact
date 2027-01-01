@@ -53,14 +53,18 @@ caller leaves. Each ticket carries the realm number. When a reset or fault
 retires the realm, the worker advances that number before waking the owner.
 The owner checks it before passing a call to Kotlin or accepting a reply,
 even while the retirement event is queued. It cancels only calls Kotlin
-received. An APK without module calls omits these tickets and cancellations.
-Only calls made before the source’s first `await` carry the
-press that released it. A continuation in the same turn gets no press.
-The build refuses module streams.
+received. The TypeScript bundle exports `__exactLocalPump` only when it retains
+a module binding. Without that export the APK omits actor module tickets,
+cancellations and ownership checks even if Contract calls Kotlin.
+
+Ibex records the request counter after module initialization and its microtasks,
+just before it invokes the source, and again when the source first waits or
+returns. Only requests issued between those points carry the press that started
+the mutation. The build refuses module streams in the actor’s TypeScript bundle.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
-generated binding for `@exact/clipboard`, with
+generated bindings for `@exact/location` and `@exact/clipboard`, with
 `EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets

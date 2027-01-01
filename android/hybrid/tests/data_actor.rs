@@ -525,7 +525,7 @@ export {notes};"#;
     panic!("missing actor replies");
 }
 
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 mod modules {
     use super::*;
 
@@ -760,42 +760,17 @@ export async function ask() {
         assert_eq!(module_calls(&mut session), []);
     }
 
-    #[test]
-    #[ignore = "requires exact-ts-build and its TypeScript tools"]
-    fn generated_package_call_passes_bytes_to_kotlin() {
+    fn generated_app(
+        manifest: &str,
+        view: &str,
+        script: &str,
+    ) -> (Session, wire::Mirror, mpsc::Receiver<()>) {
         use std::fs;
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
-        fs::write(
-            path("app.json"),
-            r#"{
-      "app":{"id":"example.actor.bridge","name":"Bridge"},
-      "modules":["app-sources"], "packages":["@exact/clipboard"], "grants":["clipboard.write"],
-      "dataActor":{"scope":"session-reset","sources":["notes"]}
-    }"#,
-        )
-        .unwrap();
-        fs::write(
-            path("app.contract"),
-            r#"
-component App:
-  resource line = notes() as shape string else empty()
-  view:
-    text line
-"#,
-        )
-        .unwrap();
-        fs::write(
-            path("app.ts"),
-            r#"
-import { writePng } from "@exact/clipboard"
-export async function notes(): Promise<string> {
-  await writePng({png: new Uint8Array([7, 0, 255])})
-  return "done"
-}
-"#,
-        )
-        .unwrap();
+        fs::write(path("app.json"), manifest).unwrap();
+        fs::write(path("app.contract"), view).unwrap();
+        fs::write(path("app.ts"), script).unwrap();
         let output = path("app.plan");
         assert_eq!(
             contract::build_command::run(&[
@@ -808,8 +783,64 @@ export async function notes(): Promise<string> {
             std::process::ExitCode::SUCCESS
         );
         let plan = exact_plan::Plan::decode(&fs::read(output).unwrap()).unwrap();
-        let (mut session, mut mirror, rx) =
-            open_bytes(&plan, fs::read(path("app.ibc")).unwrap(), &["notes"]);
+        open_bytes(&plan, fs::read(path("app.ibc")).unwrap(), &["notes"])
+    }
+
+    #[test]
+    #[ignore = "requires exact-ts-build and its TypeScript tools"]
+    fn the_first_press_skips_the_initializers_location_request() {
+        let (mut session, mut mirror, rx) = generated_app(
+            r#"{
+      "app":{"id":"example.actor.position","name":"Position"},
+      "modules":["app-sources"], "packages":["@exact/location"], "grants":["geolocation"],
+      "permissions":{"android.permission.ACCESS_COARSE_LOCATION":"Shows nearby places."},
+      "dataActor":{"scope":"session-reset","sources":["notes"]}
+    }"#,
+            r#"
+component App:
+  mutation place as shape string
+  action locate:
+    send place = notes()
+  view:
+    button "Find me" press=locate testId="locate"
+"#,
+            r#"
+import { getCurrentPosition } from "@exact/location"
+const first = Promise.resolve().then(() => getCurrentPosition())
+export async function notes(): Promise<string> {
+  const second = getCurrentPosition()
+  return (await first).status + (await second).status
+}
+"#,
+        );
+        press(&mut session, &mut mirror, "locate", 1);
+        let calls = next_module_calls(&mut session, &rx);
+        assert!(matches!(calls[..], [(_, 0, _), (_, 1.., _)]), "{calls:?}");
+    }
+
+    #[test]
+    #[ignore = "requires exact-ts-build and its TypeScript tools"]
+    fn generated_package_call_passes_bytes_to_kotlin() {
+        let (mut session, mut mirror, rx) = generated_app(
+            r#"{
+      "app":{"id":"example.actor.bridge","name":"Bridge"},
+      "modules":["app-sources"], "packages":["@exact/clipboard"], "grants":["clipboard.write"],
+      "dataActor":{"scope":"session-reset","sources":["notes"]}
+    }"#,
+            r#"
+component App:
+  resource line = notes() as shape string else empty()
+  view:
+    text line
+"#,
+            r#"
+import { writePng } from "@exact/clipboard"
+export async function notes(): Promise<string> {
+  await writePng({png: new Uint8Array([7, 0, 255])})
+  return "done"
+}
+"#,
+        );
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(session.wake_window(1));
         let bytes = session.take_local_calls();

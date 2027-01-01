@@ -3,7 +3,7 @@ use crate::{core_engine::CoreEngine, local_calls::LocalCalls, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply, Verdict};
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 use exact_js_ibex::{
     actor::{ActorInstance, ActorOperation},
     LocalRequest,
@@ -35,25 +35,25 @@ enum Job {
     Reset(u64, mpsc::Sender<Vec<Event>>),
     Call {
         call: Call<Capability>,
-        #[cfg(not(exact_no_module_calls))]
+        #[cfg(not(exact_no_actor_modules))]
         activation: u64,
     },
     Pull(ActorTicket, bool),
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     Completed(ActorOperation, Result<Vec<u8>, CallFailure>),
 }
 
 enum Event {
     Answer(u64, Reply),
     Read(u64, ActorTicket, ActorRead),
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     Request(ModuleTicket, LocalRequest, u64),
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     /// The realm ended, and nothing waits for the module calls it made.
     Ended,
 }
 
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 struct ModuleTicket {
     operation: ActorOperation,
     realm: u64,
@@ -74,9 +74,9 @@ struct Worker {
     pending: BTreeMap<u64, Pending>,
     /// Module calls by the ticket that Kotlin holds. Several callers can await one of them,
     /// so each lives as long as the realm, even when its first caller leaves.
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     operations: BTreeMap<u64, ModuleTicket>,
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     realm: Arc<AtomicU64>,
     current: Arc<AtomicU64>,
 }
@@ -141,10 +141,10 @@ pub(crate) struct Actor {
     wake: Wake,
     worker: Option<Worker>,
     /// Tickets increase across resets. Kotlin can only cancel calls it has received.
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     sent_through: u64,
     /// Tickets of module calls that Kotlin has yet to cancel.
-    #[cfg(not(exact_no_module_calls))]
+    #[cfg(not(exact_no_actor_modules))]
     revoked: Vec<u64>,
 }
 
@@ -162,9 +162,9 @@ impl Actor {
             sources,
             wake,
             worker: None,
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             sent_through: 0,
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             revoked: Vec::new(),
             #[cfg(exact_app_http)]
             sender: None,
@@ -218,7 +218,7 @@ impl Actor {
         let cap = call.capability.clone();
         let job = Job::Call {
             call,
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             activation: _activation,
         };
         if worker.jobs.send(job).is_err() {
@@ -239,7 +239,7 @@ impl Actor {
 
     fn close(&mut self, engine: &mut CoreEngine) {
         if let Some(mut worker) = self.worker.take() {
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             self.revoked.extend(worker.operations.keys());
             for pending in std::mem::take(&mut worker.pending).into_values() {
                 engine.deliver(&pending.cap, failed("dataActor worker closed"));
@@ -263,7 +263,7 @@ impl Actor {
         let (tx, rx) = mpsc::channel();
         worker.events = rx;
         let pending = std::mem::take(&mut worker.pending);
-        #[cfg(not(exact_no_module_calls))]
+        #[cfg(not(exact_no_actor_modules))]
         self.revoked
             .extend(std::mem::take(&mut worker.operations).into_keys());
         if worker.jobs.send(Job::Reset(worker.epoch, tx)).is_err() {
@@ -327,7 +327,7 @@ impl Actor {
                         engine.deliver(&p.cap, reply);
                     }
                 }
-                #[cfg(not(exact_no_module_calls))]
+                #[cfg(not(exact_no_actor_modules))]
                 Event::Request(ticket, request, activation) => {
                     let id = _calls.queue(
                         &request.package,
@@ -337,7 +337,7 @@ impl Actor {
                     );
                     worker.operations.insert(id, ticket);
                 }
-                #[cfg(not(exact_no_module_calls))]
+                #[cfg(not(exact_no_actor_modules))]
                 Event::Ended => self
                     .revoked
                     .extend(std::mem::take(&mut worker.operations).into_keys()),
@@ -399,7 +399,7 @@ impl Actor {
     }
 }
 
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 impl Actor {
     /// The worker can retire a realm before the window receives its Ended event.
     pub fn awaits(&self, engine: &CoreEngine, ticket: u64) -> bool {
@@ -465,18 +465,17 @@ fn retire(vm: &mut IbexActorRuntime) {
     vm.take_replies();
     vm.take_reads();
     vm.take_diagnostics();
-    vm.take_requests();
     vm.take_sockets();
 }
 
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 #[derive(Default)]
 struct ModuleRequests {
     realm: Arc<AtomicU64>,
     issued_by: Option<ActorInstance>,
 }
 
-#[cfg(not(exact_no_module_calls))]
+#[cfg(not(exact_no_actor_modules))]
 impl ModuleRequests {
     fn retire(&mut self) {
         self.realm.fetch_add(1, Ordering::Release);
@@ -497,7 +496,7 @@ impl ModuleRequests {
     fn finish_turn(
         &mut self,
         vm: &mut IbexActorRuntime,
-        activated: u64,
+        activated: Option<(u64, std::ops::RangeInclusive<u64>)>,
         batch: &mut Vec<Event>,
         dispatched: std::io::Result<()>,
     ) {
@@ -507,11 +506,10 @@ impl ModuleRequests {
         self.check_realm(vm, batch);
         for (operation, request) in vm.take_requests() {
             self.issued_by.get_or_insert_with(|| vm.instance());
-            let press = if vm.before_first_wait(&operation) {
-                activated
-            } else {
-                0
-            };
+            let press = activated
+                .as_ref()
+                .filter(|(_, ids)| ids.contains(&request.id))
+                .map_or(0, |(press, _)| *press);
             let ticket = ModuleTicket {
                 operation,
                 realm: self.realm.load(Ordering::Relaxed),
@@ -534,9 +532,9 @@ impl Worker {
         let code = app.bytecode().to_vec();
         let current = Arc::new(AtomicU64::new(epoch));
         let active = current.clone();
-        #[cfg(not(exact_no_module_calls))]
+        #[cfg(not(exact_no_actor_modules))]
         let mut modules = ModuleRequests::default();
-        #[cfg(not(exact_no_module_calls))]
+        #[cfg(not(exact_no_actor_modules))]
         let realm = modules.realm.clone();
         std::thread::Builder::new()
             .name("exact-data-actor".into())
@@ -581,14 +579,14 @@ impl Worker {
                     };
                     #[cfg(exact_app_http)]
                     let instance = vm.instance();
-                    #[cfg(not(exact_no_module_calls))]
-                    let mut activated = 0;
+                    #[cfg(not(exact_no_actor_modules))]
+                    let mut activated = None;
                     let mut batch = Vec::new();
                     match job {
                         Some(Job::Reset(next, events)) => {
                             retire(&mut vm);
                             calls.clear();
-                            #[cfg(not(exact_no_module_calls))]
+                            #[cfg(not(exact_no_actor_modules))]
                             modules.retire();
                             epoch = next;
                             tx = events;
@@ -604,13 +602,13 @@ impl Worker {
                         _ if active.load(Ordering::Acquire) != epoch => continue,
                         #[cfg(exact_app_http)]
                         Some(Job::Fetched(reply)) => vm.complete_fetch(reply),
-                        #[cfg(not(exact_no_module_calls))]
+                        #[cfg(not(exact_no_actor_modules))]
                         Some(Job::Completed(operation, result)) => {
                             vm.complete_reply(&operation, result)
                         }
                         Some(Job::Call {
                             call,
-                            #[cfg(not(exact_no_module_calls))]
+                            #[cfg(not(exact_no_actor_modules))]
                             activation,
                         }) => {
                             let info = call.capability.info();
@@ -620,18 +618,26 @@ impl Worker {
                                 bytecode_digest: digest,
                                 runtime_generation: info.generation,
                             });
-                            #[cfg(not(exact_no_module_calls))]
-                            {
+                            let instance = vm.instance();
+                            #[cfg(not(exact_no_actor_modules))]
+                            let started = {
                                 // Binding can retire the old realm before the new call starts.
                                 modules.check_realm(&vm, &mut batch);
-                                activated = activation;
-                            }
-                            match vm.start_local_call(
-                                &vm.instance(),
-                                &app,
-                                &call.source,
-                                &call.args,
-                            ) {
+                                vm.start_local_call_with_requests(
+                                    &instance,
+                                    &app,
+                                    &call.source,
+                                    &call.args,
+                                )
+                                .map(|(ticket, ids)| {
+                                    activated = Some((activation, ids));
+                                    ticket
+                                })
+                            };
+                            #[cfg(exact_no_actor_modules)]
+                            let started =
+                                vm.start_local_call(&instance, &app, &call.source, &call.args);
+                            match started {
                                 Ok(ticket) => {
                                     calls.insert(ticket.id, call.capability.ticket());
                                 }
@@ -651,7 +657,7 @@ impl Worker {
                             vm.run_timer();
                         }
                     }
-                    if (cfg!(exact_no_module_calls) && !vm.take_requests().is_empty())
+                    if (cfg!(exact_no_actor_modules) && vm.has_requests())
                         || !vm.take_sockets().is_empty()
                     {
                         vm.retire();
@@ -659,7 +665,7 @@ impl Worker {
                     #[cfg(exact_app_http)]
                     let dispatched = {
                         if instance != vm.instance() {
-                            #[cfg(not(exact_no_module_calls))]
+                            #[cfg(not(exact_no_actor_modules))]
                             modules.check_realm(&vm, &mut batch);
                             owners.cancel();
                         }
@@ -676,13 +682,13 @@ impl Worker {
                         }
                         result
                     };
-                    #[cfg(all(exact_app_http, exact_no_module_calls))]
+                    #[cfg(all(exact_app_http, exact_no_actor_modules))]
                     if dispatched.is_err() {
                         vm.retire();
                     }
-                    #[cfg(not(any(exact_app_http, exact_no_module_calls)))]
+                    #[cfg(not(any(exact_app_http, exact_no_actor_modules)))]
                     let dispatched = Ok(());
-                    #[cfg(not(exact_no_module_calls))]
+                    #[cfg(not(exact_no_actor_modules))]
                     modules.finish_turn(&mut vm, activated, &mut batch, dispatched);
                     for (_, fault) in vm.take_diagnostics() {
                         eprintln!("dataActor: {fault}");
@@ -713,9 +719,9 @@ impl Worker {
             requests,
             events,
             pending: BTreeMap::new(),
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             operations: BTreeMap::new(),
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             realm,
             current,
         })
@@ -869,7 +875,7 @@ export function notes() {
     (plan, code.bytes)
 }
 
-#[cfg(all(test, exact_no_module_calls))]
+#[cfg(all(test, exact_no_actor_modules))]
 #[test]
 fn an_unlinked_module_request_retires_the_realm() {
     let mut session = boot_fixture(module_fixture());
@@ -882,7 +888,7 @@ fn an_unlinked_module_request_retires_the_realm() {
     ));
 }
 
-#[cfg(all(test, not(exact_no_module_calls)))]
+#[cfg(all(test, not(exact_no_actor_modules)))]
 #[test]
 fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
     let (plan, code) = module_fixture();
@@ -896,21 +902,21 @@ fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     let mut batch = Vec::new();
-    modules.finish_turn(&mut vm, 0, &mut batch, Ok(()));
+    modules.finish_turn(&mut vm, None, &mut batch, Ok(()));
     assert!(matches!(batch[..], [Event::Request(..)]));
     batch.clear();
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     modules.finish_turn(
         &mut vm,
-        0,
+        None,
         &mut batch,
         Err(std::io::ErrorKind::WouldBlock.into()),
     );
     assert!(matches!(batch[..], [Event::Ended]));
 }
 
-#[cfg(all(test, not(exact_no_module_calls)))]
+#[cfg(all(test, not(exact_no_actor_modules)))]
 #[test]
 fn a_disconnected_worker_refuses_the_module_reply() {
     let mut session = boot_fixture(module_fixture());

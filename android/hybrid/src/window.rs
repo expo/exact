@@ -538,7 +538,7 @@ impl Session {
         #[cfg(all(feature = "data-actor", exact_local_calls))]
         let answered = self.data_actor.as_mut().is_some_and(|actor| {
             let drained = actor.drain(&mut self.engine, &mut self.local_calls);
-            #[cfg(not(exact_no_module_calls))]
+            #[cfg(not(exact_no_actor_modules))]
             let drained = drained || actor.revokes() || self.local_calls.has_pending();
             drained
         }) || answered;
