@@ -1281,3 +1281,60 @@ fn a_page_turn_changes_only_the_edges_of_each_band() {
     let mut pair = sessions(&source.replace("range(PAGES)", "[8.5, 9.5, 11.5, 16.5]"));
     step(&mut pair, 0, &[Value::Number(11.)]);
 }
+
+#[test]
+fn a_scaled_range_visits_only_keys_crossing_the_threshold() {
+    let mut pair = sessions(
+        r#"component App:
+  state count = 128
+  state shown = 0
+  action show(n: number):
+    shown = n
+  action resize(n: number):
+    count = n
+    shown = 1
+  view:
+    column:
+      for i in range(count) key=i:
+        row:
+          text (i % 2 == 0 ? (i / 2 < shown ? "yes" : "no") : ((count + i - 1) / 2 < shown ? "yes" : "no"))
+"#,
+    );
+    let work = |s: &Session| s.state.as_ref().unwrap().evaluations;
+    let before = work(&pair[0]);
+    step(&mut pair, 0, &[Value::Number(1.)]);
+    assert_eq!(work(&pair[0]) - before, 4);
+    for n in [0., 11., 64., 65., 65.25, 128., 0.] {
+        step(&mut pair, 0, &[Value::Number(n)]);
+    }
+    step(&mut pair, 1, &[Value::Number(17.)]);
+    step(&mut pair, 0, &[Value::Number(10.)]);
+}
+
+#[test]
+fn range_boundaries_follow_the_binding_at_ties_and_across_branches() {
+    for position in [
+        "(i + 1) / 10",
+        "(i + start) / 10",
+        "i % 3",
+        "i / -2",
+        "(i == 0 ? 5 : i)",
+    ] {
+        let mut pair = sessions(&format!(
+            r#"component App:
+  state shown = 0
+  state start = 1
+  action show(n: number, offset: number):
+    shown = n
+    start = offset
+  view:
+    column:
+      for i in range(12) key=i:
+        text ({position} <= shown ? "yes" : "no")
+"#
+        ));
+        for (bound, offset) in [(0.3, 1.), (0.29, 1.), (2., 1.), (-1., 1.), (0.5, 3.)] {
+            step(&mut pair, 0, &[Value::Number(bound), Value::Number(offset)]);
+        }
+    }
+}

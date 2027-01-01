@@ -1614,7 +1614,7 @@ Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-For a loop keyed by the item in a literal `range(n)`, a comparison
+For a loop keyed by the item in `range(n)`, where `n` is a literal or a slot, a comparison
 `i >= shown - 1` changes only for keys between the two lower bounds,
 including the smaller bound. For `i <= shown + 1` the interval includes
 the larger bound instead. Either comparison can add or subtract a
@@ -1623,6 +1623,18 @@ and expansions past 64 candidate keys use ordinary invalidation.
 Moving from page 10 to 11 with content within one page and placeholders
 within six runs 37 bindings at both 24 and 240 pages
 (`a_page_turn_changes_only_the_edges_of_each_band`).
+
+A comparison such as `(i + start) / 2 < shown` can also narrow the keys.
+The key may first add an unchanged global number. Each following operation
+adds or subtracts a finite literal or divides by a positive finite literal.
+These operations preserve order. Binary search finds the first key beyond
+each prefix, using the binding's arithmetic in order so rounding agrees at
+the boundary. The prefix includes equality for `<=` and `>`. Only keys
+between the two cuts can change. A branch may contribute extra candidates
+when its condition excludes some of those keys. An unproved use or more
+than 64 candidates restores ordinary invalidation
+(`a_scaled_range_visits_only_keys_crossing_the_threshold`,
+`range_boundaries_follow_the_binding_at_ties_and_across_branches`).
 
 For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows

@@ -125,7 +125,7 @@ impl Forest {
             let [n, call, ret] = subject.as_slice() else {
                 return None;
             };
-            if n.op != Opcode::Number
+            if !matches!(n.op, Opcode::Number | Opcode::LoadSlot)
                 || call.op != Opcode::Call
                 || call.args[0] != exact_plan::Stdlib::Range as u64
                 || ret.op != Opcode::Return
@@ -256,8 +256,15 @@ impl Forest {
                 keys.push(crate::key_identity(after)?);
             }
             for edge in &read.edges {
-                let a = edge.cut(&slots[id].value)?;
-                let b = edge.cut(after)?;
+                let before = slots[id].value.as_number()?;
+                let (a, b) = edge.cuts(before, after.as_number()?, |index| {
+                    let source = slots.get(index)?;
+                    source.cell?;
+                    if changes.contains_key(&index) || p.slots.get(index)?.owner.is_some() {
+                        return None;
+                    }
+                    source.value.as_number()
+                })?;
                 // Bound lookup work even for a jump across the entire collection.
                 if keys.len().saturating_add(a.abs_diff(b) as usize) > 64 {
                     return None;
@@ -306,51 +313,153 @@ pub(super) struct Selection {
     edges: Vec<Edge>,
 }
 
-struct Edge {
-    offset: f64,
-    inclusive_upper: bool,
+enum Edge {
+    Offset {
+        offset: f64,
+        inclusive: bool,
+    },
+    Mapped {
+        origin: Option<usize>,
+        steps: Vec<KeyStep>,
+        inclusive: bool,
+    },
+}
+
+enum KeyStep {
+    Add(f64),
+    Divide(f64),
 }
 
 impl Edge {
-    // First integer on the other side of the comparison. Fall back for
-    // fractional bounds and values outside the range of exact i32 arithmetic.
-    fn cut(&self, value: &Value) -> Option<i32> {
-        let Value::Number(n) = value else { return None };
-        let bound = n + self.offset;
-        let i = bound as i32;
-        (f64::from(i) == bound)
-            .then_some(i)?
-            .checked_add(i32::from(self.inclusive_upper))
+    fn cuts(
+        &self,
+        before: f64,
+        after: f64,
+        slot: impl Fn(usize) -> Option<f64>,
+    ) -> Option<(i32, i32)> {
+        match self {
+            Self::Offset { offset, inclusive } => {
+                let cut = |n: f64| {
+                    let bound = n + offset;
+                    let i = bound as i32;
+                    (f64::from(i) == bound)
+                        .then_some(i)?
+                        .checked_add(i32::from(*inclusive))
+                };
+                Some((cut(before)?, cut(after)?))
+            }
+            Self::Mapped {
+                origin,
+                steps,
+                inclusive,
+            } => {
+                if !before.is_finite() || !after.is_finite() {
+                    return None;
+                }
+                let start = match origin {
+                    Some(index) => slot(*index).filter(|n| n.is_finite())?,
+                    None => 0.,
+                };
+                // Each operation preserves order. Search in evaluation order so
+                // rounding at a boundary agrees with the binding.
+                let cut = |bound| {
+                    let mut lo = 0;
+                    let mut hi = exact_plan::bytecode::MAX_LIST_STEPS as i32;
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        let mut value = start + f64::from(mid);
+                        for step in steps {
+                            value = match step {
+                                KeyStep::Add(n) => value + n,
+                                KeyStep::Divide(n) => value / n,
+                            };
+                        }
+                        if value < bound || (*inclusive && value == bound) {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    lo
+                };
+                Some((cut(before), cut(after)))
+            }
+        }
     }
 }
 
-// i >= slot - constant or i <= slot + constant, with i the range key.
 fn edge(ops: &[Instruction], slot: usize, key: &[Instruction], depth: u32) -> Option<Edge> {
-    let start = slot.checked_sub(1)?;
-    let [load, _, amount, arithmetic, cmp] = ops.get(start..start + 5)? else {
-        return None;
-    };
-    if key.len() != 1
-        || key[0].op != Opcode::LoadItem
-        || load.op != Opcode::LoadItem
-        || load.args[0] != u64::from(depth)
-        || amount.op != Opcode::Number
-        || !one_block(ops, start, cmp.pc)
-    {
+    if key.len() != 1 || key[0].op != Opcode::LoadItem {
         return None;
     }
-    let offset = match arithmetic.op {
-        Opcode::Add => amount.number,
-        Opcode::Sub => -amount.number,
+    let item = |op: &Instruction| op.op == Opcode::LoadItem && op.args[0] == u64::from(depth);
+    let inclusive = |cmp| match cmp {
+        Opcode::Ge | Opcode::Lt => Some(false),
+        Opcode::Le | Opcode::Gt => Some(true),
+        _ => None,
+    };
+    // i >= slot - constant or i <= slot + constant.
+    if let [amount, arithmetic, cmp, ..] = &ops[slot + 1..] {
+        if amount.op == Opcode::Number {
+            let start = slot.checked_sub(1)?;
+            if !item(&ops[start]) || !one_block(ops, start, cmp.pc) {
+                return None;
+            }
+            let offset = match arithmetic.op {
+                Opcode::Add => amount.number,
+                Opcode::Sub => -amount.number,
+                _ => return None,
+            };
+            return Some(Edge::Offset {
+                offset,
+                inclusive: inclusive(cmp.op)?,
+            });
+        }
+    }
+    let cmp = ops.get(slot + 1)?;
+    let inclusive = inclusive(cmp.op)?;
+    let mut start = slot;
+    let mut steps = Vec::new();
+    while let [.., n, op] = &ops[..start] {
+        if n.op != Opcode::Number || !n.number.is_finite() {
+            break;
+        }
+        steps.push(match op.op {
+            Opcode::Add => KeyStep::Add(n.number),
+            Opcode::Sub => KeyStep::Add(-n.number),
+            Opcode::Div if n.number > 0. => KeyStep::Divide(n.number),
+            _ => return None,
+        });
+        start -= 2;
+    }
+    let origin = match &ops[..start] {
+        [.., i] if item(i) => {
+            start -= 1;
+            None
+        }
+        [.., a, b, op] if op.op == Opcode::Add => {
+            start -= 3;
+            let offset = if item(a) {
+                b
+            } else if item(b) {
+                a
+            } else {
+                return None;
+            };
+            if offset.op != Opcode::LoadSlot {
+                return None;
+            }
+            Some(offset.args[0] as usize)
+        }
         _ => return None,
     };
-    let inclusive_upper = match cmp.op {
-        Opcode::Ge => false,
-        Opcode::Le => true,
-        _ => return None,
-    };
-    Some(Edge {
-        offset,
-        inclusive_upper,
+    if !one_block(ops, start, cmp.pc) {
+        return None;
+    }
+    steps.reverse();
+    Some(Edge::Mapped {
+        origin,
+        steps,
+        inclusive,
     })
 }
