@@ -571,8 +571,10 @@ fn prepare_inner(
         ))?;
     }
     census.worlds = plan.facts.worlds.clone();
-    // The pages' policy then lets the canvases' worker start.
+    // The pages' policy then lets the canvases' workers start. A drawing runs its Wasm in one that the
+    // page starts from text.
     plan.facts.modules.workers.own |= plan.facts.worlds.has_workers();
+    plan.facts.modules.workers.verified |= plan.facts.drawings.enabled();
     let module = census
         .dev_site
         .as_ref()
@@ -1060,6 +1062,7 @@ fn prepare_inner(
         mut files,
         statuses,
         request_keys,
+        request_row_paths,
         mut tabs_by_document,
         mut document_files,
         mut mask_retries,
@@ -1069,6 +1072,7 @@ fn prepare_inner(
         elements,
         region_links,
         mut activations,
+        mut modules,
         region_scripts,
         long_list_hints,
         tx_docs,
@@ -1090,6 +1094,7 @@ fn prepare_inner(
         without_drawing.as_ref(),
         &mut files,
         &mut activations,
+        &mut modules,
     )?;
     if let Some(readers) = &plan.facts.replies.files {
         let readers = readers.lock().unwrap();
@@ -1136,7 +1141,7 @@ fn prepare_inner(
             &region_links,
             &region_scripts,
             &tx_docs,
-            &activations,
+            (&activations, &modules),
             &plan.facts.tab_keys,
             &mut tabs_by_document,
             &mut document_files,
@@ -1145,6 +1150,7 @@ fn prepare_inner(
             &mut import_map,
         )?
     };
+    drop(modules);
     regions.end(|| {
         [
             ("files", files.len()),
@@ -1354,8 +1360,16 @@ fn prepare_inner(
         (!census.check_only).then(|| witness::build_witness_for_files(&compiled, &files, &hash));
     let server = (census.prepare_requests.is_some())
         .then(|| {
-            request::Server::from_publication(&plan, census, &shared, &files, openers, request_keys)
-                .map(Box::new)
+            request::Server::from_publication(
+                &plan,
+                census,
+                &shared,
+                &files,
+                openers,
+                request_keys,
+                request_row_paths,
+            )
+            .map(Box::new)
         })
         .transpose()?;
     let head_policies = if head_policy && !census.edit_only && !uses_sdui {
@@ -1416,7 +1430,9 @@ fn prepare_inner(
         regions: census.regions.clone(),
         reader_policies,
         statuses: document_statuses,
-        closure: json!(census.emitted),
+        closure: (census.emitted.iter())
+            .map(|(key, classes)| (&**key, json!(classes)))
+            .collect(),
         control_needs,
         static_route_reasons,
         route_loading,
