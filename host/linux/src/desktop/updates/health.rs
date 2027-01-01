@@ -257,27 +257,19 @@ impl Installation {
         if self.presenter == api::Provider::Live {
             return self.run_live();
         }
-        // Another copy takes this launch before the launch takes the boot of a release. A copy of
-        // the installed app can still run when its update has no status item, and the reverse.
+        // A copy that runs takes this launch before the launch opens the delivery store. Any
+        // release can have the status item that the copy is known by, so the launch asks the bus
+        // and not the plans.
         #[cfg(feature = "tray")]
-        let selected = {
-            // The launch reads a damaged release again, and counts its failure.
-            let items = self.presenter.status_items();
-            let selected = items.then(|| self.selected().ok().flatten()).flatten();
-            let item = |(_, content): &Selected| api::status_item(&content.plan);
-            if (self.status_item || selected.as_ref().is_some_and(item)) && !self.entry.claim()? {
+        if self.presenter.status_items() {
+            let goes_on = match self.status_item {
+                true => self.entry.claim()?,
+                false => !tray::Launches::taken(&self.entry)?,
+            };
+            if !goes_on {
                 return Ok(());
             }
-            selected
-        };
-        #[cfg(not(feature = "tray"))]
-        let selected = None::<Selected>;
-        let load = move |app: &Self, session: &HostSession| match selected {
-            Some((release, content)) if release == session.active_release() => {
-                Ok(app.launched(content, session))
-            }
-            _ => app.load(session),
-        };
+        }
         let entry = self.entry.clone();
         // An update brings no font files, so they are the installed ones.
         let folder = self.config.embedded_dir.clone();
@@ -286,17 +278,9 @@ impl Installation {
             (self.installed_app_code).map(|digest| (digest, folder.join(api::app_code::FILE)));
         #[cfg(any(feature = "app-code", feature = "script-actor"))]
         let presenter = self.presenter;
-        // Delivery can start another release than the one it selected, so this can ask again. What
-        // goes wrong there is no failed start of the release.
-        let mut asked = Ok(());
-        self.observed(load, |content, witness| {
-            let entry = match entry.first(&content.plan, false) {
-                Ok(Some(entry)) => entry,
-                Ok(None) => return Ok(()),
-                Err(error) => {
-                    asked = Err(error);
-                    return Ok(());
-                }
+        self.observed(Self::load, |content, witness| {
+            let Some(entry) = entry.first(&content.plan, false)? else {
+                return Ok(());
             };
             #[cfg(feature = "tray")]
             if !api::status_item(&content.plan) {
@@ -328,8 +312,7 @@ impl Installation {
                     ..Default::default()
                 },
             )
-        })?;
-        asked
+        })
     }
 
     pub(super) fn observed<T: Send + 'static>(

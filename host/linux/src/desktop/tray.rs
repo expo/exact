@@ -268,6 +268,16 @@ impl Launches {
         Ok(Some(None))
     }
 
+    /// Whether a copy runs and takes this launch, as [`Self::first`] lets it. If none runs, this
+    /// is one question to the bus, and the name stays free.
+    #[cfg(feature = "signed-updates")]
+    pub fn taken(entry: &LaunchUrl) -> Result<bool, String> {
+        let (Ok(launches), Some(name)) = (Self::listen(), Self::name()) else {
+            return Ok(false);
+        };
+        Ok(launches.owned(&name) && launches.ask(&name, entry)?)
+    }
+
     /// Whether the copy with this name answered. It shows its window, unless the login started
     /// this one. Otherwise that copy has just ended, and the name is free.
     fn ask(&self, name: &str, entry: &LaunchUrl) -> Result<bool, String> {
@@ -336,6 +346,15 @@ impl Launches {
         let bus = "org.freedesktop.DBus";
         let reply = self.call(bus, "/org/freedesktop/DBus", (bus, "RequestName"), args)?;
         Ok(reply.child_value(0).get() == Some(1u32))
+    }
+
+    /// Whether a copy has this name.
+    #[cfg(feature = "signed-updates")]
+    fn owned(&self, name: &str) -> bool {
+        let bus = "org.freedesktop.DBus";
+        let method = (bus, "NameHasOwner");
+        let reply = self.call(bus, "/org/freedesktop/DBus", method, (name,).to_variant());
+        reply.is_ok_and(|reply| reply.child_value(0).get() == Some(true))
     }
 
     /// Whether the copy with this name still answers.

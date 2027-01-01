@@ -374,7 +374,8 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
     let contract = read("app.contract");
     let manifest: Value = serde_json::from_str(&read("app.json")).unwrap();
     let store = &manifest["host"]["linux"]["store"];
-    let build_as = |source: Option<&str>, code: bool, updates: bool| {
+    let script = read("app.ts");
+    let build_with = |script: &str, source: Option<&str>, code: bool, updates: bool| {
         let mut more = json!({
             "host": { "linux": { "store": store } },
             "dataActor": source.map(|name| json!({ "scope": "session-reset", "sources": [name] }))
@@ -389,7 +390,7 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
         } else {
             contract.clone()
         };
-        let dir = app(&contract, &read("app.ts"), more);
+        let dir = app(&contract, script, more);
         let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
         write("store.rs", &read("store.rs"));
         write("writing.ts", &read("writing.ts"));
@@ -399,6 +400,7 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
         }
         built(dir.path(), false)
     };
+    let build_as = |source: Option<&str>, code, updates| build_with(&script, source, code, updates);
     let build = |source: &str, code: bool| build_as(Some(source), code, false);
     for code in [false, true] {
         let (app, plan) = build("writingStats", code).unwrap();
@@ -423,6 +425,13 @@ fn a_document_store_and_the_client_each_answer_their_own_sources() {
         let repair = "Remove `host.linux.store` or `host.linux.updates`";
         assert!(why.contains(repair), "{source:?} {code}: {why}");
     }
+    let asks = "import { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n";
+    let sends = format!("{asks}{script}\nexport const ask = (): number => fetch(\"https://a.test/\", {{}}).status;\n");
+    let why = build_with(&sends, None, false, false).err().unwrap();
+    let repair =
+        "Beside a document store or a native module, name the functions of app.ts in `dataActor`";
+    assert!(why.contains(repair), "{why}");
+    build_with(&sends, Some("writingStats"), false, false).unwrap();
 }
 
 #[test]

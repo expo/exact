@@ -74,7 +74,7 @@ pub(in crate::desktop) fn app(
 }
 
 /// Install the app of `contents`, with its compiled `library`, and open it.
-fn opened(
+pub(in crate::desktop) fn opened(
     provider: api::Provider,
     contents: Vec<u8>,
     library: Option<&Path>,
@@ -189,7 +189,12 @@ fn seeded_before_unload_keeps_the_window_of_a_signed_release() {
     );
 }
 
-fn select(f: &Fixture, install: &Installation, seq: u64, data: &[u8]) -> ActiveRelease {
+pub(in crate::desktop) fn select(
+    f: &Fixture,
+    install: &Installation,
+    seq: u64,
+    data: &[u8],
+) -> ActiveRelease {
     let meta = signed(f, seq, data);
     ActiveRelease::Staged(install.install_at(&meta, data, || Some(NOW)).unwrap())
 }
@@ -545,12 +550,12 @@ impl App {
     );
 }
 
-/// Delivery goes back to an earlier update, whose status item the launch could not foresee. Its
-/// failures to ask the copy that runs already are no failed starts of that update.
+/// The copy that runs has the name and does not answer. Delivery goes back to an earlier update,
+/// whose one failed start stays as it was: two would leave this update too.
 #[test]
 #[cfg(all(feature = "script-actor", feature = "tray"))]
 #[ignore = "requires a GTK display and a session bus"]
-fn a_launch_that_cannot_hand_over_marks_no_failed_start() {
+fn a_launch_that_cannot_hand_over_changes_no_count_of_failed_starts() {
     use crate::desktop::script::actor::tests::{released, with_status_item};
     let plain = with_status_item().replace(" -exact-menu=\"status\"", "");
     let [plain, item] = [plain, with_status_item()].map(|source| released(&source).unwrap());
@@ -558,17 +563,18 @@ fn a_launch_that_cannot_hand_over_marks_no_failed_start() {
     let directory = keep(&f);
     let healthy = select(&f, &install, 1, &item);
     finish(install.launch().unwrap(), true, true, true);
-    // This copy has the name, and its main loop does not run.
     let _running = tray::Launches::first(&LaunchUrl::default()).unwrap();
     select(&f, &install, 2, &plain);
-    for _ in 0..2 {
+    for _ in 0..3 {
         finish(install.launch().unwrap(), false, false, false);
     }
     let error = reopened(&directory).run().unwrap_err();
     assert!(error.contains("does not answer"), "{error}");
-    // One failed start stays below the limit, and a second one would leave this update too.
-    finish(install.launch().unwrap(), false, false, false);
-    assert_eq!(install.launch().unwrap().active_release(), healthy);
+    let next = install.launch().unwrap();
+    assert_eq!(next.active_release(), healthy);
+    finish(next, false, false, false);
+    let next = install.launch().unwrap();
+    assert_eq!(next.active_release(), ActiveRelease::Embedded);
 }
 
 /// Every presenter that can open an app with `dataActor` refuses it without the client.
