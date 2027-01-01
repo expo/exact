@@ -490,7 +490,7 @@ fn prepare_use<'a>(
     } else {
         ctx.declares(index, args, &child_subst, n)
     };
-    let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
+    let owner = ctx.owner();
     let instance = ctx.instances.len() as u32;
     if unknown {
         ctx.bodies.insert(instance);
@@ -1175,6 +1175,9 @@ fn prepare_use<'a>(
     }
     ctx.extra_actions
         .extend(callbacks.into_iter().map(|a| (a, instance)));
+    if !c.states.is_empty() {
+        ctx.own_state(known);
+    }
     for st in c.states.iter().filter(|_| !known) {
         let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {

@@ -14,15 +14,17 @@
 //! own entry in [`Expanded::instances`], with the number that it has in an expansion without this.
 //!
 //! What a check pairs by instance is always expanded: requests, tasks, IDs and what refers to
-//! them ([`Body::apart`]). So is a read of the status of an input's request, and a call that passes
-//! children. Lowering expands a page that shares a
-//! call again ([`Expanded::repeats`]).
+//! them ([`Body::apart`]). So is a component that reports, a read of the status of an input's
+//! request, and a call that passes children. Lowering expands a page that shares a call again
+//! ([`Expanded::repeats`]).
 
 use super::ahead::LOOK_AHEAD;
 use super::arms::Places;
 use super::repeats::{Drawn, Place};
 use super::use_node::Origin;
-use super::{is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded};
+use super::{
+    is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded, Owner,
+};
 use crate::ast::{Attr, Component, Expr, File, Param, LOCAL_ID_PATH};
 use crate::{Node, Span, VisitSpans};
 use std::collections::hash_map::DefaultHasher;
@@ -38,7 +40,7 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Calls<'a> {
     bodies: HashMap<usize, Rc<Body<'a>>>,
-    drawn: HashMap<u64, Vec<(Call, Rc<Drawn>)>>,
+    drawn: HashMap<u64, Vec<(Rc<Call>, Rc<Drawn>)>>,
     declared: HashMap<u64, Vec<Declared>>,
     /// The components whose views are being expanded, those around a fill too.
     active: Vec<usize>,
@@ -119,6 +121,8 @@ pub struct Shared {
     declarations: Vec<(u32, u32)>,
     /// The spans that stand for others.
     spans: BTreeSet<Span>,
+    /// The regions whose arms own a state that an earlier instance declares for this one.
+    regions: BTreeSet<u32>,
 }
 
 impl Shared {
@@ -167,9 +171,15 @@ impl<'a> Body<'a> {
         let apart = all().any(|c| {
             let asks = c.resources.iter().any(|r| !reads_device(r));
             let works = !c.mutations.is_empty() || !c.tasks.is_empty();
+            // A report reads its inputs where its component stands, and a row cannot have one.
+            let reports = c.states.iter().any(|s| s.name.starts_with("@report:"));
             // Which request an input names is not part of its value.
             let status = c.injects.iter().any(|p| status_input(&p.name).is_some());
-            asks || works || status || c.name == "Count" || Node::walk(&c.view).any(pairs)
+            asks || works
+                || reports
+                || status
+                || c.name == "Count"
+                || Node::walk(&c.view).any(pairs)
         });
         let c = &file.components[index];
         Self {
@@ -352,15 +362,18 @@ impl<'a> Ctx<'a> {
         out: &mut Vec<Node>,
     ) -> bool {
         let mut known = self.calls.drawn.get(hash).into_iter().flatten();
-        let Some((first, drawn)) = known.find(|(known, _)| known == call) else {
+        let Some((first, drawn)) = known.find(|(known, _)| *known.as_ref() == *call) else {
             return false;
         };
-        let drawn = drawn.clone();
-        self.shared.stand_in(&first.values, &call.values);
+        let (first, drawn) = (first.clone(), drawn.clone());
         match self.hold(&drawn, out) {
             None => return false,
             Some(false) => return true,
             Some(true) => {}
+        }
+        self.shared.stand_in(&first.values, &call.values);
+        if drawn.states {
+            self.own_state(true);
         }
         let first = drawn.instances.start;
         let moved = (self.instances.len() - first) as u32;
@@ -399,7 +412,7 @@ impl<'a> Ctx<'a> {
     pub(super) fn end_call(&mut self, (hash, call): (u64, Call), nodes: &[Node]) {
         if let Some(drawn) = self.end_draw(nodes) {
             let calls = self.calls.drawn.entry(hash).or_default();
-            calls.push((call, drawn));
+            calls.push((Rc::new(call), drawn));
         }
     }
 
@@ -447,6 +460,19 @@ impl<'a> Ctx<'a> {
         own
     }
 
+    /// Note that the arm here owns a state, which an earlier instance declares if `known`.
+    pub(super) fn own_state(&mut self, known: bool) {
+        let owner = self.owner();
+        for draw in self.drawing.iter_mut().filter(|draw| draw.owner == owner) {
+            draw.states = true;
+        }
+        if let Owner::Arm { tag, .. } = owner {
+            if known {
+                self.shared.regions.insert(tag);
+            }
+        }
+    }
+
     pub(super) fn enter_component(&mut self, name: &str) {
         self.calls.active.push(self.component_index[name]);
     }
@@ -460,6 +486,15 @@ impl Expanded {
     /// What the instances share, which is nothing without [`Self::repeats`].
     pub fn shared_calls(&self) -> &Shared {
         &self.shared
+    }
+
+    /// The regions whose arms own a state of an instance.
+    pub fn owning_regions(&self) -> BTreeSet<u32> {
+        let owners = self.owners.iter().filter_map(|owner| match owner {
+            Owner::Arm { tag, .. } => Some(*tag),
+            Owner::Root | Owner::Instance => None,
+        });
+        owners.chain(self.shared.regions.iter().copied()).collect()
     }
 
     /// The instance whose states and actions `at` reads.

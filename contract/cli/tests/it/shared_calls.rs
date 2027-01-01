@@ -50,3 +50,28 @@ fn shared_calls_keep_a_state_for_each_instance() {
     let names = plan.slots.iter().map(|slot| plan.str(slot.name));
     assert_eq!(names.filter(|name| name.starts_with("on#")).count(), 3);
 }
+
+/// A row keeps the state of each call in it, also of one that an earlier call outside the list
+/// declares for the checks.
+#[test]
+fn a_position_key_is_reported_for_the_state_of_a_shared_call() {
+    let parts = "component Box
+  view
+    column
+      Note()
+component Note
+  state on = false
+  view
+    text (on ? \"on\" : \"off\")
+";
+    for call in ["Note()", "Box()"] {
+        let row = format!("      for item, i in items key=i\n        {call}\n");
+        let source = page(&format!("      {call}\n{row}"), parts);
+        let state = "component App\n  state items = [\"a\", \"b\"]\n";
+        let (plan, warnings) =
+            contract::compile_warned(&source.replacen("component App\n", state, 1));
+        plan.unwrap();
+        let keys = warnings.iter().filter(|w| w.id == "lower-key-position");
+        assert_eq!(keys.count(), 1, "{call}: {warnings:?}");
+    }
+}

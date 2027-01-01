@@ -152,6 +152,11 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
              component Show(page: string)\n  view\n    Wait(page=page)\n\
              component Wait(page: string)\n  view\n    text `${pending(page)}`\n",
         ),
+        // A report reads the argument where its component stands.
+        (
+            "Show(n=1)\n      Show(n=2)",
+            "component Show(n: number)\n  report:\n    busy = n > 1\n  view\n    text \"a\"\n",
+        ),
         // A check pairs an ID with the instance that has it.
         (
             "Show()\n      Show()",

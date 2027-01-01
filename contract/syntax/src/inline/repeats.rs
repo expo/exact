@@ -49,12 +49,17 @@ pub(super) struct Drawn {
     pub(super) times: Vec<(usize, usize)>,
     /// [`Expanded::use_parents`] of the calls that these nodes retain.
     pub(super) use_parents: Vec<u32>,
+    /// [`Drawing::states`].
+    pub(super) states: bool,
     copies: BTreeMap<Span, usize>,
 }
 
 /// A draw that later ones can repeat.
 pub(super) struct Drawing {
     place: Place,
+    pub(super) owner: Owner,
+    /// Whether `owner` also owns a state that this draw declares.
+    pub(super) states: bool,
     work: Work,
     tags: u32,
     names: u32,
@@ -104,8 +109,13 @@ impl Ctx<'_> {
         self.mode.places() != Places::Own && self.parts_fill(name)
     }
 
+    /// What owns a state that is declared here.
+    pub(super) fn owner(&self) -> Owner {
+        self.arms.last().copied().unwrap_or(Owner::Instance)
+    }
+
     fn place(&self) -> Place {
-        let owner = self.arms.last().copied().unwrap_or(Owner::Instance);
+        let owner = self.owner();
         Place {
             flags: [
                 self.in_element,
@@ -139,7 +149,7 @@ impl Ctx<'_> {
 
     /// Whether a request has the owner of what is declared here.
     pub(super) fn asks(&self) -> bool {
-        let owner = self.arms.last().copied().unwrap_or(Owner::Instance);
+        let owner = self.owner();
         self.requests.values().any(|&(of, _)| of == owner)
     }
 
@@ -222,6 +232,8 @@ impl Ctx<'_> {
     pub(super) fn begin_draw(&mut self) {
         let drawing = Drawing {
             place: self.place(),
+            owner: self.owner(),
+            states: false,
             work: self.work(),
             tags: self.next_tag,
             names: *self.counter,
@@ -255,6 +267,7 @@ impl Ctx<'_> {
             instances,
             times: draw.older.into_iter().chain(own).collect(),
             use_parents: self.use_parents[draw.call..].to_vec(),
+            states: draw.states,
             copies: draw.copies,
         }))
     }
