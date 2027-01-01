@@ -776,7 +776,7 @@ For an unpacked SDK set `EXACT_SWIFT_ANDROID_SDK` or `EXACT_SWIFT_WASM_SDK` to i
 
 **Web.** The SDK builds a `wasm32-unknown-wasip1` module. The adapter supplies the browser imports. The same source added 4.13 MB of Wasm, 1.47 MB gzipped, and a warm edit took 0.47 s. Localized language names brought the module to 46.82 MB, 18.37 MB gzipped. Use HTTP or WebSockets in a tab. The browser cannot open raw TCP or UDP sockets, lend a native window, access the system secret store, or resume background work after the tab closes. Static pages have no Contract collections. A WebAssembly turn holds at most 16 MiB.
 
-**Linux.** Install the native Swift toolchain, a C linker and `readelf`. Keep the runtime libraries beside the app library. On ARM64 a release with tables and direct calls used 0.80 MB for the library and 11.80 MB for its dependencies, or 79.52 MB of dependencies with Foundation and ICU. A warm edit took 0.71 s.
+**Linux.** Install the native Swift toolchain, a C linker and `readelf`. Keep the runtime libraries beside the app library. On ARM64 a release with tables and direct calls used 0.80 MB for the library and 11.80 MB for its dependencies, or 79.52 MB of dependencies with Foundation and ICU. A warm edit took 0.55 s.
 
 **Windows.** Install the Swift toolchain, Windows SDK and Visual Studio C++ Build Tools. If the Swift platform SDK is outside the installation, point `SDKROOT` to `Windows.sdk`. Choose a folder for `--out` and distribute it or its zip. A single executable cannot carry the adjacent runtime DLLs. On x64 the library used 1.74 MB and its DLLs 7.59 MB, or 54.89 MB of DLLs with Foundation and ICU. A warm edit took 1.52 s.
 
