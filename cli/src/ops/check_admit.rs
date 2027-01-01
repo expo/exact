@@ -283,6 +283,12 @@ pub(super) fn linux_findings(
             if key == "command.openURL" {
                 return Some(format!("{} {}", remove(), linux::OPEN_REPAIR));
             }
+            if key == "value.style.text_stroke" {
+                return exact_apple_tool::admit::format_refusal_guidance(key).1;
+            }
+            if key == "command.openURL.reply" {
+                return Some(linux::OPEN_REPLY_REPAIR.into());
+            }
             if key == DROP_ACCEPT {
                 return Some(linux::DROP_REPAIR.into());
             }
@@ -496,6 +502,42 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
         _ => return exact_core_plan::lists::repair_for(key),
     })
+}
+
+/// Keep the AppKit repair only at the bindings the presenter refused.
+pub(super) fn prefer_keyframe_refusal(
+    missing: &mut BTreeMap<String, usize>,
+    sites: &mut Sites,
+    refusals: &[exact_macos::MacosAdmissionRefusal],
+) {
+    let Some(motion) = refusals
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.keyframe-animations"))
+    else {
+        return;
+    };
+    for key in [
+        exact_core_link::COMPUTED,
+        "regions.style-binding.computed",
+        "value.style.animation",
+        "value.style.exit_animation",
+    ] {
+        let (Some(count), Some(ids)) = (missing.get_mut(key), sites.get_mut(key)) else {
+            continue;
+        };
+        let before = ids.len();
+        ids.retain(|site| {
+            let id = match *site {
+                AdmissionSite::Binding(id) | AdmissionSite::NodeBinding(_, id) => id,
+                _ => return true,
+            };
+            !motion.sites.contains(&AdmissionSite::Binding(id))
+        });
+        *count -= before - ids.len();
+        if *count == 0 {
+            missing.remove(key);
+        }
+    }
 }
 
 /// Remove only the computed bindings for which UIKit gives a specific repair.

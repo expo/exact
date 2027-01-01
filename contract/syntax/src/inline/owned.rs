@@ -24,7 +24,10 @@ use crate::ast::{BinOp, ResourceEach};
 
 #[derive(Clone)]
 pub(super) struct Row {
+    /// For the root, whose reads stand outside the view's `let`s.
     each: ResourceEach,
+    /// For a read in the row.
+    pub(super) key: Expr,
     index: Option<String>,
 }
 
@@ -95,6 +98,7 @@ pub(super) fn inline_each(
                 key: Some(with_lets(key.clone(), &ctx.lets)),
                 span: *span,
             },
+            key: key.clone(),
             index: index.clone(),
         }));
     }
@@ -105,9 +109,13 @@ pub(super) fn inline_each(
     } else if stack || ctx.virtual_panel {
         Gate::Local
     } else {
-        Gate::Row
+        let tabs = ctx.file.routes.as_ref().is_some_and(|router| {
+            matches!(&list, Expr::Member(base, field, _) if field == "tabs"
+                && matches!(&**base, Expr::Ident(name, _) if name == &router.slot))
+        });
+        Gate::Row { tabs }
     };
-    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_children(body, 0, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -281,7 +289,7 @@ pub fn or_shared<T, E: Refusal>(
 ) -> Result<T, E> {
     let result = compile(file);
     let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
-    if result.as_ref().err().is_none_or(shared_alike) {
+    if file.excess().is_some() || result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();
@@ -291,22 +299,34 @@ pub fn or_shared<T, E: Refusal>(
 
 /// Whether a virtualized list takes its rows directly from the caller.
 pub fn draws_window_rows(c: &Component) -> bool {
-    Node::walk(&c.view).any(|node| {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-            ..
-        } = node
-        else {
-            return false;
-        };
-        tag == "list"
-            && matches!(children.as_slice(), [Node::Children { .. }])
-            && attrs
+    Node::walk(&c.view).any(window_outlet)
+}
+
+fn window_outlet(node: &Node) -> bool {
+    matches!(node, Node::Element { tag, attrs, children, .. }
+        if tag == "list" && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs.iter().any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _))))
+}
+
+/// One `if` chooses between the only two outlets, outside any loop in the body.
+/// Each outlet mounts a fresh instance of the caller's rows.
+pub fn switches_window_rows(c: &Component) -> bool {
+    fn choice(node: &Node) -> bool {
+        match node {
+            Node::When {
+                then, otherwise, ..
+            } => [then, otherwise]
                 .iter()
-                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
-    })
+                .all(|arm| matches!(arm.as_slice(), [list] if window_outlet(list))),
+            Node::Element { children, .. } => children.iter().any(choice),
+            _ => false,
+        }
+    }
+    c.view.iter().any(choice)
+        && Node::walk(&c.view)
+            .filter(|node| matches!(node, Node::Children { .. }))
+            .count()
+            == 2
 }
 
 /// Whether [`or_shared`] can compile `file` twice.
@@ -467,7 +487,9 @@ impl Ctx<'_> {
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.count_at == 0
+            || self.copies.over
+            || !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {
@@ -495,16 +517,18 @@ impl Ctx<'_> {
         }
     }
 
-    // A loop supplied to one unconditional window owns the same row state
-    // whether the list around it is expanded or shared.
+    // One mounted window owns the rows. Each arm has its own slot identity.
     pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
         self.app_root
             && matches!(children, [Node::Each { .. }])
-            && !self.parts_fill(name)
-            && self
-                .component_index
-                .get(name)
-                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+            && self.component_index.get(name).is_some_and(|&i| {
+                let c = &self.file.components[i];
+                if self.parts_fill(name) {
+                    switches_window_rows(c)
+                } else {
+                    draws_window_rows(c)
+                }
+            })
     }
 
     // Lift an inlined child's state and mutations under the arms around
@@ -559,11 +583,34 @@ pub(super) enum Gate {
     Shown(Expr),
     Option,
     Keyed,
-    Row,
+    Row {
+        tabs: bool,
+    },
     Panel,
     /// One visit in an `outlet`.
     Visit,
     Local,
+}
+
+pub(super) fn check_reports(c: &Component, ctx: &mut Ctx<'_>) {
+    // A tab panel keeps its own stack even while another tab is selected.
+    // A virtualized panel has one child, the loop over its data rows.
+    let row = ctx.virtual_panel
+        || ctx.gates.iter().enumerate().any(|(i, gate)| match gate {
+            Gate::Row { tabs } => !tabs || !matches!(ctx.gates.get(i + 1), Some(Gate::Panel)),
+            _ => false,
+        });
+    if row {
+        for slot in &c.states {
+            if let Some(key) = slot.name.strip_prefix("@report:") {
+                ctx.refuse(
+                    "syntax-expected-section",
+                    format!("Cannot report `{key}` from a for row. Report `items.some(…)` from the enclosing component."),
+                    slot.span,
+                );
+            }
+        }
+    }
 }
 
 /// Requests retain their separate placement rules for repeated calls.
@@ -572,9 +619,69 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx.gates.iter().any(|g| {
             matches!(
                 g,
-                Gate::Row | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
             )
         })
+}
+
+/// The innermost guard mounts both the screen's timers and those of the
+/// component that supplies its page element.
+pub(super) fn guard_visit_tasks(ctx: &mut Ctx<'_>, first: usize, conditions: &[(u32, Expr)]) {
+    if let Some(&(tag, _)) = conditions.last() {
+        for (owner, _, _) in &mut ctx.visit_tasks[first..] {
+            *owner = Owner::Arm { tag, arm: 0 };
+        }
+    }
+}
+
+/// The screen expands this call to put the visit key on its element. Its timer
+/// therefore needs the same private mount as a timer written on the screen.
+pub(super) fn page_element(
+    ctx: &Ctx<'_>,
+    visit: &RouteVisit,
+    c: &Component,
+    span: crate::Span,
+) -> bool {
+    fn outer(mut view: &[Node]) -> Option<&Node> {
+        while let [Node::Let { body, .. } | Node::WithStyle { body, .. }] = view {
+            view = body;
+        }
+        let [node] = view else { return None };
+        Some(node)
+    }
+
+    let component = |name: &str| {
+        ctx.component_index
+            .get(name)
+            .map(|&i| &ctx.file.components[i])
+    };
+    // Match each call site up to the screen. A second call in a slot can name
+    // the same component without supplying the page element.
+    let mut parent = ctx.instance;
+    let mut site = span;
+    while parent != visit.parent_instance {
+        let caller = &ctx.instances[parent as usize];
+        let Some(component) = component(&caller.component) else {
+            return false;
+        };
+        if !matches!(outer(&component.view), Some(Node::Use { span, .. }) if *span == site) {
+            return false;
+        }
+        let Some(next) = caller.parent else {
+            return false;
+        };
+        parent = next;
+        site = caller.call;
+    }
+    // A timed component may itself forward the call. Expansion diagnoses cycles.
+    let mut node = outer(&c.view);
+    for _ in 0..ctx.file.components.len() {
+        let Some(Node::Use { name, .. }) = node else {
+            break;
+        };
+        node = component(name).and_then(|next| outer(&next.view));
+    }
+    matches!(node, Some(Node::Element { .. }))
 }
 
 /// Whether a component here mounts once for each row or visit, in a frame of its own. A visit
@@ -582,7 +689,9 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
 pub(super) fn framed_row(ctx: &Ctx<'_>) -> bool {
     let visit = ctx.gates.iter().rposition(|g| matches!(g, Gate::Visit));
     let inside = &ctx.gates[visit.unwrap_or(0)..];
-    inside.iter().any(|g| matches!(g, Gate::Row | Gate::Visit))
+    inside
+        .iter()
+        .any(|g| matches!(g, Gate::Row { .. } | Gate::Visit))
         && !inside
             .iter()
             .any(|g| matches!(g, Gate::Local | Gate::Panel))
@@ -631,6 +740,7 @@ pub(super) fn lift(
     c: &Component,
     n: u32,
     owned: &BTreeMap<String, String>,
+    inputs: Option<&status::Inputs>,
     subst: &BTreeMap<String, Expr>,
     value_names: &BTreeSet<String>,
     span: crate::Span,
@@ -774,19 +884,43 @@ pub(super) fn lift(
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());
         }
-        let refreshes = (m.refreshes.iter())
-            .map(|(r, at)| {
-                let device = || {
-                    if routed && ctx.visits.contains_key(&lifted(r, n)) {
-                        lifted(r, n)
-                    } else {
-                        hoisted(name, r)
+        let mut refreshes = Vec::new();
+        for (r, at) in &m.refreshes {
+            let root = if let Some(local) = owned.get(r) {
+                local.clone()
+            } else if routed && ctx.visits.contains_key(&lifted(r, n)) {
+                lifted(r, n)
+            } else if c.props.iter().chain(&c.injects).any(|p| &p.name == r) {
+                match inputs.and_then(|args| args.get(r)) {
+                    // A mutation refreshes every visit of a screen (LLP 1212 D2).
+                    // A row input names just one answer of its list.
+                    Some(status::Request::Read(target, Some(_)))
+                        if !ctx.visits.contains_key(target) =>
+                    {
+                        ctx.refuse("syntax-child-request-place", format!(
+                            "`{}` receives one row through `{r}`. To refresh the whole list, declare a list resource in the root and pass the save action to the child.",
+                            c.declared_name()
+                        ), *at);
+                        continue;
                     }
-                };
-                let root = owned.get(r).cloned().unwrap_or_else(device);
-                (root, *at)
-            })
-            .collect();
+                    Some(status::Request::Read(target, _)) => target.clone(),
+                    value => {
+                        let at = match value {
+                            Some(status::Request::Value(_, at)) => *at,
+                            _ => span,
+                        };
+                        ctx.refuse("type-refreshes-not-resource", format!(
+                            "`{}` refreshes `{r}`. Pass a resource name directly to `{r}`, or pass the save action from the component that owns the resource.",
+                            c.declared_name()
+                        ), at);
+                        continue;
+                    }
+                }
+            } else {
+                hoisted(name, r)
+            };
+            refreshes.push((root, *at));
+        }
         let mut continuation = |(a, at): &(String, crate::Span), failed: bool| {
             let kind = if failed { "failedWrapper" } else { "then" };
             let wrapper = || lifted(&format!("@{kind}:{}", m.name), n);
@@ -823,16 +957,6 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
     if r.identity.is_some() {
         return Some(format!(
             "Row resource `{name}` cannot use `with`. Pass the context in the source call so it identifies the answer."
-        ));
-    }
-    if r.tests_idle {
-        let remedy = if r.gate.is_some() {
-            "Test the `when` condition directly."
-        } else {
-            "Remove the test. A read without `when` is never idle."
-        };
-        return Some(format!(
-            "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
         ));
     }
     if r.keep
@@ -894,6 +1018,34 @@ pub(super) fn callback(
 }
 
 impl Component {
+    /// The first declaration whose owner cannot be moved into a shared body.
+    pub fn frame_blocker(&self) -> Option<(&'static str, &str, crate::Span)> {
+        if let Some(r) = self.resources.iter().find(|r| !reads_device(r)) {
+            return Some(("resource", &r.name, r.span));
+        }
+        if let Some(s) = self.states.iter().find(|s| s.name.starts_with("@report:")) {
+            return Some(("state", &s.name, s.span));
+        }
+        macro_rules! first {
+            ($list:expr, $kind:literal) => {
+                if let Some(d) = $list.first() {
+                    return Some(($kind, &d.name, d.span));
+                }
+            };
+        }
+        first!(self.mutations, "mutation");
+        first!(self.sequences, "sequence");
+        first!(self.tools, "tool");
+        first!(self.provides, "provide");
+        first!(self.exposes, "expose");
+        first!(self.params.list, "param");
+        first!(self.anatomy.parts, "part");
+        self.anatomy
+            .marks
+            .first()
+            .map(|m| ("part", m.part.as_str(), m.span))
+    }
+
     /// Whether each task can run in a mounted component frame. The root runs changes made in one
     /// commit in the order of the calls. Lift `change` there unless a call must keep its task.
     pub fn supports_frame_tasks(&self, kept: bool) -> bool {
@@ -925,41 +1077,45 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
-    screen: bool,
+    visit_mount: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
     let Some(shown) = shown else {
         let name = c.declared_name();
-        let task = &c.tasks[0].name;
+        let timer = c
+            .tasks
+            .iter()
+            .find(|t| !t.options.is_empty())
+            .unwrap_or(&c.tasks[0]);
+        let task = &timer.name;
         let page = ctx.route_entry.is_some();
-        let framed = match page {
-            true => framed_row(ctx),
-            false => ctx
-                .gates
-                .iter()
-                .any(|g| matches!(g, Gate::Row | Gate::Local)),
-        };
-        let frame = if screen {
-            let mut remedy = String::new();
+        let mut frame = String::new();
+        if visit_mount || (framed_row(ctx) && c.frame_blocker().is_none()) {
+            let mut steps = Vec::new();
             if c.states.is_empty() {
-                remedy.push_str(&format!(" Or, outside the web, declare a `state` in `{name}` to run tasks on this screen."));
+                steps.push(format!("declare a `state` in `{name}`"));
             }
-            if let Some((option, _, _)) = c.tasks.iter().flat_map(|t| &t.options).next() {
-                remedy.push_str(&format!(
-                    " To keep the task on this screen outside the web, remove `{option}=`."
+            if !timer.options.is_empty() {
+                let mut names = Vec::new();
+                for (option, ..) in c.tasks.iter().flat_map(|t| &t.options) {
+                    let option = format!("`{option}=`");
+                    if !names.contains(&option) {
+                        names.push(option);
+                    }
+                }
+                steps.push(format!(
+                    "remove {} from all tasks in `{name}`",
+                    names.join(", ")
                 ));
             }
-            remedy
-        } else if !framed || !c.states.is_empty() {
-            String::new()
-        } else {
-            let (hosts, each) = match page {
-                true => (", outside the web,", "place"),
-                false => ("", "row"),
+            let condition = if visit_mount {
+                "To run tasks on this visit"
+            } else {
+                "If this call can keep a component frame"
             };
-            format!(" Or{hosts} declare a `state` in `{name}`, even one that nothing reads: each {each} then keeps its own tasks.")
-        };
+            frame = format!(" {condition}, {}.", steps.join(" and "));
+        }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),
             false => format!("`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."),

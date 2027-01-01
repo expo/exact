@@ -15,8 +15,8 @@ use std::{fs, path::PathBuf, time::Instant};
 
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
-/// Hello needs no pictures, motion or component calls, even with delivery.
-const REFUSED: [&str; 12] = [
+/// Both Hello products link only the fixed text session.
+const REFUSED: [&str; 14] = [
     "gimli::",
     "exact_core_plan::kinds::",
     "exact_core_plan::inspection::selected::",
@@ -29,6 +29,8 @@ const REFUSED: [&str; 12] = [
     "exact_core_plan::mounts::",
     "exact_core_plan::regions::",
     "exact_core::style_ir::tokens::",
+    "exact_plan::generated::Plan>::validate_base_semantics_in",
+    "exact_core::scene_names::NodeNumbers>::remember_offsets",
 ];
 /// Delivery parses the signed bootstrap.
 const PLAIN_ONLY: [&str; 1] = ["serde_json::"];
@@ -1233,6 +1235,67 @@ echo "$all_features $rustflags $cargo_feature_flags"
             assert!(
                 flags.contains("--cfg exact_local_calls")
                     && flags.contains("--features data-actor"),
+                "{flags}"
+            );
+        }
+    }
+}
+
+#[test]
+fn standalone_actor_module_calls_need_the_binding_and_the_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"test.actor","name":"Reader"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#).unwrap();
+    let plan = contract::compile(
+        "component App:\n  resource label = notes() as shape string else empty()\n  view:\n    text label\n",
+    )
+    .unwrap();
+    fs::write(app.join("app.plan"), plan.encode()).unwrap();
+    let build = include_str!("../../hybrid/build.sh");
+    let calls = &build[build.find("if [ \"$has_local_calls\" = 1 ] ||").unwrap()
+        ..build.find("host_app_code=0").unwrap()];
+    let probe = format!(
+        r#"set -eu
+stage=. drawn= installed=0 rustflags=
+. "$1"
+{calls}
+echo "$rustflags"
+"#
+    );
+    for (binding, exports) in [
+        (false, vec!["notes"]),
+        (true, vec!["notes", "__exactLocalPump"]),
+    ] {
+        fs::write(
+            app.join("app.bundle.json"),
+            serde_json::json!({ "exports": exports }).to_string(),
+        )
+        .unwrap();
+        let staged = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .current_dir(app)
+            .args(["stage-native-views", "app.plan", ".", "providers"])
+            .output()
+            .unwrap();
+        assert!(staged.status.success(), "{staged:?}");
+        fs::write(app.join("providers.meta"), staged.stdout).unwrap();
+        for kotlin in [false, true] {
+            let out = std::process::Command::new("/bin/sh")
+                .current_dir(app)
+                .env("has_local_calls", if kotlin { "1" } else { "0" })
+                .args([
+                    "-c",
+                    &probe,
+                    "probe",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/../hybrid/provider-flags.sh"),
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let flags = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(flags.contains("exact_no_module_calls"), !kotlin, "{flags}");
+            assert_eq!(
+                flags.contains("exact_no_actor_modules"),
+                !(binding && kotlin),
                 "{flags}"
             );
         }

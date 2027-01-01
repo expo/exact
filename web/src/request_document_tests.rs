@@ -14,12 +14,16 @@ const LIMITS: Limits = Limits {
 /// The longest answer that a document holds.
 const LONG: usize = 512 * 1024;
 
-fn server(source: &str) -> Server {
+fn app(source: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let manifest = include_str!("../tests/request-adoption/app.json");
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-    prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
+    dir
+}
+
+fn server(source: &str) -> Server {
+    prepare(app(source).path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
 fn answer(url: &str) -> String {
@@ -68,6 +72,161 @@ fn data(html: &str) -> (String, serde_json::Value) {
     let (attributes, rest) = rest.split_once('>').unwrap();
     let (text, _) = rest.split_once("</script>").unwrap();
     (attributes.to_owned(), serde_json::from_str(text).unwrap())
+}
+
+const SCROLL: &str = include_str!("../tests/request-adoption/scroll.contract");
+
+/// The publisher checks the action and event signatures. The document graph must never
+/// require a presenter for any of them, even when a new one joins the vocabulary.
+#[test]
+fn request_graph_leaves_every_event_and_command_to_the_publisher() {
+    use exact_core_engine::style_snapshot::PlanIndex;
+
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/" render=request
+component App:
+  action run:
+    focus("field")
+  view:
+    button "Run" id="field" press=run
+"#,
+    )
+    .unwrap();
+    let admit = |plan, what| {
+        let index = PlanIndex::new(Arc::new(plan));
+        RequestPlan::new(index.tables().clone(), snapshot::host().column)
+            .unwrap_or_else(|why| panic!("{what}: {why}"));
+    };
+    for event in exact_plan::EventKind::ALL {
+        let mut edited = plan.clone();
+        edited.handlers[0].event = event;
+        admit(edited, event.name());
+    }
+    let id = plan
+        .strings
+        .iter()
+        .position(|name| name == "focus")
+        .unwrap();
+    for &command in contract_syntax::HOST_COMMANDS {
+        let mut edited = plan.clone();
+        edited.strings.set(id, command);
+        admit(edited, command);
+    }
+}
+
+#[test]
+fn request_actions_can_read_geometry_offer_a_tool_play_a_sound_and_share() {
+    let source = SCROLL
+        .replace(
+            "  action nudge:",
+            r#"  tool clear writes "Clear the result." = clear
+  action clear:
+    result = ""
+  state note = ""
+  mutation saved as shape RangeResult
+  action saveRange(range: TextRange):
+    send saved = commitTextRange(range=range, replacement=none)
+  mutation outcome as shape string
+  action shareItem:
+    send outcome = share(url="/products/7")
+  action inspect:
+    let metrics = scrollMetrics("items")
+    let rect = rangeFrame("end", 0, 1)
+    let topId = elementFromPoint(10, 10)
+    let ids = elementsFromPoint(10, 10).concat(querySelectorAll("[data-testid~=\"item\"]"))
+    result = `${metrics == none}-${rect.width}-${topId == none}-${ids.length}`
+  action nudge:
+    playSound("assets/tick.wav")"#,
+        )
+        .replace(
+            "      text result",
+            r#"      button "Inspect" press=inspect
+      button "Share" press=shareItem
+      textarea aria-label="Note" bind=note selectionchange=saveRange
+      text (outcome ?? result)"#,
+        );
+    let source = format!("sound \"assets/tick.wav\"\n{source}");
+    let dir = app(&source);
+    let assets = dir.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    // One silent sample of 8 kHz mono PCM.
+    let wav = b"RIFF&\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+    std::fs::write(assets.join("tick.wav"), wav).unwrap();
+    let check = crate::check_source(&dir.path().join("app.contract"), &source);
+    assert!(check.is_empty(), "{check:?}");
+    let server = prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let page = render(&server, "/products/7", LIMITS, found);
+    assert_eq!((page.status, page.refusal), (200, None));
+    assert!(page.html.contains(">Lamp 7</h1>"));
+}
+
+#[test]
+fn request_check_and_preparation_agree_on_first_html_refusals() {
+    let dir = app(SCROLL);
+    let entry = dir.path().join("app.contract");
+    let compare = |source: &str, expected: Option<&str>| {
+        let checked = crate::check_source(&entry, source);
+        std::fs::write(&entry, source).unwrap();
+        let prepared = prepare(dir.path()).err().unwrap_or_default();
+        assert_eq!(
+            checked.len(),
+            usize::from(expected.is_some()),
+            "{checked:?} {expected:?}"
+        );
+        assert_eq!(prepared.len(), checked.len(), "{prepared:?}");
+        if let Some(what) = expected {
+            let error = &checked[0];
+            assert_eq!(error.id, prepared[0].id);
+            assert_eq!(error.message, prepared[0].message);
+            assert!(!error.fixes.is_empty());
+            assert!(
+                error.message.contains("request renderer") && error.message.contains(what),
+                "{error:?}"
+            );
+            assert!(!error.message.contains("scrollBy"), "{error:?}");
+        }
+    };
+    for field in [
+        "activate=never",
+        "activate=idle",
+        "activate=interaction",
+        "paint=boot",
+    ] {
+        let source = SCROLL.replace("render=request", &format!("render=request {field}"));
+        compare(&source, Some(field));
+    }
+    compare(
+        &format!("color-profile --brand src=\"assets/press.icc\"\n{SCROLL}"),
+        Some("color-profile"),
+    );
+    // The empty value for a binary tree of depth 12 exceeds the engine's 4096-value limit.
+    let mut types = "type T0 = { a: string, b: string }\n".to_owned();
+    for i in 0..11 {
+        types += &format!("type T{} = {{ a: T{i}, b: T{i} }}\n", i + 1);
+    }
+    let large = SCROLL.replace(
+        "type Product = {",
+        &format!("{types}type Product = {{ tree: T11,"),
+    );
+    compare(&large, Some("resources.stand-in"));
+    compare(&large.replace("render=request", "render=client"), None);
+    compare(SCROLL, None);
+}
+
+#[test]
+fn request_pages_still_need_commands_that_the_web_can_run() {
+    let source = SCROLL.replace(
+        "scrollBy(\"items\", 0, 10)",
+        "restartSession(path(\"shop\"))",
+    );
+    let dir = app(&source);
+    let checked = crate::check_source(&dir.path().join("app.contract"), &source);
+    let prepared = prepare(dir.path()).err().unwrap();
+    assert_eq!(checked[0].message, prepared[0].message);
+    assert!(checked[0]
+        .message
+        .contains("the web does not run restartSession"));
 }
 
 #[test]
@@ -601,4 +760,253 @@ fn the_markup_of_a_request_computes_no_head_script_of_a_kept_dial() {
     assert!(published.contains("#dial.hue"), "{published}");
     census.markup_only = true;
     assert_eq!(crate::dial::head(&plan, &census).unwrap(), "");
+}
+
+#[test]
+fn a_served_api_uses_the_deployment_origin_only_for_relative_reads() {
+    let source = replaced(&[
+        ("source stock(id: string) -> Stock:\n  url \"https://shop.example/api/stock/{id}\"",
+         "api shop:\n  origin serving\n  source stock(id: string) -> Stock:\n    get \"/api/stock/{id}\""),
+        ("= stock(", "= shop.stock("),
+    ]);
+    let dir = app(&source);
+    let check = crate::check_source(&dir.path().join("app.contract"), &source);
+    assert!(check.is_empty(), "{check:?}");
+    let target = tempfile::tempdir().unwrap();
+    let site = crate::Build {
+        app: dir.path().into(),
+        out: target.path().join("dist"),
+        development: false,
+        fragment: None,
+    };
+    let built = build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    let why = load_public(&site.out, file, pin, &[]).err().unwrap();
+    assert!(
+        why.contains("stock") && why.contains("load_public_at"),
+        "{why}"
+    );
+    assert!(load_public_at(&site.out, file, pin, &[], "http://shop.example").is_err());
+    for origin in ["https://store.example:8443", "http://127.0.0.1:8080"] {
+        let stock = format!("{origin}/api/stock/7");
+        let render = |server: &Server| {
+            render_interactive(server, "/products/7", LIMITS, |get| {
+                assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
+                let body = if get.url == stock {
+                    json!({"left": 3}).to_string()
+                } else {
+                    assert_eq!(get.url, "https://shop.example/api/product/7");
+                    answer(get.url)
+                };
+                Ok(Upstream {
+                    status: 200,
+                    headers: vec![],
+                    body: Cursor::new(body),
+                })
+            })
+            .unwrap()
+        };
+        let page = render(&prepare_at(dir.path(), origin).unwrap());
+        let loaded = load_public_at(&site.out, file, pin, &[], origin).unwrap();
+        let answer = render(&loaded);
+        assert_eq!(answer.status, 200, "{:?}", answer.refusal);
+        assert!(answer.html == page.html);
+        assert_eq!(page.status, 200, "{page:?}");
+        assert!(page.failures.is_empty());
+        assert_eq!(data(&page.html).1["1"][&stock]["status"], 200);
+    }
+    let bad = source.replace("render=request", "render=request paint=boot");
+    let check = crate::check_source(&dir.path().join("app.contract"), &bad);
+    assert!(check[0].message.contains("paint=boot"), "{check:?}");
+    let errors = prepare_at(app(&bad).path(), "https://store.example")
+        .err()
+        .unwrap();
+    assert_eq!(check[0].message, errors[0].message);
+}
+
+#[test]
+fn serving_origin_accepts_only_an_origin_and_limits_plain_http_to_loopback() {
+    for invalid in [
+        "http://shop.example",
+        "ftp://localhost",
+        "https://shop.example/",
+        "https://shop.example/a/..",
+        "https://shop.example?q",
+        "https://shop.example#",
+        "https://name@shop.example",
+        "https://shop.example:99999",
+        "//shop.example",
+        "https://shop.example\\other",
+        "https://shop.example\n",
+    ] {
+        assert_eq!(serving_origin(invalid), None, "{invalid}");
+    }
+    assert_eq!(
+        serving_origin("https://SHOP.example:443").as_deref(),
+        Some("https://shop.example")
+    );
+    assert_eq!(
+        serving_origin("http://[::1]:8080").as_deref(),
+        Some("http://[::1]:8080")
+    );
+}
+
+#[test]
+fn release_preserves_the_picture_cache_key() {
+    let source = replaced(&[
+        (
+            "component App:",
+            r#"source thumb(id: string, token: string) -> Image:
+  url "https://shop.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state userId = "one"
+  resource cover = thumb("a", "demo") when !open"#,
+        ),
+        (
+            "        link href=\"/products/7\"",
+            "        image cover.src alt=\"Cover\"\n        link href=\"/products/7\"",
+        ),
+    ]);
+    let settings =
+        json!({"host":{"web":{"pictureCache":{"account":"userId","sources":["thumb"]}}}});
+    compare_release(&source, settings, |plan, _, _| {
+        let kept = plan.facts.kept_pictures.as_ref().expect("picture cache");
+        let mark = kept.mark(plan, plan.fetch_named("thumb").unwrap());
+        assert!(mark.contains("thumb"));
+        (kept.account, mark)
+    });
+}
+
+#[test]
+fn release_preserves_the_scheme_cookie() {
+    let source = replaced(&[(
+        "    refresh item",
+        "    setScheme(\"dark\")\n    refresh item",
+    )]);
+    compare_release(&source, json!({}), |_, census, html| {
+        let cookie = census.scheme_cookie.as_ref().expect("scheme cookie");
+        let script = crate::commands::scheme_head(Some(cookie));
+        assert!(html.contains(&script));
+        (script, cookie.path.clone())
+    });
+}
+
+#[test]
+fn release_preserves_shortcut_hints() {
+    let source = replaced(&[(
+        "        SaveButton()",
+        r#"        button "Refresh" aria-controls="hint" aria-keyshortcuts="K" press=again
+        box id="hint" role="tooltip" popover="manual" backgroundMaterial="progressive-blur":
+          text "Reload"
+        SaveButton()"#,
+    )]);
+    compare_release(
+        &source,
+        json!({"web_tooltips":{"show_shortcuts":true}}),
+        |_, census, html| {
+            assert!(html.contains("[data-tooltip-shortcut]::after"));
+            census.tooltips.show_shortcuts
+        },
+    );
+}
+
+fn compare_release<T: std::fmt::Debug + PartialEq>(
+    source: &str,
+    settings: Json,
+    feature: impl Fn(&Plan, &Census, &str) -> T,
+) {
+    let dir = app(source);
+    let mut manifest: Json =
+        serde_json::from_str(include_str!("../tests/request-adoption/app.json")).unwrap();
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .extend(settings.as_object().unwrap().clone());
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let project = |server: &Server| {
+        let url = "/products/7";
+        let engine = server
+            .request
+            .as_ref()
+            .unwrap()
+            .engine(snapshot::host())
+            .unwrap();
+        let plan = Plan::with_facts(engine.plan(), (server.recipe.facts)());
+        let reply = render(server, url, LIMITS, found);
+        assert_eq!(reply.status, 200, "{:?}", reply.refusal);
+        // The HTML reuses published scripts. Check the inputs that selected them as well.
+        (
+            feature(&plan, &(server.recipe.census)(), &reply.html),
+            reply.html,
+        )
+    };
+    let expected = project(&prepare(dir.path()).unwrap());
+    let loaded = project(&load_release(dir.path()));
+    assert_eq!(loaded.0, expected.0);
+    assert!(loaded.1 == expected.1);
+}
+
+pub(super) fn load_release(app: &Path) -> Server {
+    let site = crate::Build {
+        app: app.into(),
+        out: app.join("dist"),
+        development: false,
+        fragment: None,
+    };
+    let built = build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    load_public(&site.out, file, pin, &[]).unwrap()
+}
+
+#[test]
+fn request_recorders_skip_other_routes_and_false_autoplay() {
+    let state = r#"  state checked = false
+  action tick(value: bool):
+    checked = value
+  action fail(message: string):
+    checked = false
+  action again"#;
+    let shop = r#"      if top(nav).name == "shop":
+        input type="checkbox" checked=checked change=tick aria-label="Ready"
+        image "/missing.png" alt="Missing" error=fail"#;
+    let product = r#"        if item.name != "":
+          video src="/clip.mp4" autoplay=false paused=false muted=true width=100 height=60
+          image "/picture.svg" alt="Picture" load=again
+        SaveButton()"#;
+    let source = replaced(&[
+        ("  action again", state),
+        ("      else:", shop),
+        ("        SaveButton()", product),
+    ]);
+    let page = render(&server(&source), "/products/7", LIMITS, found);
+    assert_eq!(page.status, 200);
+    assert!(page.html.contains("<video"));
+    let extra: Vec<_> = ["r._picks=", "e._media={error}", "navigator.userActivation"]
+        .into_iter()
+        .filter(|part| page.html.contains(part))
+        .collect();
+    assert!(extra.is_empty(), "{extra:?}");
+}
+
+#[test]
+fn an_unconditional_choice_needs_no_answer_to_replay() {
+    let state = r#"  state checked = false
+  action tick(value: bool):
+    checked = value
+  action again"#;
+    let view = r#"      input type="checkbox" checked=checked change=tick aria-label="Ready"
+      if open:"#;
+    let source = replaced(&[("  action again", state), ("      if open:", view)]);
+    let page = render(&server(&source), "/products/7", LIMITS, found);
+    assert_eq!(page.status, 200);
+    assert!(page.html.contains("r._picks="));
+    assert!(!page.html.contains("p.request.answered"));
 }

@@ -252,6 +252,12 @@ impl SourceMap {
         self.unpruned.as_deref()
     }
 
+    /// Transfer the original to the publisher for the checks of omitted arms.
+    /// The final map can then outlive those checks without holding the original.
+    pub fn take_unpruned(&mut self) -> Option<std::sync::Arc<(Plan, SourceMap)>> {
+        self.unpruned.take()
+    }
+
     pub(crate) fn into_admission(self, plan: exact_plan::Plan) -> (exact_plan::Plan, Self) {
         match self.unpruned {
             Some(full) => std::sync::Arc::unwrap_or_clone(full),
@@ -343,6 +349,12 @@ impl SourceMap {
     /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
     pub fn hostless(&self) -> bool {
         self.sources.hostless
+    }
+
+    /// Local names of module operations across the compiled files, paired with
+    /// their program-wide names. Different files can reuse a local name.
+    pub fn module_aliases(&self) -> &[(String, String)] {
+        &self.sources.module_aliases
     }
 
     /// Whether TypeScript imports a stream from an app-owned module.
@@ -848,6 +860,12 @@ impl SourceMap {
     pub fn node(&self, node: usize) -> Option<(&std::path::Path, (Span, Span))> {
         let site = self.sites.nodes.get(node)?;
         Some((self.sources.path(site.span), (site.span, site.end)))
+    }
+
+    /// The component whose view declared this element, including inlined views.
+    pub fn node_component_name(&self, node: usize) -> Option<&str> {
+        let site = self.sites.nodes.get(node)?;
+        Some(&self.sites.instances[site.instance as usize].component)
     }
 
     /// The authored attribute responsible for a binding, including a pressed-state style.

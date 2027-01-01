@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote, resource::sources};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -16,19 +16,23 @@ use std::path::{Path, PathBuf};
 mod admit;
 #[path = "app_data_erase.rs"]
 mod erase;
+#[path = "app_data_imports.rs"]
+mod imports;
 use admit::{
     check_object_pattern_purity, check_top_const_decls, is_forbidden_prop_name, is_math_ident,
     is_object_or_reflect_ident, key_name, restricted_object, static_string_expr, FORBIDDEN_GLOBALS,
 };
+use imports::{relative_module, replace_import_specifier};
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AppModule {
     /// Emitted asset path (e.g. `"assets/app.<hash12>.mjs"`) when an ESM carrier is active.
     pub(crate) asset_path: String,
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
+    #[serde(skip)]
     pub(crate) assets: BTreeMap<String, Vec<u8>>,
     /// The standalone entry includes app.ts.
     pub(crate) typescript: bool,
@@ -73,6 +77,10 @@ impl AppModule {
         plan.facts.app_module = self;
     }
 
+    pub(crate) fn checked_by_bundler(&self) -> bool {
+        self.local_imports || stateless_calls(&self.assets)
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         !self.asset_path.is_empty() || !self.exports.is_empty()
     }
@@ -97,12 +105,22 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
 /// A page can use the module adapter without displaying intermediate results.
 pub(crate) fn script_streams(plan: &Plan) -> bool {
     let module = &plan.facts.app_module;
-    let names = &module.iterator_sources;
     module.local_imports
-        && !names.is_empty()
-        && plan.resources.iter().enumerate().any(|(i, row)| {
-            plan.pagination(ResourcesId(i as u32)).is_none() && names.contains(plan.str(row.source))
-        })
+        && plan
+            .resources
+            .iter()
+            .any(|row| module.iterator_sources.contains(plan.str(row.source)))
+}
+
+pub(crate) fn page_streams(plan: &Plan) -> bool {
+    let module = &plan.facts.app_module;
+    plan.resource_pages.iter().any(|page| {
+        let row = plan.resource(page.resource);
+        let name = plan.str(row.source);
+        resource(plan, row)
+            && (module.has_owned_sources() || module.iterator_sources.contains(name))
+            && !super::client::answers_once(plan, name)
+    })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -123,46 +141,8 @@ pub(super) fn read_module(path: &Path, name: &str) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) type Inputs = BTreeMap<String, Vec<u8>>;
+pub(crate) use imports::stateless_calls;
 pub(crate) type PrivateMaps = BTreeMap<String, serde_json::Value>;
-
-fn relative_module(
-    root: &Path,
-    parent: &Path,
-    name: &str,
-    resolve: &mut crate::ResolveInput,
-) -> Result<PathBuf, String> {
-    if !(name.starts_with("./") || name.starts_with("../")) {
-        return Err(format!(
-            "app.ts needs a relative named TypeScript import for {name:?}"
-        ));
-    }
-    let extension = Path::new(name).extension().and_then(|v| v.to_str());
-    let mut file = parent.join(name);
-    let index = if extension == Some("ts") {
-        None
-    } else {
-        let index = file.join("index.ts");
-        file.as_mut_os_string().push(".ts");
-        Some(index)
-    };
-    let mut invalid = false;
-    for candidate in std::iter::once(file).chain(index) {
-        let Ok(path) = resolve(&candidate) else {
-            continue;
-        };
-        if path.starts_with(root) && path.is_file() {
-            return Ok(path);
-        }
-        invalid = true;
-    }
-    Err(if invalid {
-        format!("TypeScript module {name:?} must be a file inside the app directory")
-    } else if matches!(extension, None | Some("ts")) {
-        format!("missing TypeScript module {name:?}")
-    } else {
-        format!("expected a .ts module for {name:?}")
-    })
-}
 
 /// Direct-function linking context passed to [`prepare_with_direct`].
 pub(crate) struct DirectLink<'a> {
@@ -189,6 +169,7 @@ pub(crate) fn prepare_with_direct(
     map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
+    cache: Option<&mut exact_js_ts_build::AppBundleCache>,
     direct: Option<DirectLink<'_>>,
 ) -> Result<(Inputs, AppModule), Refused> {
     // 31 bytes matches `"./exact-direct.<12hex>.mjs"` so non-bundled column offsets stay aligned.
@@ -201,6 +182,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut packages = exact_js_ts_build::stateless::ImportSites::new();
     let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
@@ -244,7 +226,7 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
-        if modules.is_empty() && map.imports_module_stream() {
+        if modules.is_empty() && (map.imports_module_stream() || client.is_some()) {
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
         }
         // Linking consumes runtime imports. Only the checker needs the rest.
@@ -289,6 +271,15 @@ pub(crate) fn prepare_with_direct(
                 }
                 local = true;
                 return Ok(specifier.to_string());
+            }
+            if exact_js_ts_build::stateless::is_package(specifier) {
+                for imported in names {
+                    packages
+                        .entry((specifier.to_owned(), imported))
+                        .or_default()
+                        .insert(name.clone());
+                }
+                return Ok(specifier.to_owned());
             }
             let path = relative_module(root, parent, specifier, resolve)?;
             let index = *indices.entry(path.clone()).or_insert_with(|| {
@@ -353,6 +344,32 @@ pub(crate) fn prepare_with_direct(
         );
     }
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
+    if !packages.is_empty() {
+        if local || client.is_some() || has_direct_imports {
+            return Err("Pure npm imports need stateless sources. Call device operations from Contract or use app-sources for trusted page code".into());
+        }
+        let (dts, _) = super::types::signatures(plan, map)?;
+        let module = imports::publish(
+            root,
+            &dts,
+            required_exports,
+            grants,
+            &inputs,
+            &modules,
+            &packages,
+            maps.as_deref(),
+            private,
+            cache,
+            resolve,
+            account,
+        )?;
+        // The entry names the digests of the calls, which name those of their dependencies.
+        inputs.insert(
+            module.asset_path.clone(),
+            module.assets[&module.asset_path].clone(),
+        );
+        return Ok((inputs, module));
+    }
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
         // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
@@ -499,32 +516,6 @@ pub(crate) fn prepare_with_direct(
             ..AppModule::default()
         },
     ))
-}
-
-/// Replace only exact top-level `import ... from "<from>"` specifier spans, never user strings or
-/// comments.
-fn replace_import_specifier(js: &mut String, from: &str, to: &str) {
-    if !js.contains(from) {
-        return;
-    }
-    let alloc = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&alloc, js, SourceType::mjs()).parse();
-    let mut spans: Vec<Span> = parsed
-        .program
-        .body
-        .iter()
-        .filter_map(|stmt| match stmt {
-            ast::Statement::ImportDeclaration(imp) if imp.source.value.as_str() == Some(from) => {
-                Some(imp.source.span)
-            }
-            _ => None,
-        })
-        .collect();
-    spans.sort_by_key(|s| std::cmp::Reverse(s.start));
-    let replacement = quote(to);
-    for span in spans {
-        js.replace_range(span.start as usize..span.end as usize, &replacement);
-    }
 }
 
 fn transpile_and_admit(
@@ -945,21 +936,12 @@ pub(crate) fn request_arguments(
     row: &ResourcesRow,
     indexed: bool,
 ) -> Result<Vec<String>, String> {
+    if indexed {
+        return Ok((0..row.args.len).map(|i| format!("args[{i}]")).collect());
+    }
     row.args
         .iter()
-        .enumerate()
-        .map(|(i, id)| {
-            let value = if indexed {
-                format!("args[{i}]")
-            } else {
-                crate::expr::request_expr(plan, plan.arg(id).expr)?
-            };
-            Ok(if plan.resource_pages.is_empty() {
-                value
-            } else {
-                format!("pageArgument({value})")
-            })
-        })
+        .map(|id| crate::expr::request_expr(plan, plan.arg(id).expr))
         .collect()
 }
 
@@ -1052,6 +1034,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
         quote(source_name),
     ))
 }
+
+const APP_CODE: &str = r#"function $appCode(e){try{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\x21-\x7e]{1,64}$/.test(d.value)?d.value:'error';}}catch{}return 'error';}"#;
 
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
 pub(crate) fn runtime(plan: &Plan) -> String {
@@ -1159,6 +1143,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let (stream, retire_stream, start) = if owned || iterators || wasm {
         use crate::routes::select_template;
         let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "paged", page_streams(plan));
         let stream = select_template(&stream, "client", module.client.is_some());
         let stream = select_template(&stream, "wasm", wasm);
         let stream = select_template(&stream, "script", scripts);
@@ -1279,16 +1264,23 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     });
     // The snapshot restores the inputs with lastKey on a refused turn.
     let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);
+    let check = sources::checks_calls(plan);
+    let key = if check { "pageKey" } else { "JSON.stringify" };
     let (forget, prepare) = if plan.resources.iter().any(reusable) {
-        ("row.previousArgs=null;", concat!(
-            "const raw=row.rawArgs?.();",
-            "if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;",
-            "const args=row.args(raw),key=JSON.stringify(args);",
-            "if(raw)row.previousArgs=raw;"
-        ))
+        let prepare = format!(
+            "const raw=row.rawArgs?.();\
+             if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;\
+             const args=row.args(raw),key={key}(args);\
+             if(raw)row.previousArgs=raw;"
+        );
+        ("row.previousArgs=null;", prepare)
     } else {
-        ("", "const args=row.args(),key=JSON.stringify(args);")
+        ("", format!("const args=row.args(),key={key}(args);"))
     };
+    let reject = pick(
+        check,
+        "if(key===false){row.pending=false;row.failed=true;row.failure=readFailure(row);continue;}",
+    );
     let host = || super::code::pkg::host_object(plan);
     let wasm_decl = wasm.then(host).unwrap_or_default();
     let wasm_retire = pick(
@@ -1307,7 +1299,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
-         function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
+         {APP_CODE}\
          let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\
@@ -1321,7 +1313,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              {prepare}\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
-             const seq=row.seq={id},fnName=row.appEsm;\
+             const seq=row.seq={id},fnName=row.appEsm;{reject}\
              if({confirmed}{guarded}{ready}){{\
                try{{\
                  const fn=$appMod[fnName];\

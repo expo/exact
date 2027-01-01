@@ -211,22 +211,54 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   opens the page's own address and ignores this option.
 - `shadow` is `true` by default and mounts in an open ShadowRoot. With `false`,
   the app mounts in the page's own DOM, with styles under `@scope` and a prefix
-  on each ID. Several apps, or versions of one app, can share a page this way: each
-  keeps its own IDs, styles, `keyframes` and `anchor-name`s. The prefix is another
-  one at each visit, so the page should find an element by its `data-testid` or
-  text. The name of an animation in the page, as in `event.animationName`, has a
-  digest after the name that the app wrote, such as `fade-56cbb83a`.
+  on each ID. Write SVG references such as `fill="url(#ink)"` and `use href="#mark"`
+  with the IDs from your drawing. Each mount resolves them to its own gradient
+  and shape, even when the app changes them. An ID that the app does not have means
+  an element of the page around it. Each mount also keeps its own
+  styles, `keyframes` and `anchor-name`s. The prefix changes with each mount,
+  so the page should find an element by its `data-testid` or text. The name of
+  an animation in the page, as in `event.animationName`, has a digest after the
+  name that the app wrote, such as `fade-56cbb83a`.
 - `storageKey` separates the saved column widths of a `split` from those of
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
+
+For a mail app built with `--embed --history document`, serve the host page at
+both `/` and `/compose`. Mount it in the page's own DOM like this.
+
+```html
+<div id="mail"></div>
+<script type="module">
+  import { mount } from "/index.js";
+  mount(document.getElementById("mail"), { shadow: false });
+</script>
+```
+
+Use the ID from the view in a link, such as `link "Jump" href="/#mark"` for
+`text "End" id="mark"`. The app finds the target in the visible visit even
+when the pane repeats. Leave the mount prefix out of the address.
+
+In a split view, `compose "/compose" modal-on-compact` uses the width of the
+outlet. Below 600 CSS pixels the page underneath becomes visible and takes
+no input. For example, if Compose is a child of Inbox, narrowing the outlet
+from 1280 to 560 pixels shows the inbox list behind Compose without changing
+the address.
+
+With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
+The app saves and restores the window position only with `--embed --history document`
+and [`scroll document`](../docs/site/pages/navigation.md#going-back).
+A link to part of the page can still scroll its target into view. If a list grows
+with the page, a change in row height can move the window to keep the same row in view.
 
 An embedded app, or one built with `--fragment`, cannot call
 `openURL(url, target="_self")`, which would replace the page around it. Use
 `openURL(url)` or a link.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds, icons and fonts of `assets/`, its app code, and its modules with their
-WebAssembly, workers and
+sounds, icons and fonts of `assets/`, the [texts](../docs/site/pages/contract.md#translated-text)
+of each language in `exact-texts/`, the shaders and
+[games](AUTHORING.md#mount-a-built-game) in `worlds/`, its app code, and its modules
+with their WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
 
@@ -243,12 +275,22 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. A game in `worlds` loads from the root
-of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. An embedded app ignores the
+[`url_prefix`](AUTHORING.md#mount-a-built-game) of a game.
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+A [game](AUTHORING.md#mount-a-built-game) on another origin than the page gets a
+function `startWorker(url)` in the options of its `mount`, which starts a worker from
+there. A built game calls it. If a build is older than this option, build the game
+again. An `embed.mjs` of your own starts its worker like this:
+
+```js
+const url = new URL("./worker.mjs", import.meta.url).href;
+const worker = options.startWorker?.(url) ?? new Worker(url, { type: "module" });
+```
 
 An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
 other app does:
@@ -258,7 +300,7 @@ font "Brand" = "assets/fonts/Brand.ttf"
 
 component App:
   view:
-    text "Our shop" font-family="Brand, system-ui"
+    text "Our shop" font-family="Brand, system-ui" font-size=32 width="100%" line-clamp=1 text-fit="shrink 50%"
 ```
 
 `mount()` puts the `@font-face` rules into the `<head>` of the document that holds
@@ -270,11 +312,24 @@ with their own `Brand`, and so does a page that has a font of that name. The pag
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
 
-`host` can also stand in a frame of the page that has the same origin, such as
-`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
-size and scroll offsets of that frame. With `hash` or `document` history it follows
-the address of the page, not of the frame. Mount it after the frame has loaded, and
-do not move it to another document.
+To put the shop in a same-origin frame, mount it after the frame loads.
+The heading above fits the width of the frame. It fits again when the font
+loads or the frame changes width.
+
+```html
+<script type="module">
+  import { mount } from "./embed/index.js";
+
+  const frame = document.createElement("iframe");
+  frame.title = "Shop";
+  frame.addEventListener("load", () => mount(frame.contentDocument.body), { once: true });
+  document.body.append(frame);
+</script>
+```
+
+The app uses the frame's styles, fonts, focus, window size and scroll offsets.
+With `hash` or `document` history it follows the address of the page that imported
+the module. Keep the host in the same document for the life of the mount.
 
 If the page has a `Content-Security-Policy`, it has to admit the app. For the
 `index.js` above, these directives admit its script, styles, fonts and pictures:
@@ -289,8 +344,12 @@ img-src https://cdn.example
 `mount()` writes `<style>` elements and `style` attributes, which need
 `'unsafe-inline'`. Without `font-src` the text falls back to the next family. Add
 `media-src` for videos and sounds, `connect-src` for the addresses that the app
-reads, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
-such as one with a `gesture`.
+reads and the origin of `index.js` if the app has several languages, a shader or a
+game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
+such as one with a `gesture` or a game with sound. On another origin than the page,
+every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
+because its worker has the policy of the page. If the game loads a `.glb` file that
+a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
@@ -365,20 +424,30 @@ setting in `app.json`, the first page waits for the build.
 
 ### Edit a translation while the page runs
 
-To try a translation edit, run `exact dev web` in the [texts
-example](../apps/web-fixture/texts) with German (`de`) first in the browser.
-Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
-`"add":"Weiter"` and save. The button changes to **Weiter** and the count
-stays at **2 Dinge**.
+Run `exact dev web` in the [texts example](../apps/web-fixture/texts) with
+English first in the browser. Press **Add** once. In `strings/en.json`,
+change `"{n} items"` to `"{n} results"` and save. The label changes from
+**2 items** to **2 results**. The page keeps its count and any text you
+typed.
 
-A page showing English skips the download. The development server can reuse
-the page for a wording change that keeps the same placeholders and needs no
-change to shared strings or generated code. Pages that keep separate copies of
-list rows or individual text nodes reload on save. Changing the base table,
-adding or removing a language, or changing a plural rule runs the full build.
-The same applies if a route selects its language with `lang=`, a module
-imports a translation table or a message could affect the generated code,
-styles or assets. Use `exact check web` to check the whole app.
+With German (`de`) first, press **Mehr** once. In `strings/de.json`, change
+`"add":"Mehr"` to `"add":"Weiter"` and save. The button changes to **Weiter**
+and the count stays at **2 Dinge**. A page showing English skips this
+download.
+
+For an app with translations, `exact dev web` serves one file per language,
+including the base language. A page also takes edits to its base language
+because it supplies missing translations. You can reword a plural form if
+you keep the same placeholders and rules for choosing the form.
+
+Adding or removing a key or language, changing a placeholder or changing
+a plural rule runs the full build. So does an edit that affects shared
+strings, generated code, styles or assets, or a table that a module imports.
+A wording change to an unused message leaves the open page alone.
+Pages that keep separate copies of list rows, text nodes or hidden views
+reload on save. So do pages that deliver field edits on leaving a route.
+Routes that select a language with `lang=` rebuild their documents. Use
+`exact check web` to check the whole app.
 
 ### Preview through a reverse proxy
 
@@ -390,8 +459,15 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on
@@ -409,7 +485,7 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
-An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+An app that uses [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
 has a second port, the next free one after `--port`. Forward another public
 origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
 
@@ -418,9 +494,15 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
-Give the two origins the same parent domain, as here. This port also accepts a
-frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
-`cross-site`.
+Give the two origins the same parent domain, as here. Use hostnames without
+underscores so the browser can match both origins in the Content Security
+Policy. If a save adds the first such preview and either hostname is invalid,
+the server reports the error and keeps serving the working page. Undo that
+edit and save to see `built` again without reloading the page. If the browser
+already shows a build error, the new error replaces it.
+
+The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
+but answers 403 if it is `cross-site`.
 
 ### Open without a connection
 
@@ -512,7 +594,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
 | `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
 | `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
-| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web supports `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.kt` and `app.aln`, and refuses `app.swift`. An app can combine multiple compiled files beside `app.ts` with at most one large-runtime language (`app.kt` or `app.aln`). Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
+| `web.app-code` | Fix the app's [compiled app code](../docs/site/pages/compiled-app-code.md) file as the message says. The web runs every compiled language. An app can combine multiple compiled files beside `app.ts`. Each file must compile when the Contract uses one of its sources, and each source or direct function belongs to one file. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -748,7 +830,7 @@ action, another route's view or a derive that stays. One that computes a
 number, such as `count * 2`, also stays, because every update checks that its
 result is finite. State always stays.
 
-With two or more languages and at least 4 KB of base texts, the
+In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
 start. An app that keeps one script, and a page that a server renders, keep the
@@ -781,20 +863,28 @@ integrity, and the browser refuses a changed file.
 views. A save that changes only views with files of their own, none of which the
 open page has loaded, leaves the page alone: state, typed text and scroll
 position stay, and the next visit draws the saved view. For example, with
-`/scores` open, this edit to another page whose view has its own file keeps what
-you are doing:
+`/scores` open, you can add the marked line to the help page before it and keep
+what you are doing, if each view has a file of its own:
 
 ```text
 if page == "help":
   column:
-    text "Press Bump to count"   # edit this line, or add one below it
+    text "Press Bump to count"
+    text "Press Reset to start again" padding=4   # the new line
+if page == "scores":
+  column:
+    text `Score ${score}`
 ```
 
 The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views or a view
-too small for a file of its own.
-An added element can also change a loaded view that comes later in the source,
-because elements are numbered in source order. An app whose views were too small
+first script, such as state, an action, the navigation around the views, a view
+too small for a file of its own or one in the `else` of a test for a route. To
+give that view a file, name its route in an `if` or `elif`. The page also reloads
+if the edited view is the first to use something that the first script must bring,
+such as the first text field of the app. Elements are numbered through the whole
+app, and each view has free numbers for new ones. An edit that uses up the free
+numbers of a view gives it more and renumbers the views after it in the source, so
+a page that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -893,19 +983,93 @@ For a page with buttons, state or mutations, call `request::render_interactive` 
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
 
+For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
+instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
+For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
+Without an origin, preparation names the source that needs one.
+
+Read the public origin from deployment configuration. Use HTTPS with an optional port and no
+path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Host` or
+`X-Forwarded-Host`. A visitor who controls either header could direct the server's GET to
+another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
+the browser resolves the path against the page's own origin.
+
+Run `exact check web` before starting the server. For `render=request`, it checks whether
+the request renderer can prepare the release page. You can run the check before choosing a
+deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
+send the settled page with its scripts. The browser runs commands such as
+`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`.
-- A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`. A request that cannot be made because a header would contain a line break keeps its message, which names only the source and the header, and is not in `answer.failures`.
-- The server does not send a read with an argument that is `NaN` or infinite, as `0 / 0` gives. That read alone fails with code `error`. The browser asks for it only after a `refresh` or with another argument. A list that asks one `app.ts` source with both `none` and such a number gets a 500, and `answer.refusal` names the resource.
+- A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`.
+- A non-finite argument (such as `0 / 0`) or a header value with a line break or zero byte fails only that read. The server and browser check before sending a request or calling the app. The page and `answer.failures` get the source name and the cause, with no argument or header value. For a list that asks with both `none` and `some(0 / 0)`, the browser adopts the answer for `none` and reports the other member as failed. A valid argument lets the read start again.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
 - An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
 - The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
 - Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
-- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses account data and reads from [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. A document without scripts also refuses package operations, `app.ts` reads, persisted state, timers, viewport and clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
+#### Deploy a request server without the app directory
+
+Run this in the [public read fixture](tests/request-public/app.contract) or in your app directory on the build machine.
+
+```sh
+exact build web --release --out dist --request-server --public-source lookup --json
+```
+
+Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
+any function you leave out. You can omit the flag even when the browser handles every read.
+
+Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
+`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
+`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
+private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+`result.request_server.sha256` from the build. Taking the digest from the deployed file would let
+someone who replaces it change the list of public sources too.
+
+Build your Rust host with the same version of Exact. Open the files once at startup.
+
+```rust
+use exact_static_web::request;
+use std::path::Path;
+
+let pin = std::env::var("REQUEST_SHA256")?;
+let server = request::load_public(Path::new("dist"), Path::new("server.json"), &pin, &["lookup"])?;
+```
+
+For a resource with `origin serving`, use `request::load_public_at` with the same four arguments
+and the deployment origin as the fifth, such as `"https://shop.example"`. The same release can
+serve several deployments. Read the origin from trusted host configuration. Never take it from
+request headers.
+
+Pass `&server` to `render_public` as below. The host needs no app sources, compiler or build cache.
+It can name fewer sources than the build. Loading refuses additional names, another version of Exact,
+a changed private file and any added, missing or changed file in `dist`. Empty folders are ignored.
+The loader checks each request document against the plan at startup, including the pattern page and
+each URL in `web_entries`. Keep the files intact while serving them.
+
+When the build records a policy for the published document, send it unchanged as the
+`Content-Security-Policy` header on the request page too. Look up the document's file name in
+`result.head_policies`, `result.regions.policies` or `result.reader_policies`. For a client shell,
+use the policy of `index.html`. Keep these headers in the host configuration alongside the digest.
+
+A publication can mix `render=request` with `render=cached` and `render=build`. Only a request route
+gets a server answer. For the other routes the renderer returns `None`, so serve the published page.
+A cached route gets no server cache from this API. Keep the `regions` directory with the publication
+when the build splits data or loads routes on demand, including in a client shell. A split of scalar
+controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
+one interactive `render=request` route whose published script can read answers from the document.
+
+The server preserves each document's keyboard controls, motion settings, media players, module
+views and viewport styles. The browser still runs the published scripts. If a request needs a
+browser-only package operation, the build names it. Export also refuses live Markdown, text fields
+with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
 
@@ -936,6 +1100,20 @@ let answer = request::render_public(&server, url, limits, fetch, |ask| {
 - A guard can read a source that you name, such as `when allowed` with `resource allowed = access() as shape bool else empty()`. Your resolver then decides the page before the server reads anything else, and `false` gives the guard's redirect. If you do not name the source, the published page is served (`None`), and the browser asks its guard.
 - For a source with `pages`, the resolver answers the first page. The browser calls `app.ts` for the later ones, so both must give the same cursors.
 - Preparation refuses a source of `dataActor`, a function that can return an iterator, and any source of an app with [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
+
+With `"modules": ["app-sources"]`, the host can still answer `lookup` when the browser gets it from `app.ts`. An entry in `modules/web` takes precedence. Keep package operations on routes where the browser can run them. For example, use the [notifications import](../modules/packages/notifications/tests/request/app.contract) and [manifest](../modules/packages/notifications/tests/request/app.json) with these declarations in the [public read fixture](tests/request-public/app.contract).
+
+```text
+  derive open = route.name == "detail"
+  resource item = lookup(route.params.id) when open as shape Detail else empty()
+  resource status = notificationStatus() when !open as shape NotificationStatus else empty()
+```
+
+Name only `lookup` in `prepare_public`. On `/details/7`, the document shows the host's answer and the empty status. The browser asks for notification status when the visitor returns to the list. A read whose gate depends on a private source stays in the browser too. A package read with an open gate refuses the page, whatever its arguments depend on.
+
+The page beneath the requested one reads its resources too. Give a package read in its component a gate on the route, such as `when top(nav).name == "list"`. Buttons and other actions can use package operations anywhere, because the server runs no action.
+
+If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Log the refusal and serve the published shell or your own error page. Keep the diagnostic out of the response.
 
 ### URL snapshots
 
@@ -1196,6 +1374,40 @@ action takes a `TapEvent`.
 ```sh
 cargo rustc --release --target wasm32-unknown-unknown -p exact-web-motion --lib --crate-type cdylib
 ```
+
+### Scroll events for one platform
+
+Keep `children` in one place when a shared scroller uses different events on Android and the web. This panel reads offsets on Android. On the web it watches the last pixel of the list. The web build leaves out the `scroll` listener and its frame callback because the only statement in `moved` runs on Android.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  view:
+    ScrollPanel():
+      for n in range(20) key=n:
+        text `Note ${n + 1}` height=32 flex-shrink=0
+
+component ScrollPanel:
+  slot
+  resource page = exactPage() as shape Page
+  state more = true
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      more = y + e.clientHeight < e.scrollHeight
+  action seen(e: IntersectionObserverEntry):
+    more = !e.isIntersecting
+  view:
+    column:
+      scroll height=160 scroll=moved:
+        children
+        if page.platform == "web":
+          view height=1 flex-shrink=0 intersect=seen
+      if more:
+        text "More below"
+```
+
+The same rule applies to `scrollend`, `scrollsnapchange`, `resize`, `intersect` and other events that only report a change. For an action prop, Exact checks every caller. If any caller supplies an action that can run on the web, the component keeps its listener. A condition that depends on state also keeps the listener. So does an explicit argument on the binding or the action prop, because evaluating it can fail.
 
 ### Authored data attributes
 

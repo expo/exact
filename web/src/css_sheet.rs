@@ -396,11 +396,15 @@ impl Sheet {
         }
     }
 
+    pub(crate) fn classes(&self) -> impl Iterator<Item = Class> + '_ {
+        self.entries
+            .iter()
+            .filter_map(|e| Some((e.class_name.clone()?, e.css.clone())))
+    }
+
     /// The classes that a published document declares.
     pub(crate) fn classes_in(&self, head: &str) -> Vec<Class> {
-        let class = |e: &Entry| Some((e.class_name.clone()?, e.css.clone()));
-        let classes = self.entries.iter().filter_map(class);
-        classes
+        self.classes()
             .filter(|(name, _)| head.contains(&format!(".{name}{{")))
             .collect()
     }
@@ -933,6 +937,10 @@ pub(crate) fn named_positions(plan: &Plan) -> bool {
     anchor_rows(plan).is_some()
 }
 
+pub(crate) fn names_anchors(plan: &Plan) -> bool {
+    crate::plan::has_prop(plan.view_bindings(), exact_kernel_style::PropId::AnchorName)
+}
+
 /// Whether the node is the root of a row that holds an anchor. `anchor-scope` hides the names
 /// outside it, so a row without an anchor of its own has no scope.
 pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
@@ -980,7 +988,7 @@ pub(crate) fn window_regions(plan: &Plan) {
 
 pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {
     use exact_kernel_style::PropId;
-    if !named_positions(plan) && !crate::plan::has_prop(plan.view_bindings(), PropId::AnchorName) {
+    if !named_positions(plan) && !names_anchors(plan) {
         return None;
     }
     let mut rules = plan.facts.part_rules.borrow_mut();

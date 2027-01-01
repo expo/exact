@@ -39,10 +39,13 @@ impl CoreEngine {
     ) -> Result<Self, String> {
         let plan = plan.into_plan();
         let links = exact_core_link::development(&plan, host.column, accounts);
-        // UIKit selects the clipboard adapter at build time after checking the grant.
+        // The Apple builders check the grant before linking the clipboard adapter.
         #[cfg(target_os = "ios")]
         let links = links
             .with_clipboard_writer(accounts && exact_core_plan::clipboard_writer_required(&plan));
+        #[cfg(exact_host_appkit)]
+        let links = links
+            .with_clipboard_writer(!accounts && exact_core_plan::clipboard_writer_required(&plan));
         Self::selected(plan, id, host, links)
     }
 
@@ -73,6 +76,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The decoded plan this engine runs.
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+
+    /// Share the window's admitted plan with its off-main app worker.
+    pub fn shared_plan(&self) -> exact_core_plan::PlanRef {
+        self.plan.clone()
     }
 
     /// Names of app sources declared on this plan that need a host call carrier.
@@ -401,11 +409,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> [f64; 2] {
         if cfg!(any(feature = "placed-boxes", feature = "windows-cursor")) {
             let id = view.numbers.resolve(&session.reader(), node);
-            let row = id.and_then(|id| session.core().reader_extended(id));
-            let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);
-            return [left, top].map(|width| f32::from_bits(width).into());
+            return Self::styled_edge(session, id);
         }
         view.scene.snapshot().padding_edge(node)
+    }
+
+    pub(super) fn styled_edge(session: &Session<DATA, SELECT>, id: Option<SlotId>) -> [f64; 2] {
+        let row = id.and_then(|id| session.core().reader_extended(id));
+        let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);
+        [left, top].map(|width| f32::from_bits(width).into())
     }
 
     /// The place of a pointer in the padding box of an element.
@@ -877,6 +889,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn development_sites(&mut self, bytes: &[u8]) -> Result<(), String> {
         let encoded = self.plan().encode();
         let table = sites::DevelopmentSites::read(bytes, &encoded)?;
+        #[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
+        table.mark_segments(&mut self.view.sites.presentation);
         self.inspect.sites = Some(table);
         #[cfg(exact_engine_development)]
         self.install_dev_table(bytes, &encoded)?;

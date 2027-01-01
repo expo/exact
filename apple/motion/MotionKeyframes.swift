@@ -456,21 +456,6 @@ extension MotionHost: AppleKeyframeTracks {
     return pose
   }
 
-  /// Premultiplied sRGB RGBA linear interpolation matching `motion/src/property.rs` (CSS Color 4).
-  static func lerpPackedRGBA(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
-    let aa = Double(a & 0xff) / 255.0
-    let ba = Double(b & 0xff) / 255.0
-    let pa = min(max(aa + (ba - aa) * t, 0.0), 1.0)
-    if pa <= 0.0 { return 0 }
-    func ch(_ shift: UInt32) -> UInt32 {
-      let av = Double((a >> shift) & 0xff) / 255.0 * aa
-      let bv = Double((b >> shift) & 0xff) / 255.0 * ba
-      return UInt32(min(max(round(((av + (bv - av) * t) / pa) * 255.0), 0.0), 255.0))
-    }
-    let qa = UInt32(min(max(round(pa * 255.0), 0.0), 255.0))
-    return (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | qa
-  }
-
   func makeExitDelayDelegate(
     _ spec: MotionAnimSpec, index idx: Int, ghost: CALayer, basis: KeyframeBasis,
     restingTransform: CATransform3D, restingBg: CGColor?, isDark: Bool
@@ -507,7 +492,9 @@ extension MotionHost: AppleKeyframeTracks {
   func attachSingleKeyframeSpec(
     _ spec: MotionAnimSpec, index idx: Int, initialLocalTime: Double, nodeId: UInt32,
     runToken: UInt64, layers: [CALayer], bgLayer: CALayer, basis: KeyframeBasis,
-    restingBg: CGColor?, isDark: Bool, isExit: Bool, reattaching: Bool = false,
+    restingBg: CGColor?, isDark: Bool, isExit: Bool,
+    watchDelay: Bool = false, watchClock: Bool = false,
+    observe: (CAAnimation, Bool) -> Void = { _, _ in },
     exitDelayDelegate: CAAnimationDelegate? = nil
   ) -> AttachSpecOutcome {
     if spec.stops.isEmpty { return .none }
@@ -519,7 +506,8 @@ extension MotionHost: AppleKeyframeTracks {
       if effectiveDelay <= 0.0 {
         return .completedImmediately
       }
-      guard isExit || spec.fillsBefore || spec.fillsAfter, let target = layers.first else {
+      guard isExit || watchDelay || spec.fillsBefore || spec.fillsAfter, let target = layers.first
+      else {
         return .none
       }
       var delayedKeys: [String] = []
@@ -579,9 +567,7 @@ extension MotionHost: AppleKeyframeTracks {
         anim.delegate = exitDelayDelegate
       }
       let key = "exact.keyframe.\(idx).delay"
-      if !isExit, let session {
-        watchMotion(session, nodeId, anim, key, reattaching)
-      }
+      observe(anim, true)
       target.add(anim, forKey: key)
       delayedKeys.append(key)
       return .delayedZeroActive(delayedKeys)
@@ -610,13 +596,11 @@ extension MotionHost: AppleKeyframeTracks {
         let now = cachedNows ? (li == 0 ? now0 : siblingTime(li, now1)) : nil
         let (anim, commit) = makeAppleKeyframe(
           spec, path, times, values, timings, target, effectiveDelay, isExit, now: now)
-        if commit && li == 0 {
+        if commit && li == 0 && !watchClock {
           anim.delegate = MotionCompletionDelegate(
             host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
         }
-        if !isExit && !spec.infinite && li == 0, let session {
-          watchMotion(session, nodeId, anim, key, reattaching)
-        }
+        if !spec.infinite && li == 0 && !watchClock { observe(anim, addedKeys.isEmpty) }
         target.add(anim, forKey: key)
       }
       if !targets.isEmpty { addedKeys.append(key) }
@@ -674,13 +658,29 @@ extension MotionHost: AppleKeyframeTracks {
         resting: (isDark ? basis.background?.1 : basis.background?.0) ?? 0,
         extract: { $0.background.map { isDark ? $0.1 : $0.0 } }, lerp: Self.lerpPackedRGBA)
     {
+      let tr = Self.colorFrames(tr)
       attach(
         "backgroundColor", times: tr.times, values: tr.values.map(packedCGColor),
         timings: tr.timings,
         to: [bgLayer], cachedNows: layers.first === bgLayer)
     }
 
-    return addedKeys.isEmpty ? .none : .running(addedKeys)
+    guard !addedKeys.isEmpty else { return .none }
+    if watchClock {
+      // A later held pose can remove every painted property before this entry ends.
+      let target = layers.first ?? bgLayer
+      let clock = CAAnimationGroup()
+      clock.duration = effectiveDelay + totalActive
+      if spec.fillsAfter {
+        clock.delegate = MotionCompletionDelegate(
+          host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
+      }
+      observe(clock, true)
+      let key = "exact.keyframe.\(idx).clock"
+      target.add(clock, forKey: key)
+      addedKeys.append(key)
+    }
+    return .running(addedKeys)
   }
 
   // MARK: - Helpers
@@ -832,10 +832,6 @@ extension MotionHost: AppleKeyframeTracks {
 }
 
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
-
-@inline(__always) private func watchMotion(
-  _: some UIView, _: UInt32, _: CAAnimation, _: String, _: Bool
-) {}
 
 @MainActor func refreshScopedPress(_ session: SessionView, _ id: UInt32) {
   MotionHost.attached(to: session)?.refreshPressColor(id, on: session)

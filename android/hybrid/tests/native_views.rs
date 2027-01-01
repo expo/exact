@@ -967,6 +967,7 @@ open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
 internal const val FONT_LINES = false
+internal inline val android.widget.TextView.linePitchPx: Int get() = lineHeight
 internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
 class CanvasPrimitives {
     val themeState = this
@@ -1137,6 +1138,8 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/DescriptionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/HintSizeStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/GrowingFieldStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
             .arg(root.join("app/src/main/java/exact/android/GestureTransform.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneOcclusion.kt"))
@@ -1177,6 +1180,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/PinchesStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/EventFactsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ChoiceKeysStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusGroupsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusStopsStub.kt"))

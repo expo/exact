@@ -176,7 +176,7 @@ pub(super) fn link_and_finalize(
         .link_frameworks(ctx.canvas_product.is_some(), !reference, &mut args);
     delivery::link(
         &mut args,
-        ctx.delivery_json.is_some(),
+        ctx.delivery_json.as_ref().map(|_| &ctx.hooks),
         simulator,
         ctx.own.config.update_refusals,
     )?;
@@ -321,8 +321,8 @@ pub(super) fn link_and_finalize(
         hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
-        hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
-        hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
+        hooks.resident || hooks.linked_live, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
+        hooks.ibex_http() && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
         hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame"];
         hooks.app_code && hooks.app_services.transfers, "compiled app background transfers", "LibraryHttpTransfers.swift" => ["LibraryBackgroundTransferManager", "exactHandleLibraryBackgroundURLSession"];
@@ -333,6 +333,7 @@ pub(super) fn link_and_finalize(
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
+        hooks.bar_space, "a bottom bar that can name a native view", "BarSpace.swift" => ["BarSpace"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
         hooks.glass_unions, "-exact-glass-union", "GlassUnions.swift" => ["GlassUnions", "exact_snapshot_glass_union"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
@@ -437,6 +438,10 @@ pub(super) fn link_and_finalize(
         share_target::package(ctx, &opts, &entitlements)?;
     }
     watch::package(ctx, &opts, &entitlements)?;
+    if !ctx.shared_host {
+        exact_apple_stamp::stamp::ios_resources(ctx.app_dir, ctx.manifest, Some(ctx.bundle))
+            .map_err(|(_, error)| Failure::check(error.message))?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -454,7 +459,7 @@ pub(super) fn link_and_finalize(
             .as_ref()
             .filter(|_| ctx.hooks.app_code_loaded),
     )?;
-    delivery::record_links(&product, ctx.delivery_json, delivery_links)?;
+    delivery::record_links(&product, ctx.delivery_json, delivery_links, &ctx.hooks)?;
     Ok(Some(product))
 }
 

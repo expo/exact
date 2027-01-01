@@ -228,6 +228,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         style: &exact_core::style_ir::ComputedStyle,
     ) -> CaptionFacts {
         use exact_scene::Kind;
+        #[cfg(feature = "windows-cursor")]
+        if kind == Kind::Text && self.admitted.used().contains_key("style.user_select") {
+            if let Some((_, site)) = self.view.sites.site(core, row.id) {
+                if site.declaration != exact_core_plan::lists::VIEW {
+                    let node = self.plan.node(exact_plan::NodesId(site.declaration));
+                    if exact_core_plan::node_bindings(&self.plan, &node)
+                        .any(|b| exact_core_plan::selection_binding(&self.plan, &b))
+                    {
+                        return CaptionFacts {
+                            selectable: true,
+                            ..Default::default()
+                        };
+                    }
+                }
+            }
+        }
         let facts = CaptionFacts::read(kind, style);
         if kind == Kind::Text && facts != CaptionFacts::default() {
             let parent = row.layout.and_then(|l| l.parent);
@@ -338,11 +354,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            #[cfg(feature = "popover-show")]
             if prev
                 .popover
                 .as_ref()
-                .is_some_and(|p| [p.show, p.toggle] != shows_or_toggles(columns))
+                .is_some_and(|p| p.show != shows(columns))
             {
                 return true;
             }
@@ -396,6 +411,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || text(columns, PropId::AccessibilityLive) != prev.live
                 || text(columns, PropId::AccessibilityControls) != prev.controls
                 || text(columns, PropId::AccessibilityActiveDescendant) != prev.active_descendant
+                || horizontal(columns) != prev.horizontal
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source
@@ -652,11 +668,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.node_generation(node) != Some(generation) {
             return Ok(());
         }
-        let mut states = ["closed", "open"];
-        if !open {
-            states.reverse();
-        }
-        let event = Value::record(states.map(Value::str).into());
+        let event = crate::terminal_menus::toggle_event(open);
         self.companion_event(node, EventKind::Toggle, Some(event))
     }
 
@@ -791,7 +803,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch_at(slot, event, payload, args)
     }
 
-    fn companion_dispatch_at(
+    pub(super) fn companion_dispatch_at(
         &mut self,
         slot: exact_core::SlotId,
         event: EventKind,
@@ -897,6 +909,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.session.as_mut().map_or_else(Vec::new, |session| {
             session.drain_matching_commands(|name| matches!(name, "scrollIntoView" | "scrollBy"))
+        })
+    }
+
+    /// Drain the commands of an action for its popovers in their order, for a window that opens
+    /// popovers by itself.
+    pub fn take_popover_commands(&mut self) -> Vec<(String, Vec<Value>)> {
+        self.session.as_mut().map_or_else(Vec::new, |session| {
+            session.drain_matching_commands(|name| {
+                matches!(name, "showPopover" | "hidePopover" | "togglePopover")
+            })
         })
     }
 
@@ -1114,6 +1136,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             }
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointerdown => meta.pointer.down = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerdowncapture => meta.pointer.captures = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointermove => meta.pointer.moves = true,
                             #[cfg(feature = "pointer-events")]

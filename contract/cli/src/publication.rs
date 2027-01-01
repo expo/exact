@@ -6,7 +6,7 @@ use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
     hash::BuildHasher,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -38,7 +38,7 @@ pub fn publish_plan_output<'a>(
     plan: Option<&'a [u8]>,
     publication: impl IntoIterator<Item = (&'a Path, Option<&'a [u8]>)>,
 ) -> Result<(), CompileError> {
-    publish(output, plan, publication, None)
+    publish(output, plan, publication, None, None)
 }
 
 pub(crate) fn publish<'a>(
@@ -46,6 +46,7 @@ pub(crate) fn publish<'a>(
     plan: Option<&'a [u8]>,
     publication: impl IntoIterator<Item = (&'a Path, Option<&'a [u8]>)>,
     collection: Option<(&'a Path, Option<&'a [u8]>)>,
+    retire_map: Option<&'a Path>,
 ) -> Result<(), CompileError> {
     let refuse = |error| output_error(output, error);
     let primary = absolute_file(output).map_err(refuse)?;
@@ -53,6 +54,7 @@ pub(crate) fn publish<'a>(
     let mut destinations = publication
         .into_iter()
         .chain(collection)
+        .chain(retire_map.map(|path| (path, None)))
         .chain(plan.map(|bytes| (output, Some(bytes))))
         .map(|(given, bytes)| {
             let path = absolute_file(given).map_err(|error| output_error(given, error))?;
@@ -77,8 +79,12 @@ pub(crate) fn publish<'a>(
         .map(|path| lock_output(path))
         .collect::<Result<Vec<_>, _>>()?;
     transaction.recover(&seen).map_err(refuse)?;
-    // Only the recovered plan and envelope, under both locks, can tell us whether
-    // the previous build owns the sibling file.
+    // Check ownership of optional outputs after recovery, under the writer locks.
+    if let Some(path) = retire_map {
+        if !previous_svg_map(output, path) {
+            destinations.retain(|(_, (given, _))| *given != path);
+        }
+    }
     if let Some((path, replacement)) = collection {
         let existing = optional(fs::symlink_metadata(path)).map_err(|e| output_error(path, e))?;
         if existing.is_some_and(|meta| !meta.is_file() || !previous_collection(output, path)) {
@@ -135,6 +141,17 @@ pub(crate) fn publish<'a>(
     // cleanup interrupted here without rolling it back.
     let _ = transaction.clean_committed(&journal);
     Ok(())
+}
+
+fn previous_svg_map(output: &Path, path: &Path) -> bool {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) || !output.is_file() {
+        return false;
+    }
+    let Some(map) = crate::package_views::read(path) else {
+        return false;
+    };
+    map["svgImages"].is_array()
+        && fs::read(output).is_ok_and(|plan| map["digest"] == crate::plan_digest(&plan))
 }
 
 fn previous_collection(output: &Path, path: &Path) -> bool {
@@ -207,7 +224,53 @@ fn absolute_file(path: &Path) -> io::Result<PathBuf> {
     Ok(parent.canonicalize()?.join(name))
 }
 
-fn output_error(path: &Path, cause: impl std::fmt::Display) -> CompileError {
+const COSTS: &str = "EXACT_COMPONENT_COSTS";
+
+/// `path` with the links of its folder followed.
+pub fn cost_path(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    absolute_file(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Select the cost file before the command starts compiler threads or child builds, which can
+/// run in another folder.
+pub fn request_costs(path: &str) {
+    std::env::set_var(
+        COSTS,
+        std::path::absolute(path).unwrap_or_else(|_| path.into()),
+    );
+}
+
+/// The command's output, which a development server excludes from its inputs. Its folder can
+/// appear after the command starts, so each call resolves it again.
+pub fn costs_path() -> Option<PathBuf> {
+    std::env::var_os(COSTS).map(cost_path)
+}
+
+// A reader observes either complete output. Only a temporary file this
+// invocation successfully created is removed on failure.
+pub(crate) fn write_output(path: &Path, bytes: &[u8]) -> Result<(), CompileError> {
+    // A development server lists the folder while another thread writes: it skips hidden files.
+    let thread = std::thread::current().id();
+    let name = path.file_name().unwrap_or_default();
+    let temporary = format!(".{}.{}.{thread:?}.tmp", name.display(), std::process::id());
+    let temporary = path.with_file_name(temporary);
+    let refusal = |cause| output_error(path, cause);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(refusal)?;
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|_| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(refusal)
+}
+
+pub(crate) fn output_error(path: &Path, cause: impl std::fmt::Display) -> CompileError {
     CompileError {
         pass: "cli",
         id: "contract-output-write".into(),

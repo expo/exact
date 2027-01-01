@@ -65,7 +65,9 @@ pub enum TestValue {
 #[serde(rename_all = "snake_case")]
 pub enum TestComparison {
     Equal(TestValue),
+    NotEqual(TestValue),
     SameAs(String),
+    DifferentFrom(String),
     Sent(TestValue),
     In(Vec<TestValue>),
     AtLeast(f64),
@@ -158,6 +160,13 @@ pub enum Op {
         node: u32,
         by: [f64; 2],
     },
+    /// Whether a person can ask for the menu of this node there, before and after the test has
+    /// `scrolled` to the node.
+    TestMenu {
+        node: u32,
+        at: exact_engine_api::MenuAt,
+        scrolled: bool,
+    },
     /// The generation of a mounted view that listens for this event.
     TestViewMount {
         node: u32,
@@ -180,6 +189,16 @@ pub enum Op {
         rate: Option<f64>,
         pan: Option<f64>,
         by: Option<String>,
+    },
+    /// Post a tool call, then check its derives once the driver has settled its replies.
+    TestTool {
+        name: String,
+        arguments: String,
+    },
+    TestToolResult {
+        name: String,
+        failed: bool,
+        returns: Option<String>,
     },
     /// Match one committed value without exporting its contents.
     TestMatches {
@@ -473,6 +492,8 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    /// `false` if the input itself refuses the node, so that the test does not scroll to it.
+    TestMenu(Result<bool, Unmeasured>),
     TestScrollBlocked {
         node: u32,
         role: String,

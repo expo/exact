@@ -28,10 +28,6 @@ const TAGS: [(PropId, [&str; 5]); 4] = [
     ),
 ];
 
-/// Follows the metadata of a page in `request::prepare`, where a request puts its own. No document
-/// that a browser gets has it.
-pub(crate) const METADATA_END: &str = "<!--exact:metadata-end-->";
-
 pub(crate) fn field(id: PropId) -> Option<&'static str> {
     match id {
         PropId::HeadTitle => Some("title"),
@@ -196,7 +192,7 @@ pub(crate) fn settle_hidden(plan: &Plan, census: &mut Census) {
         if node.node_type == NodeType::Head as u8
             && !crate::regions::included(&fixed, node.parent, node.arm)
         {
-            census.unshown(exact_plan::NodesId(idx as u32), &node);
+            census.unshown(plan, exact_plan::NodesId(idx as u32), &node);
         }
     }
 }

@@ -1,6 +1,6 @@
 //! What the window last presented on the private desktop.
 use contract_syntax::Step;
-use exact_session::cli::{web_test::Problem, WindowsInput};
+use exact_session::cli::{web_test::Problem, Canvas, WindowsInput};
 use serde::Deserialize;
 use std::{
     fs, io,
@@ -8,70 +8,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn stage_displays(
+    display: Option<&Path>,
+    data: &Path,
+    vars: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+) -> io::Result<()> {
+    const BOUNDS: &str = "EXACT_TEST_DESKTOP_BOUNDS";
+    vars.retain(|(name, _)| !name.eq_ignore_ascii_case(BOUNDS));
+    if let Some(path) = display {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(path.join("screens.json"))?)?;
+        vars.push((BOUNDS.into(), manifest[0].to_string().into()));
+        for file in fs::read_dir(path)? {
+            let file = file?;
+            fs::rename(file.path(), data.join(file.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn display_calls(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
-) -> std::collections::BTreeSet<String> {
-    let mut calls = std::collections::BTreeSet::new();
-    if !plan.modules.iter().any(|row| {
+) -> std::collections::BTreeMap<String, Result<(), String>> {
+    let mut calls = std::collections::BTreeMap::new();
+    let Some(capture) = plan.modules.iter().find(|row| {
         plan.str(row.package) == "local/screen-capture"
             && plan.str(row.declared) == "captureScreens"
-    }) {
+    }) else {
         return calls;
-    }
-    calls.insert("captureScreens".into());
-    // The plan keeps the declared name. Each source can import it under a different alias.
-    for (_, text) in map
-        .compiled_sources()
-        .filter(|(_, text)| text.contains("captureScreens"))
-    {
-        let Ok(file) = contract_syntax::parse(text) else {
-            continue;
-        };
-        for import in file
-            .uses
-            .iter()
-            .filter(|u| u.path == "local/screen-capture")
-        {
-            for name in &import.names {
-                if name.name == "captureScreens" {
-                    calls.extend(name.alias.iter().cloned());
-                }
-            }
+    };
+    let source = plan.str(plan.source(capture.source).name);
+    calls.insert("captureScreens".into(), Ok(()));
+    for (alias, call) in exact_session::test_driver::call_names(plan, map.module_aliases()) {
+        if !matches!(call, Ok(other) if other != source) {
+            calls.insert(alias.to_owned(), call.map(|_| ()));
         }
     }
     calls
-}
-
-pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    const LIMIT: u64 = 32 * 1024 * 1024;
-    fs::File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("Use a display PNG up to 32 MiB."));
-    }
-    let invalid = |e: png::DecodingError| {
-        io::Error::other(format!("Use a display PNG for {} ({e}).", path.display()))
-    };
-    let mut reader = png::Decoder::new(io::Cursor::new(&bytes))
-        .read_info()
-        .map_err(invalid)?;
-    // Match the Windows picture loader and its WIC decoder.
-    let (width, height) = reader.info().size();
-    if width > 8192 || height > 8192 || width * height > 1 << 24 {
-        return Err(io::Error::other(
-            "Use a display PNG up to 8192 pixels per side and 16,777,216 pixels in total.",
-        ));
-    }
-    let size = reader
-        .output_buffer_size()
-        .filter(|n| *n <= 128 * 1024 * 1024)
-        .ok_or_else(|| io::Error::other("Use a smaller display PNG."))?;
-    reader.next_frame(&mut vec![0; size]).map_err(invalid)?;
-    fs::write(directory.join("display.png"), bytes)
 }
 
 /// Left, top, right and bottom, in logical pixels.
@@ -97,6 +71,8 @@ enum Cover {
     Password,
     Document,
     Drawing,
+    /// A canvas that stopped drawing.
+    Ended,
 }
 
 /// The test program writes one of these after it presents.
@@ -113,8 +89,7 @@ pub(super) struct Frame {
     pub held: Option<usize>,
     /// Another number once the page has changed or has a message for the window about a field.
     pub version: u64,
-    /// Whether another process can read all of the window. If not, the window has written what it draws itself
-    /// into the file `picture` by the time that it is still.
+    /// False when the presenter supplies the crop under the native child windows.
     pub bitmap: bool,
     /// Physical pixels in a logical one.
     scale: (f32, f32),
@@ -125,6 +100,8 @@ pub(super) struct Frame {
     passwords: Vec<String>,
     covers: Vec<(Cover, Edges)>,
     page: Option<Page>,
+    #[serde(default)]
+    canvases: Vec<Drawn>,
     #[serde(skip)]
     pub since: usize,
 }
@@ -142,6 +119,141 @@ struct Page {
     changes: Vec<[u32; 3]>,
 }
 
+/// What a Rust canvas reported. The step and the reason are empty while it draws.
+#[derive(Clone, Deserialize)]
+struct Drawn {
+    name: String,
+    adapter: String,
+    step: String,
+    reason: String,
+}
+
+const STEPS: [&str; 6] = [
+    "module",
+    "adapter",
+    "device",
+    "fixture",
+    "first-frame",
+    "later-frame",
+];
+
+/// Every reason that a receipt can give. Anything else is `unknown`, so no text of the app passes.
+const REASONS: [(&str, &str); 18] = [
+    ("missing", "The test program has no verified surface.dll."),
+    ("load", "Windows could not load surface.dll."),
+    ("limit", "The window already had four canvases."),
+    (
+        "no-drawer",
+        "`surfaces` in app.json names no Rust type for it.",
+    ),
+    ("refused", "The app's drawing code returned an error."),
+    ("panic", "The app's drawing code panicked."),
+    (
+        "no-loader",
+        "Windows has no Vulkan loader (vulkan-1.dll). Install a graphics driver.",
+    ),
+    (
+        "no-driver",
+        "The Vulkan loader found no driver that works. Install a graphics driver or register a software driver.",
+    ),
+    (
+        IGNORED,
+        "The Vulkan loader found no driver. It ignores VK_DRIVER_FILES and VK_ICD_FILENAMES because this process is elevated. Register the driver's manifest under HKLM\\SOFTWARE\\Khronos\\Vulkan\\Drivers.",
+    ),
+    (
+        "unsuitable",
+        "No adapter has the Vulkan 1.1 features that a canvas needs.",
+    ),
+    ("not-opened", "The driver did not open a device."),
+    ("shaders", "The device did not accept the canvas's shaders."),
+    (
+        "denied",
+        "No fs.read grant in app.json covers the last file that it asked for.",
+    ),
+    (
+        "unavailable",
+        "The last file that it asked for did not open.",
+    ),
+    ("no-room", "The canvas has no room to draw."),
+    ("gpu-refused", "The driver refused a command."),
+    ("gpu-fault", "The driver reported a fault."),
+    ("gpu-timeout", "The driver did not finish in time."),
+];
+const IGNORED: &str = "driver-variables-ignored";
+
+impl Drawn {
+    /// `ignored` says that the loader ignores a variable which names a driver.
+    fn told(&self, ignored: bool) -> Canvas {
+        let code = match self.reason.as_str() {
+            "no-driver" if ignored => IGNORED,
+            code => code,
+        };
+        let failed = (!self.step.is_empty()).then(|| {
+            let step = STEPS.into_iter().find(|step| *step == self.step);
+            let (reason, words) = REASONS.into_iter().find(|row| row.0 == code).unwrap_or((
+                "unknown",
+                "The reason is unknown. Rebuild with matching Windows host source.",
+            ));
+            (step.unwrap_or("unknown"), reason, words.to_owned())
+        });
+        Canvas {
+            name: format!("{:.80}", self.name),
+            adapter: format!("{:.200}", self.adapter),
+            failed,
+        }
+    }
+}
+
+/// The canvases in the last frame that the window wrote, each once.
+pub(super) fn canvases(shown: &Path, ignored: bool) -> Vec<Canvas> {
+    let read = || fs::read(shown).map_err(|e| retry(&e) && shown.exists());
+    let mut bytes = read();
+    for _ in 0..50 {
+        if !matches!(bytes, Err(true)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        bytes = read();
+    }
+    let frame = bytes.ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let drawn = frame.map_or(Vec::new(), |frame: Frame| frame.canvases);
+    let mut told = Vec::new();
+    for canvas in drawn.iter().map(|canvas| canvas.told(ignored)) {
+        let reported = canvas.failed.is_some() || !canvas.adapter.is_empty();
+        if reported && !told.contains(&canvas) {
+            told.push(canvas);
+        }
+    }
+    told
+}
+
+/// Keep the last lines that the app printed as errors. False if it printed none.
+pub(super) fn keep_errors(from: &Path, to: &Path) -> io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    const LINES: usize = 20;
+    const BYTES: u64 = 64 * 1024;
+    let mut file = match fs::File::open(from) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let start = file.metadata()?.len().saturating_sub(BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(BYTES).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<_> = text.trim_end().lines().collect();
+    if lines.is_empty() {
+        return Ok(false);
+    }
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let last = &lines[lines.len().saturating_sub(LINES)..];
+    fs::write(to, last.join("\n") + "\n")?;
+    Ok(true)
+}
+
 #[derive(Clone, Deserialize)]
 pub(super) struct State {
     focus: String,
@@ -156,6 +268,15 @@ struct Refusal {
 }
 
 impl Frame {
+    pub fn check_client(&self, width: u32, height: u32, crop: Crop) -> Result<(), Problem> {
+        if self.page.as_ref().map(|p| p.physical) != Some([width, height]) {
+            return Err(Problem::Incomplete(
+                "The window changed size during the screenshot.".into(),
+            ));
+        }
+        crop_rows(width as usize * height as usize, width as usize, crop).map(drop)
+    }
+
     pub fn delivery(&self, seen: Option<&State>) -> Result<usize, Problem> {
         if let Some(count) = self.delivered {
             return Ok(count);
@@ -441,10 +562,10 @@ pub(super) struct Crop {
     pub size: (usize, usize),
 }
 
-pub(super) enum Region {
-    Ready(Crop),
+pub(super) struct Region {
+    pub crop: Crop,
     /// A canvas in the crop has yet to show what it draws.
-    Drawing,
+    pub drawing: bool,
 }
 
 /// Find `rect`, measured from the top left of the target, in the window's pixels.
@@ -492,52 +613,109 @@ pub(super) fn region(
     if covered(Cover::Document) {
         return unknown("Windows gives no picture of an `iframe` on the private desktop of a test. Keep it outside the screenshot region.");
     }
-    if covered(Cover::Drawing) {
-        return Ok(Region::Drawing);
+    if covered(Cover::Ended) {
+        return Err(missed(format!(
+            "A canvas in the screenshot region of {id:?} has stopped drawing."
+        )));
     }
     // A fixed size lets the crop be compared after the target has moved.
     let pixels = |n: i64, scale: f32| (n as f64 * f64::from(scale)).round() as usize;
     let (sx, sy) = frame.scale;
-    Ok(Region::Ready(Crop {
+    let crop = Crop {
         at: (pixels(x, sx), pixels(y, sy)),
         size: (
             pixels(width.into(), sx).max(1),
             pixels(height.into(), sy).max(1),
         ),
-    }))
+    };
+    Ok(Region {
+        crop,
+        drawing: covered(Cover::Drawing),
+    })
 }
 
-/// Put what a window drew itself, as it wrote it, into the rows of the window, except where a child window
-/// `covers` a pixel.
+/// Only child windows can cover the presenter's picture. For pixels that
+/// depend on PrintWindow, black outside a monitor is indistinguishable from ink.
 pub(super) fn under(
-    window: &mut [u32],
-    width: usize,
-    drawn: &[u8],
-    covers: impl Fn(usize, usize) -> bool,
-) -> Result<(), String> {
-    let (of, pixels) = drawn.split_at_checked(4).unwrap_or_default();
-    if of != (width as u32).to_le_bytes() || pixels.len() != window.len() * 4 {
-        return Err("The picture has another size than the window.".into());
+    window: &mut [u8],
+    crop: Crop,
+    drawn: Option<&[u8]>,
+    child: impl Fn(usize, usize) -> bool,
+    monitors: &[Edges],
+) -> Result<(), Problem> {
+    let ((left, top), (width, height)) = (crop.at, crop.size);
+    if drawn.is_none()
+        && monitors.iter().any(|&[l, t, r, b]| {
+            l <= left as i32
+                && t <= top as i32
+                && (left + width) as i32 <= r
+                && (top + height) as i32 <= b
+        })
+    {
+        return Ok(());
     }
-    for (at, (to, pixel)) in window.iter_mut().zip(pixels.chunks_exact(4)).enumerate() {
-        if !covers(at % width, at / width) {
-            *to = u32::from_be_bytes([0, pixel[0], pixel[1], pixel[2]]);
+    for (i, pixel) in window.chunks_exact_mut(3).enumerate() {
+        let (x, y) = (left + i % width, top + i / width);
+        if let Some(rgb) = drawn.filter(|_| !child(x, y)) {
+            pixel.copy_from_slice(&rgb[3 * i..3 * i + 3]);
+            continue;
+        }
+        let (x, y) = (x as i32, y as i32);
+        if !monitors
+            .iter()
+            .any(|&[l, t, r, b]| l <= x && x < r && t <= y && y < b)
+        {
+            return Err(Problem::Incomplete(format!(
+                "Client pixel ({x}, {y}) is outside every monitor. Move the screenshot region or the native field onto a physical display."
+            )));
         }
     }
     Ok(())
 }
 
-/// Cut `crop` out of the rows of a window as RGB bytes.
-pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+/// PrintWindow can succeed without writing a pixel outside a signed-in session.
+/// A real colour stays the same when we change the background of the copy.
+pub(super) fn printed(
+    mut read: impl FnMut(u32) -> Result<Vec<u8>, Problem>,
+) -> Result<Vec<u8>, Problem> {
+    let fill = [0x5a, 0xd3, 0x72];
+    let other = fill.map(|byte: u8| !byte);
+    let colour = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+    let rgb = read(colour(fill))?;
+    if rgb.chunks_exact(3).any(|p| p == fill)
+        && rgb
+            .chunks_exact(3)
+            .zip(read(colour(other))?.chunks_exact(3))
+            .any(|(a, b)| a == fill && b == other)
+    {
+        return Err(Problem::Incomplete(
+            "Windows left part of the screenshot unpainted. Run exact test windows in a signed-in Windows session.".into(),
+        ));
+    }
+    Ok(rgb)
+}
+
+pub(super) fn crop_rows(
+    len: usize,
+    width: usize,
+    crop: Crop,
+) -> Result<impl Iterator<Item = std::ops::Range<usize>>, Problem> {
     let ((x, y), (w, h)) = (crop.at, crop.size);
-    if width == 0 || x + w > width || (y + h) * width > window.len() {
+    if width == 0 || x + w > width || (y + h) * width > len {
         // At a fractional scale, a crop that ends at the edge can round to one more pixel.
         return Err(Problem::Failed(
             "The screenshot region crosses the edge of the window at this display scale. Leave a pixel of space there.".into(),
         ));
     }
-    let rows = window.chunks_exact(width).skip(y).take(h);
-    let pixels = rows.flat_map(|row| &row[x..x + w]);
+    Ok((y..y + h).map(move |row| {
+        let start = row * width + x;
+        start..start + w
+    }))
+}
+
+/// Cut `crop` out of the rows of a window as RGB bytes.
+pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+    let pixels = crop_rows(window.len(), width, crop)?.flat_map(|range| &window[range]);
     Ok(pixels
         .flat_map(|p| [16, 8, 0].map(|s| (p >> s) as u8))
         .collect())
@@ -548,9 +726,10 @@ pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, P
 pub(super) struct Hold(PathBuf);
 
 impl Hold {
-    pub fn new(dir: &Path, request: usize) -> io::Result<Self> {
+    pub fn new(dir: &Path, request: usize, crop: Crop) -> io::Result<Self> {
         let file = dir.join(format!("hold-{request}"));
-        fs::write(&file, [])?;
+        let ((x, y), (w, h)) = (crop.at, crop.size);
+        fs::write(&file, serde_json::to_vec(&[x, y, w, h])?)?;
         Ok(Self(file))
     }
 
@@ -597,7 +776,44 @@ pub(super) fn unchanged(
 mod tests {
     use super::*;
 
+    #[test]
+    fn stage_displays_keeps_the_private_desktop_name_and_replaces_stale_bounds() {
+        let source = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "screens.json",
+                "[[-720,0,1440,900],[-600,40],[[[0,0,720,900],1],[[-720,0,0,900],1.5]]]",
+            ),
+            ("0.png", "primary"),
+            ("1.png", "left"),
+        ];
+        for (name, bytes) in files {
+            fs::write(source.path().join(name), bytes).unwrap();
+        }
+        let desktop = ("EXACT_TEST_DESKTOP".into(), "ExactTest-private".into());
+        let mut vars = vec![
+            desktop.clone(),
+            ("exact_test_desktop_bounds".into(), "stale".into()),
+        ];
+        stage_displays(Some(source.path()), data.path(), &mut vars).unwrap();
+        let bounds = (
+            "EXACT_TEST_DESKTOP_BOUNDS".into(),
+            "[-720,0,1440,900]".into(),
+        );
+        assert_eq!(vars, [desktop.clone(), bounds]);
+        for (name, bytes) in files {
+            assert_eq!(fs::read(data.path().join(name)).unwrap(), bytes.as_bytes());
+        }
+        stage_displays(None, data.path(), &mut vars).unwrap();
+        assert_eq!(vars, [desktop]);
+    }
+
     fn frame(change: impl FnOnce(&mut serde_json::Value)) -> Frame {
+        serde_json::from_value(frame_json(change)).unwrap()
+    }
+
+    fn frame_json(change: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
         let mut frame = serde_json::json!({
             "window": 1, "delivered": 0, "hold": 2, "keyboard": 4, "held": null, "version": 3, "bitmap": true,
             "scale": [1.0, 1.0],
@@ -609,7 +825,7 @@ mod tests {
             "covers": [],
         });
         change(&mut frame);
-        serde_json::from_value(frame).unwrap()
+        frame
     }
 
     #[test]
@@ -662,44 +878,6 @@ mod tests {
     }
 
     #[test]
-    fn display_file_is_decoded_before_launch() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fixture.png");
-        fs::write(&path, [0; 24]).unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-        let display = dir.path().join("display.png");
-        assert!(!display.exists());
-        let mut bytes = Vec::new();
-        png::Encoder::new(&mut bytes, 2, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[17, 94])
-            .unwrap();
-        fs::write(&path, &bytes).unwrap();
-        prepare_display(&path, dir.path()).unwrap();
-        assert_eq!(fs::read(display).unwrap(), bytes);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_len(33 << 20)
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-    }
-
-    #[test]
-    fn display_fits_the_windows_picture_decoder() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wide.png");
-        png::Encoder::new(fs::File::create(&path).unwrap(), 8193, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[0; 8193])
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-    }
-
-    #[test]
     fn missing_words_after_resize() {
         let f = frame(|f| {
             f["targets"] = serde_json::json!([]);
@@ -709,6 +887,15 @@ mod tests {
                 "texts":[],"changes":[[900,700,96],[1000,750,120]]
             });
         });
+        let crop = Crop {
+            at: (999, 749),
+            size: (1, 1),
+        };
+        assert!(f.check_client(1000, 750, crop).is_ok());
+        assert!(matches!(
+            f.check_client(800, 600, crop),
+            Err(Problem::Incomplete(_))
+        ));
         let why = missing(&f, "words");
         for fact in [
             "The page has no element with this testId.",
@@ -893,8 +1080,8 @@ mod tests {
     /// The crop of a case, or `drawing`, or why there is none.
     fn read(frame: &Frame, rect: [u32; 4]) -> String {
         match region(frame, "meter", rect) {
-            Ok(Region::Ready(crop)) => format!("{:?} {:?}", crop.at, crop.size),
-            Ok(Region::Drawing) => "drawing".into(),
+            Ok(Region { drawing: true, .. }) => "drawing".into(),
+            Ok(Region { crop, .. }) => format!("{:?} {:?}", crop.at, crop.size),
             Err(Problem::Failed(why)) => format!("failed: {why}"),
             Err(Problem::Incomplete(why)) => format!("unknown: {why}"),
         }
@@ -933,6 +1120,7 @@ mod tests {
             |kind: &str, edges: Edges| frame(|f| f["covers"] = serde_json::json!([[kind, edges]]));
         let meter = [24, 40, 344, 88];
         assert_eq!(read(&cover("drawing", meter), CROP), "drawing");
+        assert!(read(&cover("ended", meter), CROP).contains("stopped drawing"));
         assert!(read(&cover("password", meter), CROP).starts_with("unknown: Keep password"));
         assert!(read(&cover("document", meter), CROP).contains("`iframe`"));
         // One that only touches the crop is not in it.
@@ -949,16 +1137,139 @@ mod tests {
     }
 
     #[test]
+    fn each_step_of_a_canvas_gives_its_own_reason_and_no_text_of_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let shown = dir.path().join("shown");
+        let told = |rows: serde_json::Value, ignored| {
+            let bytes = frame_json(|f| f["canvases"] = rows).to_string();
+            fs::write(&shown, bytes).unwrap();
+            canvases(&shown, ignored)
+        };
+        let one = |step: &str, reason: &str, ignored| {
+            let row =
+                serde_json::json!([{"name": "ink", "adapter": "", "step": step, "reason": reason}]);
+            let [canvas] = &told(row, ignored)[..] else {
+                panic!("one canvas");
+            };
+            canvas.failed.clone().unwrap()
+        };
+        let mut words = std::collections::BTreeSet::new();
+        for (step, reason) in [
+            ("module", "load"),
+            ("adapter", "no-driver"),
+            ("device", "not-opened"),
+            ("fixture", "unavailable"),
+            ("first-frame", "gpu-fault"),
+        ] {
+            let failed = one(step, reason, false);
+            assert_eq!((failed.0, failed.1), (step, reason));
+            assert!(words.insert(failed.2));
+        }
+        let ignored = one("adapter", "no-driver", true);
+        assert_eq!(ignored.1, IGNORED);
+        assert!(ignored.2.contains("VK_DRIVER_FILES") && ignored.2.contains("elevated"));
+        assert_eq!(one("adapter", "no-loader", true).1, "no-loader");
+
+        let path = r"cannot open C:\Users\me\notes.png";
+        let failed = one(path, path, false);
+        assert_eq!((failed.0, failed.1), ("unknown", "unknown"));
+        assert!(!format!("{failed:?}").contains("Users"));
+
+        // A canvas that came twice, and one that has yet to open.
+        let row = |adapter: &str| serde_json::json!({"name": "ink", "adapter": adapter, "step": "", "reason": ""});
+        let drew = told(serde_json::json!([row("GPU"), row("GPU"), row("")]), false);
+        assert_eq!(drew.len(), 1);
+        assert_eq!((drew[0].adapter.as_str(), &drew[0].failed), ("GPU", &None));
+        fs::write(&shown, frame_json(|_| ()).to_string()).unwrap();
+        assert!(canvases(&shown, false).is_empty());
+        assert!(canvases(&dir.path().join("none"), false).is_empty());
+    }
+
+    #[test]
+    fn the_last_twenty_lines_of_the_apps_errors_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (
+            dir.path().join("stderr"),
+            dir.path().join("kept/case-1.txt"),
+        );
+        assert!(!keep_errors(&from, &to).unwrap());
+        fs::write(&from, "\n").unwrap();
+        assert!(!keep_errors(&from, &to).unwrap() && !to.exists());
+        let lines: Vec<_> = (0..9000).map(|n| format!("line {n}")).collect();
+        fs::write(&from, lines.join("\n")).unwrap();
+        assert!(keep_errors(&from, &to).unwrap());
+        let kept = fs::read_to_string(&to).unwrap();
+        assert_eq!(kept.lines().collect::<Vec<_>>(), lines[8980..]);
+    }
+
+    #[test]
+    fn a_clipped_overlay_must_not_supply_black_pixels() {
+        // The client starts at desktop x = -720. Windows writes black on the left
+        // and the expected grey on the right, regardless of the destination fill.
+        let join = Crop {
+            at: (719, 218),
+            size: (2, 1),
+        };
+        let monitors = [[720, 0, 2640, 1080]];
+        let overlay = [113, 113, 113, 149, 149, 149];
+        let read = |child_x, drawn: Option<&[u8]>| {
+            printed(|_| {
+                let mut rgb = vec![0, 0, 0, 149, 149, 149];
+                under(&mut rgb, join, drawn, |x, _| x == child_x, &monitors)?;
+                Ok(rgb)
+            })
+        };
+        assert_eq!(read(720, Some(&overlay)).ok().unwrap(), overlay);
+        assert!(
+            matches!(read(719, Some(&overlay)), Err(Problem::Incomplete(why)) if why.contains("(719, 218)"))
+        );
+        assert!(matches!(read(720, None), Err(Problem::Incomplete(_))));
+    }
+
+    #[test]
     fn a_window_shows_its_child_windows_over_what_it_drew() {
-        let mut window = [7; 6];
-        let mut drawn = vec![3, 0, 0, 0];
-        drawn.extend((0..6).flat_map(|n| [0x10, 0x20, n, 255]));
-        assert!(under(&mut window, 2, &drawn, |_, _| false).is_err());
-        assert!(under(&mut window, 3, &[], |_, _| false).is_err());
-        assert_eq!(window, [7; 6]);
-        under(&mut window, 3, &drawn, |x, y| (x, y) == (2, 1)).unwrap();
-        let expected = [0x10_2000, 0x10_2001, 0x10_2002, 0x10_2003, 0x10_2004, 7];
-        assert_eq!(window, expected);
+        let crop = Crop {
+            at: (0, 0),
+            size: (3, 2),
+        };
+        let drawn: Vec<_> = (0..6).flat_map(|n| [0x10, 0x20, n]).collect();
+        let mut window = [7; 18];
+        let monitors = [[0, 0, 1, 2], [1, 0, 3, 2]];
+        under(
+            &mut window,
+            crop,
+            Some(&drawn),
+            |x, y| (x, y) == (2, 1),
+            &monitors,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(window[..15], drawn[..15]);
+        assert_eq!(window[15..], [7; 3]);
+        assert!(under(&mut window, crop, None, |_, _| false, &monitors).is_ok());
+        let gap = [[0, 0, 1, 2], [2, 0, 3, 2]];
+        assert!(matches!(
+            under(&mut window, crop, None, |_, _| false, &gap),
+            Err(Problem::Incomplete(_))
+        ));
+    }
+
+    #[test]
+    fn a_successful_print_must_write_every_pixel_in_the_crop() {
+        let read = |fill: u32, pixel| {
+            cut(
+                &[fill, 0, pixel],
+                3,
+                Crop {
+                    at: (1, 0),
+                    size: (2, 1),
+                },
+            )
+        };
+        let missing = printed(|fill| read(fill, fill));
+        assert!(matches!(missing, Err(Problem::Incomplete(why)) if why.contains("signed-in")));
+        let painted = printed(|fill| read(fill, 0x5ad372)).ok().unwrap();
+        assert_eq!(painted, [0, 0, 0, 0x5a, 0xd3, 0x72]);
     }
 
     #[test]
@@ -977,11 +1288,15 @@ mod tests {
     #[test]
     fn a_released_request_lets_the_window_go_on_while_the_next_one_holds() {
         let dir = tempfile::tempdir().unwrap();
-        let first = Hold::new(dir.path(), 1).unwrap();
+        let crop = Crop {
+            at: (719, 218),
+            size: (2, 1),
+        };
+        let first = Hold::new(dir.path(), 1, crop).unwrap();
         let file = first.0.clone();
-        assert!(file.exists());
+        assert_eq!(fs::read(&file).unwrap(), b"[719,218,2,1]");
         first.release().unwrap();
-        let next = Hold::new(dir.path(), 2).unwrap();
+        let next = Hold::new(dir.path(), 2, crop).unwrap();
         assert!(!file.exists() && next.0.exists());
     }
 

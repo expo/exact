@@ -3,7 +3,7 @@ use super::*;
 use crate::test_driver::{expect, TestResult};
 use contract_syntax::{Step, TapForm};
 use std::collections::BTreeMap;
-use test_files::Case;
+use test_files::{shown, Case};
 use web_test::{Problem, Unpublished};
 
 /// A crop in the window's own pixels, of which a logical pixel can have several.
@@ -25,6 +25,45 @@ pub enum WindowsInput<'a> {
     Drag(&'a Step),
 }
 
+/// A Rust canvas that the case showed. The codes and the words of a failure come from a fixed list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Canvas {
+    pub name: String,
+    pub adapter: String,
+    /// The step, the reason and the reason in words.
+    pub failed: Option<(&'static str, &'static str, String)>,
+}
+
+impl Canvas {
+    fn row(&self) -> Value {
+        let mut row = json!({"name": self.name});
+        if !self.adapter.is_empty() {
+            row["adapter"] = json!(self.adapter);
+        }
+        if let Some((step, reason, words)) = &self.failed {
+            row["failed"] = json!({"step": step, "reason": reason, "message": words});
+        }
+        row
+    }
+
+    fn note(&self) -> Option<String> {
+        let (step, _, words) = self.failed.as_ref()?;
+        let step = step.replace('-', " ");
+        let mut note = format!(" Canvas {:?} failed at the {step} step. {words}", self.name);
+        if !self.adapter.is_empty() {
+            note.push_str(&format!(" The adapter was {:?}.", self.adapter));
+        }
+        Some(note)
+    }
+}
+
+#[derive(Default)]
+pub struct Ended {
+    pub canvases: Vec<Canvas>,
+    /// Whether the app printed errors, which are now in the file that `end` got.
+    pub stderr: bool,
+}
+
 pub trait WindowsTestHost {
     fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem>;
     fn expect(
@@ -34,6 +73,9 @@ pub trait WindowsTestHost {
     ) -> Result<(), Problem>;
     /// `rect` has the left, top, width and height in logical pixels of the element.
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem>;
+    /// What the window leaves behind after the last step. `errors` is the file for the app's last
+    /// errors if the case did not pass.
+    fn end(&mut self, errors: Option<&Path>) -> Ended;
 }
 
 pub type Start = Box<dyn Fn(Option<(&str, &Path)>) -> Result<Box<dyn WindowsTestHost>, String>>;
@@ -44,7 +86,7 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
-    Display(&'a str, String),
+    Display(&'a str, &'a str),
     Input(&'a str, WindowsInput<'a>),
     Check(&'a str, &'a Step),
     Screenshot(&'a str, [u32; 4], &'a str, Option<(u8, u16)>),
@@ -155,16 +197,10 @@ fn admit(
     test.steps.iter().enumerate().map(|(index, step)| {
         match step {
             Step::AnswerCall { source, body, span } => {
-                #[derive(serde::Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Display {
-                    image: String,
-                }
                 if index != 0 {
                     return Err((*span, format!("Put the answer for {source:?} first so captureScreens can run at startup.")));
                 }
-                let display: Display = serde_json::from_str(body).map_err(|_| (*span, format!(r#"Windows tests can answer only captureScreens. Give {source:?} a PNG beside the test, for example `with {{"image":"display.png"}}`."#)))?;
-                Ok(Action::Display(source, display.image))
+                Ok(Action::Display(source, body))
             }
             _ => action(step),
         }
@@ -268,6 +304,7 @@ fn action(step: &Step) -> Result<Action<'_>, (contract_syntax::Span, String)> {
 
 pub(super) fn run(
     publish: Publish,
+    cwd: &Path,
     app: &Path,
     cases: &[Case<'_>],
     findings: &mut Vec<Diagnostic>,
@@ -277,7 +314,7 @@ pub(super) fn run(
         .iter()
         .map(|_| (TestResult::default(), Vec::new()))
         .collect();
-    for (case, (result, inputs)) in cases.iter().zip(&mut rows) {
+    for (at, (case, (result, inputs))) in cases.iter().zip(&mut rows).enumerate() {
         let test = case.test;
         let steps = match admit(test) {
             Ok(steps) => steps,
@@ -286,20 +323,20 @@ pub(super) fn run(
                 continue;
             }
         };
-        let display = if let Some(Action::Display(source, image)) = steps.first() {
-            let Some(path) = case
-                .root
-                .canonicalize()
-                .ok()
-                .and_then(|root| crate::test_driver::fixture(&root, image))
-            else {
-                result.unknown = Some((
-                    test.steps[0].span(),
-                    format!("Put {image:?} beside the test file."),
-                ));
-                continue;
-            };
-            Some((*source, path))
+        let display = if let Some(Action::Display(source, body)) = steps.first() {
+            let staged = tempfile::tempdir()
+                .map_err(|e| e.to_string())
+                .and_then(|dir| {
+                    crate::test_driver::screens::prepare(case.root, body, Some(dir.path()))?;
+                    Ok((*source, dir))
+                });
+            match staged {
+                Ok(pair) => Some(pair),
+                Err(why) => {
+                    result.unknown = Some((test.steps[0].span(), why));
+                    continue;
+                }
+            }
         } else {
             None
         };
@@ -308,9 +345,8 @@ pub(super) fn run(
         let mut window = match published
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|(start, _)| {
-                start(display.as_ref().map(|(name, path)| (*name, path.as_path())))
-            }) {
+            .and_then(|(start, _)| start(display.as_ref().map(|(name, path)| (*name, path.path()))))
+        {
             Ok(window) => window,
             Err(why) => {
                 result.unknown = Some((test.span, why));
@@ -328,48 +364,179 @@ pub(super) fn run(
                 }
             }
         }
+        let passed = result.failures.is_empty() && result.unknown.is_none();
+        let errors = errors_file(cwd, app, at + 1);
+        let ended = window.end((!passed).then_some(&errors));
+        tell(result, ended, shown(cwd, &errors));
     }
     rows
+}
+
+/// The app's folder holds the file. For a component that runs by itself it is the current folder,
+/// and the file has the component's name.
+fn errors_file(cwd: &Path, app: &Path, case: usize) -> PathBuf {
+    let (home, component) = if app.is_file() {
+        let name = shown(cwd, app).with_extension("").display().to_string();
+        (cwd, name.replace(['/', '\\', ':'], "-") + "-")
+    } else {
+        (app, String::new())
+    };
+    home.join(format!(
+        "target/exact-windows/tests/{component}case-{case}.stderr.txt"
+    ))
+}
+
+/// Add what the window says to the case's row, and why a canvas failed to each line of a failure.
+fn tell(result: &mut TestResult, ended: Ended, errors: &Path) {
+    let stderr = ended.stderr.then(|| errors.display().to_string());
+    let whys = result.failures.iter_mut().chain(&mut result.unknown);
+    let canvases: String = ended.canvases.iter().filter_map(Canvas::note).collect();
+    for (at, (_, why)) in whys.enumerate() {
+        why.push_str(&canvases);
+        if let Some(file) = stderr.as_ref().filter(|_| at == 0) {
+            why.push_str(&format!(" The app's last errors are in {file}."));
+        }
+    }
+    result.canvases = ended.canvases.iter().map(Canvas::row).collect();
+    result.stderr = stderr;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The two pixels on either side of the join in a window at 100%.
+    struct Join {
+        pixels: [u8; 2],
+        edited: bool,
+    }
+
+    impl WindowsTestHost for Join {
+        fn end(&mut self, _: Option<&Path>) -> Ended {
+            Ended::default()
+        }
+
+        fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
+            match (id, input) {
+                (
+                    "stage",
+                    WindowsInput::Drag(Step::Drag {
+                        from: Some((x, y)),
+                        dx,
+                        mouse: true,
+                        ..
+                    }),
+                ) => {
+                    assert!(*x < 720. && x + dx >= 720. && *y == 40.);
+                    self.edited = true;
+                }
+                ("Undo", WindowsInput::Tap) => self.edited = false,
+                _ => panic!("unexpected input"),
+            }
+            Ok(())
+        }
+
+        fn expect(
+            &mut self,
+            _: &str,
+            _: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
+            unreachable!()
+        }
+
+        fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem> {
+            assert_eq!(id, "stage");
+            assert_eq!(rect, [719, 40, 2, 1]);
+            let pixels = if self.edited { [0, 0] } else { self.pixels };
+            Ok(Shot {
+                width: 2,
+                rgb: pixels.into_iter().flat_map(|gray| [gray; 3]).collect(),
+            })
+        }
+    }
+
     #[test]
     fn screen_answer_precedes_launch() {
         let file = contract_syntax::parse(
             r#"test "overlay" on windows:
-  answer call "captureScreens" with {"image":"display.png"}
-  tap "stage" drag 360 220 from 40 40 mouse
+  answer call "captureScreens" with {"displays":[{"image":"left.png","left":-720,"top":0,"scale":1.5,"primary":false},{"image":"display.png","left":0,"top":0,"scale":1,"primary":true}],"pointerX":-600,"pointerY":40}
+  remember screenshot "stage" at 719 40 size 2 1 as before
+  tap "stage" drag 800 0 from 120 40 mouse
+  expect screenshot "stage" at 719 40 size 2 1 matches before
+  tap "Undo"
+  expect screenshot "stage" at 719 40 size 2 1 matches before
 "#,
         )
         .unwrap();
         let mut test = file.tests.into_iter().next().unwrap();
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("display.png"), b"fixture").unwrap();
-        let case = Case {
+        for (name, gray) in [("display.png", 94), ("left.png", 17)] {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            png::Encoder::new(file, 720, 900)
+                .write_header()
+                .unwrap()
+                .write_image_data(&vec![gray; 720 * 900])
+                .unwrap();
+        }
+        let mut alias = test.clone();
+        if let Step::AnswerCall { source, .. } = &mut alias.steps[0] {
+            *source = "snap".into();
+        }
+        let cases = [&test, &alias].map(|test| Case {
             root: dir.path(),
             source: "",
-            test: &test,
-        };
+            test,
+        });
         let rows = run(
             |_, _| {
                 Ok(Box::new(|path| {
-                    assert_eq!(std::fs::read(path.unwrap().1).unwrap(), b"fixture");
-                    Ok(Box::new(Meter(0)))
+                    let (name, dir) = path.unwrap();
+                    assert!(matches!(name, "captureScreens" | "snap"));
+                    let manifest: Value =
+                        serde_json::from_slice(&std::fs::read(dir.join("screens.json")).unwrap())
+                            .unwrap();
+                    assert_eq!(
+                        manifest,
+                        json!([
+                            [-720, 0, 1440, 900],
+                            [-600., 40.],
+                            [[[0, 0, 720, 900], 1.], [[-720, 0, 0, 900], 1.5]]
+                        ])
+                    );
+                    let pixel = |i, x: usize| {
+                        let bytes = std::fs::read(dir.join(format!("{i}.png"))).unwrap();
+                        let mut png = png::Decoder::new(std::io::Cursor::new(bytes))
+                            .read_info()
+                            .unwrap();
+                        let mut pixels = vec![0; 720 * 900];
+                        png.next_frame(&mut pixels).unwrap();
+                        pixels[40 * 720 + x]
+                    };
+                    let pixels = [pixel(1, 719), pixel(0, 0)];
+                    assert_eq!(pixels, [17, 94]);
+                    Ok(Box::new(Join {
+                        pixels,
+                        edited: false,
+                    }))
                 }))
             },
             dir.path(),
-            &[case],
+            dir.path(),
+            &cases,
             &mut Vec::new(),
         );
-        assert_eq!(rows[0].0.unknown, None);
-        assert_eq!(rows[0].1, ["drag stage"]);
-        if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
-            *source = "snap".into();
+        assert_eq!(rows.len(), cases.len());
+        for (result, inputs) in rows {
+            assert_eq!(result.unknown, None);
+            assert_eq!(inputs, ["drag stage", "tap Undo"]);
+            let failures = result.failures;
+            assert_eq!(failures.len(), 1, "{failures:?}");
+            assert_eq!(failures[0].0.line, 5);
+            assert!(
+                failures[0].1.contains("2 of 2 pixels differ"),
+                "{failures:?}"
+            );
         }
-        assert!(admit(&test).is_ok());
         test.steps.reverse();
         assert!(admit(&test).is_err());
     }
@@ -503,6 +670,7 @@ test "bad key":
         let rows = run(
             |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
             root,
+            root,
             &cases,
             &mut vec![],
         );
@@ -513,6 +681,10 @@ test "bad key":
     struct Window;
 
     impl WindowsTestHost for Window {
+        fn end(&mut self, _: Option<&Path>) -> Ended {
+            Ended::default()
+        }
+
         fn input(&mut self, _: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
             Err(Problem::Failed("missed".into()))
         }
@@ -530,10 +702,128 @@ test "bad key":
         }
     }
 
+    /// Every step finds nothing, since the page left the canvas when it failed.
+    struct Failing(Vec<Canvas>);
+
+    impl WindowsTestHost for Failing {
+        fn input(&mut self, _: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
+            Ok(())
+        }
+
+        fn expect(
+            &mut self,
+            id: &str,
+            _: &dyn Fn(&str, bool, bool) -> Option<String>,
+        ) -> Result<(), Problem> {
+            match id {
+                "fine" => Ok(()),
+                _ => Err(Problem::Failed("No painted element.".into())),
+            }
+        }
+
+        fn screenshot(&mut self, _: &str, _: [u32; 4]) -> Result<Shot, Problem> {
+            Err(Problem::Failed("No painted element.".into()))
+        }
+
+        fn end(&mut self, errors: Option<&Path>) -> Ended {
+            Ended {
+                canvases: std::mem::take(&mut self.0),
+                stderr: errors.is_some(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_canvas_explains_the_screenshot_and_the_check_that_miss_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(
+            "app.contract",
+            "component App\n  view\n    text \"Hello\"\n",
+        );
+        let ran = |steps: &str, publish: Publish| {
+            write(
+                "app.test.contract",
+                &format!("test \"ink\" on windows:\n{steps}"),
+            );
+            let request = Request {
+                verb: "test",
+                host: Some("windows"),
+                target: None,
+                more: vec![],
+                flags: Default::default(),
+                args: [("target", None)].into(),
+                argv: vec![],
+                cwd: dir.path().into(),
+            };
+            windows_test(&request, publish)
+        };
+        let failed: Publish = |_, _| {
+            let why = "The driver did not open a device.".to_string();
+            let ink = Canvas {
+                name: "ink".into(),
+                adapter: "SwiftShader".into(),
+                failed: Some(("device", "not-opened", why)),
+            };
+            Ok(Box::new(move |_| Ok(Box::new(Failing(vec![ink.clone()])))))
+        };
+        for step in [
+            "  expect text \"ink\" == \"Ink\"\n",
+            "  remember screenshot \"ink\" at 0 0 size 8 8 as before\n",
+        ] {
+            let out = ran(step, failed);
+            let said = "No painted element. Canvas \"ink\" failed at the device step. The driver did not open a device. The adapter was \"SwiftShader\". The app's last errors are in target/exact-windows/tests/case-1.stderr.txt.";
+            assert!(out.findings[0].message.contains(said), "{:?}", out.findings);
+            let row = &out.result["tests"][0];
+            assert_eq!(row["canvases"][0]["failed"]["step"], "device");
+            assert_eq!(
+                row["stderr"],
+                "target/exact-windows/tests/case-1.stderr.txt"
+            );
+            assert!(!out.text.contains("Canvas adapter"));
+        }
+
+        let fine = "  expect text \"fine\" == \"Fine\"\n";
+        let drew = ran(fine, |_, _| {
+            let canvas = |name: &str| Canvas {
+                name: name.into(),
+                adapter: "SwiftShader".into(),
+                failed: None,
+            };
+            let both = vec![canvas("ink"), canvas("grid")];
+            Ok(Box::new(move |_| Ok(Box::new(Failing(both.clone())))))
+        });
+        assert_eq!(drew.text, "1 tests, 0 failed\nCanvas adapter: SwiftShader");
+        let row = json!({"name": "ink", "adapter": "SwiftShader"});
+        assert_eq!(drew.result["tests"][0]["canvases"][0], row);
+
+        // Two components that run by themselves from one folder keep their errors apart.
+        write("Card.contract", "");
+        let card = errors_file(dir.path(), &dir.path().join("Card.contract"), 2);
+        let card = shown(dir.path(), &card);
+        assert_eq!(
+            card,
+            Path::new("target/exact-windows/tests/Card-case-2.stderr.txt")
+        );
+
+        // An app without a canvas has the same receipt as before.
+        let plain = ran(fine, |_, _| Ok(Box::new(|_| Ok(Box::new(Failing(vec![]))))));
+        assert_eq!(plain.text, "1 tests, 0 failed");
+        let row = json!({
+            "file": "app.test.contract", "name": "ink", "failures": [], "injected": [],
+            "carrier_asks": 0, "inputs": [], "checkpoint": null,
+        });
+        assert_eq!(plain.result["tests"][0], row);
+    }
+
     /// A meter at 150% whose bar ends at the left of the crop until a tap on `high`.
     struct Meter(u8);
 
     impl WindowsTestHost for Meter {
+        fn end(&mut self, _: Option<&Path>) -> Ended {
+            Ended::default()
+        }
+
         fn input(&mut self, id: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
             self.0 = if id == "high" { 90 } else { self.0 };
             Ok(())
@@ -578,6 +868,7 @@ test "moved":
             .collect();
         let rows = run(
             |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
+            root,
             root,
             &cases,
             &mut vec![],
@@ -632,6 +923,10 @@ test "moved":
     }
 
     impl WindowsTestHost for Lettering {
+        fn end(&mut self, _: Option<&Path>) -> Ended {
+            Ended::default()
+        }
+
         fn input(&mut self, _: &str, _: WindowsInput<'_>) -> Result<(), Problem> {
             self.drawn = true;
             Ok(())
@@ -735,6 +1030,7 @@ test "secret":
         let rows = run(
             |_, _| Ok(Box::new(|_| Ok(Box::new(Window)))),
             root,
+            root,
             &cases,
             &mut vec![],
         );
@@ -768,6 +1064,7 @@ test "secret":
         let root = Path::new(".");
         let rows = run(
             |_, _| Err(Unpublished::Refused(vec![])),
+            root,
             root,
             &[Case { root, source, test }],
             &mut vec![],

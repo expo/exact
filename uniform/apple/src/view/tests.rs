@@ -56,10 +56,10 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
     };
     let system = System {
         #[cfg(exact_platform_paint)]
-        named: Some(Box::new(HashMap::from([
-            ((1, true), [0xabcdefff; 2]),
-            ((1, false), [0xfedcbaff; 2]),
-        ]))),
+        named: Some(Box::new(Named {
+            pairs: HashMap::from([((1, true), [0xabcdefff; 2]), ((1, false), [0xfedcbaff; 2])]),
+            ..Default::default()
+        })),
         ..Default::default()
     };
     #[cfg(exact_platform_paint)]
@@ -173,6 +173,59 @@ fn a_page_that_rests_lends_its_pictures_to_the_system() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert!(view.gpu.lent.is_empty());
+}
+
+#[test]
+fn the_picture_before_stays_while_another_comes_over_it() {
+    use exact_scene::{ImageSource, Item, Kind, Node, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    let node = Node {
+        node: 1,
+        generation: 1,
+        kind: Kind::Image as u32,
+        width: 20.,
+        height: 20.,
+        ..Default::default()
+    };
+    let children = vec![];
+    scene.items.push(Item { node, children });
+    let source = ImageSource {
+        node: 1,
+        ..Default::default()
+    };
+    ImageSource::of_mut(&mut scene.sides).insert(1, (source, "photo".into()));
+    let mut view = View::open(CALayer::new()).unwrap();
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    view.apply(&scene).unwrap();
+    let rests = |view: &mut View| {
+        let side = Size {
+            width: 20,
+            height: 20,
+        };
+        view.refresh(PAGE, side, 1., Scheme::Light, None, &crate::display::srgb());
+        view.draw();
+        while view.tidy() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        view.pictures.size(&before(1)).is_some()
+    };
+    view.picture("photo", white(20));
+    assert!(!rests(&mut view));
+    view.arrives(1, 60.);
+    view.picture("photo", white(20));
+    assert!(rests(&mut view));
+    view.arrives(1, 0.);
+    assert!(!rests(&mut view));
+
+    // What the scene no longer names goes, and what comes last stays a while.
+    let side = (SPARE as f64 / 2.).sqrt() as usize;
+    for name in ["1", "2", "3"] {
+        view.picture(name, white(side));
+    }
+    let mut gone = vec![];
+    view.forget(|source| gone.push(source.to_string()));
+    assert_eq!(gone, ["1"]);
 }
 
 #[test]
@@ -469,4 +522,105 @@ fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
         own.map(|drawing| drawing.unread).collect::<Vec<_>>()
     };
     assert_eq!([shown(PAGE), shown(2)], [vec![Some(APART)], vec![None]]);
+}
+
+#[test]
+fn a_view_casts_the_shadow_of_what_scrolls_in_it() {
+    use exact_scene::{
+        Acknowledgement, BoxShadow, Item, Node, Paint, Producer, Side, Tables,
+        shadow::{ShadowLayer, encode_base64_wire},
+    };
+    const SIDE: u32 = 20;
+    let layer = ShadowLayer {
+        offset_y: 6.,
+        blur: 4.,
+        drop: true,
+        light_rgba: 0x0000_0080,
+        dark_rgba: 0xffff_ffff,
+        ..Default::default()
+    };
+    let wire = encode_base64_wire(&[layer]).unwrap();
+    // Box 2 has a shadow and a scroller, and so has box 4, whose scroller has a ground of its own.
+    let scene = |casts: bool| {
+        let mut scene = Tables::default();
+        scene.roots.push(1);
+        for (node, children) in [
+            (1, vec![2, 4]),
+            (2, vec![3]),
+            (3, vec![]),
+            (4, vec![5]),
+            (5, vec![]),
+        ] {
+            let node = Node {
+                node,
+                generation: 1,
+                width: SIDE as f32,
+                height: SIDE as f32,
+                flags: if matches!(node, 3 | 5) {
+                    flag::SCROLLS
+                } else {
+                    0
+                },
+                ..Default::default()
+            };
+            scene.items.push(Item { node, children });
+        }
+        for node in [3, 5] {
+            let row = ClipRect {
+                node,
+                ..Default::default()
+            };
+            ClipRect::of_mut(&mut scene.sides).insert(node.into(), (row, Default::default()));
+        }
+        for node in [2, 4].into_iter().filter(|_| casts) {
+            let row = BoxShadow {
+                node,
+                ..Default::default()
+            };
+            BoxShadow::of_mut(&mut scene.sides).insert(node.into(), (row, wire.clone()));
+        }
+        let ground = Paint {
+            node: 5,
+            background_light: 0xffff_ffff,
+            background_dark: 0xffff_ffff,
+            ..Default::default()
+        };
+        Paint::of_mut(&mut scene.sides).insert(5, (ground, String::new()));
+        scene
+    };
+    let mut view = View::open(CALayer::new()).unwrap();
+    let mut from = Producer::new(1, 1).unwrap();
+    view.apply(&from.next(scene(true)).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(view.apart(), [2]);
+    let whole = CALayer::new();
+    view.part(2, Some([CALayer::new(), whole.clone()]), true);
+    let size = Size {
+        width: SIDE,
+        height: SIDE,
+    };
+    let space = crate::display::srgb();
+    let shown = |view: &mut View, scheme| {
+        view.refresh(2, size, 1., scheme, None, &space);
+        let (read, _) = view.surfaces[&2].read.as_ref().unwrap();
+        assert!(read.display.iter().all(|drawing| drawing.faded.is_none()));
+        whole.shadowOpacity()
+    };
+    assert_eq!(shown(&mut view, Scheme::Light), 128. / 255.);
+    assert_eq!(
+        (whole.shadowOffset().height, whole.shadowRadius()),
+        (6., 4.)
+    );
+    assert_eq!(shown(&mut view, Scheme::Dark), 1.);
+    let seen = Acknowledgement {
+        session: 1,
+        generation: 1,
+        revision: 1,
+    };
+    from.acknowledge(&seen).unwrap();
+    view.apply(&from.next(scene(false)).unwrap().unwrap())
+        .unwrap();
+    assert!(view.apart().is_empty());
+    view.part(2, None, false);
+    assert_eq!(whole.shadowOpacity(), 0.);
 }

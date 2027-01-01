@@ -24,7 +24,9 @@ mod text_ranges;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
-pub use calls::{optional_choice, resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_SOME};
+pub use calls::{
+    optional_choice, resolve_stdlib, BUILTIN_FLAT, BUILTIN_MAP, BUILTIN_REPLACE_ALL, BUILTIN_SOME,
+};
 mod checks;
 pub use checks::{can_unify, offset_param, style_value, surface_color};
 mod closed;
@@ -54,6 +56,7 @@ mod list_maximum;
 mod lists;
 mod literals;
 mod match_arms;
+pub use match_arms::each_arm as each_match_arm;
 mod media;
 mod mutations;
 pub mod native_view;
@@ -91,7 +94,7 @@ pub use payload::{
 };
 pub use selection::{
     alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
-    OPTIONAL_EVENT_FIELDS,
+    takes_image_load_size, OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
@@ -99,6 +102,7 @@ pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
 mod uses;
+mod visits;
 mod vnext;
 pub use vnext::{visit_commands, visit_scoped};
 
@@ -1036,8 +1040,10 @@ pub fn check_all_expanded(
     check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
-/// [`check_all`] for a compile. Places that draw the same fill can share its nodes, which
-/// lowering expands again where it needs each place ([`contract_syntax::Expanded::repeats`]).
+/// [`check_all`] for a compile. Places that draw the same fill can share its nodes, and so can
+/// equal calls, which lowering expands again where it needs each place
+/// ([`contract_syntax::Expanded::repeats`]). A finding on the result that
+/// [stands for others](contract_syntax::inline::Shared::stands_in) needs another check.
 /// Also returns the typed [`HoleInfo`] map collected directly by the hole pass so callers
 /// (`contract check`, `exact check`) never re-parse diagnostic prose.
 pub fn check_all_with_holes(
@@ -1127,6 +1133,31 @@ fn check_with_sites(
         ..ComponentTypes::default()
     });
     let mut sink = Sink::default();
+    for (index, component) in file.components.iter().enumerate() {
+        for slot in &component.states {
+            if index != 0 && slot.name.starts_with("@collect:") {
+                sink.push(TypeError::new(
+                    "syntax-expected-section",
+                    "Move `collect:` to the root component.".into(),
+                    slot.span,
+                ));
+            }
+            if let Some(name) = slot.name.strip_prefix("@report:") {
+                if index == 0
+                    || !root
+                        .states
+                        .iter()
+                        .any(|s| s.name.strip_prefix("@collect:") == Some(name))
+                {
+                    sink.push(TypeError::new(
+                        "syntax-expected-section",
+                        format!("Declare `{name}: bool = any` under `collect:` in the root and report `{name}` from a descendant."),
+                        slot.span,
+                    ));
+                }
+            }
+        }
+    }
     for refusal in std::mem::take(&mut types.shapes.refused) {
         sink.push(refusal);
     }
@@ -1193,6 +1224,9 @@ fn check_with_sites(
     } else {
         contract_syntax::inline::expand_checked_for_verification(&called)
     };
+    if file.excess().is_some() {
+        return (Err(Vec::new()), sink.holes);
+    }
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
@@ -1226,6 +1260,16 @@ fn check_with_sites(
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
+    let shared = expanded.shared_calls();
+    if (sink.errors.iter()).any(|e| shared.stands_in(e.span, &e.message)) {
+        let mut apart = file.clone();
+        apart.names.vnext_mut().expand_all_calls = true;
+        let kind = (capture_sites, capture_callers, copies);
+        let strings = types.shapes.strings.clone();
+        if let (Err(errors), holes) = check_with_sites(&apart, kind, style_attr, strings) {
+            return (Err(errors), holes);
+        }
+    }
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_fields(&mut types.shapes);

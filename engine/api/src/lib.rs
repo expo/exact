@@ -230,9 +230,11 @@ pub enum Event {
     Enter {
         node: Node,
     },
-    /// An authored context gesture on the current test surface.
+    /// An authored request for a context menu on the current test surface.
     ContextMenu {
         node: Node,
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        at: MenuAt,
     },
     /// A resting keyboard measurement in an authored test, or release the override.
     KeyboardHeight {
@@ -280,6 +282,7 @@ pub enum Event {
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
         node: Node,
+        to: RevealTo,
     },
     /// Move a scroller's content along both axes, as a finger in an authored test does.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -294,6 +297,12 @@ pub enum Event {
     /// An event that an authored test sends as a native view.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     View(ViewEvent),
+    /// A declared tool, with the action's arguments encoded as a plan list.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Tool {
+        name: String,
+        arguments: Vec<u8>,
+    },
     /// An event of a package that the root component hears, as an authored test sends it.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Module {

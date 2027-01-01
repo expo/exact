@@ -17,6 +17,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 pub(crate) mod authored_scroll;
+mod context;
+pub use context::MenuMiss;
 mod edits;
 mod focus;
 mod headers;
@@ -875,15 +877,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn dev_aim_input(&self, event: &Event) -> Option<(Detail, Vec<(String, String)>)> {
         self.inspect.dev.as_ref()?;
         let session = self.session.as_ref()?;
-        if let Event::Module { event, .. } = event {
-            let action = self.module_handler(event);
+        let root_action = |action: Option<exact_plan::ActionsId>| {
             let detail = Detail {
                 handler: action.map(|a| self.plan.str(self.plan.action(a).name).to_string()),
                 ..Detail::default()
             };
-            return Some((detail, self.snapshot_slots(session)));
-        }
+            Some((detail, self.snapshot_slots(session)))
+        };
         let (node, kind) = match event {
+            Event::Module { event, .. } => return root_action(self.module_handler(event)),
+            Event::Tool { name, .. } => {
+                return root_action(self.tool(name).map(|tool| tool.action))
+            }
             #[cfg(exact_native)]
             Event::Native { target, kind, .. } => (target.node, crate::input::native_kind(*kind)?),
             Event::KeyboardHeight { points }
@@ -903,7 +908,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
             Event::Key { node, .. } => (*node, EventKind::Key),
             Event::Enter { node } => (*node, EventKind::Submit),
-            Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
+            Event::ContextMenu { node, .. } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
             Event::Pick {
@@ -915,7 +920,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
-            Event::Reveal { node } | Event::Pan { node, .. } => (*node, EventKind::Scroll),
+            Event::Reveal { node, .. } | Event::Pan { node, .. } => (*node, EventKind::Scroll),
             Event::Touch(touch) => (touch.node, touch::pointer_kind(touch.phase)),
             Event::View(sent) => (sent.node, EventKind::Message),
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
@@ -947,9 +952,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::View(sent) => Some(sent.event.as_str()),
             _ => None,
         };
+        let heard = match event {
+            Event::ContextMenu { at, .. } => self.menu_owners(self.menu_hit(id, *at)).0,
+            _ => Some(id),
+        };
         let handler = match sent {
             Some(event) => self.view_handler(id, event),
-            None => session.handler(id, kind),
+            None => heard.and_then(|id| session.handler(id, kind)),
         }
         .map(|action| self.plan.str(self.plan.action(action).name).to_string());
         Some((

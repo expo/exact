@@ -19,6 +19,18 @@ enum MemberKey {
 }
 
 impl MemberKey {
+    fn value(&self) -> Value {
+        match self {
+            Self::Number(bits) => Value::Number(f64::from_bits(*bits)),
+            Self::Bool(b) => Value::Bool(*b),
+            Self::Short(len, bytes) => {
+                let text = core::str::from_utf8(&bytes[..*len as usize]).expect("a text key");
+                Value::str(text)
+            }
+            Self::Long(text) => Value::from(text.clone()),
+        }
+    }
+
     fn from_value(keyed: Value, pc: usize) -> Result<Self, Trap> {
         match keyed {
             Value::Number(n) if n.is_finite() => {
@@ -135,6 +147,23 @@ impl Member {
 }
 
 impl ResourceRows<'_> {
+    /// Resolve the captured key before the action's edits reorder or remove rows.
+    /// A member removed in this turn cannot give its ID to a new row until the next turn.
+    pub fn refresh_member(&self, resource: usize, key: Value, pc: usize) -> Result<Demand, Trap> {
+        let key = MemberKey::from_value(key, pc)?;
+        let family = self
+            .rows
+            .get(resource)
+            .and_then(Resource::family)
+            .ok_or(Trap::Malformed { pc })?;
+        Ok(family
+            .live
+            .keys
+            .get(&key)
+            .copied()
+            .map_or(Demand::Observe, Demand::Member))
+    }
+
     /// Route resources use the numeric visit ID as their member key.
     pub fn visit_lookup(&self, resource: usize, visit: u64) -> Option<VisitLookup> {
         let row = self.rows.get(resource)?;
@@ -155,7 +184,7 @@ impl ResourceRows<'_> {
         }
     }
 
-    /// What `question` leaves `status` for each visit of a route resource, in list order.
+    /// The keys of the visits or rows that have this status after `question`, in list order.
     pub fn visit_status(
         &self,
         resource: usize,
@@ -172,17 +201,13 @@ impl ResourceRows<'_> {
         };
         let (edit, land) = (change.get::<Edit>(), change.get::<Land>());
         let live = edit.map_or(&row.family()?.live, |edit| &edit.live);
-        let mut visits: Vec<_> = (live.keys.iter())
-            .filter_map(|(key, &id)| match key {
-                MemberKey::Number(bits) => {
-                    let visit = Value::Number(f64::from_bits(*bits));
-                    Some((live.positions[id].first(), id, visit))
-                }
-                _ => None,
-            })
+        let mut keys: Vec<_> = live
+            .keys
+            .iter()
+            .map(|(key, &id)| (live.positions[id].first(), id, key))
             .collect();
-        visits.small_sort_by_key(|&(position, ..)| position);
-        let listed = visits.into_iter().filter_map(|(_, id, visit)| {
+        keys.small_sort_by_key(|&(position, ..)| position);
+        let listed = keys.into_iter().filter_map(|(_, id, key)| {
             let member = live.by_id[id].as_deref()?;
             let update = land.and_then(|land| land.updates.get(&id));
             let failure = update.map_or(member.failure.as_ref(), |u| u.failure.as_ref());
@@ -202,7 +227,7 @@ impl ResourceRows<'_> {
                 VisitStatus::Failures => return failure?.report().cloned(),
                 VisitStatus::Asks => false,
             };
-            holds.then_some(visit)
+            holds.then(|| key.value())
         });
         Some(Value::List(listed.collect()))
     }
@@ -231,7 +256,7 @@ impl ListChange {
     }
     pub(super) fn cause<'a>(&'a self, live: &'a Live) -> Option<&'a Failure> {
         if let Some(edit) = self.get::<Edit>() {
-            edit.live.failed.first_key_value().map(|(_, cause)| cause)
+            edit.live.cause()
         } else {
             self.get::<Land>().expect("member reply").cause(live)
         }
@@ -364,6 +389,9 @@ impl Live {
                     .collect(),
             )
         })
+    }
+    pub(super) fn cause(&self) -> Option<&Failure> {
+        self.failed.first_key_value().map(|(_, cause)| cause)
     }
     pub(super) fn failed(&self) -> bool {
         !self.failed.is_empty()
@@ -648,11 +676,6 @@ impl Family {
             )
             .map_err(|t| t.asking(QuestionSite::Key))?;
             let key = MemberKey::from_value(keyed, key_pc)?;
-            let asks = match demand {
-                Demand::Refresh => true,
-                Demand::Visit(visit) => key == MemberKey::Number(visit),
-                _ => false,
-            };
             let id = if same_order && self.live.keys.get(&key) == Some(&self.live.order[i]) {
                 let id = self.live.order[i];
                 if self.live.positions[id].first() != i {
@@ -715,6 +738,7 @@ impl Family {
                 .as_deref()
                 .expect("listed member")
                 .asked;
+            let asks = demand == Demand::Refresh || demand == Demand::Member(id);
             let question = resource.ask_one(
                 asked_ref,
                 plan,

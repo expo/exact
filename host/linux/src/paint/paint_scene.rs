@@ -1,5 +1,11 @@
 use super::*;
 
+/// The open dialogs' nodes, in the order they were opened.
+pub(crate) fn open_dialogs(companion: &TerminalCompanion) -> impl Iterator<Item = u32> + '_ {
+    let open = companion.open_modals.iter();
+    open.filter_map(|id| companion.dialog(id))
+}
+
 pub(super) fn paint_surface(
     view: &View<'_>,
     surface: Option<Surface>,
@@ -107,6 +113,7 @@ fn lift<const HARDWARE: bool>(
 }
 
 /// The visible part of the rectangle that an action named in its source, or where it last showed.
+/// A range of text that left the view has no place.
 pub fn part_of_source(
     command: &exact_core_engine::terminal_menus::Command,
     source: Rect,
@@ -121,7 +128,10 @@ pub fn part_of_source(
         Rect::snap(left, top, (x + w).ceil() - left, (y + h).ceil() - top),
     ];
     let mut parts = parts.into_iter().map(|part| part.intersect(visible));
-    let last = || command.shown.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    let last = || {
+        let shown = command.shown.filter(|_| command.range.is_none());
+        shown.map(|[x, y, w, h]| Rect::new(x, y, w, h))
+    };
     parts.find(|part| !part.is_empty()).or_else(last)
 }
 
@@ -450,6 +460,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             (x as f32, y as f32)
         } else {
             // An open dialog takes input, dims the frame and centres its box.
+            #[cfg(windows)]
+            native.cover_selection(surface);
             out.controls.clear();
             #[cfg(feature = "toggles")]
             out.labels.clear();
@@ -463,6 +475,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "places")]
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+            if native.presents(id) {
+                continue;
+            }
             let own = palette.at(scene, view.companion, Some(id));
             let veil = veil(view, id, own, |radius| {
                 native.blur_backdrop(&mut out.frame, radius);
@@ -523,6 +538,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             let rect = Rect::snap(x, y, record.width, record.height);
             #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
             out.cover_native(rect);
+            #[cfg(windows)]
+            native.cover_selection(native.grid().rect(rect));
             card::surface(
                 &mut out.frame,
                 native.grid(),

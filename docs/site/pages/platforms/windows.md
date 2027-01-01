@@ -51,7 +51,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-video --featu
 
 `exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
-An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) uses one of four compiled-code runners and places `exact_app_code.dll` beside it, unless the app also needs a compiled host program below. Install them from the clone in the same PowerShell window (the two `script` runners also need the `clang-cl` setting above):
+An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.blood`, `app.swift`, or, on x64 only, `app.kt`) uses one of four compiled-code runners and places `exact_app_code.dll` (and, for `app.swift`, the Swift runtime DLLs) beside it, unless the app also needs a compiled host program below. Install them from the clone in the same PowerShell window (the two `script` runners also need the `clang-cl` setting above):
 
 ```powershell
 cargo install --locked --path host/windows/app --bin exact-windows-app-code --features app-code
@@ -62,7 +62,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-script-app-co
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
-- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, or `app.blood`) that also uses host services (timers, life, secrets, files, or background work), an `iframe`, declared streams, `pictureCache`, declared sounds, a custom sidebar, `share`, pull to refresh, native modules, a GPU canvas, Rust query crates, `"renderer": "uniform"`, or a single-file `.exe` release below.
+- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.blood`, `app.swift` except as a single-file `.exe`, or, on x64 only, `app.kt`) that also uses host services (timers, life, secrets, files, or background work), an `iframe`, declared streams, `pictureCache`, declared sounds, a custom sidebar, `share`, pull to refresh, native modules, a GPU canvas, Rust query crates, `"renderer": "uniform"`, or a single-file `.exe` release below.
 - An app that [answers resources and mutations in Rust](../rust-data.md#live-queries). Use the same checkout for the CLI and both Exact dependencies.
 - An app that uses a native module, such as one that [calls Win32](#call-win32) or pastes a picture with [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture).
 - An app with a [GPU canvas](../../../@main/contract/reference/docs/recipes/gpu-module.md), which also needs the `spirv-val` tool that its recipe names.
@@ -91,7 +91,9 @@ The build writes a folder, `target/exact-windows/build/<app.name>/`, with the ap
 
 Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
-For an app with compiled app code, a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
+For an app with compiled app code, a Rust surface, live Rust queries, a native module, declared sounds, pull to refresh or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. An app that uses `app.swift` cannot do this. It needs the Swift runtime DLLs beside its program, so the build refuses an `--out` name ending in `.exe`. Leave out `--out` or name a folder, then share the app’s folder or the zip that `--release` writes, as [Swift on Windows](../swift.md#where-it-runs) describes.
+
+For example, from the meter app’s folder run
 
 ```powershell
 exact build windows --release --out Meter.exe
@@ -202,7 +204,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. Here **More** opens a submenu.
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. With the menu open, another press on it closes the menu, or with `"show"` opens it again. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
 
 ```contract
 component App:
@@ -216,7 +218,7 @@ component App:
     column gap=12:
       row anchor-name="--field" gap=8:
         text "Report.pdf"
-        button "Actions" popovertarget="actions"
+        button "Actions" popovertarget="actions" popovertargetaction="show"
       column id="actions" popover="auto" role="menu" position-anchor="--field":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
         hr
@@ -230,9 +232,33 @@ The menu is the system's own, so it can reach past the window's edge and styles 
 
 The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu follows its anchor when the page moves. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
-Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`.
 
-**Open a panel.** For a field, picture or link, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+A button in the menu can also hold a `symbol:` image, which Windows draws beside the label. Write its source as a literal or a choice between literals, such as `image (pinned ? "symbol:star" : "symbol:add") alt=""`. In a menu on the page, the check refuses any other picture. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+
+**Open a menu with a right click.** Name the menu in `contextPopover` on the element. A `contextmenu` action runs first, so it can note which item was clicked:
+
+```contract
+component App:
+  state file = ""
+  state result = "ready"
+  action aim(name: string):
+    file = name
+  action remove:
+    result = `removed ${file}`
+  view:
+    column gap=12:
+      for name in ["report", "budget"] key=name:
+        row tabindex=0 contextmenu=aim(name) contextPopover="actions" testId=name:
+          text name
+      column id="actions" popover="auto" role="menu":
+        button "Remove" press=remove popovertarget="actions" popovertargetaction="hide"
+      text result testId="result"
+```
+
+The menu opens at the pointer. A held finger does the same. The Menu key and Shift+F10 open it below the focused element, which needs the keyboard focus, as a `button`, a `link` or an element with a `tabindex` can have. If the action calls `preventDefault()`, the menu stays closed, though a web page still opens it. The element can lie inside another one: the closest action runs, and the closest `contextPopover` names the menu. An empty name opens none. `exact check windows` refuses a `contextPopover` that names a panel or the menu of an icon, and one on a text field, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area.
+
+**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
 
 ```contract
 component App:
@@ -251,7 +277,7 @@ component App:
 
 The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
 
-With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind, and so does [any other button that names the panel](../interactions.md#popovers), whichever opened it. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
@@ -283,7 +309,7 @@ component App:
 
 A second call with another `source` moves the open panel there. To point at a part of the source, such as a word in a picture, add [`sourceRect`](../interactions.md#popovers). Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
 
-`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
 
 **Hear that a dialog opened.** A `dialog` runs `close` when it closes. Add `popover` and it also runs `toggle`, whether `showModal` or `showPopover` opens it. When a modal dialog closes, `close` runs first. If one action opens the dialog and closes it again, `toggle` does not run.
 
@@ -303,6 +329,34 @@ component App:
         button "Done" press=done
       text state
 ```
+
+### Offer names at the caret
+
+Pass `selectionStart` and `selectionEnd` to `showPopover` to open a panel at words in an `input` or a `textarea`. Equal offsets point at the caret between two letters. Type `@` at the end of this note to choose a person:
+
+```contract
+component App:
+  state note = "Lunch with "
+  action write(v: string):
+    note = v
+    if v.endsWith("@"):
+      showPopover("people", source="note", selectionStart=v.length, selectionEnd=v.length)
+    else:
+      hidePopover("people")
+  action mention(name: string):
+    note = note + name + " "
+    hidePopover("people")
+  view:
+    column gap=12 padding=12:
+      textarea id="note" value=note input=write aria-label="Note" height=90
+      column id="people" popover="manual" padding=8 gap=4:
+        for name in ["Ana", "Sam"] key=name:
+          button name press=mention(name) retainFocus=true
+```
+
+`retainFocus` keeps the caret in the note while a person presses a name. The panel stands at the first line of the range that shows and follows it as the field or the page scrolls. It closes when the range scrolls out of view or the text no longer has it. Call `showPopover` again in `input` to move it with the text.
+
+The offsets count UTF-16 units, as [on the other platforms](../interactions.md#popovers). Password, search and color inputs, fields with `markup` and fields with `atoms` are refused.
 
 ## Add a menu bar
 
@@ -363,7 +417,7 @@ component App:
         text "Done"
 ```
 
-A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. A `symbol:` image in a button shows beside its label. The menu's last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
 
 The icon is the button's first `image` or `svg`. A `symbol:` image takes the color of the taskbar's text. Pointing at the icon shows the button's `title`, or its label when it has none.
 
@@ -747,21 +801,21 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling), [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on) and [`refresh`](../interactions.md#pull-to-refresh), which F5 sends too | A scrolling `overflow` that changes with state |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers, scroll snapping with [`scroll-snap-stop`](../interactions.md#rest-on-a-card-or-a-page), and the events [`scroll`, `scrollend`](../interactions.md#scrolling), [`scrollsnapchange`](../interactions.md#know-which-card-a-scroll-rests-on), [`refresh`](../interactions.md#pull-to-refresh), which F5 sends too, and [`resize`](../contract-grammar.md#scrolling-and-layout) | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [a hint with its own colour and size](../styles.md#parts), [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
-| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select` | `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
+| Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select`. [Files, text and links from other apps](../interactions.md#take-files-text-and-links-on-windows) with `dropAccept`, `drop`, `dragenter`, `dragover` and `dragleave` | Drag sources, `dropReject`, and `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
-| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, `visibility`, `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, pictures and links inside a system menu, and `selectionStart` and `selectionEnd` in `showPopover` |
+| Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, [`visibility`](../motion.md#hide-a-panel-after-it-has-closed), `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page |
 | Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
-| Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
+| Keys | [`keydown` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and in [radio groups, listboxes and trees](../controls.md#tabs-and-segmented-choices) | `keyup` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, [`notificationStatus` and `requestNotificationPermission`](../../../@main/modules/PACKAGES.md#exactnotifications) tell whether the app may show one, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
 
@@ -1292,7 +1346,7 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. Without a stream, [the same provider also runs on the web](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. [The same provider also runs on the web](../../../@main/modules/AUTHORING.md#run-a-provider-in-rust-on-the-web) if the module's `web/index.ts` has the line `export * from "exact:rust";`. It has no threads, clock, files or network connection there, but its calls can [send a stream](../../../@main/modules/AUTHORING.md#add-a-stream).
 
 A Rust provider can decode a saved photo when Windows lacks the [extensions from the Microsoft Store](#show-heic-and-avif-photos). This example copies an sRGB HEIC to the module's folder and returns its address. For an encrypted library, write the decrypted bytes there instead. Delete each copy when the viewer no longer needs it. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
@@ -1468,6 +1522,6 @@ On the boxes, buttons and text that it draws, the uniform renderer shows these [
 - `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
 - In a Windows contrast theme, the system's colours replace the page's, and those that these states set. Their `opacity` still applies. Gradients, `box-shadow` and `text-shadow` are not drawn, and a button with a background gets an edge.
 
-It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
+It also draws what `exact check windows` refuses in other apps: gradients in the [`background-image`](../styles.md#layer-gradients-behind-a-container) of a box, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), `blur()`, and `dashed` and `dotted` borders. The host paints the box of a text field, a checkbox and each other control except a button. Put these styles on a box around such a control.
 
 The host has been tried on Windows 11 on x64 and Arm. Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.

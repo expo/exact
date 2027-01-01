@@ -29,8 +29,34 @@ pub(super) enum Input {
 }
 
 impl Input {
+    pub(super) fn for_app(
+        self,
+        app: &Path,
+        missing: &mut Option<Instant>,
+        now: Instant,
+    ) -> Option<Self> {
+        if matches!(self, Self::Closed | Self::Key(b'q' | 0x03)) {
+            return Some(self);
+        }
+        if exact_session::folder_gone(app, missing, now) {
+            eprintln!("exact dev: the app folder has been missing for a minute");
+            return Some(Self::Closed);
+        }
+        missing.is_none().then_some(self)
+    }
+
     pub(super) fn scan_due(self, last: Instant, interval: Duration) -> bool {
         self == Self::Saved || last.elapsed() >= interval
+    }
+}
+
+// Keep the normal cadence on large trees. InputWatch finishes each
+// rebuild with a clean scan, so compiler time never sets the interval.
+pub(super) fn poll_interval(web: bool, native: bool, scan: Duration) -> Duration {
+    if (web || native) && scan <= Duration::from_millis(1) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(300)
     }
 }
 
@@ -47,13 +73,18 @@ pub(super) fn input(
     _data_dir: Option<&Path>,
 ) -> impl Fn(Duration) -> Input {
     #[cfg(target_os = "linux")]
-    let (root, events) = {
+    let (root, events, costs) = {
         use rustix::fs::inotify::{init, CreateFlags};
+        let costs = contract::costs_path().map(CostWatch::new);
+        let root = costs
+            .as_ref()
+            .and_then(|_| _app.canonicalize().ok())
+            .unwrap_or_else(|| _app.to_owned());
         let events = init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).and_then(|fd| {
-            watch_folder(&fd, _app)?;
+            watch_folder(&fd, &root, costs.as_ref())?;
             Ok(fd)
         });
-        (_app.to_owned(), events.ok())
+        (root, events.ok(), costs)
     };
     #[cfg(target_os = "macos")]
     let events = fsevents::Events::start(_app, _data_dir);
@@ -77,7 +108,7 @@ pub(super) fn input(
         };
         #[cfg(target_os = "linux")]
         if let Some(fd) = &events {
-            if let Ok(saved) = wait_for_input(fd, &root, delay) {
+            if let Ok(saved) = wait_for_input(fd, &root, delay, costs.as_ref()) {
                 return if saved { Input::Saved } else { Input::Timeout };
             }
         }
@@ -86,19 +117,53 @@ pub(super) fn input(
     }
 }
 
+/// An inotify event gives the directory's watch number and the file name separately.
+#[cfg(any(target_os = "linux", test))]
+struct CostWatch {
+    path: PathBuf,
+    directory: std::cell::Cell<Option<i32>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl CostWatch {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            directory: std::cell::Cell::new(None),
+        }
+    }
+
+    fn watch(&self, folder: &Path, wd: i32) {
+        if self.path.parent() == Some(folder) {
+            self.directory.set(Some(wd));
+        }
+    }
+
+    fn matches(&self, wd: i32, name: &str) -> bool {
+        self.directory.get() == Some(wd) && self.path.file_name() == Some(OsStr::new(name))
+    }
+}
+
 /// Watch `folder` and those below it that can hold sources. To watch one again changes nothing.
 #[cfg(target_os = "linux")]
-fn watch_folder(fd: &rustix::fd::OwnedFd, folder: &Path) -> rustix::io::Result<()> {
+fn watch_folder(
+    fd: &rustix::fd::OwnedFd,
+    folder: &Path,
+    costs: Option<&CostWatch>,
+) -> rustix::io::Result<()> {
     use rustix::fs::inotify::{add_watch, WatchFlags};
     // An editor can move or delete the old file before it writes the new
     // one. A scan between the two would build without the source.
     let mask = WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE;
-    add_watch(fd, folder, mask)?;
+    let wd = add_watch(fd, folder, mask)?;
+    if let Some(output) = costs {
+        output.watch(folder, wd);
+    }
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let below = entry.file_type().is_ok_and(|ty| ty.is_dir());
         if below && entry.file_name().to_str().is_some_and(listed) {
             // The timer covers a folder over the system's limit of watches.
-            let _ = watch_folder(fd, &entry.path());
+            let _ = watch_folder(fd, &entry.path(), costs);
         }
     }
     Ok(())
@@ -109,6 +174,7 @@ fn wait_for_input(
     fd: &rustix::fd::OwnedFd,
     root: &Path,
     delay: Duration,
+    costs: Option<&CostWatch>,
 ) -> rustix::io::Result<bool> {
     use rustix::event::{poll, PollFd, PollFlags};
     use rustix::fs::inotify::{ReadFlags, Reader};
@@ -125,7 +191,11 @@ fn wait_for_input(
         let (mut wakes, mut folder) = (false, false);
         loop {
             let event = events.next()?;
-            let saved = |name: &str| listed(name) && !name.ends_with('~');
+            let saved = |name: &str| {
+                listed(name)
+                    && !name.ends_with('~')
+                    && !costs.is_some_and(|output| output.matches(event.wd(), name))
+            };
             let named = event
                 .file_name()
                 .is_none_or(|s| s.to_str().is_ok_and(saved));
@@ -138,7 +208,10 @@ fn wait_for_input(
         }
         if folder {
             // Files can be in the new folder already.
-            watch_folder(fd, root)?;
+            if let Some(output) = costs {
+                output.directory.set(None);
+            }
+            watch_folder(fd, root, costs)?;
         }
         if wakes || folder {
             return Ok(true);
@@ -195,13 +268,14 @@ pub struct InputWatch {
     seen: Snapshot,
     scratch: Snapshot,
     watch_ios: bool,
+    scripts: Option<Box<exact_js_ts_build::calls::WatchInputs>>,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
     fresh: Fresh,
-    /// The contents of the other inputs up to [`SETTLED_SIZE`], read again when the stamp changes.
-    settled: BTreeMap<PathBuf, (Stamp, Option<u64>)>,
+    /// Keep a digest after a file leaves the recent set, so an equal save stays a no-op.
+    contents: BTreeMap<PathBuf, (Stamp, Option<u64>)>,
     changed: Option<BTreeSet<PathBuf>>,
     /// Whether something that the last build made was not shown, because of a newer save.
     skipped: bool,
@@ -232,12 +306,12 @@ impl Data {
         paths.map(|path| (path.clone(), probe(&path))).collect()
     }
 
-    fn find(&mut self, root: &Path) {
-        // A manifest that is wrong now can be repaired in any file of before.
+    fn find(&mut self, root: &Path) -> BTreeMap<PathBuf, Option<Stamp>> {
+        // Keep the old paths on failure so a repair to any of them wakes the watcher.
         if let Ok(paths) = (self.find)(root) {
             self.paths[0] = paths;
         }
-        self.seen = self.read();
+        self.read()
     }
 }
 
@@ -283,6 +357,7 @@ impl InputWatch {
             surface_path,
             readers: BTreeMap::new(),
             watch_ios: false,
+            scripts: None,
             ts_imports: None,
             data: None,
             captured,
@@ -290,7 +365,7 @@ impl InputWatch {
                 since: captured,
                 files: Vec::new(),
             },
-            settled: BTreeMap::new(),
+            contents: BTreeMap::new(),
             changed: None,
             skipped: false,
             held: None,
@@ -299,14 +374,23 @@ impl InputWatch {
         watch
     }
 
-    /// The inputs whose stamps the next look compares.
-    fn stamped(&self) -> impl Iterator<Item = &PathBuf> {
-        let files = self.seen.files.iter().map(|(path, _)| path);
-        files
-            .chain(self.seen.imports.iter().map(|(path, _)| path))
-            .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
-            .chain(self.data.iter().flat_map(|data| data.seen.keys()))
-            .chain([&self.surface_path])
+    /// The directory walk stamps links themselves. Explicit lookups follow links
+    /// and keep a place for a missing file so that its return wakes the watcher.
+    fn inputs(
+        &mut self,
+    ) -> (
+        &mut Vec<(PathBuf, Stamp)>,
+        impl Iterator<Item = (&PathBuf, &mut Option<Stamp>)>,
+    ) {
+        let imports = self
+            .seen
+            .imports
+            .iter_mut()
+            .chain(self.ts_imports.iter_mut().flatten())
+            .map(|(path, stamp)| (&*path, stamp));
+        let data = self.data.iter_mut().flat_map(|data| &mut data.seen);
+        let surface = (&self.surface_path, &mut self.seen.surface);
+        (&mut self.seen.files, imports.chain(data).chain([surface]))
     }
 
     /// The inputs that the running build has to look at again, also those of the builds before it
@@ -331,13 +415,11 @@ impl InputWatch {
             self.data_dir.as_deref(),
         );
         // A file that was written again with the same contents replaces nothing.
-        let known = |path: &PathBuf| {
-            let mut fresh = self.fresh.files.iter();
-            let fresh = fresh.find(|(file, _)| file == path).map(|(_, known)| known);
-            let known = fresh.or_else(|| self.settled.get(path).map(|(_, known)| known));
-            known.is_some_and(|known| known.is_some() && digest(path) == *known)
-        };
-        let newer = !self.differing().iter().all(known);
+        let data = self.data.as_ref().map(Data::read);
+        let newer = self.differing(data.as_ref()).iter().any(|path| {
+            let known = self.contents.get(path).and_then(|(_, digest)| *digest);
+            known.is_none() || path.is_symlink() || digest(path) != known
+        });
         if newer {
             self.skipped = true;
             self.held.get_or_insert_with(SystemTime::now);
@@ -353,7 +435,7 @@ impl InputWatch {
     }
 
     /// The inputs that are not as the last build found them.
-    fn differing(&self) -> BTreeSet<PathBuf> {
+    fn differing(&self, data: Option<&BTreeMap<PathBuf, Option<Stamp>>>) -> BTreeSet<PathBuf> {
         fn between<T: PartialEq>(old: &[(PathBuf, T)], new: &[(PathBuf, T)]) -> Vec<PathBuf> {
             let [old, new] = [old, new].map(|all| {
                 let all = all.iter().map(|(path, stamp)| (path, stamp));
@@ -369,8 +451,7 @@ impl InputWatch {
         let typescript = self.ts_imports.iter().flatten();
         let typescript = typescript.filter(|(path, stamp)| probe(path) != *stamp);
         paths.extend(typescript.map(|(path, _)| path.clone()));
-        if let Some(data) = &self.data {
-            let now = data.read();
+        if let (Some(data), Some(now)) = (&self.data, data) {
             let all = data.seen.keys().chain(now.keys());
             let all = all.filter(|path| data.seen.get(*path) != now.get(*path));
             paths.extend(all.cloned());
@@ -389,28 +470,88 @@ impl InputWatch {
 
     /// Keep the contents of the inputs. A later save could repeat the stamp of a recent one.
     fn remember(&mut self) {
+        self.refresh_contents(None);
+    }
+
+    /// A save during dependency discovery can change a file the walk already passed.
+    /// Include it in this build and ignore the later stamp for the same contents.
+    fn refresh_contents(&mut self, mut edits: Option<&mut BTreeSet<PathBuf>>) {
         let since = self.captured;
-        let mut before = std::mem::take(&mut self.settled);
-        let (mut files, mut settled) = (Vec::new(), BTreeMap::new());
-        for path in self.stamped() {
-            let Ok(meta) = fs::metadata(path) else {
-                continue;
+        let mut files = Vec::new();
+        let before = std::mem::take(&mut self.contents);
+        let mut contents = BTreeMap::new();
+        let mut refresh = |path: &PathBuf, captured: Option<Stamp>, follow: bool| {
+            if let Some(&(now, _)) = contents.get(path) {
+                return Some(now);
+            }
+            let entry = fs::symlink_metadata(path).ok();
+            let link = entry.as_ref().is_some_and(fs::Metadata::is_symlink);
+            let target = if link { fs::metadata(path).ok() } else { None };
+            let file = if link {
+                target.as_ref()
+            } else {
+                entry.as_ref()
             };
-            if !meta.is_file() || meta.len() > FRESH_SIZE {
-                continue;
+            let meta = if follow {
+                file
+            } else {
+                entry.as_ref().filter(|m| m.is_file() || m.is_symlink())
+            };
+            let now = meta.map(|m| stamp(path, m.clone(), follow));
+            // Size limits bound the reads. A changed stamp still counts without a digest.
+            if captured != now {
+                let Some(paths) = &mut edits else {
+                    // A build can add a watch after reading this file. Leave the edit pending.
+                    return captured;
+                };
+                paths.insert(path.clone());
             }
-            let at = changed(&meta).or_else(|| meta.modified().ok());
-            if at.is_none_or(|at| at + TIME_STEP > since) {
-                files.push((path.clone(), digest(path)));
-            } else if meta.len() <= SETTLED_SIZE {
-                let now = stamp(path, meta, true);
-                let same = before.remove(path).filter(|(then, _)| *then == now);
-                let known = same.unwrap_or_else(|| (now, digest(path)));
-                settled.insert(path.clone(), known);
+            let now = now?;
+            let Some(meta) = file.filter(|m| m.is_file() && m.len() <= FRESH_SIZE) else {
+                return Some(now);
+            };
+            let at = changed(meta).or_else(|| meta.modified().ok());
+            let fresh = at.is_none_or(|at| at + TIME_STEP > since);
+            // Even identical modules can resolve their imports differently through a link.
+            if link || (!fresh && meta.len() > SETTLED_SIZE) {
+                if fresh {
+                    files.push((path.clone(), digest(path)));
+                }
+                return Some(now);
             }
+            let previous = before.get(path);
+            let check = fresh || edits.as_ref().is_some_and(|paths| paths.contains(path));
+            let known = match previous {
+                Some((then, known)) if !check && *then == now => *known,
+                _ => digest(path),
+            };
+            let old = previous.and_then(|(_, digest)| *digest);
+            if let (Some(paths), Some(old)) = (&mut edits, old) {
+                if known == Some(old) {
+                    paths.remove(path);
+                } else {
+                    paths.insert(path.clone());
+                }
+            }
+            if fresh {
+                files.push((path.clone(), known));
+            }
+            contents.insert(path.clone(), (now, known));
+            Some(now)
+        };
+        let (walked, lookups) = self.inputs();
+        walked.retain_mut(|(path, stamp)| {
+            let Some(now) = refresh(path, Some(*stamp), false) else {
+                return false;
+            };
+            *stamp = now;
+            true
+        });
+        for (path, captured) in lookups {
+            *captured = refresh(path, *captured, true);
         }
         self.fresh = Fresh { since, files };
-        self.settled = settled;
+        self.contents = contents;
     }
 
     fn capture(&mut self) {
@@ -429,9 +570,17 @@ impl InputWatch {
             return true;
         }
         // The build can have retired some of them.
-        let inputs: BTreeSet<_> = self.stamped().collect();
-        let mut files = self.fresh.files.iter();
-        let kept = files.all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        let files = std::mem::take(&mut self.fresh.files);
+        let (walked, lookups) = self.inputs();
+        let inputs: BTreeSet<_> = walked
+            .iter()
+            .map(|(path, _)| path)
+            .chain(lookups.filter_map(|(path, stamp)| stamp.is_some().then_some(path)))
+            .collect();
+        let kept = files
+            .iter()
+            .all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        self.fresh.files = files;
         if !kept {
             // A save between the walk and the contents check would give this build
             // the old stamp and the new contents, starting a second build for one save.
@@ -460,29 +609,26 @@ impl InputWatch {
     }
 
     pub fn watch_typescript(&mut self) {
-        let mut paths = exact_js_ts_build::calls::watch_inputs(&self.root);
-        if self.watch_ios && self.root.join("watchos.ts").is_file() {
-            paths.extend(exact_js_ts_build::watch_hoisted_inputs(
-                &self.root,
-                "watchos.ts",
-            ));
-        }
-        self.ts_imports = Some(
-            unwalked(&self.root, self.data_dir.as_deref(), paths)
-                .into_iter()
-                .map(|path| {
-                    let stamp = probe(&path);
-                    (path, stamp)
-                })
-                .collect(),
-        );
+        self.ts_imports = Some(self.typescript_inputs());
+    }
+
+    fn typescript_inputs(&mut self) -> Vec<(PathBuf, Option<Stamp>)> {
+        let scripts = self.scripts.get_or_insert_with(Default::default);
+        let paths = scripts.paths(&self.root, self.watch_ios);
+        unwalked(&self.root, self.data_dir.as_deref(), paths)
+            .into_iter()
+            .map(|path| {
+                let stamp = probe(&path);
+                (path, stamp)
+            })
+            .collect()
     }
 
     pub fn watch_data(&mut self, find: Find) {
         self.captured = SystemTime::now();
         let (paths, seen) = Default::default();
         let mut data = Data { find, paths, seen };
-        data.find(&self.root);
+        data.seen = data.find(&self.root);
         self.data = Some(data);
         self.remember();
     }
@@ -616,24 +762,28 @@ impl InputWatch {
             {
                 return true;
             }
-            let mut changed = (!manual).then(|| self.differing());
-            if !std::mem::take(&mut self.skipped) {
-                self.held = None;
-            } else if let (Some(changed), Some(skipped)) = (&mut changed, self.changed.take()) {
-                changed.extend(skipped);
-            }
-            self.changed = changed;
-            if self.ts_imports.is_some() {
-                self.watch_typescript();
-            }
-            if let Some(data) = &mut self.data {
-                data.find(&self.root);
+            // Check the old dependencies after discovery, before replacing their stamps.
+            let scripts = self.ts_imports.is_some().then(|| self.typescript_inputs());
+            let found = self.data.as_mut().map(|data| data.find(&self.root));
+            let mut changed = (!manual).then(|| self.differing(found.as_ref()));
+            self.ts_imports = scripts;
+            if let (Some(data), Some(found)) = (&mut self.data, found) {
+                data.seen = found;
             }
             if self.app_dirs.is_none() {
                 self.app_dirs = directory_ids(&self.root);
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
-            self.remember();
+            self.refresh_contents(changed.as_mut());
+            if !std::mem::take(&mut self.skipped) {
+                self.held = None;
+                if changed.as_ref().is_some_and(BTreeSet::is_empty) {
+                    return true;
+                }
+            } else if let (Some(changed), Some(skipped)) = (&mut changed, self.changed.take()) {
+                changed.extend(skipped);
+            }
+            self.changed = changed;
             manual = false;
             // Do not replace a running variant or its published page while its declaration is missing.
             if let Some(why) = variant().and_then(|name| undeclared_variant(&self.root, &name)) {
@@ -774,11 +924,21 @@ fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&
             walk(&path, entries, data_dir);
         }
     }
+    if let Some(output) = contract::costs_path() {
+        drop_output(entries, &output);
+    }
     // Every build writes to stderr. To watch a file that receives it would build without end.
     #[cfg(unix)]
     if let Some(own) = stderr_id() {
         entries.retain(|(_, (_, _, id))| *id != own);
     }
+}
+
+/// Remove the file that each build writes. The walk can reach it through a linked module.
+fn drop_output(entries: &mut Vec<(PathBuf, Stamp)>, output: &Path) {
+    entries.retain(|(path, _)| {
+        path.file_name() != output.file_name() || contract::cost_path(path) != output
+    });
 }
 
 #[cfg(unix)]

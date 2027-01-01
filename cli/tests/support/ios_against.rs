@@ -38,6 +38,18 @@ fn ios_against_checks_the_source_with_the_pinned_release_links() {
         why.contains("element") && why.contains("padding-top at offset"),
         "{why}"
     );
+    let out = check(
+        r#"position=(count == 1 ? "absolute" : "relative")"#,
+        &pin,
+        "",
+        &bootstrap,
+    );
+    assert!(
+        out.findings[0]
+            .message
+            .contains("The installed app cannot read View element 0, position at offset 24."),
+        "{out:?}"
+    );
     let out = check(r#"margin-top="-33.333%""#, &pin, "", &bootstrap);
     assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
     assert!(out.findings[0].message.contains("margin-top"));
@@ -237,5 +249,90 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
     assert!(
         next.findings[0].message.contains("element 1, margin-top"),
         "{next:?}"
+    );
+}
+
+#[test]
+fn ios_against_checks_readers_even_when_style_alternatives_are_unchanged() {
+    let (_, bootstrap) = ios_fixture();
+    let panel = r#"component App:
+  state shown = true
+  view:
+    view display=(shown ? "block" : "none"):
+      text "Today"
+"#;
+    let text = panel.replace(
+        "view display=(shown ? \"block\" : \"none\"):\n      text \"Today\"",
+        "view:\n      text \"Today\" display=(shown ? \"block\" : \"none\")",
+    );
+    let direct = r#"component App:
+  state query = " "
+  view:
+    column display=(query.trim().isEmpty() ? "flex" : "none"):
+      text "Today" filter=(query == " " ? "none" : "blur(4px)")
+"#;
+    let call = direct.replace(r#"query == " ""#, "query.trim().isEmpty()");
+    for (installed, candidate, property, offset) in
+        [(direct, call, "filter", 56), (panel, text, "display", 11)]
+    {
+        let refused = source_check(installed, &candidate, &bootstrap);
+        assert_eq!(
+            refused.result["ios_styles"]["missing_bindings"], 1,
+            "{refused:?}"
+        );
+        assert!(refused.findings[0].message.contains(&format!(
+            "The installed app cannot read Text element 1, {property} at offset {offset}."
+        )));
+        let matched = source_check(&candidate, &candidate, &bootstrap);
+        assert_eq!(matched.verdict, Verdict::Pass, "{matched:?}");
+    }
+}
+
+#[test]
+fn ios_against_warns_when_the_archived_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    let out = source_check(source, source, &bootstrap);
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn an_expired_archive_does_not_imply_that_installs_lack_a_renewal() {
+    let (mut fixture, bootstrap) = ios_fixture();
+    fixture.root.issued_at = 1_699_999_000;
+    fixture.root.expires_at = 1_700_000_000;
+    let mut archive: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+    archive["root_text"] = String::from_utf8(fixture.bootstrap().root_bytes)
+        .unwrap()
+        .into();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    let out = source_check(source, source, &serde_json::to_vec(&archive).unwrap());
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    let message = &out.findings[0].message;
+    assert!(
+        message.contains("archive")
+            && message.contains("2023-11-14")
+            && message.contains("published")
+            && !message.contains("Installed apps take no update"),
+        "{message}"
+    );
+}
+
+#[test]
+fn policy_check_warns_when_the_source_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let out = super::super::run("exact push --check", &[("delivery.json", &bootstrap)]).0;
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
     );
 }

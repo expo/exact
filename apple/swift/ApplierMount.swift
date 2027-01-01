@@ -249,7 +249,7 @@ extension SessionView {
       bindSpringLink(self, view, n)
       bindDragLink(self, view, n)
       bindLinkMenu(self, view, n)
-      if !skipAccess { syncAccess(view, id, n, snapshot) }
+      if !fixedTextRoot(self) && !skipAccess { syncAccess(view, id, n, snapshot) }
     }
     style(id)
     if let label = views[id] as? UILabel { applyLabel(label, id) }
@@ -466,11 +466,20 @@ extension SessionView {
           backing.size.height = ceil(backing.height * scale) / scale
         }
         var resolved = stripBacking(object, scrollBacking(object, backing))
-        #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
+        #if APPEARANCE && SCROLL && NAV_CHROME
           if object is SceneScroll
             || (object is SceneBox && target is SceneContent && target.tag == object.tag)
           {
             resolved = titleBacking(id, target, resolved)
+            // UIKit may still host the title inside a list moving below the bar.
+            if object.frame.minY != resolved.minY, target is SceneContent,
+              let page = target.next as? UIViewController,
+              let bar = page.navigationController?.navigationBar, bar.prefersLargeTitles,
+              let list = page.contentScrollView(for: .top),
+              list === object || (object is SceneBox && list.isDescendant(of: object))
+            {
+              bar.setNeedsLayout()
+            }
           }
         #endif
         withHatchFrame(self, id, object, resolved) {

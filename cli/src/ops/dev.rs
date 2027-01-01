@@ -36,17 +36,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use macos::MacosRunner;
+use macos::{macos_refusals, report_macos_error, MacosRunner};
 use runs::{pid_alive, prune as prune_stale_runs, run_id};
 use server::DevServer;
 use sharing::Sharing;
 use simulators::{resolve_simulator, simulator_json, simulator_label};
 use terminal::TerminalGuard;
-use watch::{Input, InputWatch, SourceTarget};
+use watch::{poll_interval, Input, InputWatch, SourceTarget};
 
 const DEV_SESSION: &str = "dev-interactive";
 
 pub fn run(request: &Request) -> Outcome {
+    run_with(request, |wait, delay| (wait(delay), Instant::now()))
+}
+
+fn run_with(
+    request: &Request,
+    mut tick: impl FnMut(&dyn Fn(Duration) -> Input, Duration) -> (Input, Instant),
+) -> Outcome {
     let app = request.cwd.clone();
     if !app.join("app.contract").is_file() {
         return Outcome::refused(vec![Diagnostic::new(
@@ -155,10 +162,7 @@ pub fn run(request: &Request) -> Outcome {
             eprintln!("exact dev: serving {}", server.url());
         }
         if lan {
-            eprintln!(
-                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
-                server.port()
-            );
+            server.print_lan()?;
         }
         report_build(inputs, first);
         if open && !warm {
@@ -210,7 +214,7 @@ pub fn run(request: &Request) -> Outcome {
     }
     let launch = match host {
         Some("ios") => {
-            ios::observe(&mut inputs, &ios);
+            ios::observe(&mut inputs, &mut ios);
             if request.flag("phone") {
                 phone::Phone::launch(request)
                     .map(|running| {
@@ -237,14 +241,26 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
+    let mut missing = None;
     let wait = watch::input(&app, interactive, macos.data_dir.as_deref());
     loop {
         let mut manual = false;
-        let input = if interactive {
-            wait(Duration::from_millis(100))
+        let delay = if interactive {
+            Duration::from_millis(100)
         } else {
-            let left = interval.saturating_sub(last_poll.elapsed());
-            wait(left.min(Duration::from_millis(200)))
+            interval
+                .saturating_sub(last_poll.elapsed())
+                .min(Duration::from_millis(200))
+        };
+        let (input, now) = tick(&wait, delay);
+        ios.report_live();
+        let due = input.scan_due(last_poll, interval);
+        if input == Input::Timeout && !due {
+            continue;
+        }
+        let Some(input) = input.for_app(&app, &mut missing, now) else {
+            last_poll = now;
+            continue;
         };
         if input == Input::Closed {
             break;
@@ -278,7 +294,7 @@ pub fn run(request: &Request) -> Outcome {
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if ios.active_sim.is_some() {
-                            ios::observe(&mut inputs, &ios);
+                            ios::observe(&mut inputs, &mut ios);
                         }
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
                             report_ios_error(request, err);
@@ -308,7 +324,7 @@ pub fn run(request: &Request) -> Outcome {
             }
         }
 
-        if manual || input.scan_due(last_poll, interval) {
+        if manual || due {
             last_poll = Instant::now();
             let mut scan = last_poll;
             if let Some(server) = &mut server {
@@ -331,7 +347,7 @@ pub fn run(request: &Request) -> Outcome {
                     }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
-                    ios::observe(inputs, &ios);
+                    ios::observe(inputs, &mut ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
@@ -402,16 +418,6 @@ fn dev_result(
         "interactive": interactive,
     });
     Outcome::new(result, text)
-}
-
-// Keep the normal cadence on large trees. InputWatch finishes each
-// rebuild with a clean scan, so compiler time never sets the interval.
-fn poll_interval(web: bool, native: bool, scan: Duration) -> Duration {
-    if (web || native) && scan <= Duration::from_millis(1) {
-        Duration::from_millis(100)
-    } else {
-        Duration::from_millis(300)
-    }
 }
 
 /// A change of host changes the bundle's name. Leave no earlier build for a script to open.
@@ -595,6 +601,8 @@ fn listener_socket(dir: &Option<tempfile::TempDir>) -> Option<PathBuf> {
 }
 
 struct IosRunner {
+    compiler: Option<Box<contract::CompileSession>>,
+    kotlin: app_code::KotlinNativeDevCompiler,
     preview: Option<String>,
     store: Option<preview::Store>,
     app: PathBuf,
@@ -613,7 +621,7 @@ struct IosRunner {
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
-    /// What the running app was built into.
+    /// The last launch, acknowledged socket save or approval for the HTTP poller.
     running: Option<String>,
     installed: Option<InstalledAppCode>,
     /// What `app.rs` was last compiled from. Some files can lie outside the app.
@@ -631,8 +639,10 @@ impl IosRunner {
     fn new(app: PathBuf) -> Self {
         let run_root = dev_cache(&app, "dev-ios").join(format!("run-{}", run_id()));
         Self {
+            kotlin: Default::default(),
             app,
             run_root,
+            compiler: None,
             preview: None,
             store: None,
             generation: 0,
@@ -783,7 +793,7 @@ impl IosRunner {
         }
         let work = self.run_root.join("app-code");
         let built = app_code::Build::for_simulator(&self.app, &installed.manifest, work);
-        let built = match built.compile_bundle() {
+        let built = match built.compile_bundle_for_edit(Some(&mut self.kotlin)) {
             Ok(built) => built,
             Err(why) => return refused(why),
         };
@@ -907,6 +917,8 @@ impl IosRunner {
         } else {
             bundle_digest(&bundle)
         };
+        // The app can have been started again from the Home Screen during the build.
+        self.report_live();
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()
@@ -922,7 +934,11 @@ impl IosRunner {
             }
             return Ok(());
         }
-        let edit_key = ios::edit_key(&bundle);
+        let live = Resident::live_server(
+            self.preview.is_some(),
+            bundle.join("canvas-drawers.json").is_file(),
+        );
+        let edit_key = ios::edit_key(&bundle, live.is_some());
         let mut restart_url = None;
         if let Some(pid) = open.filter(|_| saving) {
             if let Some(listener) = &self.listener {
@@ -933,7 +949,7 @@ impl IosRunner {
                 } else if self.edit_key.is_some() || (self.current.is_some() && self.accepts_edits)
                 {
                     let result = if edit_key.is_some() {
-                        ios::publish_linked(listener.path(), &bundle)
+                        ios::publish_linked(listener.path(), &bundle, live.as_deref())
                             .map(|()| self.running = built.clone())
                     } else {
                         ios::publish(
@@ -947,7 +963,12 @@ impl IosRunner {
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
-                            eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                            let status = if live.is_some() {
+                                "approved the save for HTTP reload"
+                            } else {
+                                "published the save in place"
+                            };
+                            eprintln!("exact dev (iOS): {status} [pid {pid}]");
                             return Ok(());
                         }
                         Err(why) if self.preview.is_some() => {
@@ -1004,21 +1025,23 @@ impl IosRunner {
         }
         let listener = make_listener(
             cfg!(unix)
-                && (publication.is_some() || setup.is_some() || edit_key.is_some())
-                && Resident::live_server(
-                    self.preview.is_some(),
-                    bundle.join("canvas-drawers.json").is_file(),
-                )
-                .is_none(),
+                && (edit_key.is_some()
+                    || setup.is_some()
+                    || publication.is_some() && live.is_none()),
         )?;
-        let socket = listener_socket(&listener);
+        let edits = if let (Some(dir), Some(origin)) = (&listener, live) {
+            ios::authorize_live(dir.path(), &bundle, &origin)?;
+            Some(dir.path().join("live.json"))
+        } else {
+            listener_socket(&listener)
+        };
         let (pid, accepts_edits) = if let Some(store) = store {
             let launch = interactive::launch_preview(
                 &sim,
                 &bundle,
                 &identifier,
                 store.folder.path(),
-                socket.as_deref(),
+                edits.as_deref(),
             )
             .and_then(|pid| {
                 if let Some(handoff) = handoff {
@@ -1034,14 +1057,15 @@ impl IosRunner {
             (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-            let url = restart_url.unwrap_or(default_url);
-            let pid = interactive::launch_with_edits(
-                &sim,
-                &bundle,
-                &identifier,
-                &url,
-                socket.as_deref(),
-            )?;
+            let url = restart_url
+                .or_else(|| {
+                    self.listener
+                        .as_ref()
+                        .and_then(|dir| ios::saved_url(dir.path()))
+                })
+                .unwrap_or(default_url);
+            let pid =
+                interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
         };
         if candidate.is_some() {
@@ -1260,14 +1284,23 @@ fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
 
 /// For an app that the target cannot run, give the findings of `exact check ios`. They name the
 /// line and the repair. The host knows only that it cannot run the app.
-fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+fn ios_refusals(request: &Request, mut error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    use exact_apple_tool::Failure::{
+        Admission, DevelopmentHost, Environment, ResidentSwift, Usage,
+    };
     let app = &request.cwd;
+    // A second compile could miss a transient memory excess in the first.
+    if let Admission(found) | DevelopmentHost(found) = &mut error {
+        found.iter_mut().for_each(contract::budget::from_host);
+        if found.iter().any(|d| d.budget.is_some()) {
+            return std::mem::take(found);
+        }
+    }
     if let exact_apple_tool::Failure::Internal(log) = &error {
         if let Some(d) = crate::module_error(app, log, &request.argv) {
             return vec![d];
         }
     }
-    use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
     }
@@ -1290,43 +1323,6 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
             error => vec![launch_refusal(app, error)],
         };
     }
-    found
-}
-
-fn report_macos_error(request: &Request, error: BuildError) {
-    if matches!(
-        error,
-        BuildError::Source(_)
-            | BuildError::Presentation(_)
-            | BuildError::Tool(_)
-            | BuildError::GroupIdentity(_)
-            | BuildError::GroupProfile(_)
-            | BuildError::ExternalSigning
-    ) {
-        for refusal in macos_refusals(request, error) {
-            eprint!("{}", exact_diag::render(&refusal));
-        }
-    } else {
-        eprintln!("exact dev (macOS): {error}");
-    }
-}
-
-fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
-    let mut found = match error {
-        BuildError::Source(findings) => findings,
-        error @ (BuildError::Presentation(_)
-        | BuildError::GroupProfile(_)
-        | BuildError::GroupIdentity(_)
-        | BuildError::ExternalSigning) => {
-            super::release::macos_refusal(request, true, error).findings
-        }
-        BuildError::Tool(log) => {
-            vec![crate::module_error(&request.cwd, &log, &request.argv)
-                .unwrap_or_else(|| refused(log, None))]
-        }
-        error => vec![refused(error.to_string(), None)],
-    };
-    explain_shapes(&request.cwd, "macos", &mut found);
     found
 }
 
@@ -1420,16 +1416,6 @@ fn launch_refusal(app: &Path, error: exact_apple_tool::Failure) -> Diagnostic {
             "Launch the app",
             &["xcrun", "simctl", "launch", "booted", &identifier],
         ))
-}
-
-fn stamped_bundle_id(app: &Path) -> Option<String> {
-    let mut value: Value = serde_json::from_slice(&fs::read(app.join("app.json")).ok()?).ok()?;
-    contract::apply_variant(&mut value).ok()?;
-    let id = value
-        .pointer("/app/id")
-        .or_else(|| value.get("id"))?
-        .as_str()?;
-    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 fn open_browser(url: &str) {

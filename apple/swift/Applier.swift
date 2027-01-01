@@ -506,7 +506,8 @@ final class SessionView: UIView {
         #if RESIDENT
           let identity = UInt64.random(in: 1...UInt64.max)
         #endif
-        let openImmediately = buttonOpening(self, openAtCreation)
+        let openHere = openAtCreation && !defersNativeOpening(self)
+        let openImmediately = buttonOpening(self, openHere)
         var raw = exactApp.flatMap {
           createSessionInApp(
             $0, identity, isPrimary, rooted, Float(viewport.width), Float(viewport.height), font,
@@ -538,7 +539,7 @@ final class SessionView: UIView {
         var committed = false
         defer { if !committed { exact_session_free(raw) } }
         enableListPlacement(raw)
-        try prepareButtonMetrics(self, raw, openAtCreation)
+        try prepareButtonMetrics(self, raw, openHere)
         #if DEVELOPMENT
           // Bundled and live source locations belong to their own plans.
           if !runsDeliveredPlan(self) {
@@ -567,11 +568,12 @@ final class SessionView: UIView {
         #endif
         (session, committed) = (raw, true)
         followActivities(self)
+        if openAtCreation { attachNativeDestination(self, raw, opening: !openHere) }
         attachWorkerHost(self, raw)
         attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
         #if !VIEWPORT
-          if openAtCreation { take() }
+          if openHere { take() }
         #endif
       } catch { refuse(String(describing: error)) }
     #endif
@@ -706,6 +708,7 @@ final class SessionView: UIView {
         refreshAppearance()
       }
     #endif
+    refreshNativeDestination(self)
     flushHatchAppearanceRefresh(self)
     moveIntersections(self, nil)
     _ = resize(frame)
@@ -796,7 +799,10 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-  func open(_ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil) {
+  func open(
+    _ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil,
+    staging: Bool = false
+  ) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
       if !wake.live {
@@ -807,11 +813,16 @@ final class SessionView: UIView {
       }
     #endif
     #if VIEWPORT
-      let sampled = launching && samplesBeforeOpen
+      let sampled = (launching || staging) && samplesBeforeOpen
       if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     #endif
+    attachNativeDestination(self, session)
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
+    if let refusal, staging {
+      removeFromSuperview()
+      return refuse(refusal)
+    }
     if let refusal, launching {
       let root: StaticString = "/"
       guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount)
@@ -823,12 +834,14 @@ final class SessionView: UIView {
         return refuse(refusal)
       #endif
     }
-    if launching { pumpAppTransport(self) }
+    if launching || staging { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
       if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
+    // Measure in the window, then keep the first frame off the previous session's presenter.
+    if staging { removeFromSuperview() }
     // A successful restore takes the first revision itself.
     if record.map(restoreWindowActivity) != true { take() }
     if let refusal { refuse(refusal) }
@@ -853,6 +866,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    disposeNativeDestination(self)
     disposeSuggestions(self)
     #if UNIFORM
       UniformPages.close(self)
@@ -1131,6 +1145,12 @@ private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _:
 private func refreshButtonMenus(_: some UIView) {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
+private func defersNativeOpening(_: some UIView) -> Bool { false }
+private func disposeNativeDestination(_: some UIView) {}
+private func attachNativeDestination(
+  _: some UIView, _: UnsafeMutableRawPointer, opening: Bool = false
+) {}
+private func refreshNativeDestination(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
 func attachRangeReader(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func updateHapticWindow(_: some UIView) {}

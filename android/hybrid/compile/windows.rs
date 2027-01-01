@@ -39,6 +39,7 @@ pub(crate) struct Features {
     event_facts: bool,
     key_routes: bool,
     focus_groups: bool,
+    choice_keys: bool,
     focus_stops: bool,
     key_shortcuts: bool,
     tap_positions: bool,
@@ -230,6 +231,8 @@ impl Features {
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let focus_groups = link::plan_uses_focus_groups(plan);
         flags.extend(focus_groups.then_some("--cfg=exact_focus_groups"));
+        let choice_keys = link::plan_uses_choice_keys(plan);
+        flags.extend(choice_keys.then_some("--cfg=exact_choice_keys"));
         let key_routes = link::android_key_routes(plan);
         flags.extend(key_routes.then_some("--cfg=exact_key_routes"));
         let field_sizing = link::plan_uses_growing_textarea(plan);
@@ -255,13 +258,14 @@ impl Features {
             pointer_facts,
             event_facts,
             focus_groups,
+            choice_keys,
             key_routes,
             focus_stops: exact_core_plan::has_focus_stops(plan),
             key_shortcuts: exact_core_plan::key_shortcuts(plan),
             field_scheme: scheme && keyboard,
             field_sizing,
             vertical_input,
-            hint_size: exact_core_plan::native_tables::hint_size(plan),
+            hint_size: exact_core_plan::native_tables::android_hint_paint(plan),
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions()
@@ -397,6 +401,9 @@ impl Features {
         }
         if self.focus_groups {
             map.push_str(" Java_exact_android_FocusNative_order;");
+        }
+        if self.choice_keys {
+            map.push_str(" Java_exact_android_ChoiceNative_choose;");
         }
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
@@ -542,6 +549,7 @@ impl Features {
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
             (self.focus_groups, "keyboard", "FocusGroups"),
+            (self.choice_keys, "keyboard", "ChoiceKeys"),
             (self.focus_stops, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
@@ -943,21 +951,32 @@ pub fn check_installed(root: &Path, app: Option<&Path>) -> Result<()> {
 }
 
 pub fn compile(app: &Path, pack: Option<&Path>, relink: bool) -> Result<Plan> {
-    compile_for(app, pack, relink, false).map(|(plan, _)| plan)
+    compile_for(app, pack, relink, false).map(|(plan, _, _)| plan)
 }
 
-fn compile_for(
+pub(crate) fn compile_for(
     app: &Path,
     pack: Option<&Path>,
     relink: bool,
     installed: bool,
-) -> Result<(Plan, Option<PathBuf>)> {
+) -> Result<(Plan, Option<PathBuf>, Vec<String>)> {
     let source = app.join("app.contract");
-    let Ok(contract::PortCompiled::Ordinary(mut plan, map)) =
-        contract::compile_path_ported_for_target(&source, "android")
+    let contract::PortCompiled::Ordinary(mut plan, map) =
+        contract::compile_path_ported_for_target(&source, "android").map_err(|errors| {
+            errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
+    let drawings = map
+        .bundled_svg_images()
+        .filter(|path| path.starts_with("assets"))
+        .map(|path| path.to_str().unwrap().to_owned())
+        .collect();
     map.select_native_scroll_views(&mut plan, "android", |_, _| ());
     if crate::surfaces::first_shader(&plan).is_some() {
         return Err(crate::NO_SURFACES.into());
@@ -975,10 +994,12 @@ fn compile_for(
             root.to_owned()
         }
     });
-    if pack.is_some() && !relink {
-        return Ok((plan, pack));
-    }
-    if pack.is_none() {
+    if pack.is_some() {
+        crate::check_plain_app(app)?;
+        if !relink {
+            return Ok((plan, pack, drawings));
+        }
+    } else {
         crate::check_contract_app(app)?;
     }
     if link::plan_uses_custom_fonts(&plan)
@@ -1001,7 +1022,7 @@ fn compile_for(
     };
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed, &streams)?;
     images(app, &plan, None)?;
-    Ok((plan, pack))
+    Ok((plan, pack, drawings))
 }
 
 /// Validate before the CLI creates the output directory. Keep the checked plan
@@ -1014,7 +1035,7 @@ pub fn prepare<'a>(
 ) -> Result<impl FnOnce(&Path) -> Result<()> + 'a> {
     let installed = pack.is_some() && !explicit;
     let relink = !explicit || link_resources;
-    let (plan, pack) = compile_for(app, pack, relink, installed)?;
+    let (plan, pack, drawings) = compile_for(app, pack, relink, installed)?;
     if installed
         && pack
             .as_ref()
@@ -1024,7 +1045,9 @@ pub fn prepare<'a>(
     }
     Ok(move |apk: &Path| {
         let dir = apk.parent().ok_or("Missing APK output directory")?;
-        let assets = relink.then(|| stage(app, dir, &plan)).transpose()?;
+        let assets = relink
+            .then(|| stage(app, dir, &plan, &drawings))
+            .transpose()?;
         crate::hybrid_verify::package::package(
             pack.as_deref(),
             app,
@@ -1037,7 +1060,7 @@ pub fn prepare<'a>(
     })
 }
 
-pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
+pub(crate) fn stage(app: &Path, dir: &Path, plan: &Plan, drawings: &[String]) -> Result<PathBuf> {
     let payload = dir.join("resources");
     let assets = payload.join("assets");
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
@@ -1056,6 +1079,7 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     images(app, plan, Some(&assets.join("app_assets")))?;
     clips(app, plan, &assets)?;
     crate::stage_assets(app, &assets)?;
+    crate::delivery::stage_drawings(app, &assets, plan, drawings)?;
     Ok(payload)
 }
 
@@ -1086,12 +1110,18 @@ fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {
         .iter()
         .filter(|b| b.is_prop(PropId::ImageSource) || b.is_prop(PropId::ImagePlaceholder))
     {
-        if let Some(src) = binding.direct_text(plan) {
-            if let Some(path) = src.trim_start_matches("./").strip_prefix("assets/") {
-                required.insert(path);
-            }
-        } else {
+        let Some(paths) = link::android_image_literals(plan, binding) else {
             dynamic = true;
+            continue;
+        };
+        for src in paths {
+            if let Some(path) = src.trim_start_matches("./").strip_prefix("assets/") {
+                if !binding.is_prop(PropId::ImageSource)
+                    || !path.to_ascii_lowercase().ends_with(".svg")
+                {
+                    required.insert(path);
+                }
+            }
         }
     }
     if required.is_empty() && (!dynamic || dest.is_none()) {

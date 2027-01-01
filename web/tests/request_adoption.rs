@@ -1,7 +1,12 @@
 //! Writes the pages that `request-adoption-browser.test.mjs` opens (LLP 1153.004 §8).
 use exact_static_web::{build, request, Build};
 use serde_json::json;
-use std::{fs, io::Cursor, path::PathBuf, time::Duration};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const FIXTURE: &str = include_str!("request-adoption/app.contract");
 const LIMITS: request::Limits = request::Limits {
@@ -74,13 +79,14 @@ fn lazy() -> String {
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
 }
 
-/// A mutation, and a button on each page. The pages load what they share from files.
-fn mutation(source: &str) -> String {
-    let add = r#"source add(id: string) -> Cart:
+const ADD: &str = r#"source add(id: string) -> Cart:
   url "https://shop.example/api/cart/{id}"
   method "POST"
   body json
 "#;
+
+/// A mutation, and a button on each page. The pages load what they share from files.
+fn mutation(source: &str) -> String {
     let buy = "  state bag = 0
   mutation added as shape Cart then counted
   action buy:
@@ -109,7 +115,7 @@ fn mutation(source: &str) -> String {
                 "type Stock",
                 "type Cart = {\n  count: number,\n}\ntype Stock",
             ),
-            ("source stock", &format!("{add}source stock")),
+            ("source stock", &format!("{ADD}source stock")),
             ("  action follow", &format!("{buy}  action follow")),
             (back, &format!("{button}{back}")),
             (open, &format!("{see}{open}")),
@@ -251,6 +257,148 @@ fn split() -> String {
     )
 }
 
+fn forms() -> String {
+    let actions = r#"  state sent = ""
+  state draft = "initial"
+  action edit(value: string):
+    draft = value
+  action saveDraft:
+    sent = sent + draft
+  state locked = false
+  action lock:
+    locked = true
+  action sendName:
+    sent = sent + "N"
+  action signIn:
+    sent = sent + "P"
+  action copy:
+    copyText("copied")
+  action follow"#;
+    let fields = r#"        input autocomplete="username" aria-label="Name" submit=sendName
+        input type="password" autocomplete="current-password" aria-label="Password" submit=signIn
+        button "Lock" press=lock
+        input aria-label="Message" disabled=locked submit=sendName
+        input aria-label="Copy" submit=copy
+        input aria-label="Mixed" press=copy submit=sendName
+        button "Snapshot" press=saveDraft
+        input aria-label="Later" value=draft input=edit
+        text sent testId="sent"
+        link href="/""#;
+    replace(
+        &client(&split()),
+        &[
+            ("        text \"Offer 0\"", "        text device.pointer"),
+            ("component App:", "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device"),
+            ("  action follow", actions),
+            (r#"        link href="/""#, fields),
+        ],
+    )
+}
+
+fn drafts(source: &str, persist: &str) -> String {
+    let state = format!(
+        r#"  state draft = ""{persist}
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  action follow"#
+    );
+    let view = r#"        if item.name != "":
+          input aria-label="Draft" value=draft input=edit
+          button "Keep" press=keep
+          text `${draft}/${kept}` testId="draft"
+        link href="/""#;
+    replace(
+        source,
+        &[
+            ("  action follow", &state),
+            (r#"        link href="/""#, view),
+        ],
+    )
+}
+
+fn controls() -> String {
+    let state = r#"  state draft = ""
+  state presses = 0
+  action count:
+    presses = presses + 1
+  state always = false
+  state here = false
+  action chooseHere(value: bool):
+    here = value
+  state available = false
+  action toggle(value: bool):
+    always = value
+  action mark(value: bool):
+    available = value
+  state checked = false
+  state choice = "a"
+  state failures = 0
+  state loads = 0
+  action edit(value: string):
+    draft = value
+  action tick(value: bool):
+    checked = value
+  action choose(value: string):
+    choice = value
+  action fail(message: string):
+    failures = failures + 1
+  action loaded:
+    loads = loads + 1
+  action again"#;
+    let view = r#"        if item.name != "":
+          input aria-label="Search" value=draft input=edit
+          input type="checkbox" checked=checked change=tick aria-label="Ready"
+          select value=choice change=choose aria-label="Choice":
+            option "Alpha" value="a"
+            option "Beta" value="b"
+          details:
+            summary "More"
+            text "Extra"
+          scroll height=40 overflow="auto" testId="pane":
+            column height=300 flex-shrink=0:
+              text "Tall"
+          image "/missing.png" loading="eager" alt="Missing" error=fail
+          image "/picture.svg" loading="eager" alt="Picture" load=loaded
+          text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        input type="checkbox" checked=here change=chooseHere aria-label="Here"
+        text `Here ${here}` testId="here"
+        if item.name != "Hidden":
+          input type="checkbox" checked=available change=mark aria-label="Available"
+          text `Available ${available}` testId="available"
+        Child()
+        SaveButton()"#;
+    let tail = r#"          text "Product 7"
+      button "Count" press=count
+      text `Count ${presses}` testId="count"
+      input type="checkbox" checked=always change=toggle aria-label="Always"
+      text `Always ${always}` testId="always""#;
+    replace(
+        FIXTURE,
+        &[
+            ("  action again", state),
+            ("      if open:", r#"      if top(nav).name == "product":"#),
+            ("        SaveButton()", view),
+            (
+                "component SaveButton():",
+                r#"component Child():
+  state picked = false
+  action pick(value: bool):
+    picked = value
+  view:
+    column:
+      input type="checkbox" checked=picked change=pick aria-label="Child"
+      text `Child ${picked}` testId="child"
+
+component SaveButton():"#,
+            ),
+            ("          text \"Product 7\"", tail),
+        ],
+    )
+}
+
 /// The state of the root, which makes a session of another kind.
 fn root_state() -> String {
     let source = replace(
@@ -343,6 +491,28 @@ fn the_facts_of_a_reader_start_as_on_the_published_page() {
     assert_eq!(view(&answer.html), view(&published));
 }
 
+fn write_policies(out: &Path, name: &str, result: &serde_json::Value) {
+    let mut policies = serde_json::Map::new();
+    for record in [
+        &result["head_policies"],
+        &result["reader_policies"],
+        &result["regions"]["policies"],
+    ] {
+        if let Some(rows) = record.as_object() {
+            for (file, policy) in rows {
+                if let Some(previous) = policies.insert(file.clone(), policy.clone()) {
+                    assert_eq!(previous, *policy);
+                }
+            }
+        }
+    }
+    fs::write(
+        out.join(format!("{name}-policies.json")),
+        serde_json::to_vec(&policies).unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -353,9 +523,23 @@ fn publish_request_adoption() {
     let long = "long ".repeat(110_000);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        (
+            "scroll",
+            include_str!("request-adoption/scroll.contract").to_owned(),
+        ),
         ("root", root_state()),
+        ("controls", controls()),
+        (
+            "shared-edits",
+            drafts(&mutation(FIXTURE), "")
+                .replace("input=edit", "input=edit submit=keep")
+                .replace("kept = draft", "kept = kept + draft")
+                .replace(r#"button press=see testId="see":"#, "column:"),
+        ),
+        ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
+        ("lazy-controls", drafts(&lazy(), "")),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
@@ -380,6 +564,7 @@ fn publish_request_adoption() {
         ("hero", hero()),
         ("shell", client(FIXTURE)),
         ("shell-split", client(&split())),
+        ("shell-forms", forms()),
         ("shell-paged", client(&paged())),
         ("shell-live", client(&live())),
         ("shell-guarded", client(&guarded_list())),
@@ -393,28 +578,64 @@ fn publish_request_adoption() {
         fs::create_dir(&app).unwrap();
         let source = source.replace("https://shop.example", &origin);
         fs::write(app.join("app.contract"), source).unwrap();
-        let mut manifest = include_str!("request-adoption/app.json").to_owned();
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
+        manifest["host"]["web"]["csp"] = json!({"connect-src":[origin]});
+        if name == "shell-forms" {
+            manifest["grants"] = json!(["clipboard.write"]);
+        }
         if name == "markdown" {
-            manifest = manifest.replacen('{', "{\"web_live_markdown\":true,", 1);
+            manifest["web_live_markdown"] = json!(true);
         }
         if name.starts_with("shell") {
-            manifest = manifest.replacen('{', r#"{"web_routes":{"client_shell":true},"#, 1);
+            manifest["web_routes"] = json!({"client_shell":true});
         }
-        fs::write(app.join("app.json"), manifest).unwrap();
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let site = out.join(name);
-        let built = build(&Build {
+        let options = Build {
             app: app.clone(),
             out: site.clone(),
             development: false,
             fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{built:?}");
+        };
         let files = matches!(
             name,
-            "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
+            "lazy"
+                | "lazy-controls"
+                | "shared"
+                | "shared-edits"
+                | "split"
+                | "shell-split"
+                | "shell-forms"
+                | "shell-guarded-split"
         );
+        let built = if files {
+            request::build_public(&options, None, &[])
+        } else {
+            build(&options)
+        };
+        assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        write_policies(&out, name, &built.result);
+        let server = if files {
+            let archive = &built.result["request_server"];
+            request::load_public(
+                &site,
+                archive["path"].as_str().unwrap().as_ref(),
+                archive["sha256"].as_str().unwrap(),
+                &[],
+            )
+            .unwrap()
+        } else {
+            request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
+        };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
-        let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));
+        if name == "shared-edits" {
+            let home = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                !home.contains("d.held=[]"),
+                "the list has no press or submit"
+            );
+        }
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
@@ -426,6 +647,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
+            if matches!(name, "scroll" | "shell-forms") && page != "answered" {
+                continue;
+            }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
                 "bare" => "/products/7?",
@@ -475,6 +699,19 @@ fn publish_request_adoption() {
 /// name, and for the values of `stream` and `shared`, which no host can answer.
 #[test]
 fn publish_public_sources() {
+    const PIN: &str = "EXACT_TEST_REQUEST_PIN";
+    if let Ok(pin) = std::env::var(PIN) {
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let server = request::load_public(
+            &root.join("public"),
+            &root.join("private"),
+            &pin,
+            &["lookup"],
+        )
+        .unwrap();
+        return render_pages(&server, &root, "public");
+    }
     let temp = tempfile::tempdir().unwrap();
     let out = std::env::var_os("EXACT_REQUEST_ADOPTION_OUT")
         .map_or_else(|| temp.path().join("out"), PathBuf::from);
@@ -518,6 +755,33 @@ fn publish_public_sources() {
         )
     };
     let (number, number_paged) = (numbered(source), numbered(&paged));
+    let optional = replace(
+        &number,
+        &[
+            ("price([0 / 0])", "price(bad ? some(0 / 0) : none)"),
+            (
+                "  action again:",
+                "  state bad = false\n  action again:\n    bad = !bad",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${cost} ${current(cost)} ${failed(cost)}`"#,
+            ),
+        ],
+    );
+    let members = replace(
+        &number,
+        &[
+            (
+                "price([0 / 0]) when open",
+                "price(id == 0 ? some(0 / 0) : none) for id in (open ? [0, 1] : [])",
+            ),
+            (
+                r#"failed(cost) ? "No price" : `${cost}`"#,
+                r#"`${failed(cost)} ${cost.map(n => n.toString()).join(" ")}`"#,
+            ),
+        ],
+    );
     let number_pages = replace(
         &number_paged,
         &[(
@@ -546,8 +810,21 @@ fn publish_public_sources() {
         format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
     let price = "export async function price(of: number[]) { return of.length; }\nexport async function costs(from: number) { return {next: null}; }\n";
     let (priced, priced_pages) = (format!("export async function lookup(id: string) {{ return {{title: `Browser ${{id}}`}}; }}\n{price}"), format!("{pages}{price}"));
+    let priced_members = priced.replace(
+        "of: number[]) { return of.length;",
+        "of: number | null) { return of ?? 9;",
+    );
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
+    let mixed = include_str!("../../modules/packages/notifications/tests/request/app.json")
+        .replacen('{', r#"{"modules":["app-sources"],"#, 1);
+    let package = include_str!("../../modules/packages/notifications/tests/request/app.contract");
+    let import = package.lines().next().unwrap();
+    let notifications = replace(source, &[
+        ("routes nav:", &format!("{import}\n\nroutes nav:")),
+        ("  action again:", "  resource status = notificationStatus() when !open as shape NotificationStatus else empty()\n  action again:"),
+        ("        link href=\"/details/7\"", "        text status.state testId=\"permission\"\n        link href=\"/details/7\""),
+    ]);
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
     let shared = manifest.replacen(
         '{',
@@ -556,6 +833,13 @@ fn publish_public_sources() {
     );
     for (name, source, app_ts, manifest, public) in [
         ("public", source, app, manifest, &["lookup"][..]),
+        (
+            "public-mixed",
+            &notifications,
+            "export {lookup} from './detail';",
+            &mixed,
+            &["lookup"],
+        ),
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
@@ -571,6 +855,20 @@ fn publish_public_sources() {
             "public-numbered",
             &number,
             &priced,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-optional",
+            &optional,
+            &priced_members,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-members",
+            &members,
+            &priced_members,
             manifest,
             &["lookup", "price"],
         ),
@@ -591,12 +889,18 @@ fn publish_public_sources() {
         ("public-stream", &live, stream, &linked, &[]),
         ("public-shared", &live, app, &shared, &[]),
     ] {
+        let mut manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+        manifest["host"]["web"]["csp"] = json!({"img-src":["https://images.example"]});
+        let manifest = manifest.to_string();
         let app = temp.path().join(name);
         fs::create_dir_all(app.join("modules/link/web")).unwrap();
+        if name == "public-mixed" {
+            fs::write(app.join("detail.ts"), include_str!("request-public/app.ts")).unwrap();
+        }
         for (file, text) in [
             ("app.contract", source),
             ("app.ts", app_ts),
-            ("app.json", manifest),
+            ("app.json", manifest.as_str()),
             (
                 "modules/link/module.contract",
                 "module:\n  stream titles: string latest-value\n",
@@ -608,45 +912,357 @@ fn publish_public_sources() {
         ] {
             fs::write(app.join(file), text).unwrap();
         }
-        let built = build(&Build {
-            app: app.clone(),
-            out: out.join(name),
+        let options = Build {
+            app,
+            out: temp.path().join("site"),
             development: false,
             fragment: None,
-        });
-        assert_eq!(built.exit_code, 0, "{built:?}");
-        let server = request::prepare_public(&app, public).unwrap_or_else(|e| panic!("{e:?}"));
-        for page in ["answered", "failed"] {
-            let answer = request::render_public(
-                &server,
-                "/details/7",
-                LIMITS,
-                |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
-                    panic!("unexpected GET {}", get.url)
-                },
-                |ask| match (page, ask.source) {
-                    ("failed", "lookup") => Err(request::CallFailure::new(
-                        request::CallFailureKind::Unavailable,
-                        "not in the map",
-                    )),
-                    (_, "access") => Ok(json!(true)),
-                    (_, "lookup") => Ok(json!({
-                        "title": format!("Host {}", ask.args[0].as_str().unwrap()),
-                        "next": "two",
-                    })),
-                    _ => Ok(json!(
-                        ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
-                    )),
-                },
-            )
-            .unwrap();
-            assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
-            let left_out = matches!(
-                name,
-                "public-part" | "public-paged" | "public-stream" | "public-shared"
-            );
-            assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
-            fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
+        };
+        let built = request::build_public(&options, None, public);
+        assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        let archive = &built.result["request_server"];
+        let pin = archive["sha256"].as_str().unwrap();
+        let file = archive["path"].as_str().unwrap();
+        if name == "public-part" {
+            // The same app admits both names when built as public-keyed.
+            let wider =
+                request::load_public(&options.out, file.as_ref(), pin, &["lookup", "price"]);
+            assert!(wider.err().unwrap().contains("did not allow price"));
+        }
+        fs::create_dir_all(&out).unwrap();
+        write_policies(&out, name, &built.result);
+        if name == "public" {
+            let host = tempfile::tempdir_in(&out).unwrap();
+            fs::rename(&options.out, host.path().join(name)).unwrap();
+            fs::rename(file, host.path().join("private")).unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "request_adoption::publish_public_sources"])
+                .current_dir(host.path())
+                .env(PIN, pin)
+                .env("PATH", "")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            for part in [name, "public-answered.html", "public-failed.html"] {
+                fs::rename(host.path().join(part), out.join(part)).unwrap();
+            }
+        } else {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            fs::rename(&options.out, out.join(name)).unwrap();
+            render_pages(&server, &out, name);
         }
     }
+}
+
+fn render_pages(server: &request::Server, out: &std::path::Path, name: &str) {
+    for page in ["answered", "failed"] {
+        let answer = request::render_public(
+            server,
+            "/details/7",
+            LIMITS,
+            |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
+                panic!("unexpected GET {}", get.url)
+            },
+            |ask| match (page, ask.source) {
+                ("failed", "lookup") => Err(request::CallFailure::new(
+                    request::CallFailureKind::Unavailable,
+                    "not in the map",
+                )),
+                (_, "access") => Ok(json!(true)),
+                (_, "price") if matches!(name, "public-numbered-members" | "public-optional") => {
+                    assert_eq!(ask.args[0], json!(null));
+                    Ok(json!(1))
+                }
+                (_, "lookup") => Ok(json!({
+                    "title": format!("Host {}", ask.args[0].as_str().unwrap()),
+                    "next": "two",
+                })),
+                _ => Ok(json!(
+                    ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
+                )),
+            },
+        )
+        .unwrap();
+        assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+        let left_out = matches!(
+            name,
+            "public-part" | "public-paged" | "public-stream" | "public-shared"
+        );
+        assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
+        fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
+    }
+}
+
+#[test]
+fn a_split_shell_records_the_published_import_map_for_its_source_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let modules = app.join("modules/web");
+    fs::create_dir_all(&modules).unwrap();
+    let source = replace(&client(&split()), &[(ADD, "")]);
+    let manifest = json!({"app":{"id":"test.notes","name":"Notes"}, "modules":["app-sources"],
+        "web_routes":{"client_shell":true}, "web_source_worker":"notes.mjs"});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    fs::write(
+        modules.join("index.mjs"),
+        r#"export function implementation(){return {add:()=>({count:1})}}"#,
+    )
+    .unwrap();
+    fs::write(modules.join("notes.mjs"), "postMessage('ready')").unwrap();
+    let mut options = Build {
+        app,
+        out: temp.path().join("ordinary"),
+        development: false,
+        fragment: None,
+    };
+    let ordinary = build(&options);
+    assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.findings);
+    let page = fs::read_to_string(options.out.join("index.html")).unwrap();
+    options.out = temp.path().join("dist");
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(
+        built.result["reader_policies"],
+        ordinary.result["reader_policies"]
+    );
+    let published = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(page == published);
+    assert_eq!(built.result["reader_worker"], "notes.mjs");
+    let body = published.split_once("</head>").unwrap().1;
+    let map = body
+        .split_once(r#"<script type="importmap">"#)
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let hash = exact_static_web::chunk_api::inline_digest(map.as_bytes());
+    let policy = &built.result["reader_policies"]["index.html"];
+    assert_eq!(policy, &built.result["regions"]["policies"]["index.html"]);
+    assert!(policy
+        .as_str()
+        .unwrap()
+        .contains(&format!("'sha256-{hash}'")));
+}
+
+fn request_site(temp: &tempfile::TempDir, source: &str) -> Build {
+    let options = Build {
+        app: temp.path().join("app"),
+        out: temp.path().join("site"),
+        development: false,
+        fragment: None,
+    };
+    fs::create_dir(&options.app).unwrap();
+    fs::write(options.app.join("app.contract"), source).unwrap();
+    fs::write(
+        options.app.join("app.json"),
+        include_str!("request-adoption/app.json"),
+    )
+    .unwrap();
+    options
+}
+
+fn compare_request_markup(source: &str, marker: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(&temp, source);
+    let render = |server: &request::Server| {
+        let page = request::render_interactive(server, "/products/7", LIMITS, |get| {
+            Ok(request::Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(body(get.url, "Lamp").into_bytes()),
+            })
+        })
+        .unwrap();
+        assert_eq!(page.status, 200, "{marker} {:?}", page.refusal);
+        page.html
+    };
+    let expected = render(&request::prepare(&options.app).unwrap());
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{marker} {:?}", built.findings);
+    assert!(
+        expected.contains(marker)
+            || built.artifacts.iter().any(|a| {
+                a.path.ends_with(".js") && fs::read_to_string(&a.path).unwrap().contains(marker)
+            }),
+        "{marker}"
+    );
+    let private = &built.result["request_server"];
+    let server = request::load_public(
+        &options.out,
+        Path::new(private["path"].as_str().unwrap()),
+        private["sha256"].as_str().unwrap(),
+        &[],
+    )
+    .unwrap();
+    assert!(render(&server) == expected, "{marker}");
+}
+
+#[test]
+fn request_markup_preserves_motion() {
+    for (view, marker) in [
+        (
+            r#"button "Try" press=again -exact-layout-transition="200ms ease""#,
+            "data-exact-move=\"0\"",
+        ),
+        (
+            r#"button "Try" press=again transition="opacity 300ms linear""#,
+            "transition:opacity",
+        ),
+        (
+            r#"button "Try" press=again animation="fade 1s linear both""#,
+            "animation:",
+        ),
+        (
+            r#"button "Try" press=again -exact-exit-animation="fade 2s""#,
+            "exitCopies",
+        ),
+        (
+            r#"dialog id="confirm" aria-label="Leave" -exact-exit-animation="fade 2s":
+          text "Leaving""#,
+            "data-exact-exit=\"0\"",
+        ),
+        (
+            r#"button "Try" press=again id="card" -exact-layout-transition="200ms ease""#,
+            "id=\"card\"",
+        ),
+        (
+            r#"view gesture="swipe(right)" swiperight=again height=40 width=200"#,
+            "exact-motion.",
+        ),
+        (
+            r#"column timeline-scope="--feed":
+          scroll height=100 scroll-timeline-name="--feed":
+            view height=400
+          view animation="fade 1s linear both" animation-timeline="--feed" animation-range="0% 50%" width=10 height=10"#,
+            "animation-timeline:--feed",
+        ),
+        (
+            r#"if item.name == "Lamp":
+          button "Try" press=again -exact-layout-transition="200ms ease""#,
+            "data-exact-move=\"0\"",
+        ),
+    ] {
+        let mut source = FIXTURE.replace(
+            "        SaveButton()",
+            &format!("        {view}\n        SaveButton()"),
+        );
+        if view.contains("fade") {
+            source = format!("keyframes fade:\n  from opacity=1\n  to opacity=0\n{source}");
+        }
+        compare_request_markup(&source, marker);
+    }
+}
+
+#[test]
+fn request_markup_keeps_the_keys_selected_for_its_document() {
+    let source = FIXTURE.replace(
+        "        SaveButton()",
+        r#"        row role="toolbar":
+          button "One"
+          button "Two"
+        SaveButton()"#,
+    );
+    compare_request_markup(&source, "data-exact-arrows");
+}
+
+#[test]
+fn loading_checks_each_request_document_before_serving_any() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let source = FIXTURE
+        .replace("render=build", "render=request")
+        .replace("render=request\n", "render=request\n    saved \"/saved\" render=request:\n      when allowed else redirect shop\n")
+        .replace("  action again", "  state allowed = true persist\n  action again");
+    let site = request_site(&temp, &source);
+    let manifest = site.app.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    settings["web_entries"] = json!(["/products/7"]);
+    fs::write(manifest, settings.to_string()).unwrap();
+    let built = request::build_public(&site, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = Path::new(built.result["request_server"]["path"].as_str().unwrap());
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let check = |edited: &serde_json::Value| {
+        let bytes = edited.to_string();
+        fs::write(private, &bytes).unwrap();
+        let pin = format!("{:x}", Sha256::digest(bytes));
+        request::load_public(&site.out, private, &pin, &[])
+    };
+    fs::create_dir(site.out.join("empty")).unwrap();
+    check(&archive).unwrap();
+    let mut edited = archive.clone();
+    let bytes = STANDARD.decode(edited["plan"].as_str().unwrap()).unwrap();
+    let mut plan = exact_plan::Plan::decode(&bytes).unwrap();
+    for route in &mut plan.routes {
+        route.render = exact_plan::RenderPolicy::Build;
+    }
+    edited["plan"] = json!(STANDARD.encode(plan.encode()));
+    let why = check(&edited).err().expect("missing request route");
+    assert!(why.contains("render=request"), "{why}");
+
+    // A valid file digest alone cannot establish that the plan projects the same markup.
+    for name in ["routes/1.html", "head/3.html", "saved/index.html"] {
+        let path = site.out.join(name);
+        let old = fs::read_to_string(&path).unwrap();
+        let changed = old.replacen("<main", "<main hidden", 1);
+        assert_ne!(old, changed);
+        fs::write(&path, &changed).unwrap();
+        let mut edited = archive.clone();
+        edited["files"][name] = json!(format!("{:x}", Sha256::digest(&changed)));
+        let why = check(&edited).err().expect(name);
+        fs::write(path, old).unwrap();
+        assert!(
+            why.contains("published view") && why.contains(name),
+            "{name}: {why}"
+        );
+    }
+}
+
+/// The host sends the policy of `index.html` with each request page of a client shell.
+#[test]
+fn a_request_page_of_a_client_shell_has_the_guard_script_of_the_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(&temp, &client(&guard(FIXTURE)));
+    let manifest = options.app.join("app.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    settings["web_routes"] = json!({"client_shell": true});
+    settings["web_entries"] = json!(["/products/7"]);
+    fs::write(manifest, settings.to_string()).unwrap();
+    let built = request::build_public(&options, None, &[]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let server = request::load_public(
+        &options.out,
+        Path::new(private["path"].as_str().unwrap()),
+        private["sha256"].as_str().unwrap(),
+        &[],
+    )
+    .unwrap();
+    let page = request::render_interactive(&server, "/products/7", LIMITS, |get| {
+        let text = match get.url.contains("/access/") {
+            true => r#"{"open":true}"#.to_owned(),
+            false => body(get.url, "Lamp"),
+        };
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(text.into_bytes()),
+        })
+    })
+    .unwrap();
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    let (_, script) = page.html.split_once("<script data-exact-at=").unwrap();
+    let script = script.split_once('>').unwrap().1;
+    let script = format!(
+        "<script>{}</script>",
+        script.split_once("</script>").unwrap().0
+    );
+    let published = |file: &str| fs::read_to_string(options.out.join(file)).unwrap();
+    assert!(published("index.html").contains(&script), "{script}");
+    assert!(!published("head/1.html").contains(&script));
 }

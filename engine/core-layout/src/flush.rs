@@ -172,7 +172,7 @@ impl CoreLayoutDriver {
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
                 titles = captions.find_map(|id| {
-                    let titles = self.reservations.get(id)?;
+                    let titles = &self.reservations.get(id)?.text;
                     let caption = self.nodes.find(&slot_key(*id))?;
                     Some(match caption.cased(titles) {
                         Cow::Borrowed(_) => titles.clone(),
@@ -307,6 +307,7 @@ impl CoreLayoutDriver {
     ) -> Result<DriverStats, CoreFault> {
         unmounted!(self, "flush");
         self.poll_releases();
+        #[cfg(exact_pane_queries)]
         self.refresh_queries(slices).await?;
         self.refresh_tables()?;
         system_spacing! { self.space_columns(text, slices).await?; }
@@ -370,8 +371,9 @@ impl CoreLayoutDriver {
         #[cfg(exact_view_that_fits)]
         self.measure_versions(true)?;
         // A box inside a version needs layouts of its own to be measured and to choose.
+        // A box that shrinks beside another can offer less after each choice, until the last version.
         #[cfg(exact_view_that_fits)]
-        let mut choices = MEASURED_PASSES * self.choosing_depth();
+        let mut choices = 2 * MEASURED_PASSES * self.choosing_depth();
         #[cfg(exact_view_that_fits)]
         let mut places = Vec::new();
         let (mut pass, mut passes, mut first) = (1, 1, true);
@@ -477,8 +479,7 @@ impl CoreLayoutDriver {
             }
             // What reads the layout below waits for the versions that stay.
             #[cfg(exact_view_that_fits)]
-            if choices > 0 && self.choose_versions(&mut chosen, choices == 1)? {
-                choices -= 1;
+            if choices > 0 && self.choose_versions(&mut chosen, &mut choices)? {
                 if choices > 0 {
                     self.measure_versions(false)?;
                 }
@@ -532,7 +533,7 @@ impl CoreLayoutDriver {
             #[cfg(exact_view_that_fits)]
             if pass < MEASURED_PASSES {
                 chosen.clear();
-                choices = MEASURED_PASSES * self.choosing_depth();
+                choices = 2 * MEASURED_PASSES * self.choosing_depth();
             }
             #[cfg(exact_view_that_fits)]
             if choices > 0 {
@@ -556,6 +557,12 @@ impl CoreLayoutDriver {
             let Some(meta) = self.nodes.find(&key) else {
                 continue;
             };
+            #[cfg(exact_run_room)]
+            if !self.text_runs.is_empty() {
+                for image in self.images_of(slot) {
+                    dirty_seen.push(&mut dirty_emit, image);
+                }
+            }
             let left = meta.travel_left().is_some();
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
@@ -579,7 +586,13 @@ impl CoreLayoutDriver {
                     left,
                 }
             } else {
-                PublishedDelta::default()
+                #[cfg_attr(not(exact_run_room), allow(unused_mut))]
+                let mut none = PublishedDelta::default();
+                #[cfg(exact_run_room)]
+                if meta.kind == LayoutKind::Image {
+                    none.rect = self.image_box(slot).unwrap_or_default();
+                }
+                none
             };
             if meta.last_delta.as_ref() != Some(&delta) {
                 // The children of such a scroll container move with the end of its content.

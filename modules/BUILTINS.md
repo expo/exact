@@ -22,8 +22,8 @@ nothing.
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
-| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
-| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
+| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
+| [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -579,7 +579,7 @@ component UpdateStatus:
 | `""` | No update was refused since one was last selected |
 | `"network"` | The update service did not answer, or a file was missing there |
 | `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
-| `"sequence"` | The update is not newer than what the device already has |
+| `"sequence"` | The update is not newer than what the device already has, or the trust root does not allow its number yet |
 | `"incompatible"` | The update needs a part that the installed app lacks |
 | `"content"` | A file does not match its signed digest |
 | `"storage"` | The device could not keep a file |
@@ -862,8 +862,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
-without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+On iOS, use a standalone app without a collection, `worlds` or a Canvas drawer
+in `data/`. On macOS, use a standalone app without a collection, `surfaces`,
+`worlds` or a [shader canvas](../contract/reference/docs/recipes/gpu-shader.md).
+Quick Look reads a private copy and Exact removes it on close.
 The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
 opens over the page or sheet.
 
@@ -926,8 +928,8 @@ send `writeHtml` to a string mutation and check `failed` on that mutation.
 Clipboard reads are unavailable on account pages.
 
 iOS refuses `copyText` with
-`worlds` or a `canvas` drawer, and macOS refuses it with a
-`collection`. On Linux, an app that uses `copyText` can have
+`worlds` or a `canvas` drawer, and macOS refuses it with an
+account collection. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
 `local/*` modules, [live Rust queries](https://exact.expo.dev/docs/learn/rust-data),
 reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
@@ -935,8 +937,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`. It also
-refuses `openWindow` in an app with reminders.
+and `exactPage()` and `openWindow` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -966,8 +967,8 @@ To copy an image file on any of the six hosts, use
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
-iOS and macOS apps with a `collection` refuse it, as do iOS apps with
-`worlds` or a `canvas` drawer.
+On macOS, use a local collection or omit collections. On iOS, omit
+collections, `worlds` and `canvas` drawers.
 
 ```contract
 component App:
@@ -1130,8 +1131,9 @@ its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
-it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
-the app has both a `canvas` element and a `data/Cargo.toml` file.
+it also refuses `wakelock` beside `surfaces` or a
+[shader canvas](../contract/reference/docs/recipes/gpu-shader.md). On iOS, it
+refuses `wakelock` if the app draws a canvas from its `data/` crate.
 
 ## Keep a screen out of screenshots
 
@@ -1295,7 +1297,10 @@ change of the request there, and releases the lock when it leaves. `"current"`
 keeps the orientation the screen has when full screen begins. While
 [one element](../docs/site/pages/migrate.md#keep-custom-video-controls-in-full-screen-on-the-web)
 has the screen, only the requests on it, inside it and on a sheet above it
-count. Outside full screen the attribute does nothing, and `orientation` in
+count. When a narrow split hides the list, its requests stop counting even
+if a child sets `visibility="visible"`. They count again when the list returns.
+
+Outside full screen the attribute does nothing, and `orientation` in
 `app.json` does not limit the request. Computers and Safari do not lock the screen, and other
 browsers can decline. The console then says why and the page stays as it is, so
 lay it out for both orientations.
@@ -1959,8 +1964,10 @@ export async function pressed(activity: string, name: string, value: string): Pr
 - The source takes the id of the activity, the `name` and the `value`, and returns
   `unit`, `bool` or `string`. It has 30 seconds. Presses run one after another.
 - It runs like [a background task](PACKAGES.md#exactbackground): in the bytecode of
-  the app, without a page. An `app.ts` that imports `exact:http` cannot have one, and
-  neither can an app with signed updates (`delivery.json`).
+  the app, without a page. An `app.ts` that imports `exact:http`, `exact:app` or
+  `exact:table` cannot handle a press, and neither can an `app.ts` in an app with
+  signed updates (`delivery.json`). Export the press source from compiled app code
+  instead when the app uses those imports or signed updates.
 - It cannot call `updateActivity`. The activity changes when that Swift module updates
   it, with the next push, or when the page next runs.
 - `exact check` refuses a button in the compact and the minimal places, where iOS runs

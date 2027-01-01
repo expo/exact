@@ -4,7 +4,11 @@
 /*}else{*//*}late-field*/
 function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   /*native-pop{*/entry/*}else{*/const entry/*}native-pop*/=historyEntry();
-  /*late-field{*/const retry=r._routeLanded;
+  /*mount-arrival{*/for(const node of r.querySelectorAll('[data-exact-af]')){
+    delete node.dataset.exactAf;
+    node.autofocus=true;
+  }
+  /*}else{*//*}mount-arrival*//*late-field{*/const retry=r._routeLanded;
   if(retry)retry.fields=retry.pane.querySelectorAll('[autofocus]:not(:disabled)');
   /*}else{*//*}late-field*//*split-editor{*/const source=field?.closest('[data-exact-visit]');
   const editor=source?.hasAttribute('data-route-list')&&routeVisible(field);
@@ -42,7 +46,8 @@ function routeJump(changed,hash){
   if(changed){
     routeAnchor=anchorNode=null;
     /*page-parts{*/if(published)anchorKept=false;/*}else{*//*}page-parts*/
-    if(hash)try{routeAnchor=decodeURIComponent(hash)}catch{routeAnchor=hash}
+    if(hash)try{routeAnchor=decodeURIComponent(hash)}catch{routeAnchor=hash}/*mount-anchor{*/
+    routeAnchor=instPrefix(routeAnchor);/*}else{*//*}mount-anchor*/
   }
   if(!routeAnchor||anchorFrame||anchorNode?.isConnected)return;
   anchorFrame=requestAnimationFrame(()=>{

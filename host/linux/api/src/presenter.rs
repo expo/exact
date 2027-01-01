@@ -26,7 +26,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -35,12 +35,19 @@ pub(super) fn takes_pointers(plan: &Plan) -> bool {
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    use exact_plan::EventKind::{
+        Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+    };
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
-    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+    events.any(|e| {
+        matches!(
+            e,
+            Pointerdown | Pointerdowncapture | Pointermove | Pointerup | Pointercancel
+        )
+    })
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -56,7 +63,7 @@ pub const DECORATIONS: &str = "+decorations";
 
 pub const DECORATIONS_REPAIR: &str = "This presenter was built without `decorations`. Install it again with the `field-decorations` Cargo feature.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -64,6 +71,8 @@ pub const TRAY: &str = "+tray";
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
 pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
+
+pub const OPEN_REPLY_REPAIR: &str = "Linux cannot report the result of `openURL(url, id)`. Use `openURL(url)` to open the address without a reply.";
 
 /// Ends the protocol of a presenter that runs `openURL`.
 pub const LINKS: &str = "+links";
@@ -98,6 +107,28 @@ pub const REFRESH_REPAIR: &str = "This presenter was built without `refresh` and
 pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
+
+/// Ends the protocol of a presenter that keeps the client of `dataActor` beside signed updates or
+/// a document store.
+pub const CLIENT: &str = "+client";
+
+pub const CLIENT_REPAIR: &str = "This presenter was built without the client of `dataActor`. Install it again with the `script-actor` Cargo feature.";
+
+impl App {
+    /// An error if `dataActor` needs a client and the presenter has none `_linked`.
+    pub fn check_client(&self, _linked: bool) -> Result<(), String> {
+        #[cfg(feature = "data-actor")]
+        if !_linked && !self.data_actor.is_empty() {
+            return Err(CLIENT_REPAIR.into());
+        }
+        Ok(())
+    }
+}
+
+/// Ends the protocol of a presenter that drags beside live queries or the client of `dataActor`.
+pub const TRANSFERS: &str = "+transfers";
+
+pub const TRANSFERS_REPAIR: &str = "This presenter was built without drag and drop. Install it again with the `transfers` Cargo feature.";
 
 /// Ends the protocol of a presenter that opens and closes popovers from actions.
 pub const POPOVERS: &str = "+popovers";
@@ -222,6 +253,7 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
+        "command.openURL.reply" => Some(OPEN_REPLY_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         _ => None,
@@ -458,6 +490,11 @@ pub enum MotionWindow {
     Commands,
     /// A device-local collection, whose boxes move without a gesture.
     Origin,
+    /// As `Origin`, for an app that signs its person in.
+    #[cfg(feature = "account")]
+    Account,
+    #[cfg(all(feature = "account", feature = "script"))]
+    AccountScript,
     Local,
     Reads,
     Sends,
@@ -481,6 +518,18 @@ impl MotionWindow {
                 Provider::OriginCommands,
                 "origin-motion-v1",
                 "exact-linux-origin-motion",
+            ),
+            #[cfg(feature = "account")]
+            Self::Account => (
+                Provider::AccountCommands,
+                "account-motion-v1",
+                "exact-linux-account-motion",
+            ),
+            #[cfg(all(feature = "account", feature = "script"))]
+            Self::AccountScript => (
+                Provider::AccountScript,
+                "account-script-motion-v1",
+                "exact-linux-account-script-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -617,6 +666,7 @@ impl Provider {
             return true;
         }
         matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+            || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
@@ -775,7 +825,7 @@ impl Provider {
 
     /// Whether this presenter puts status items in a panel. Each such presenter also opens
     /// context menus.
-    pub(super) fn status_items(self) -> bool {
+    pub fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
@@ -881,11 +931,11 @@ impl Provider {
             Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v3",
+            Self::Account => "account-v4",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v4",
+            Self::AccountScript => "account-script-v5",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v9",
+            Self::AccountCommands => "account-commands-v10",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -998,6 +1048,16 @@ impl Provider {
 }
 
 impl App {
+    /// Whether the app needs the player. No program that the app builds for itself has one.
+    #[cfg(feature = "account")]
+    fn account_moves(&self, plan: &Plan) -> bool {
+        #[cfg(feature = "app-code")]
+        if self.app_code.is_some() {
+            return false;
+        }
+        super::motion::used(plan)
+    }
+
     pub fn provider(&self, plan: &Plan) -> Provider {
         if self.regions.is_some() {
             return Provider::Regions;
@@ -1078,7 +1138,13 @@ impl App {
             }
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
-            Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
+            Some(Payload::Account(a)) if a.module.is_some() => {
+                return MotionWindow::AccountScript.presenter(self.account_moves(plan))
+            }
+            #[cfg(feature = "account")]
+            Some(Payload::Account(_)) if self.account_moves(plan) => {
+                return MotionWindow::Account.presenter(true)
+            }
             #[cfg(feature = "account")]
             Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
             None =>

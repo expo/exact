@@ -748,6 +748,7 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
 #[derive(Clone)]
 pub(super) enum Module {
     Process,
+    Withheld,
     Unimplemented,
     TypeScript(Vec<u8>),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -805,8 +806,14 @@ fn compile_ts_module(
     let mut declarations = map
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    if matches!(map.tested(), None | Some("android" | "linux" | "windows")) {
-        map.declare_stream_reads(plan, &mut declarations.text, map.tested().is_none());
+    match map.tested() {
+        None | Some("ios" | "macos") => {
+            map.declare_stream_reads(plan, &mut declarations.text, true)
+        }
+        Some("android" | "linux" | "windows") => {
+            map.declare_stream_reads(plan, &mut declarations.text, false)
+        }
+        _ => {}
     }
     let mut sources =
         exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
@@ -939,6 +946,16 @@ impl crate::startup::SuiteBuild {
         keeps_secrets: bool,
         mode: CompileMode,
     ) -> Result<Module, String> {
+        // A tool can be the only caller. Keep external programs out of the walk and
+        // its replays, without caching that choice for the authored cases.
+        if mode.is_verification()
+            && !plan.tools.is_empty()
+            && (!app.join("app.ts").is_file()
+                || app.join("data/Cargo.toml").is_file()
+                || exact_library_build::file(app).is_some())
+        {
+            return Ok(Module::Withheld);
+        }
         let compile = || {
             compile_module(app, plan, map, self.bundle, keeps_secrets).map_err(|why| {
                 let on_web = matches!(
@@ -969,6 +986,7 @@ impl crate::startup::SuiteBuild {
         let mode = CompileMode::Verification;
         let module = self.module(app, plan, map, keeps_secrets(None, mode), mode)?;
         match (module, native) {
+            (Module::Withheld, None) => Ok(None),
             (module, None) => answers(module, plan, None, mode),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
@@ -1060,13 +1078,23 @@ fn answers(
 ) -> Result<Option<ModuleWorker>, String> {
     Ok(match module {
         Module::Process => None,
+        Module::Withheld => Some(Box::new(|_, _, _| None)),
         Module::Unimplemented if !mode.is_authored() => None,
-        Module::Unimplemented => Some(Box::new(|_, source, _| {
-            Some(failed(
-                &source,
-                "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
-            ))
-        })),
+        Module::Unimplemented => {
+            let faults = faults.cloned();
+            Some(Box::new(move |_, source, _| {
+                if let Some(faults) = &faults {
+                    let mut table = faults.lock();
+                    if table.calling_tool {
+                        return Some(Reply::Called(Err(table.missing_module(&source))));
+                    }
+                }
+                Some(failed(
+                    &source,
+                    "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
+                ))
+            }))
+        }
         Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Module::Compiled { .. } => None,
@@ -1155,8 +1183,8 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    let zone = faults.and_then(|table| table.lock().time_zone.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct, streams)
+    let clock = faults.and_then(|table| table.lock().clock.clone());
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, clock, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
@@ -1179,7 +1207,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
     use crate::test_faults::Release;
     loop {
         if let Some(faults) = faults {
-            state.follow_account(faults);
+            state.sync_test_context(faults);
         }
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

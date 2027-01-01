@@ -211,6 +211,20 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
+            // A named or unitless line height changes the hint's pitch with the editor's style.
+            #[cfg(all(
+                exact_native,
+                exact_field_sizing,
+                any(exact_hint_size, not(target_os = "android"))
+            ))]
+            if bit & MASK_TEXT_STYLE != 0
+                && kind == Kind::Field as u32
+                && snapshot
+                    .row::<exact_scene::FieldHints>(id)
+                    .is_some_and(|(h, _)| h.content_sizing != 0)
+            {
+                *entry |= MASK_META_STR;
+            }
             // The host names a date or time button from its ISO value and bounds, also in a new
             // language, and a file input's button in place of its `accept`.
             #[cfg(all(exact_native, any(exact_date_input, exact_file_input)))]
@@ -321,6 +335,13 @@ impl Session {
                 mark_rows!(snapareas, MASK_GEOM);
             }
             mark_rows!(roles, MASK_GEOM);
+            // Another element can take or leave the keys of a listbox or a tree.
+            #[cfg(exact_choice_keys)]
+            if crate::focus::published::references_changed(rev) {
+                for (row, _) in snapshot.rows::<exact_scene::ComboReference>().values() {
+                    add_mask(row.node, MASK_GEOM);
+                }
+            }
             #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
             mark_rows!(refreshes, MASK_GEOM | MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -654,6 +675,8 @@ impl Session {
                     Some(Table::ScrollClip) => MASK_CLIP,
                     Some(Table::Text) => MASK_TEXT_STR,
                     Some(Table::Label) => MASK_META_STR,
+                    #[cfg(exact_choice_keys)]
+                    Some(Table::ComboReference) => MASK_GEOM,
                     #[cfg(exact_native)]
                     Some(Table::FieldHints) => MASK_META_STR,
                     #[cfg(exact_native)]
@@ -1187,7 +1210,10 @@ impl Session {
                     dark,
                     false,
                     #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
-                    || self.engine.placeholder_size(id),
+                    || {
+                        self.engine
+                            .placeholder_metrics(id, cfg!(exact_field_sizing))
+                    },
                     #[cfg(all(exact_native, exact_android_slider))]
                     || self.engine.slider_parts(id),
                     #[cfg(exact_dynamic_colours)]

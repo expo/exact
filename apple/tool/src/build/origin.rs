@@ -30,6 +30,7 @@ pub(super) struct Origin {
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
     pub(super) account_actor: Vec<String>,
+    pub(super) actor_http: bool,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
@@ -200,6 +201,7 @@ pub(super) fn select_collection(
     reject_if!(compiled.map.admitted_manifest().is_some_and(|(m, _)| m.frame_health_core()) =>
         at_collection("The iOS collection host cannot collect frame_health. \
             Set frame_health.mode to \"off\" in app.json.".into()));
+    super::world::check_collection_models(compiled.plan.plan(), "ios").map_err(at_collection)?;
     super::app_code::detect_all_for(&compiled.directory, super::app_code::Host::Ios)
         .map_err(at_collection)?;
     let account = super::account_origin::select_for(&compiled.directory, &compiled.plan, true)
@@ -381,6 +383,7 @@ impl Origin {
                             account_images: false,
                             account_sources: false,
                             account_actor: Vec::new(),
+                            actor_http: false,
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,
@@ -494,4 +497,37 @@ fn refusal(source: &Path, range: Option<Range>, message: String) -> Failure {
         std::env::args(),
     );
     Failure::Findings(vec![diagnostic(source, range, message).fix(fix)])
+}
+
+#[test]
+fn an_ios_collection_refuses_model_calls_before_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let fixture = crate::root().join("contract/tests/fixtures/account");
+    std::fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let text = std::fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace(
+            "  view:",
+            r#"  mutation shown as shape bool
+  action clear:
+    send shown = unloadModel("game", "stage")
+  view:"#,
+        )
+        .replace(
+            "    column:",
+            r#"    column:
+      canvas surface=game()
+      button "Clear" press=clear"#,
+        );
+    std::fs::write(&source, text).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    let why = admit_ios_collection(&source, compiled)
+        .err()
+        .expect("collection has no model bridge")
+        .to_string();
+    assert!(
+        why.contains("unloadModel") && why.contains("without an origin collection"),
+        "{why}"
+    );
 }

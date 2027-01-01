@@ -40,6 +40,8 @@ pub mod choosing;
 mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
+#[cfg(feature = "drop-targets")]
+mod drops;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
@@ -81,15 +83,21 @@ mod pictures;
 pub mod pointing;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
+#[cfg(feature = "field-ranges")]
+pub mod ranges;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
 pub(crate) mod scroll;
+#[cfg(feature = "box-sizes")]
+mod sizes;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "popover-actions")]
+pub(crate) mod popovers;
 #[cfg(feature = "share")]
 mod share;
 #[cfg(feature = "shortcut-menu")]
@@ -103,6 +111,8 @@ mod stage;
 pub mod status;
 use stage::Aim;
 mod typing;
+#[cfg(feature = "native-fields")]
+pub use typing::Offered;
 #[cfg(any(
     feature = "contrast",
     feature = "desktop",
@@ -291,13 +301,11 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
-    /// The popovers that were last told that they are open, by node and generation.
     #[cfg(feature = "popover-actions")]
-    popovers: Vec<focus::Mount>,
-    /// What each command of an action for a popover or a dialog opened (true) and closed since
-    /// then, by `id`.
-    #[cfg(feature = "popover-actions")]
-    moved: Vec<Vec<(String, bool)>>,
+    told: popovers::Told,
+    /// Where the fields draw their text, in an app that opens a popover at a range of it.
+    #[cfg(feature = "field-ranges")]
+    ranges: Option<Box<ranges::Ranges>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -310,6 +318,9 @@ pub struct Host<
     /// What the texts were told, in an app with a `truncationchange` action.
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// What the elements were told, in an app with a `resize` action.
+    #[cfg(feature = "box-sizes")]
+    sizes: Option<Box<exact_core_engine::Sizes>>,
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
@@ -328,6 +339,8 @@ pub struct Host<
     focus: Option<u32>,
     #[cfg(feature = "focus-groups")]
     last_stops: groups::LastStops,
+    #[cfg(feature = "focus-groups")]
+    typed_label: groups::TypedLabel,
     scroll: HashMap<u32, f32>,
     /// Each scroller's distance across from the start of its content. The engine reads one of the
     /// two axes, which [`CoreEngine::reports_scroll_x`] tells.

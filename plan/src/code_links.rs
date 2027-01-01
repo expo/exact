@@ -82,6 +82,8 @@ pub fn shares_derives(links: &str) -> bool {
 pub struct Archive {
     /// Store bytecode in pages for large or replaceable plans.
     pub paged: bool,
+    /// Admit cursor resources independently of bytecode storage.
+    pub resource_pages: bool,
     /// Include the field default table.
     pub defaults: bool,
     /// Decode shared function bodies.
@@ -151,8 +153,9 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 33] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 34] {
         [
+            (&mut self.resource_pages, "+resource-pages"),
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
             (&mut self.live, LIVE_SUFFIX),
@@ -232,6 +235,7 @@ impl Archive {
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
             SKIPPED_LISTS => self.skipped_lists,
+            RESOURCE_PAGES => self.resource_pages,
             CODE_SHAPES => self.code_shapes,
             _ => true,
         }
@@ -267,6 +271,9 @@ impl core::fmt::Display for Archive {
         Ok(())
     }
 }
+
+/// The collection body needs the cursor resource reader.
+pub const RESOURCE_PAGES: &str = "// resource pages\n";
 
 /// A fixed program can omit the URL binding. A replaceable program keeps it.
 pub const NO_URL: &str = "\n// Ibex prelude without URL\n";
@@ -316,6 +323,9 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
+
+/// Pane units, controller margins and readable list insets depend on ancestor geometry.
+pub const PANE_QUERIES: &str = "// pane queries\n";
 
 /// A row over router tabs can keep children that ignore stack changes.
 pub const TAB_STACK_READS: &str = "// tab stack reads\n";

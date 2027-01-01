@@ -85,7 +85,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
+verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -127,7 +127,11 @@ verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +63 lists the remaining installable providers and host coverage on `module`.
 # +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
 # +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
-help_bytes = 52874
+# +775 covers `keys renew`: its page, its three changes of keys and policy, and its line in
+# the list (LLP 1172.014 E5).
+# +372 covers the compiler limits on build and dev and the compile-budget refusal
+# on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
+help_bytes = 54021
 
 [[flag]]
 name = "json"
@@ -181,14 +185,14 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "swift", "cache", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "swift", "cache", "release", "keys", "keys renew", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
 summary = "Print help for exact or for one verb."
 description = """
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does."""
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`."""
 handler = "crate::ops::help::run"
 hosts = []
 target = { name = "verb", required = false, help = "The verb to describe." }
@@ -239,10 +243,9 @@ output = '''
 verb = "ops"
 summary = "Print the operation table and each operation's schemas."
 description = """
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read."""
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`."""
 handler = "crate::ops::operations::run"
 hosts = []
 target = { name = "verb", required = false, help = "Print only this verb's row." }
@@ -2098,7 +2101,9 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "iOS needs a Mac with Xcode."
+description = """
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox."""
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
 hosts = ["web", "ios", "windows"]
@@ -2121,6 +2126,12 @@ output = """
         "items":{"type":"object","additionalProperties":false,"required":["line","on"],
           "properties":{"line":{"type":"integer"},"on":{"type":"array","items":{"type":"string"}}}}},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
+      "canvases":{"type":"array","description":"The Rust canvases of a Windows test, each with the adapter that drew it.",
+        "items":{"type":"object","additionalProperties":false,"required":["name"],
+          "properties":{"name":{"type":"string"},"adapter":{"type":"string"},
+            "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
+              "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
+      "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
         "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
@@ -2332,38 +2343,41 @@ output = '''
 
 [[operation]]
 verb = "dev"
-summary = "Reload the app on save."
+summary = "Reload on save."
 description = """
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
-Linux and Windows relaunch on save.
-If both are shared, name ios or macos."""
+Linux/Windows relaunch.
+Sharing iOS and Mac? Name one."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "serves web"
 flags = [
   { name = "pick", help = "Pick Simulator." },
-  { name = "phone", help = "Save to iPhone over LAN." },
+  { name = "phone", help = "iPhone over LAN." },
   { name = "no-interactive", help = "No keys or picker." },
   { name = "once", help = "Build only." },
-  { name = "agent-input", help = "Allow Apple input." },
+  { name = "agent-input", help = "Apple input." },
   { name = "lan", help = "Share web on trusted LAN." },
-  { name = "release", help = "Serve the web release build." },
+  { name = "release", help = "Web release build." },
 ]
 args = [
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
+  { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
-  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port, 0 for any." },
+  { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
   { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Mac provider folder." },
-  { name = "preview", type = "string", required = false, help = "Mac or Simulator preview." },
+  { name = "preview", type = "string", required = false, help = "Mac or Simulator." },
   { name = "sim", type = "string", required = false, help = "Simulator UDID or name." },
   { name = "device", type = "string", required = false, omit_if_absent = true, help = "iPhone UDID." },
-  { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Certificate fingerprint." },
+  { name = "sign-identity", type = "string", required = false, omit_if_absent = true, help = "Signing fingerprint." },
   { name = "provisioning-profile", type = "string", required = false, many = true, omit_if_absent = true, help = "App profile." },
   { name = "bundle-id", type = "string", required = false, omit_if_absent = true, help = "iOS app ID." },
 ]
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused", "build.module-error"]
+refusals = ["compile-budget", "dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2467,7 +2481,7 @@ args = [
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding", "check.warning"]
+refusals = ["compile-budget", "check.finding", "check.warning"]
 output = '''
 {
   "type": "object",
@@ -2609,6 +2623,7 @@ handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
+  { name = "request-server", help = "Write a private request renderer beside the web release." },
   { name = "release", help = "Release." },
   { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
@@ -2618,6 +2633,9 @@ flags = [
   { name = "dmg", help = "Mac release image." },
 ]
 args = [
+  { name = "public-source", type = "string", many = true, required = false, omit_if_absent = true, help = "Allow this app.ts read in --request-server. Repeat for each public source." },
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
@@ -2643,6 +2661,7 @@ side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
 cancellation = "per-file"
 refusals = [
+  "compile-budget",
   "build.release-requires-catalogue-link",
   "build.android-refused",
   "build.module-error",
@@ -2661,6 +2680,10 @@ output = '''
   "required": ["target", "release", "profile", "build_mode", "permits_native_code_ota", "privacy_manifest", "symbol_archive"],
   "properties": {
     "target": { "type": "string" },
+    "request_server": {
+      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+    },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
     "sdk": { "enum": ["device", "simulator", null] },
@@ -2749,6 +2772,27 @@ refusals = ["sign.refused"]
 output = '''{"type":"object","required":["bootstrap"],"properties":{"bootstrap":{"type":"string"}},"additionalProperties":false}'''
 
 [[operation]]
+verb = "keys renew"
+summary = "Replace the root before it runs out."
+description = "Works offline. Installed apps follow with the next release."
+handler = "crate::ops::signing::renew"
+flags = [
+  { name = "new-root-key", help = "Replace the root key." },
+  { name = "new-release-keys", help = "Replace the release keys." },
+  { name = "signed-head", help = "Change to static hosting, up to 30 days." },
+]
+hosts = []
+target = { name = "delivery", required = true, help = "The app's delivery.json." }
+args = [
+  { name = "keys", type = "string", required = true, help = "Folder with the root key." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["sign.refused"]
+output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release."}},"additionalProperties":false}'''
+
+[[operation]]
 verb = "sign"
 summary = "Sign an update manifest offline."
 description = "Reserve the sequence. Write update.json beside the manifest."
@@ -2759,7 +2803,7 @@ args = [
   { name = "keys", type = "string", required = true, help = "Release keys folder." },
   { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
   { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Above the last signed value." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next one." },
   { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
@@ -2784,7 +2828,7 @@ flags = [
 args = [
   { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
-  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next." },
   { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
   { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },
@@ -2800,7 +2844,18 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}}}} }'
+refused = '''
+{
+  "type": "object", "required": ["ios_expressions", "ios_styles"],
+  "properties": {
+    "ios_admission": {"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},
+    "ios_kinds": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_expressions": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."}
+  }
+}
+'''
 output = '''
 {
   "type": "object",
@@ -2834,7 +2889,8 @@ output = '''
     ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
-    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}} },
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },

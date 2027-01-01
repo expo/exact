@@ -37,7 +37,7 @@ The first build from a source checkout compiles the Android host, which can take
 
 When you save an edit, Exact builds and installs the APK again and restarts the app.
 
-- An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.kt`, or `app.aln` on `arm64-v8a`) reopens at the page it showed. Other apps reopen at their starting screen.
+- An app with [compiled app code](../compiled-app-code.md) reopens at the page it showed. Other apps reopen at their starting screen.
 - An edit to compiled app code alone is faster: Exact compiles only that code (`libexact_app_code.so`, or a child-first DEX via a warm JVM worker for `app.kt`-only apps) and sends it to the installed app. If the edit changes which functions the file exports, or the signature of one that `app.ts` calls, Exact builds the whole APK. Omit `--host-pack` for apps with compiled app code.
 - If the check or build fails after an edit, the terminal shows the error and the installed app stays as it was. Save a fix to try again. A failure when the command starts ends it.
 
@@ -71,6 +71,8 @@ After an edit, build and install again. The first build from a source checkout c
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
 
+For a Windows source build without `--host-pack`, give `image` a literal path under `assets/`. You can pass the path through component arguments and defaults. If the compiled plan still reads a `data` binding or chooses the path from state, use a matching host pack or build on macOS or Linux.
+
 Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
 
 ```powershell
@@ -86,9 +88,9 @@ To package an APK on Windows from a prepared Android host stage, pass `--host-pa
 Windows Android builds refuse the following (build on macOS or Linux instead):
 
 - `--release` (except offline Play exports below), `--profile app-drop`, `--abis` and any `host.android.abis` other than `["arm64-v8a"]`. Signed updates (`delivery.json`) are left out with a warning.
-- `app.ts`, [compiled app code](../compiled-app-code.md) (such as `app.rs`, `app.c`, `app.kt`, or `app.aln`), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
+- `app.ts`, [compiled app code](../compiled-app-code.md), `collection` declarations, embedded games (`worlds`), GPU canvases (`surfaces`), `rust.module.package` live queries and apps that read or offer home-screen widgets (declared home-screen widgets are omitted).
 - In a source build without `--host-pack`, features outside the plain Contract subset above, such as `routes`, `timers`, `keyframes`, `persist`, custom fonts, vectors, video, audio, native views, sign-in (`auth`), packages and composition events (`compositionstart`, `compositionend` and `isComposing`).
-- With `--host-pack`, `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
+- With `--host-pack`, [`host.android.pictureCache`](../contract.md#show-a-picture-that-needs-a-header), `event_streams`, app sources, native views and `local/*` modules. Adding `--link-resources` also refuses custom fonts, vectors, video, audio, declared sounds, sign-in and package extensions.
 
 Preparing a Google Play input (`toolchain/mobile_worker.py android`) requires macOS or Linux, while signing and exporting an approved Play input (`exact release android --store-input ... --expect ...` or `exact build android --release --profile play --store-input ... --expect ...`) also runs on Windows with `python3` (3.9 or later) and JDK 17 or later (`java`, `jarsigner` and `keytool`) on your `PATH`, `EXACT_BUNDLETOOL`, and the upload-key settings in [Export for Play](../../../@main/toolchain/guides/store.md#export-for-play).
 
@@ -285,6 +287,20 @@ A video plays on under an opaque box, so you can show the box until `playing`. A
 - `user-select="text"` inside a `button`. Put selectable text outside the button. A paragraph with a run hidden from TalkBack offers TalkBack no selection.
 - An SVG shape with a computed `transition`, a `transition` of another value than `stroke-dashoffset`, or a spring, `steps()`, `step-start`, `step-end` or `linear()` easing. A new outline, color or dash list shows at once. Bind a changing `stroke-width`, `stroke-opacity`, `stroke-dasharray` or `stroke-dashoffset` on each shape, not on its `g`.
 
-An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.
+For a static drawing, put the SVG file under `assets/` and give its path to `image`. With `assets/home.svg` and `assets/work.svg`, this app shows both badges.
+
+```contract
+component App:
+  view:
+    row:
+      Badge(label="Home")
+      Badge(label="Work", icon="assets/work.svg")
+
+component Badge(label: string, icon: string = "assets/home.svg"):
+  view:
+    image icon alt=label width=48 height=48
+```
+
+The build draws each picture once and puts a PNG in the APK. You can move `Badge` to another Contract file and import it. Paths still start at the app directory. If a file is missing, `exact check android` points to the argument or default that names it. Write each complete path so the build can find it. For a drawing that changes with data, use an inline `svg`.
 
 To release on Google Play, follow [Export a mobile package](../../../@main/toolchain/guides/store.md#export-for-play).

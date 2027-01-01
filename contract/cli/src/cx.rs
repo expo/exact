@@ -34,7 +34,11 @@ pub(crate) struct CompileCx<'a> {
     /// The program runs without a host. Unless `page_target` names a platform, it answers as the
     /// web on every machine.
     pub(crate) hostless: bool,
+    /// See the same field of [`crate::CompileSession`].
+    pub(crate) spaced_views: bool,
     pub(crate) page_target: Option<String>,
+    /// The plan is stored as its host reads it, not as a later step of the build changes it.
+    pub(crate) publishing: bool,
     /// While the whole program is compiled: the program for `page_target` alone, which takes the
     /// types that the other arms settle.
     pub(crate) selected: Option<Box<File>>,
@@ -77,7 +81,9 @@ impl<'a> CompileCx<'a> {
             policy: self.policy.clone(),
             authored_test: self.authored_test,
             hostless: self.hostless,
+            spaced_views: self.spaced_views,
             page_target: self.page_target.clone(),
+            publishing: self.publishing,
             verification_entry: self.verification_entry.clone(),
             ..CompileCx::default()
         }

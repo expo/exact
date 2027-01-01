@@ -114,6 +114,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.popover_toggle = reloadable || selection::popover_toggle(plan);
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
@@ -461,6 +462,7 @@ impl SwiftHooks {
         simulator_checks: bool,
     ) {
         let shared = own.links_every_reader(self.resident);
+        self.native_measure = own.config.native_measure;
         self.pointer_titles = shared || selection::pointer_titles(plan);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection

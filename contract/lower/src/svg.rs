@@ -562,13 +562,14 @@ impl Lowerer<'_> {
         &self,
         value: &Expr,
         scope: &Scope,
+        shorthand: Option<&str>,
         check: &mut dyn FnMut(&str, Span) -> Result<(), LowerError>,
     ) -> Result<(), LowerError> {
         let value = &*self.with_derives(value, scope);
         each_literal(value, check)?;
         let body = |name: &str| self.fns.get(name).map(|(_, body)| *body);
         // A `fn` can call others along many paths.
-        let mut budget = 256;
+        let mut budget = 256usize;
         let mut pending: Vec<_> = style_results(value).map(|e| (e, e.span())).collect();
         pending.reverse();
         while let Some((result, span)) = pending.pop() {
@@ -577,6 +578,35 @@ impl Lowerer<'_> {
             }
             budget -= 1;
             let lookup = |name: &str| self.fns.get(name).copied();
+            // A constant fold selects one arm. Inspect the template before it does.
+            if let Some(name) =
+                shorthand.filter(|_| matches!(result, Expr::Call(..) | Expr::Template(..)))
+            {
+                let mut complete = true;
+                if let Some(texts) =
+                    self.animation_template(result, &[], &mut budget, &mut complete, false)
+                {
+                    let mut grammar = None;
+                    for (text, at) in texts {
+                        check(&text, at)?;
+                        if complete && grammar.is_none() {
+                            grammar = Animations::parse(&text).err();
+                        }
+                    }
+                    if let Some(error) = grammar {
+                        // A negative duration must not hide an undeclared name.
+                        if let Some(names) =
+                            self.animation_template(result, &[], &mut budget, &mut complete, true)
+                        {
+                            for (text, at) in names {
+                                check(&text, at)?;
+                            }
+                        }
+                        return err("lower-attr-value", format!("`{name}`: {error}"), span);
+                    }
+                    continue;
+                }
+            }
             let texts = match (result, crate::keyframes::computed_string(result, &lookup)) {
                 (_, Some(text)) => vec![text],
                 (Expr::Bool(b, _), None) => vec![b.to_string()],
@@ -603,23 +633,167 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// What a call of `name` returns for each result of the one argument that is a choice, with
-    /// the place of that result. `None` when two arguments are choices, which can depend on each
-    /// other, or when the build does not know a result.
+    /// Fold each result of one argument separately. Choices in distinct arguments can
+    /// depend on the same condition, so their Cartesian product would invent results.
     fn chosen_calls(&self, name: &str, args: &[Expr]) -> Option<Vec<(String, Span)>> {
-        let mut choices = (0..args.len()).filter(|&i| style_results(&args[i]).nth(1).is_some());
-        let (at, None) = (choices.next()?, choices.next()) else {
+        let lookup = |name: &str| self.fns.get(name).copied();
+        lookup(name)?;
+        let mut choices = args.iter().enumerate().filter(|(_, arg)| {
+            style_results(arg)
+                .next()
+                .is_some_and(|result| !std::ptr::eq(result, *arg))
+        });
+        if let (Some((at, arg)), None) = (choices.next(), choices.next()) {
+            let call = |result: &Expr| {
+                let mut args = args.to_vec();
+                args[at] = result.clone();
+                let call = Expr::Call(name.to_owned(), args.into(), result.span());
+                let text =
+                    crate::keyframes::computed_string(&call, &|name| self.fns.get(name).copied())?;
+                Some((text, result.span()))
+            };
+            return style_results(arg).map(call).collect();
+        }
+        None
+    }
+
+    /// Follow template arguments in their caller's scope. A hole inside a name
+    /// (such as `pulse-${id}`) leaves the name for the player to read.
+    fn animation_template<'a>(
+        &'a self,
+        expr: &'a Expr,
+        frames: &[(&'a contract_syntax::FnDecl, &'a [Expr])],
+        budget: &mut usize,
+        complete: &mut bool,
+        names_only: bool,
+    ) -> Option<Vec<(String, Span)>> {
+        *budget = budget.checked_sub(1)?;
+        if frames.len() >= 16 {
+            return None;
+        }
+        if let Expr::Call(name, args, _) = expr {
+            let (decl, body) = self.fns.get(name.as_str()).copied()?;
+            let mut stack = frames.to_vec();
+            stack.push((decl, args.as_ref()));
+            return self.animation_template(body, &stack, budget, complete, names_only);
+        }
+        let Expr::Template(parts, span) = expr else {
             return None;
         };
-        let call = |result: &Expr| {
-            let mut args = args.to_vec();
-            args[at] = result.clone();
-            let call = Expr::Call(name.to_owned(), args.into(), result.span());
-            let lookup = |name: &str| self.fns.get(name).copied();
-            let text = crate::keyframes::computed_string(&call, &lookup)?;
-            Some((text, result.span()))
-        };
-        style_results(&args[at]).map(call).collect()
+        let mut out = vec![(String::new(), *span)];
+        let mut chosen = false;
+        for (i, part) in parts.iter().enumerate() {
+            let e = match part {
+                TemplatePart::Text(text) => {
+                    for (s, _) in &mut out {
+                        s.push_str(text);
+                    }
+                    continue;
+                }
+                TemplatePart::Expr(e) => e,
+            };
+            let mut e = e;
+            let mut scope = frames;
+            while let (Expr::Ident(name, _), Some(((decl, args), outer))) = (e, scope.split_last())
+            {
+                e = args.get(decl.params.iter().position(|p| p.name == *name)?)?;
+                scope = outer;
+            }
+            let choices = match e {
+                Expr::Call(name, args, at) => self
+                    .animation_template(e, scope, budget, complete, names_only)
+                    .or_else(|| self.chosen_calls(name, args))
+                    .or_else(|| {
+                        crate::keyframes::computed_string(e, &|key| self.fns.get(key).copied())
+                            .map(|text| vec![(text, *at)])
+                    }),
+                _ => style_results(e)
+                    .map(|result| {
+                        let text = crate::values::constant_text(result)
+                            .or_else(|| crate::values::numeric_literal(result).map(exact_num::js))
+                            .or_else(|| {
+                                crate::keyframes::computed_string(result, &|key| {
+                                    self.fns.get(key).copied()
+                                })
+                            })?;
+                        Some((text, result.span()))
+                    })
+                    .collect::<Option<Vec<_>>>(),
+            };
+            let starts_word = || {
+                out.iter()
+                    .all(|(s, _)| s.is_empty() || s.ends_with(char::is_whitespace))
+            };
+            let suffix = match parts.get(i + 1) {
+                Some(TemplatePart::Text(s)) => s.split(char::is_whitespace).next(),
+                None => Some(""),
+                _ => None,
+            };
+            let Some(choices) = choices else {
+                if !starts_word() {
+                    return None;
+                }
+                match suffix? {
+                    "" => *complete = false,
+                    "s" | "ms" => {
+                        for (s, _) in &mut out {
+                            s.push('0');
+                        }
+                    }
+                    _ => return None,
+                }
+                continue;
+            };
+            // A time never supplies the name. The least time exposes any
+            // negative duration without multiplying independent choices.
+            if let Some(unit @ ("" | "s" | "ms")) = suffix.filter(|_| starts_word()) {
+                let mut least = None;
+                for (word, _) in &choices {
+                    let Some(time) = exact_motion::word::time(&format!("{}{unit}", word.trim()))
+                    else {
+                        least = None;
+                        break;
+                    };
+                    if least.is_none_or(|(n, _)| time < n) {
+                        least = Some((time, word.trim()));
+                    }
+                }
+                if let Some((time, word)) = least {
+                    let token = if names_only && time < 0. {
+                        if unit.is_empty() {
+                            "0s"
+                        } else {
+                            "0"
+                        }
+                    } else {
+                        word
+                    };
+                    for (s, _) in &mut out {
+                        s.push_str(token);
+                    }
+                    continue;
+                }
+            }
+            if choices.len() > 1 {
+                if chosen || choices.len() > 64 {
+                    return None;
+                }
+                chosen = true;
+                out = choices
+                    .into_iter()
+                    .map(|(text, span)| (format!("{}{text}", out[0].0), span))
+                    .collect();
+            } else {
+                let (text, span) = choices.first()?;
+                for (s, at) in &mut out {
+                    s.push_str(text);
+                    if !chosen {
+                        *at = *span;
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Check each text of a computed longhand as a literal one is checked, and that its names have
@@ -631,7 +805,7 @@ impl Lowerer<'_> {
                 && !matches!(a.value, Expr::Str(..) | Expr::Number(..))
         });
         for a in computed {
-            self.each_text(&a.value, scope, &mut |text, span| {
+            self.each_text(&a.value, scope, None, &mut |text, span| {
                 let mut part = Animation::default();
                 part.set_longhand(&a.name, text).map_err(|e| LowerError {
                     id: "lower-animation-longhand",
@@ -656,7 +830,7 @@ impl Lowerer<'_> {
         attr: &Attr,
         scope: &Scope,
     ) -> Result<(), LowerError> {
-        self.each_text(&attr.value, scope, &mut |text, span| {
+        self.each_text(&attr.value, scope, Some(&attr.name), &mut |text, span| {
             let Ok(list) = Animations::parse(text) else {
                 return Ok(()); // the row's own check names the grammar
             };
@@ -690,7 +864,7 @@ impl Lowerer<'_> {
     /// animation, so an endless one is refused too: CSS would show its end
     /// at every position, and the hosts hold its start.
     fn check_timeline_rows(&self, value: &Expr, scope: &Scope) -> Result<(), LowerError> {
-        self.each_text(value, scope, &mut |text, span| {
+        self.each_text(value, scope, None, &mut |text, span| {
             let Ok(list) = Animations::parse(text) else {
                 return Ok(());
             };
@@ -735,7 +909,7 @@ impl Lowerer<'_> {
     /// An `-exact-exit-animation` must end (LLP 1063 D2): its node is removed when it does, so an
     /// `infinite` or `paused` one is refused here.
     fn check_exit_ends(&self, value: &Expr, scope: &Scope) -> Result<(), LowerError> {
-        self.each_text(value, scope, &mut |text, span| match Animations::parse(text) {
+        self.each_text(value, scope, None, &mut |text, span| match Animations::parse(text) {
             Ok(list) if list.validate_ending().is_err() => err(
                 "lower-exit-endless",
                 "an `-exact-exit-animation` must end: its node is removed when it does, so it cannot be `infinite` or `paused`",

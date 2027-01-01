@@ -362,22 +362,29 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
 
 #[test]
 fn boot_samples_only_opening_field_types() {
-    let boot = |markup| {
-        let drawings = super::Pressed::default();
-        super::boot(
+    let recorder = |markup, click| {
+        let mut cold = super::ColdControls::default();
+        cold.module_controls.click = click;
+        let (recorder, boot) = super::boot(
             "runtime",
             &[("home", "home")],
             Default::default(),
-            drawings,
             Default::default(),
+            cold,
             markup,
             false,
             None,
-        )
+        );
+        assert!(!boot.contains("addEventListener('click'"));
+        recorder
     };
-    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
-    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
-    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+    assert!(recorder(b"<input>", false).is_empty());
+    assert!(!recorder(b"<p>text</p>", true).contains("querySelectorAll"));
+    assert!(
+        recorder(b"<input><input>", true).contains("querySelectorAll('input:not([type=file])')")
+    );
+    assert!(recorder(b"<textarea></textarea><select>", true)
+        .contains("querySelectorAll('select,textarea')"));
 }
 
 /// Each app's documents share authenticated modules, and each route whose view is worth a
@@ -414,8 +421,10 @@ fn routed_data_apps_share_authenticated_modules() {
             }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
-                let boot = inline_scripts(&html).last().unwrap().1;
-                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+                let samples = inline_scripts(&html).iter().any(|(_, body)| {
+                    body.contains("d.values=") && body.contains("querySelectorAll")
+                });
+                assert_eq!(samples, fields, "{file}");
             }
         }
         assert!(
@@ -706,7 +715,7 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 fn shared_calls_keep_their_receiver_and_live_writes() {
     let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (library, routes) = super::super::data_library::share(&modules, &[], true)
+    let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
     assert!(library.contains("set n($v){n=$v}"));
@@ -717,7 +726,7 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 fn a_table_moves_after_the_constants_it_names() {
     let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (library, routes) = super::super::data_library::share(&modules, &[], true)
+    let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
     assert!(
@@ -742,7 +751,7 @@ fn a_table_moves_after_the_constants_it_names() {
         let start =
             format!("export default function(r){{const shared=1;{stays}return [rows,shared]}}");
         let modules = BTreeMap::from([("home", start.clone()), ("item", start)]);
-        let (library, _) = super::super::data_library::share(&modules, &[], true)
+        let (library, _) = super::super::data_library::share(&modules, &[], true, None)
             .unwrap()
             .unwrap();
         assert!(!library.contains("rows="), "{stays} {library}");
@@ -753,7 +762,7 @@ fn a_table_moves_after_the_constants_it_names() {
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
     let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
-    let (_, routes) = super::super::data_library::share(&modules, &[], true)
+    let (_, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
     let kept = "const n=(0,$.one)(r)\n// Kept.\nreturn (0,$.two)(n)}";

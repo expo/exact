@@ -23,13 +23,48 @@ pub enum Edge {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub menu: Opened,
-    pub opener: Rect,
+    pub icons: Icons,
+    /// The buttons on which the press that closes the menu would open it again, by node.
+    pub buttons: Vec<(u32, Rect)>,
     /// The box to leave uncovered, if the menu does not lie over it.
     pub beside: Option<Rect>,
     pub across: (i32, Edge),
     pub down: (i32, Edge),
     /// The menu is to the left or the right of its box.
     pub sideways: bool,
+}
+
+impl Shown {
+    /// The button at a point of the window on which a press would open the menu again.
+    pub fn reopens(&self, x: i32, y: i32) -> Option<u32> {
+        let mut buttons = self.buttons.iter().rev();
+        buttons.find(|b| b.1.contains(x, y)).map(|b| b.0)
+    }
+}
+
+pub type Icons = std::collections::BTreeMap<u32, display::Picture>;
+
+pub(crate) fn icons<C: Sources>(
+    host: &Host<C>,
+    side: u32,
+    rows: &[Option<display::host::status::Row>],
+) -> Icons {
+    rows.iter()
+        .flatten()
+        .filter_map(|row| {
+            let display::host::status::Face::Drawn(image) = host.row_symbol(row, side)? else {
+                return None;
+            };
+            Some((row.node, (*image).clone()))
+        })
+        .collect()
+}
+
+fn menu_icons<C: Sources>(host: &Host<C>, side: u32, menu: &Opened, out: &mut Icons) {
+    out.extend(icons(host, side, &menu.rows));
+    for child in &menu.children {
+        menu_icons(host, side, child, out);
+    }
 }
 
 impl Shown {
@@ -40,9 +75,9 @@ impl Shown {
 }
 
 impl<C: Sources> Display<C> {
-    /// The menu to show at its button, or at the box that it names while that shows, or in the
-    /// middle of the window when an action named no source. None when it has only lines, or when
-    /// neither shows, as with a button that is scrolled away.
+    /// The menu to show where a context menu was asked for, or at its button, or at the box that
+    /// it names while that shows, or in the middle of the window when an action named no source.
+    /// None when it has only lines, or when neither shows, as with a button that is scrolled away.
     pub fn popover(&self) -> Option<Shown> {
         let host = &self.host;
         let menu = host.opened_menu()?;
@@ -54,14 +89,27 @@ impl<C: Sources> Display<C> {
             let mut found = controls.iter().filter(|c| c.node == node);
             found.next_back().copied()
         };
-        let button = host.menu_button().and_then(|n| find(&frame.controls, n));
-        let button = button.map_or(Rect::default(), |b| grid.rect(b.rect.intersect(b.clip)));
+        let buttons = frame.controls.iter();
+        let buttons = buttons.filter(|&c| shows(c) && host.reopens_menu(c.node));
+        let buttons = buttons.map(|b| (b.node, grid.rect(b.rect.intersect(b.clip))));
+        let buttons = buttons.collect();
+        let mut icons = Icons::new();
+        let side = (16. * grid.scale().0).round().clamp(16., 256.) as u32;
+        menu_icons(host, side, &menu, &mut icons);
+        // A pointer has no extent, and the menu of a key leaves the focused element uncovered.
+        if let Some([x, y, w, h]) = menu.binding.anchor {
+            let at = Rect { x, y, w, h };
+            let beside = (!at.is_empty()).then(|| grid.rect(at));
+            let shown = place(menu, icons, grid.rect(at), buttons);
+            return Some(Shown { beside, ..shown });
+        }
         if host.centres_menu() {
             let (w, h) = self.view.shown;
             let (across, down) = ((w as i32 / 2, Edge::Middle), (h as i32 / 2, Edge::Middle));
             return Some(Shown {
                 menu,
-                opener: button,
+                icons,
+                buttons,
                 beside: None,
                 across,
                 down,
@@ -85,7 +133,7 @@ impl<C: Sources> Display<C> {
             }
             None => named.filter(shows).or(opener)?.rect,
         };
-        Some(place(menu, grid.rect(at), button))
+        Some(place(menu, icons, grid.rect(at), buttons))
     }
 
     /// The menu to show in the window. One that cannot show closes, so that it does not open later.
@@ -104,7 +152,7 @@ impl<C: Sources> Display<C> {
     }
 }
 
-fn place(menu: Opened, at: Rect, opener: Rect) -> Shown {
+fn place(menu: Opened, icons: Icons, at: Rect, buttons: Vec<(u32, Rect)>) -> Shown {
     // From 1, the top, the bottom, the left and the right.
     let [side, cross] = menu.binding.sides();
     let sideways = matches!(side, 3 | 4);
@@ -132,7 +180,8 @@ fn place(menu: Opened, at: Rect, opener: Rect) -> Shown {
     };
     Shown {
         menu,
-        opener,
+        icons,
+        buttons,
         beside: (!over).then_some(at),
         across,
         down,

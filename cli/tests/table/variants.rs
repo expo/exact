@@ -442,6 +442,34 @@ fn signed_updates_require_distinct_domains_and_keys() {
     }
 }
 
+/// Signed updates cannot replace the Rust code of live queries. A variant has its own file.
+#[cfg(target_os = "macos")]
+#[test]
+fn live_rust_queries_refuse_the_delivery_file_of_their_own_variant() {
+    let source = b"component App:\n  resource count = articles(1) as shape number\n  view:\n    text count.toString()\n";
+    let manifest = json!({
+        "app": { "id": "org.example.live", "name": "Live" },
+        "rust": { "module": { "package": "sample-logic" } },
+        "variants": { "dev": { "idSuffix": ".dev", "name": "Live Dev" } }
+    })
+    .to_string();
+    for (variant, file, id, refused) in [
+        ("", "delivery.json", "org.example.live", true),
+        ("dev", "delivery.dev.json", "org.example.live.dev", true),
+        ("", "delivery.dev.json", "org.example.live.dev", false),
+        ("dev", "delivery.json", "org.example.live", false),
+    ] {
+        let updates = stream(id, 8, "ios-arm64");
+        let mut files = super::authored::live_files(source, manifest.as_bytes());
+        files.push((file, updates.as_bytes()));
+        let dir = Scratch::new(&files);
+        let (passed, out) = exact_with(variant, &dir.0, &["check", "ios"]);
+        assert_eq!(passed, !refused, "{variant} {file}: {out}");
+        let why = format!("needs a build without {file}");
+        assert_eq!(out.to_string().contains(&why), refused, "{variant}: {out}");
+    }
+}
+
 /// An update for a shipped Mac app carries the build that `EXACT_VARIANT` chooses.
 #[test]
 fn a_mac_update_goes_only_to_the_build_it_was_made_from() {
@@ -542,4 +570,22 @@ fn exact_dev_keeps_the_last_page_while_its_variant_is_undeclared() {
 
     std::fs::write(&file, manifest().to_string()).unwrap();
     wait("built (");
+}
+
+#[test]
+fn policy_warning_renews_the_selected_variant() {
+    let app = notes(HI);
+    let dev = stream("org.example.notes.dev", 8, "macos-arm64");
+    std::fs::write(app.0.join("delivery.dev.json"), dev).unwrap();
+    let (ok, out) = exact_with("dev", &app.0, &["push", "--check"]);
+    let warning = &out["findings"][0];
+    assert!(
+        ok && warning["actual"] == "delivery.dev.json"
+            && warning["message"]
+                .as_str()
+                .unwrap()
+                .contains("exact keys renew delivery.dev.json")
+            && !warning.to_string().contains("delivery.json"),
+        "{out}"
+    );
 }

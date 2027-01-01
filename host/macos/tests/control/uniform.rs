@@ -183,6 +183,9 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
         box position="absolute" top=50 left=0 width=100 height=50 background-color="#0000ff":
           image "symbol:sf/square.fill" width=40 height=40 alt="" color="#00ff00"
       box position="absolute" top=90 left=90 width=40 height=20 background-color="#000000"
+      text position="absolute" top=130 left=0 font-size=16:
+        text:
+          image "symbol:sf/square.fill" width=40 height=40 alt="" color="#ff00ff"
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.cards", "name": "Cards"});
@@ -195,8 +198,8 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
     window.send(r#"{"op":"resize","width":320,"height":240}"#);
     let png = app.path().join("page.png");
     let request = json!({"op": "snapshot", "path": png}).to_string();
-    // The list, an image in it, the bar over it, the symbol in that, a corner that the card cuts, and a box over all
-    // of them that the card does not cut.
+    // The list, an image in it, the bar over it, the symbol in that, a corner that the card cuts, a box over all
+    // of them that the card does not cut, and a symbol in an element of a text.
     let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
     let wanted = [
         ((60, 30), red),
@@ -205,6 +208,7 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
         ((30, 80), green),
         ((12, 108), [255; 3]),
         ((120, 100), [0; 3]),
+        ((20, 150), [255, 0, 255]),
     ];
     let shown = || {
         assert_eq!(window.send(&request)["ok"], true);
@@ -218,6 +222,45 @@ fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(shown(), wanted);
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn the_uniform_renderer_draws_the_rows_of_a_collection() {
+    let page = r##"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  action add:
+    write notes.add(Note(title="█"))
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      button "Add" press=add testId="add" height=40
+      list virtualized=true height=200 estimated-item-height=100 testId="notes":
+        for n in notes:
+          row height=100 background-color="#00ff00":
+            text n.title font-size=80 color="#ff0000"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = format!("com.example.drawn-notes-{}", std::process::id());
+    let manifest =
+        json!({"name": "Notes", "app": {"id": id, "name": "Notes"}, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn-notes");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::start(&host.executable, &[]);
+    window.send(r#"{"op":"resize","width":320,"height":240}"#);
+    let (white, red, green) = ([255; 3], [0, 0, 255], [0, 255, 0]);
+    assert_shows(&window, "no note", &[((20, 90), white), ((300, 90), white)]);
+    window.send(r#"{"op":"press","testId":"add"}"#);
+    assert_shows(&window, "a note", &[((20, 90), red), ((300, 90), green)]);
+    drop(window);
+    let data = Path::new(&std::env::var("HOME").unwrap()).join("Library/Application Support");
+    std::fs::remove_dir_all(data.join(id)).unwrap();
 }
 
 #[test]
@@ -394,7 +437,7 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
 
 #[test]
 #[ignore = "builds a release app and presses a link in its window"]
-fn the_uniform_renderer_shows_links_that_appkit_follows() {
+fn the_uniform_renderer_shows_links_and_columns_that_appkit_keeps() {
     let page = r#"component Page:
   state picked = false
   action pick:
@@ -403,6 +446,7 @@ fn the_uniform_renderer_shows_links_that_appkit_follows() {
     column width=200 padding=20 background-color="canvas":
       text "A pear" role="option" aria-selected=picked press=pick testId="option"
       text "Walk with **all** of us to [the lake](https://example.org/lake) and back" markup="markdown" user-select="text" data-markdown-links="true" testId="links"
+      text "今日は ABC" height=160 writing-mode="vertical-rl" user-select="text" testId="columns"
 "#;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.walks", "name": "Walks"});

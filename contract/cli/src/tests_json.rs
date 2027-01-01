@@ -1,7 +1,8 @@
 //! The tests as JSON for the driver (LLP 1012).
 
 use contract_syntax::{
-    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, SocketAnswer, Step, TapForm, TestDecl,
+    DuringOp, Expr, FetchCheck, LayoutBox, LayoutOperand, MenuFrom, SocketAnswer, Step, TapForm,
+    TestDecl,
 };
 
 /// A JSON string.
@@ -150,7 +151,14 @@ fn step_json(step: &Step, s: &mut String) {
                 TapForm::PressAt(x, y) => s.push_str(&format!("\"press\",\"at\":[{x},{y}]")),
                 TapForm::Hover => s.push_str("\"hover\""),
                 TapForm::Dblclick => s.push_str("\"dblclick\""),
-                TapForm::Contextmenu => s.push_str("\"contextmenu\""),
+                TapForm::Contextmenu(from) => {
+                    s.push_str("\"contextmenu\"");
+                    match from {
+                        MenuFrom::Middle => {}
+                        MenuFrom::Point(x, y) => s.push_str(&format!(",\"at\":[{x},{y}]")),
+                        MenuFrom::Keyboard => s.push_str(",\"keyboard\":true"),
+                    }
+                }
                 TapForm::History(delta) => s.push_str(&format!("\"history\",\"history\":{delta}")),
                 TapForm::Action(name) => {
                     s.push_str("\"action\",\"name\":");
@@ -450,6 +458,21 @@ fn step_json(step: &Step, s: &mut String) {
             let record = serde_json::json!({ "op": op, "line": line, "id": id, "path": path, "clip": clip,
                 "width": width, "height": height, "error": error, "message": message });
             return s.push_str(&record.to_string());
+        }
+        Step::CallTool {
+            name,
+            arguments,
+            failed,
+            returns,
+            ..
+        } => {
+            s.push_str(r#"{"op":"call-tool","name":"#);
+            q(name, s);
+            s.push_str(&format!(r#","arguments":{arguments},"failed":{failed}"#));
+            if let Some(value) = returns {
+                s.push_str(r#","returns":"#);
+                s.push_str(value);
+            }
         }
         Step::AnswerCall { source, body, .. } => {
             s.push_str("{\"op\":\"answer-call\",\"source\":");
@@ -1128,6 +1151,7 @@ fn layout_box(target: &LayoutBox, s: &mut String) {
 fn comparison_name(comparison: contract_syntax::StateComparison) -> &'static str {
     match comparison {
         contract_syntax::StateComparison::Equal => "equal",
+        contract_syntax::StateComparison::NotEqual => "not-equal",
         contract_syntax::StateComparison::AtLeast => "at-least",
         contract_syntax::StateComparison::AtMost => "at-most",
         contract_syntax::StateComparison::In => "in",

@@ -238,7 +238,8 @@ struct MacPickerFocus {
     }
 
     // A child can save its initial viewport. Defer both the URL and the default route.
-    let opens = !selected.worker_engine && !selected.viewport;
+    let opens =
+        !selected.worker_engine && !selected.viewport && !selected.archive_plan.native_measure;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     if windows && (selected.protocol_handlers || selected.embedded_routes) {
         header.push_str(
@@ -1070,6 +1071,7 @@ struct MacPointerInput {
     swift_sources! { swift;
         !selected.host_commands => ["@inline(__always) "];
         true => ["@MainActor func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ shown: ExactSceneAcknowledgement? = nil) {\n"];
+        selected.archive_plan.world_models => ["  host.drainModelCalls()\n"];
         selected.worker_engine && selected.host_commands => ["  if var ack = shown { _ = host.windowUpdates.drain(host, session, &ack) }\n"];
     }
     if selected.host_commands && !selected.worker_engine && !selected.no_std {

@@ -29,7 +29,7 @@ pub(super) enum Aim {
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
-    /// Its number in `moved`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
+    /// Its number in `Told`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
     #[cfg(feature = "popover-actions")]
     Popover(usize, String, Vec<Value>),
 }
@@ -463,7 +463,7 @@ impl<
         #[cfg(feature = "status-item")]
         self.place_buttons();
         #[cfg(feature = "app-code")]
-        if let Some(dir) = self.calls.dev_nav_dir() {
+        if let Some(dir) = Self::saved_place(&self.engine, &self.calls) {
             if let Some(bytes) = self.engine.export_nav_snapshot() {
                 crate::app_code::write_dev_nav(dir, &bytes);
             }
@@ -472,7 +472,7 @@ impl<
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
         #[cfg(feature = "popover-actions")]
-        self.note_moved(name, arguments);
+        self.told.note(name, arguments);
         #[cfg(feature = "native-fields")]
         if self.native_aim.is_none()
             && matches!(name, "setSelectionRange" | "setRangeText" | "format")
@@ -559,7 +559,7 @@ impl<
             ("showModal", Some(dialog)) => self.note_opened(dialog),
             #[cfg(feature = "popover-actions")]
             ("showPopover" | "hidePopover" | "togglePopover", _) => {
-                let at = self.moved.len() - 1;
+                let at = self.told.last();
                 self.aimed
                     .push(Aim::Popover(at, name.into(), arguments.to_vec()));
             }
@@ -740,6 +740,8 @@ impl<
                         }
                     }
                     if self.focused_field() == Some(node) {
+                        #[cfg(feature = "field-ranges")]
+                        self.field_commanded(node, &command);
                         let generation = self.snapshot.item(node).unwrap().node.generation;
                         self.aimed.push(Aim::Focused(node, generation, command));
                     }
@@ -1054,6 +1056,13 @@ impl<
     ) -> Result<(), String> {
         self.engine.audio_event(track, event)?;
         self.settle()
+    }
+
+    #[cfg(feature = "copy-output")]
+    pub fn copy_selection(&self, text: &str) {
+        if let Some(write) = &self.copy {
+            write(text)
+        }
     }
 
     /// Receive committed writes from the first turn of a press.

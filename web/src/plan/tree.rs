@@ -115,13 +115,17 @@ impl Plan<'_> {
 
     /// The call whose children `arm` holds.
     pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
-        let callers = self.facts.view.places.slot_callers.get_or_init(|| {
+        self.fill_use(arm).map(|id| self.component_use(id))
+    }
+
+    pub(crate) fn fill_use(&self, arm: ArmsId) -> Option<ComponentUsesId> {
+        let callers = self.row_places().slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
                 .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
                 .collect()
         });
-        callers.get(&arm).map(|id| self.component_use(*id))
+        callers.get(&arm).copied()
     }
 
     /// A shared body and each slot fill have their own root arm. Cross those
@@ -196,7 +200,7 @@ impl Plan<'_> {
     /// Children need an occurrence key when a component shows them in a loop, at several
     /// outlets, or through another component that repeats them.
     pub(crate) fn keyed_fills(&self) -> &BTreeSet<ComponentDefsId> {
-        self.facts.view.places.keyed_fills.get_or_init(|| {
+        self.row_places().keyed_fills.get_or_init(|| {
             let mut seen = BTreeSet::new();
             let mut repeated = BTreeSet::new();
             let mut forwarded = HashMap::<_, Vec<_>>::new();
@@ -258,7 +262,7 @@ impl Plan<'_> {
 
     // A loop may enclose ordinary nodes and conditional regions before the active site.
     pub(crate) fn repeated(&self, arm: Option<ArmsId>) -> bool {
-        let single = self.facts.view.places.single_arms.get_or_init(|| {
+        let single = self.row_places().single_arms.get_or_init(|| {
             self.arms_where(|_, region| self.region(region).kind != RegionKind::Each)
         });
         arm.is_some_and(|arm| !single[arm.0 as usize])
@@ -288,7 +292,7 @@ impl Plan<'_> {
     }
 
     fn children_index(&self) -> &ChildrenIndex {
-        self.facts.view.places.children.get_or_init(|| {
+        self.row_places().children.get_or_init(|| {
             let mut index = ChildrenIndex::new();
             for (i, row) in self.nodes.iter().enumerate() {
                 index.entry((row.parent, row.arm)).or_default().0.push(i);

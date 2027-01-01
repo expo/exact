@@ -12,9 +12,9 @@ pub fn try_headless_background() -> Result<bool, String> {
 
 #[cfg(feature = "account")]
 pub mod account;
-#[cfg(any(
-    feature = "desktop-app-code",
-    all(feature = "app-code", any(feature = "queries", feature = "origin"))
+#[cfg(all(
+    feature = "app-code",
+    any(feature = "commands", feature = "queries", feature = "origin")
 ))]
 pub mod app_code;
 mod details;
@@ -387,6 +387,7 @@ async fn session(
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    native::yields::watch(&window);
     scroll::wheel::route(&window);
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     let follow_canvas_scale = options.follow_canvas_scale;
@@ -662,8 +663,8 @@ async fn session(
     #[cfg(feature = "providers")]
     let mut presentation = Box::pin(editor::serve(options.editors, &window, state.card.clone()));
     #[cfg(feature = "notifications")]
-    if let Some(receiver) = &options.reminders {
-        receiver.launch(&window);
+    if let Some(clicks) = &options.reminders {
+        clicks.launch(&window);
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
@@ -726,7 +727,7 @@ async fn session(
     #[cfg(feature = "origin")]
     let mut dismissed = None;
     #[cfg(feature = "notifications")]
-    let (mut reminders, mut listener) = (options.reminders, None);
+    let (mut reminders, mut hearing) = (options.reminders, None);
     let mut result = loop {
         let next = select(closed.next(), frames.next());
         #[cfg(feature = "providers")]
@@ -827,8 +828,8 @@ async fn session(
         // The worker needs its viewport before it can accept preference changes.
         let keys = if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
-            if let Some(receiver) = reminders.take() {
-                listener = Some(receiver.listen(&window, state.input.clone()));
+            if let Some(clicks) = reminders.take() {
+                hearing = Some(clicks.join(&window, state.input.clone()));
             }
             let (_, screen) = observer.get_or_init(|| {
                 let watch = appearance::Watch::start(&window, &state.input, system);
@@ -892,9 +893,7 @@ async fn session(
     #[cfg(feature = "tray")]
     drop(state.tray.take());
     #[cfg(feature = "notifications")]
-    if let Some(task) = listener {
-        task.abort();
-    }
+    drop((reminders, hearing));
     if let Some(parent) = parent {
         parent.destroy();
     }

@@ -6,6 +6,14 @@ use exact_scene::{NativeDecision, Observed};
 #[cfg(all(exact_native, exact_access_focus))]
 mod access_focus;
 pub(crate) mod delivery;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(
+        feature = "pointer-events",
+        all(exact_pointer_capture, any(exact_host_appkit, exact_pointer_events))
+    )
+))]
+pub(crate) mod down_route;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
@@ -380,7 +388,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             any(
                 feature = "form-controls",
                 feature = "context-input",
-                feature = "intersections"
+                feature = "intersections",
+                feature = "popover-show"
             ),
             exact_dynamic_host,
             not(exact_native)
@@ -388,9 +397,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a size, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
-            // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
-            let ends = matches!(action, FieldAction::Contact(c) if c.edge.ends());
+            let ends = matches!(action, FieldAction::Contact(c) if c.edge.reaches_all());
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
@@ -400,7 +408,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     action,
                     FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation
                 );
+            #[cfg(feature = "popover-show")]
+            let ends = ends || matches!(action, FieldAction::Popover { .. });
             let kind = match action {
+                #[cfg(feature = "popover-show")]
+                FieldAction::Popover { .. } => None,
                 #[cfg(feature = "intersections")]
                 FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation => {
                     None
@@ -562,7 +574,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Key { node, key } => self.authored_key(*node, key, writes),
             #[cfg(exact_engine_development)]
-            Event::Reveal { node } => self.authored_reveal(*node, writes),
+            Event::Reveal { node, to } => self.authored_reveal(*node, *to, writes),
             #[cfg(exact_engine_development)]
             Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
             #[cfg(exact_engine_development)]
@@ -571,6 +583,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Capture(reply) => self.authored_capture(reply, writes),
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
+            #[cfg(exact_engine_development)]
+            Event::Tool { name, arguments } => self.authored_tool(name, arguments, writes),
             #[cfg(exact_engine_development)]
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
@@ -582,6 +596,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Touch(_)
             | Event::Capture(_)
             | Event::View(_)
+            | Event::Tool { .. }
             | Event::Module { .. } => Verdict::AppRefused,
             #[cfg(not(any(feature = "motion-results", exact_core_product, exact_core_no_std)))]
             Event::MotionEnd { .. } => Verdict::AppRefused,
@@ -603,7 +618,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Text { node, .. }
             | Event::Enter { node }
             | Event::Paste { node, .. }
-            | Event::ContextMenu { node } => {
+            | Event::ContextMenu { node, .. } => {
                 let session = self.session.as_ref().expect("mounted target");
                 let reader = session.reader();
                 let Some(id) = self.view.numbers.resolve(&reader, *node) else {

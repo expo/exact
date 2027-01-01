@@ -1,4 +1,4 @@
-import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
+import {Cdp,chromium,chromiumSandboxArgs,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -6,9 +6,10 @@ import {extname,join,relative} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 
-const [dir,holder,initialRevision,initialSite="publication",mode]=process.argv.slice(2);
+const [dir,holder,initialRevision,initialSite="publication",mode,profiles=dir]=process.argv.slice(2);
 const authored=mode==='test';
-const profile='profile-'+process.pid;
+// Chromium writes its profile on exit. Keep it outside an app that can disappear.
+const profile=join(profiles,'profile-'+process.pid);
 let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
 let launched,launchScript;
@@ -275,7 +276,7 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
       }
     },
   };
-  const now=()=>epoch+exactClock.now();
+  const now=()=>Math.trunc(epoch+exactClock.now());
   self.Date=movableDate(now);
   for(const [key,windowOnly,text] of stored){
     (windowOnly?sessionStorage:localStorage).setItem(key,text);
@@ -1347,7 +1348,9 @@ async function startBrowser(){
   // Every machine has a mouse that can hover, and a wheel step scrolls at once.
   const steady=authored?['--force-device-scale-factor=1','--disable-smooth-scrolling',
     '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']:[];
-  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  const sandbox=authored?chromiumSandboxArgs():[];
+  if(sandbox.length)console.error('Warning: CHROME_NO_SANDBOX=1 disables the Chromium sandbox. Run only trusted tests in an isolated environment.');
+  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${profile}`,...sandbox,'--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
   cdp.listeners.push(restoreEdit,returnToClock);

@@ -248,10 +248,11 @@ use window::{command_control, interactions, key_routes, Interactions};
 pub use presenter::{
     clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
     module_commands, opens_windows, popover_actions, reads_formats, sidebar, unsupported,
-    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS,
-    DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION,
-    ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER,
-    READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    DataWindow, MotionWindow, CLIENT, CLIENT_REPAIR, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR,
+    DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR,
+    OPEN_REPLY_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES, PICTURES_REPAIR, POPOVERS,
+    POPOVERS_REPAIR, READER, READER_REPAIR, REFRESH, REFRESH_REPAIR, SIDEBAR, SIDEBAR_REPAIR,
+    TRANSFERS, TRANSFERS_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -506,8 +507,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
-            let ordinary = matches!(presenter, Provider::Transfer | Provider::DataTransfer(_));
-            if !ordinary && (!presenter.query_drops(app) || interactions(p, false).motion) {
+            let moves = interactions(p, false).motion;
+            if moves || !presenter.drags(app) && !presenter.query_drops(app) {
                 return Err(transfers::refusal(p).into());
             }
         }
@@ -570,7 +571,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     #[cfg(feature = "popover-commands")]
     if popovers::used(p) {
-        if collection || !presenter.context_menus() {
+        if collection && !COLLECTION_MENUS || !presenter.context_menus() {
             return Err(popovers::REFUSAL.into());
         }
         popovers::check(p, &hints::named(p))?;
@@ -624,6 +625,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let game = world.descriptor();
         if keydown(p) {
             return Err(presenter::GAME_KEYS_REFUSAL.into());
         }
@@ -640,16 +642,15 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             || app.images.remote()
             || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
-            || p.sources.is_empty()
             || p.sources
                 .iter()
-                .any(|s| !["exactSurface", exact_plan::PERMISSION_SEND].contains(&p.str(s.name)))
+                .any(|s| p.str(s.name) != "exactSurface" && !game.takes_send(p.str(s.name)))
             || !p.fetches.is_empty()
         {
             return Err("a Linux game needs a self-contained Contract HUD".into());
         }
         presenter::refuse_close(p)?;
-        world.descriptor().admit(p)?;
+        game.admit(p)?;
     }
     #[cfg(feature = "providers")]
     let linked = presenter == Provider::Providers;
@@ -1177,6 +1178,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 if !vocabulary::property(prop) && prop.widget_aria().is_none() {
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
+                        return Err(why);
+                    }
+                    if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
                         return Err(why);
                     }
                     let name = prop.name();

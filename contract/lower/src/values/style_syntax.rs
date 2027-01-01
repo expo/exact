@@ -1,5 +1,5 @@
 //! Style syntax interpreted before a binding is emitted.
-use super::{four_sided, tags, Attr, Expr, StyleId};
+use super::{four_sided, tags, Attr, Expr, Span, StyleId};
 
 /// Compose the outgoing adjustment and the incoming waiver in one policy row.
 /// Both are literal choices, so no string parsing is needed during layout.
@@ -274,4 +274,130 @@ pub(crate) fn grid_tokens(cx: &crate::cx::LowerCx, a: &Attr) -> Option<Attr> {
     let mut changed = false;
     write(cx, &mut out.value, &mut changed);
     changed.then_some(out)
+}
+
+/// A template stores each percentage, including those in repeat and minmax,
+/// as a signed count of hundredths. A web page keeps the CSS.
+pub(super) fn check_grid_tracks(
+    name: &str,
+    text: &str,
+    span: Span,
+) -> Result<(), super::LowerError> {
+    use crate::cx::PERCENT_END;
+    use cssparser::{Parser, ParserInput, Token};
+    enum Problem {
+        Precision(f64),
+        Mixed,
+        Unsupported,
+    }
+    fn percentage(text: &str) -> Option<f64> {
+        exact_num::css_f64(text.trim().strip_suffix('%')?)
+    }
+
+    // A calculation stores its simplified result. For example, both operands
+    // of calc(33.333% - 0.003%) have more digits than the track needs.
+    fn calculated(text: &str) -> Option<Problem> {
+        let tracks = exact_kernel_style::GridTracks::parse(text)?;
+        let css = tracks.css();
+        let length = |word: &str| {
+            let word = word.trim();
+            let word = word
+                .strip_prefix("calc(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(word);
+            if let Some(n) = percentage(word) {
+                if n >= 0.
+                    && (n > PERCENT_END || exact_num::roundtrip_basis_points(n as f32).is_none())
+                {
+                    return Some(Problem::Precision(n));
+                }
+                if n >= 0. {
+                    return None;
+                }
+            }
+            if word == "0"
+                || word
+                    .strip_suffix("px")
+                    .or_else(|| word.strip_suffix("rem"))
+                    .and_then(|n| n.parse::<f32>().ok())
+                    .is_some_and(|n| n.is_finite() && n >= 0.)
+            {
+                return None;
+            }
+            Some(if word.contains('%') && word.contains("px") {
+                Problem::Mixed
+            } else {
+                Problem::Unsupported
+            })
+        };
+        if let Some(args) = css.strip_prefix("min(").and_then(|s| s.strip_suffix(')')) {
+            let Some((a, b)) = args.split_once(',') else {
+                return Some(Problem::Unsupported);
+            };
+            return length(a).or_else(|| length(b));
+        }
+        length(css)
+    }
+
+    fn read<'i>(p: &mut Parser<'i, '_>) -> Result<(), cssparser::ParseError<'i, Problem>> {
+        while !p.is_exhausted() {
+            p.skip_whitespace();
+            let start = p.position();
+            let bad = match p.next()? {
+                Token::Percentage { .. } => percentage(p.slice_from(start))
+                    .filter(|&n| n > PERCENT_END || (n * 100.).round() / 100. != n)
+                    .map(Problem::Precision),
+                Token::Function(f)
+                    if ["repeat", "minmax", "fit-content"]
+                        .iter()
+                        .any(|name| f.eq_ignore_ascii_case(name)) =>
+                {
+                    p.parse_nested_block(read)?;
+                    None
+                }
+                Token::Function(_) => {
+                    p.parse_nested_block(|p| {
+                        while p.next().is_ok() {}
+                        Ok(())
+                    })?;
+                    calculated(p.slice_from(start))
+                }
+                _ => None,
+            };
+            if let Some(n) = bad {
+                return Err(p.new_custom_error(n));
+            }
+        }
+        Ok(())
+    }
+    let mut input = ParserInput::new(text);
+    if let Err(cssparser::ParseError {
+        kind: cssparser::ParseErrorKind::Custom(problem),
+        ..
+    }) = read(&mut Parser::new(&mut input))
+    {
+        if matches!(problem, Problem::Unsupported) {
+            return super::err(
+                "lower-attr-value",
+                format!("Native grid tracks cannot use this calculation in `{name}` (`{text}`). Use a single length or percentage, or the smaller of two, such as `min(100%, 12rem)`."),
+                span,
+            );
+        }
+        let Problem::Precision(n) = problem else {
+            return super::err(
+                "lower-attr-value",
+                format!("Native grid tracks cannot combine pixels and a percentage in `{name}` (`{text}`). Use one percentage or one pixel length for that track, such as `33.33%` or `120px`."),
+                span,
+            );
+        };
+        let nearest = ((n * 100.).round() / 100.).min(PERCENT_END);
+        return super::err(
+            "lower-attr-value",
+            format!(
+                "`{name}` holds percentages up to 21,474,836.47% in hundredths of a percent. For a track of `{n}%`, write `{nearest}%`."
+            ),
+            span,
+        );
+    }
+    Ok(())
 }

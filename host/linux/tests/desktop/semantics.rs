@@ -806,10 +806,8 @@ fn seeded_list_item_joins_with_its_pressable() {
         site: 1,
         target: None,
         hide: false,
-        #[cfg(feature = "popover-commands")]
         show: false,
-        #[cfg(feature = "popover-commands")]
-        toggle: false,
+        hint: false,
         area: Default::default(),
         anchor: None,
     }));
@@ -1190,7 +1188,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-pub(super) fn button_window(input: Sender<Action>) -> WindowState {
+pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();

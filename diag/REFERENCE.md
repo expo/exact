@@ -5,7 +5,7 @@ Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit.
 Choose a section by ID prefix.
 
 - [Command line](#command-line): `cli.*`, `explain.*`, `governs.*`, `feedback.*`
-- [Compiler](#compiler): `analyze-*`, `lower-*`, `forma.*`
+- [Compiler](#compiler): `compile-*`, `analyze-*`, `lower-*`, `forma.*`
 - [Checks and fixes](#checks-and-fixes): `check.*`, `fmt.*`, `fix.*`, `verify.*`
 - [Sessions](#sessions): `session.*`
 - [Studio boards](#studio-boards): `studio.*`
@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     [cli.unknown-verb] `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, swift, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, swift, build, keys, keys renew, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -488,6 +488,59 @@ It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
 ## Compiler
+
+<a id="compile-budget"></a>
+### `compile-budget`
+
+Compilation exceeded a budget. finding, error; emitted by cli.
+
+```text
+The compiler stopped before writing a plan. Check the components with the most
+calls and reduce repeated content. Raise `--max-sites` for a larger expansion
+or `--max-memory` if the machine has room. Memory is sampled, so keep an
+external limit for the process.
+
+With `unit=expressions`, a value that components pass on holds more than
+4,194,304 expressions. This limit is fixed. The places under the message list
+the chain in the order in which its values are built, each with the component
+that receives it and the number of expressions it holds:
+
+  app.contract:13:10: `r1` of `Stage1` holds 23 expressions
+  app.contract:23:10: `r2` of `Stage2` holds 59 expressions
+  app.contract:33:10: `r3` of `Stage3` holds 131 expressions
+
+Here each value holds two copies of the one before it, because two fields read
+it under a condition of their own, as in
+`R(a=(on ? r.a : ""), b=(on ? r.b : ""))`. Put the condition around the whole
+record, `on ? r : R(a="", b="")`, and the compiler evaluates `r` once. A
+value that reads the clock is copied too: provide the reading under a name of
+its own. A refusal for sites or memory lists the chain if its last value holds
+4,096 expressions or more.
+
+Failing input:
+  --- app.contract
+  component App:
+    view:
+      column:
+        Line()
+  component Line:
+    view:
+      text "Hello"
+  --- app.json
+  {"app":{"id":"dev.example.limit","name":"Limit"},"compiler":{"maxSites":1}}
+  $ exact dev web --once
+  $ exact build web --plan
+  $ exact check
+
+Its record:
+  error[compile-budget] finding: Compilation exceeded a budget
+    [compile-budget] Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).
+    at        app.contract:7:5 (bytes 76..80)
+    fix       Explain the compiler budget: exact explain compile-budget [a step to complete]
+    doc       diag/REFERENCE.md#compile-budget
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
 
 <a id="analyze-read-after-assign"></a>
 ### `analyze-read-after-assign`
@@ -2427,6 +2480,7 @@ Use a new private directory for key generation. Sign the approved manifest with 
 
 Failing input:
   $ exact keys config.json --out private
+  $ exact keys renew config.json --keys private
   $ exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
   --- config.json
   {"root_version":1}

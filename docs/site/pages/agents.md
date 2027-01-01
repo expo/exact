@@ -18,7 +18,7 @@ Write each part of an app in the first layer that can express it:
 
 1. **Contract** (`app.contract`): views, state, actions, routes, types, HTTP sources, local collections and tests.
 2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS, Android, macOS and Linux, and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
-3. **Compiled app code and Rust**: native or WebAssembly app logic beside `app.contract` (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`), deterministic games and simulations, codecs, and crates. See [Compiled app code](compiled-app-code.md), [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
+3. **Compiled app code and Rust**: native or WebAssembly app logic beside `app.contract` (such as `app.rs`, `app.swift` or `app.kt`), deterministic games and simulations, codecs, and crates. See [Compiled app code](compiled-app-code.md), [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
 4. **A module**: a platform API that no layer above reaches. List an `@exact/*` package or your own `local/<name>` module under `packages` in `app.json`, with the `grants` it needs. See [Build an app-owned module](../../@main/modules/AUTHORING.md).
 
 ## Look up the language
@@ -44,6 +44,8 @@ exact close
 - **Answer the network:** [`requests`](../../@main/cli/REFERENCE.md#requests) lists the requests the app is waiting on, and [`answer`](../../@main/cli/REFERENCE.md#answer) replies to one with a body file or a failure. A `fetch` in `app.ts` waits for its answer the same way, under the ticket of the call that made it. `app.ts` runs one call at a time, so a later call can send its request only when the earlier one has ended. A call to an `@exact/` package fails, because the session has no host to run it. `requests` names the operation. Give it a reply [in a test](testing.md#answer-a-source-or-module), or run the app on a host.
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
 - **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint. A function in `app.ts` that was waiting for a reply there starts again, so answer its first request again.
+
+For a temporary app, run `exact close` before deleting the folder to release the session and its browser immediately. If the app or session folder disappears, Exact checks periodically and closes the session after a minute of observed absence. `exact dev` pauses rebuilds while the app folder is missing and stops after the same grace period. Moving the folder back within a minute lets you keep working.
 
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
@@ -148,6 +150,19 @@ component App:
 
 - After the name, write `reads`, `writes` or `destroys`. Only `writes` takes `additive` (a write that never overwrites). Use `idempotent` if repeating the call changes nothing and `closed` if the tool touches only the app's data.
 - `returns` is the answer to the caller. `fails when` is true after the action if it failed. `available when` is false while the tool cannot be called. Write them in this order.
+
+To test the root action without a host, save this as `app.test.contract` beside the shopping app and run `exact test`. [`exact verify`](testing.md#walk-the-app-with-exact-verify) runs the same test and lists the tools its generated walk left uncalled. Pass arguments as a JSON object. Use `{}` for a tool with no arguments. In both `with` and `returns`, give each key only once per object.
+
+```contract-test
+test "Add milk once":
+  call tool "addItem" with {"name":"Milk","aisle":"dairy","quantity":2} returns "1 on the list"
+  expect state items != []
+  clock until state items == ["2 × Milk (dairy)"] within 100
+  call tool "addItem" with {"name":"","aisle":"other","quantity":1} expect failure returns "1 on the list"
+  call tool "listItems" with {} returns "2 × Milk (dairy)"
+```
+
+The test checks the argument types and `available when` before calling the action. Once replies settle, it checks `fails when` and, if given, the value of `returns`. Only a true failure condition satisfies `expect failure`. An unavailable tool or an invalid argument always fails the step. The tool and its reply handlers skip view commands such as `focus` and `setSelectionRange`. The test skips the host's export and approval UI. Use `exact check` for the host's rules.
 
 Give each tool a title under `intents.tools` in `app.json`. The keys under `parameters` match the arguments of the action exposed as a tool. For example, an agent calls `addItem` with `{"name":"Milk","aisle":"dairy","quantity":2}`. Only `addItem` needs to know that `appendItem` takes a single `label`.
 
@@ -310,7 +325,7 @@ curl -fsSL -H 'Accept: text/markdown' https://exact.expo.dev/docs/start
 
 ## Terminal lookups
 
-After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error.
+After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error. Two-word verbs need no quotes. Try `exact help keys renew` or `exact ops studio tick --json`.
 
 ## Feedback
 

@@ -602,6 +602,7 @@ fn main() {
     if !scalars {
         schema.tables.retain(|t| t.name != "scalar_counts");
     }
+    product::marked("exact_resource_pages", product::code_links::RESOURCE_PAGES);
     product::marked("exact_full_dates", product::code_links::FULL_DATES);
     product::marked("exact_file_sizes", product::code_links::FILE_SIZES);
     println!("cargo:rustc-check-cfg=cfg(exact_date_styles)");
@@ -1053,8 +1054,16 @@ fn main() {
             let _ = writeln!(w, "    pub {}: {},", f.name, field_type(&t.name, f));
         }
         let _ = writeln!(w, "}}");
+        let width = row_width(t);
+        writeln!(
+            w,
+            "impl {p}Row {{
+    /// Bytes of one row in the encoded plan.
+    pub const WIRE_BYTES: usize = {width};
+}}"
+        )
+        .unwrap();
         if LENT_TABLES.contains(&t.name.as_str()) {
-            let width = row_width(t);
             let _ = writeln!(
                 w,
                 "impl rows::Row for {p}Row {{ const WIDTH: usize = {width};"

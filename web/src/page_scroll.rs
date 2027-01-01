@@ -219,6 +219,48 @@ fn embedded(plan: &Plan) -> bool {
     plan.facts.route_options.embedded
 }
 
+/// A fragment shares the host's window, as does an embed without a document scroller.
+pub(crate) fn places_window(plan: &Plan) -> bool {
+    !plan.facts.route_options.hosted || selected(plan)
+}
+
+/// The pane still in view immediately below the top visit. A split marks its last column
+/// even on a direct visit, before any history entry has recorded a sheet.
+pub(crate) fn presenter_selector(plan: &Plan) -> Option<String> {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    if plan.scroll_sites().automatic.is_empty() {
+        return None;
+    }
+    // A declared split projects these routes even when the embed has no sheet runtime.
+    let columns = plan.facts.split_navigation && !plan.route_splits.is_empty();
+    let split_modal = columns
+        && plan
+            .routes
+            .iter()
+            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+    if !split_modal && !crate::output::has_overlay(plan) {
+        return None;
+    }
+    if !plan.facts.split_navigation {
+        let selector = choose(
+            selected(plan),
+            "[data-route-presenter]",
+            crate::output::MODAL_PRESENTER,
+        );
+        return Some(selector.into());
+    }
+    let mut selectors = Vec::new();
+    if columns {
+        selectors.push(r#"[data-route-base=""]:has(+[data-route-top=true])"#.to_owned());
+    }
+    if let Some(sheet) = crate::routes::split::sheet_selector(plan).filter(|_| !embedded(plan)) {
+        selectors.push(format!(
+            "[data-route-top=false]:has(+[data-route-top=true]{sheet})"
+        ));
+    }
+    (!selectors.is_empty()).then(|| selectors.join(","))
+}
+
 /// Whether a page can open at an offset of its own. The session places it.
 pub(crate) fn offset(plan: &Plan) -> bool {
     let placed = |node: &NodesRow| {
@@ -299,6 +341,11 @@ fn headed(plan: &Plan) -> bool {
 pub(crate) fn session(plan: &Plan, source: &str) -> String {
     // The header's choice stands inside the document's.
     let source = select_template(source, "page-header", headed(plan));
+    let source = select_template(
+        &source,
+        "embed-presenter",
+        embedded(plan) && modal_presenter(plan),
+    );
     select(plan, "document-scroll", &source)
 }
 
@@ -319,17 +366,18 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     page.run_fixed(&script);
 }
 
-/// What an embedded module needs before the app's script, and after it.
-pub(crate) fn embed_scripts(plan: &Plan) -> [String; 2] {
+/// Only offsets, scroll handlers and metrics refer to the port after the embed rewrites.
+pub(crate) fn embed_port(plan: &Plan, script: &str) -> &'static str {
+    pick(selected(plan) && script.contains("__page"), EMBED_PORT)
+}
+
+pub(crate) fn embed_bar(plan: &Plan) -> String {
     let bar = HEADER_SCRIPT
         .replace("document.documentElement", "r")
         .replace("document.querySelectorAll", "r.querySelectorAll")
         .replace("$page", PAGE)
         .replace("/*added*/", &ADDED.replace(SCRIPT_ROOT, "r"));
-    [
-        pick(selected(plan), EMBED_PORT).into(),
-        optional(headed(plan), || presented(plan, bar)),
-    ]
+    optional(headed(plan), || presented(plan, bar))
 }
 
 /// A box that is always fixed to the window. It takes no space beside the page.

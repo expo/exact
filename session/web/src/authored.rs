@@ -19,6 +19,9 @@ impl Browser for Web {
         let settings = self.settings.as_ref();
         Ok(&settings.ok_or("the page has no plan")?.plan)
     }
+    fn module_aliases(&self) -> &[(String, String)] {
+        self.settings.as_ref().map_or(&[], |s| &s.aliases)
+    }
     fn streams(&self) -> &[String] {
         self.settings.as_ref().map_or(&[], |s| &s.streams)
     }
@@ -147,7 +150,7 @@ impl Web {
             session.expect("session name"),
             self.launched_sources.revision(),
             "publication",
-            true,
+            None,
         )?;
         self.pipe_failed = false;
         self.ready_port()
@@ -240,7 +243,7 @@ impl Web {
 
 // The helper leads a private group from spawn. Its browser inherits that group
 // before launch can publish a PID or answer the first exchange.
-fn stop_group(child: &mut Child, closed: bool) -> Result<(), String> {
+pub(super) fn stop_group(child: &mut Child, closed: bool) -> Result<(), String> {
     let group = Pid::from_child(child);
     let mut forced = false;
     // Only a browser that hangs takes this long; one on a busy machine can take seconds.

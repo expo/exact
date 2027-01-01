@@ -1,5 +1,5 @@
 //! Watch, build and update iOS Simulator bundles.
-use super::{dev_cache, stamped_bundle_id, InputWatch, IosRunner, SourceTarget};
+use super::{dev_cache, InputWatch, IosRunner, SourceTarget, DEV_SESSION};
 use crate::ops::release;
 use exact_apple_stamp::{
     host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH},
@@ -14,10 +14,12 @@ use exact_apple_tool::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-pub(super) fn observe(inputs: &mut InputWatch, ios: &IosRunner) {
+pub(super) fn observe(inputs: &mut InputWatch, ios: &mut IosRunner) {
     let entry = ios.app.join("app.contract");
-    let (built, mut paths) =
-        contract::CompileSession::new().observe_source_paths(|session| match &ios.preview {
+    let (built, mut paths) = ios
+        .compiler
+        .get_or_insert_with(Default::default)
+        .observe_source_paths(|session| match &ios.preview {
             Some(name) => session.compile_dev_preview(&entry, "ios", name),
             None => session.compile_path_ported_for_target(&entry, "ios"),
         });
@@ -54,6 +56,17 @@ pub(super) fn bundle_id(app: &Path, host: &InteractiveHost) -> Option<String> {
     }
     let manifest = contract::Manifest::read(app).ok()?;
     declared_bundle_id(&manifest).map(str::to_owned)
+}
+
+fn stamped_bundle_id(app: &Path) -> Option<String> {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join("app.json")).ok()?).ok()?;
+    contract::apply_variant(&mut value).ok()?;
+    let id = value
+        .pointer("/app/id")
+        .or_else(|| value.get("id"))?
+        .as_str()?;
+    Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
 }
 
 type InstalledPack = (PathBuf, Option<String>, Option<HostPartPin>);
@@ -235,16 +248,42 @@ pub(super) fn resources(bundle: &Path) -> std::io::Result<Vec<(PathBuf, String)>
 }
 
 // Standalone builds overwrite the same directory. Keep the link token and
-// resource digests from launch, including any app bytecode.
-pub(super) fn edit_key(bundle: &Path) -> Option<String> {
+// resource digests from launch. Only the HTTP client can replace bytecode.
+pub(super) fn edit_key(bundle: &Path, live: bool) -> Option<String> {
     if !bundle.join(actor::EDIT_LINK).is_file() {
         return None;
     }
-    let files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    let mut files = resource_files(bundle, Path::new(bundle.file_stem()?), false).ok()?;
+    if live {
+        files.retain(|(name, _)| name != Path::new("app.ibc"));
+    }
     Some(exact_toolchain::digest(format!("{files:?}").as_bytes()))
 }
 
-pub(super) fn publish_linked(dir: &Path, bundle: &Path) -> Result<()> {
+// The server can finish before the native build. Authorize exactly the bytes
+// that passed the running executable's link and resource checks.
+pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<()> {
+    let digest =
+        |name| std::fs::read(bundle.join(name)).map(|bytes| exact_toolchain::digest(&bytes));
+    let ibc = match digest("app.ibc") {
+        Ok(value) => Some(value),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err.into()),
+    };
+    let approval = serde_json::json!({
+        "origin": origin, "plan": digest("hello.plan")?, "sites": digest("hello.sites")?, "ibc": ibc
+    });
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer(&mut file, &approval)?;
+    file.persist(dir.join("live.json"))
+        .map_err(|err| err.error)?;
+    Ok(())
+}
+
+pub(super) fn publish_linked(dir: &Path, bundle: &Path, live: Option<&str>) -> Result<()> {
+    if let Some(origin) = live {
+        return authorize_live(dir, bundle, origin);
+    }
     send_edit(dir, &edit(bundle, false)?)
 }
 
@@ -353,7 +392,62 @@ pub(super) fn replace_dylib(compiled: &Path, bundle: &Path) -> Result<()> {
     Ok(replaced?)
 }
 
-/// Reads the running session's current URL from the edit socket before an `app.rs` restart.
+#[derive(serde::Deserialize, Debug)]
+pub(super) struct LiveReport {
+    pid: u32,
+    pub applied: Option<String>,
+    pub refused: Option<String>,
+    reason: Option<String>,
+}
+
+impl IosRunner {
+    pub(super) fn report_live(&mut self) -> Option<LiveReport> {
+        self.edit_key.as_ref()?;
+        let dir = self.listener.as_ref()?.path();
+        let path = dir.join("live.json.status");
+        if !path.is_file() {
+            return None;
+        }
+        // Claim one complete report. A newer one can arrive while we read it.
+        let claimed = dir.join("reported");
+        std::fs::rename(path, &claimed).ok()?;
+        let report: LiveReport =
+            serde_json::from_reader(std::fs::File::open(claimed).ok()?).ok()?;
+        let pid = report.pid;
+        if self.launched_pid != Some(pid) {
+            // An external launch can resume this installation.
+            if !super::pid_alive(pid) {
+                return None;
+            }
+            self.launched_pid = Some(pid);
+            if self.logs_enabled {
+                if let Err(why) = self.restart_logs() {
+                    eprintln!("exact dev (iOS): {why}");
+                }
+            }
+        }
+        if report.applied.is_none() && report.refused.is_none() {
+            return None;
+        }
+        let shown = report.applied.as_deref().unwrap_or("the installed bundle");
+        if let Some(id) = &report.refused {
+            let why = report
+                .reason
+                .as_deref()
+                .unwrap_or("could not open the current page");
+            eprintln!("exact dev (iOS): refused revision {id} ({why}). Still showing {shown}. Retrying [pid {pid}]");
+        } else {
+            eprintln!("exact dev (iOS): applied revision {shown} [pid {pid}]");
+        }
+        Some(report)
+    }
+}
+
+pub(super) fn saved_url(dir: &Path) -> Option<String> {
+    launch_url(&std::fs::read_to_string(dir.join("url")).ok()?)
+}
+
+/// A running socket host can answer even before it has presented the page.
 #[cfg(unix)]
 pub(super) fn current_url(dir: &Path) -> Option<String> {
     use std::{
@@ -368,17 +462,18 @@ pub(super) fn current_url(dir: &Path) -> Option<String> {
     socket.write_all(&0u32.to_be_bytes()).ok()?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply).ok()?;
-    let raw = serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"]
-        .as_str()?
-        .trim()
-        .to_owned();
+    launch_url(serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"].as_str()?)
+}
+
+fn launch_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     if raw.starts_with('/') {
         Some(format!("exact3://{raw}"))
     } else if raw.contains("://") {
-        Some(raw)
+        Some(raw.to_owned())
     } else {
         Some(format!("exact3:///{raw}"))
     }
@@ -687,7 +782,7 @@ fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
         let mut rebuilt = false;
         watch.rebuild(manual, |inputs| {
             rebuilt = true;
-            observe(inputs, &ios);
+            observe(inputs, &mut ios);
         });
         rebuilt
     };
@@ -706,4 +801,46 @@ fn ios_watch_keeps_an_import_until_the_selected_preview_builds_again() {
     assert!(poll(false));
     fs::write(&row, sample.replace("Original", "Unused")).unwrap();
     assert!(!poll(false));
+    let stats = ios.compiler.as_ref().unwrap().cache_stats();
+    assert_eq!(stats, Default::default());
+}
+
+#[test]
+fn linked_saves_authorize_only_complete_revisions_and_keep_native_inputs_in_the_key() {
+    use std::fs;
+    let bundle = tempfile::tempdir().unwrap();
+    let bundle = bundle.path();
+    let listener = tempfile::tempdir().unwrap();
+    let dir = listener.path();
+    let write = |file: &str, data: &str| fs::write(bundle.join(file), data).unwrap();
+    let origin = "http://127.0.0.1:8765";
+    assert_eq!(edit_key(bundle, true), None);
+    write(actor::EDIT_LINK, "first");
+    write("hello.plan", "plan");
+    write("hello.sites", "sites");
+    let key = edit_key(bundle, true).unwrap();
+    let socket_key = edit_key(bundle, false).unwrap();
+    publish_linked(dir, bundle, Some(origin)).unwrap();
+    let path = dir.join("live.json");
+    let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
+    assert!(read()["ibc"].is_null());
+    let previous = fs::File::open(&path).unwrap();
+    write("app.ibc", "code");
+    assert_eq!(edit_key(bundle, true).unwrap(), key);
+    assert_ne!(edit_key(bundle, false).unwrap(), socket_key);
+    publish_linked(dir, bundle, Some(origin)).unwrap();
+    assert!(serde_json::from_reader::<_, serde_json::Value>(previous).unwrap()["ibc"].is_null());
+    let approval = serde_json::json!({
+        "origin": origin,
+        "plan": exact_toolchain::digest(b"plan"),
+        "sites": exact_toolchain::digest(b"sites"),
+        "ibc": exact_toolchain::digest(b"code"),
+    });
+    assert_eq!(read(), approval);
+    assert_eq!(current_url(dir), None);
+    write(actor::EDIT_LINK, "second");
+    assert_ne!(edit_key(bundle, true).unwrap(), key);
+    fs::remove_file(bundle.join("hello.sites")).unwrap();
+    assert!(publish_linked(dir, bundle, Some(origin)).is_err());
+    assert_eq!(read(), approval);
 }

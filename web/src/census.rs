@@ -13,10 +13,44 @@ pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
 
+/// Where an item of the plan went, as a bit for each of [`Classes::NAMES`]. There is one of these
+/// for each binding and handler of an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Classes(u8);
+
+impl Classes {
+    /// In the order of their names.
+    const NAMES: [&'static str; 3] = ["build", "markup", "script"];
+
+    fn insert(&mut self, class: &str) {
+        let at = Self::NAMES.iter().position(|name| *name == class);
+        self.0 |= 1 << at.expect("a class of the census");
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(crate) fn contains(self, class: &str) -> bool {
+        self.iter().any(|name| name == class)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = &'static str> {
+        (Self::NAMES.into_iter().enumerate())
+            .filter_map(move |(at, name)| (self.0 >> at & 1 == 1).then_some(name))
+    }
+}
+
+impl serde::Serialize for Classes {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(self.iter())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Census {
-    /// The public sources of the request server to prepare, if any is.
-    pub(crate) prepare_requests: Option<std::collections::BTreeSet<String>>,
+    /// Settings for the optional request renderer.
+    pub(crate) prepare_requests: Option<Box<crate::request::Preparation>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
     pub(crate) compile_session: Option<contract::CompileSession>,
     pub(crate) agent_manifest: bool,
@@ -28,6 +62,7 @@ pub(crate) struct Census {
         Box<exact_plan::Plan>,
         Option<contract::WebAuth>,
         Vec<String>,
+        Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
@@ -77,6 +112,8 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
     pub(crate) dev_split: bool,
+    /// The last split of a session of `exact dev`.
+    pub(crate) kept_split: Option<crate::regions::kept::Kept>,
     /// A split client shell shares the opening URL reader with its activation.
     pub(crate) shell_codec: Option<String>,
     /// A release shell names this entry on the script tag so editing a module
@@ -134,7 +171,7 @@ pub(crate) struct Census {
     pub(crate) web_auth: Option<contract::WebAuth>,
     pub webpage_origin: Option<String>,
     pub scheme_cookie: Option<crate::commands::SchemeCookie>,
-    pub sites: Vec<serde_json::Value>,
+    pub sites: Vec<crate::provenance::Site>,
     pub selections: Option<crate::provenance::Selections>,
     pub inspector: Option<crate::mutation::Inspector>,
     pub inspector_documents: usize,
@@ -162,6 +199,9 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The plan is not the one that this build publishes: it still has the arms that the published
+    /// one leaves out. Only what the app gets wrong is of interest, not how its scripts split.
+    pub(crate) unpublished: bool,
     /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
     pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
@@ -182,11 +222,11 @@ pub(crate) struct Census {
     pub mixed: bool,
     /// The routes with a document whose script runs turns (`Page::turns`).
     pub(crate) scripted: BTreeSet<usize>,
-    expected: BTreeSet<String>,
+    pub(crate) expected: BTreeSet<String>,
     pub emitted_handlers: usize,
-    pub emitted: BTreeMap<String, BTreeSet<&'static str>>,
+    pub emitted: BTreeMap<String, Classes>,
     /// The handler records of the document being projected; `emitted` holds every document's.
-    pub document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    pub document_handlers: BTreeMap<String, Classes>,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -215,15 +255,15 @@ pub(crate) struct WorkerCensusDelta {
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
-    emitted: BTreeMap<String, BTreeSet<&'static str>>,
-    document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    emitted: BTreeMap<String, Classes>,
+    document_handlers: BTreeMap<String, Classes>,
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     shared_buttons: BTreeSet<usize>,
     layout_defaults: crate::projection::styles::LayoutDefaults,
     press_rules: Vec<(usize, String)>,
     styles: BTreeMap<usize, String>,
-    site_patches: Vec<(usize, serde_json::Value)>,
+    site_patches: Vec<(usize, crate::provenance::Patch)>,
     #[cfg(test)]
     thread: std::thread::ThreadId,
     #[cfg(test)]
@@ -287,9 +327,7 @@ impl Census {
     }
 
     pub(crate) fn has_omitted_styles(&self) -> bool {
-        self.sites
-            .iter()
-            .any(|site| site["origins"].get("omitted").is_some())
+        self.sites.iter().any(|site| site.omitted().is_some())
     }
 
     pub(crate) fn uses_omitted_style_reader(&self) -> bool {
@@ -321,6 +359,7 @@ impl Census {
             deferred_route_hrefs,
             route_launch,
             development,
+            dev_previews,
             session_selection,
             prepare_requests,
             title,
@@ -352,7 +391,7 @@ impl Census {
         move || Self {
             css_sheet: sheet.for_thread(),
             activation_cache: shared_cache.cloned(),
-            sites: vec![serde_json::Value::Null; sites],
+            sites: vec![crate::provenance::Site::default(); sites],
             selections: selections.as_ref().map(|selections| selections()),
             inspector_documents: documents,
             ..inputs()
@@ -400,10 +439,7 @@ impl Census {
         if !self.sites.is_empty() {
             for &id in styles.keys() {
                 if let Some(slot) = self.sites.get_mut(id) {
-                    let patch = std::mem::take(slot);
-                    if !patch.is_null() {
-                        site_patches.push((id, patch));
-                    }
+                    site_patches.push((id, slot.take_patch()));
                 }
             }
         }
@@ -499,22 +535,16 @@ impl Census {
         }
         if self.inspector.is_none() {
             self.styles.extend(other.styles);
-            for (id, mut patch) in other.site_patches {
+            for (id, patch) in other.site_patches {
                 if let Some(site) = self.sites.get_mut(id) {
-                    if let Some(obj) = patch.as_object_mut() {
-                        if let Some(layout) = obj.remove("button_layout") {
-                            site["button_layout"] = layout;
-                        }
-                        if let Some(tuple) = obj.remove("tuple") {
-                            site["tuple"] = tuple;
-                        }
-                        if let Some(tokens) = obj
-                            .get_mut("site")
-                            .and_then(|s| s.as_object_mut())
-                            .and_then(|s| s.remove("tokens"))
-                        {
-                            site["site"]["tokens"] = tokens;
-                        }
+                    if patch.button_layout.is_some() {
+                        site.patch().button_layout = patch.button_layout;
+                    }
+                    if patch.tuple.is_some() {
+                        site.patch().tuple = patch.tuple;
+                    }
+                    if patch.tokens.is_some() {
+                        site.patch().tokens = patch.tokens;
                     }
                 }
             }
@@ -884,9 +914,12 @@ impl Census {
     pub fn plan(&mut self, plan: &Plan) {
         for (idx, node) in plan.nodes.iter().enumerate() {
             let node_id = exact_plan::NodesId(idx as u32);
+            if self.spare(plan, &node) {
+                continue;
+            }
             self.expected.extend(sites(node_id, &node));
             if !crate::regions::emitted_node(plan, &node) {
-                self.unshown(node_id, &node);
+                self.unshown(plan, node_id, &node);
             }
         }
         self.expected
@@ -898,8 +931,21 @@ impl Census {
         self.mixed = true;
         self.expected.retain(|key| !key.starts_with("resource "));
     }
+    /// Whether the row only keeps a number free in a view of `exact dev` (LLP 1243.001 D6). It is no
+    /// part of the app, so nothing accounts for it.
+    fn spare(&self, plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+        self.dev_split && node.arm.is_some_and(|arm| !plan.baked_arm(arm))
+    }
     /// Settle only sites absent from every document and template.
-    pub(crate) fn unshown(&mut self, node_id: exact_plan::NodesId, node: &exact_plan::NodesRow) {
+    pub(crate) fn unshown(
+        &mut self,
+        plan: &Plan,
+        node_id: exact_plan::NodesId,
+        node: &exact_plan::NodesRow,
+    ) {
+        if self.spare(plan, node) {
+            return;
+        }
         for key in sites(node_id, node) {
             if !self.emitted.contains_key(&key) && !self.drops(&key) {
                 self.record(key, "build");
@@ -928,7 +974,7 @@ impl Census {
                 continue;
             }
             if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
-                self.unshown(node_id, &node);
+                self.unshown(plan, node_id, &node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = binding_key(node_id, id);
@@ -963,7 +1009,7 @@ impl Census {
                     .filter(|(_, (view, _))| crate::regions::included(view, node.parent, node.arm))
                     .collect();
                 if pages.is_empty() {
-                    self.unshown(node_id, &node);
+                    self.unshown(plan, node_id, &node);
                 } else if apart && !pages.iter().any(|(route, _)| self.scripted.contains(route)) {
                     for id in node.bindings.iter() {
                         let key = binding_key(node_id, id);
@@ -1012,7 +1058,7 @@ impl Census {
     fn failures(&self) -> Vec<String> {
         let unsettled = |key: &&String| {
             self.emitted.get(*key).is_none_or(|c| {
-                c.len() != 1 && !(self.mixed && c.iter().eq(["markup", "script"].iter()))
+                c.iter().count() != 1 && !(self.mixed && c.iter().eq(["markup", "script"]))
             })
         };
         self.expected.iter().filter(unsettled).cloned().collect()

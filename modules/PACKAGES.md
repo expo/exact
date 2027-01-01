@@ -31,9 +31,10 @@ a host that cannot link these providers.
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
   copy addresses with `writeUrl` and report changes with `clipboardKinds`.
-  These apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
-  with `readImage`. Android can also mark a copy
-  as sensitive, and iOS can let one expire.
+  They can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  with `readImage`. Linux apps with an account collection can copy pictures
+  but cannot paste them. Android can also mark a copy as sensitive, and iOS
+  can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -56,7 +57,8 @@ a host that cannot link these providers.
   can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections, installed
-  web apps and, from a Contract action, Linux and Windows apps can
+  web apps in supported browsers and, from a Contract action, Windows apps
+  and Linux apps that can post local reminders can
   [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections can find nearby
   Bluetooth LE devices and exchange packets with
@@ -85,9 +87,10 @@ a host that cannot link these providers.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushSubscription` and `pushEvents`.
-- On Linux, ordinary apps and device-local collections can call
-  `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
-  and `host.linux.drawing`.
+- Linux apps with no collection or a device-local collection can call
+  `scheduleLocal` and `cancelLocal` from Contract or `app.ts`. Call `setAppBadge`
+  and `clearAppBadge` from Contract. The [Linux reminder limits](#exactnotifications)
+  apply to all four calls.
 - Linux and macOS apps, also those with collections, can
   [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
@@ -186,6 +189,44 @@ stream `pushEvents` from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
+
+## Apple Watch
+
+A Watch app can use these operations in Contract and compiled code. Use
+the package's usual grants and Apple purpose strings. The Watch builds its
+own selection, even when the phone and Watch share one source file.
+
+| Package | Operations on watchOS |
+|---|---|
+| `@exact/auth-session` | `openAuthSession` uses the [system authentication browser](https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession). Grant `auth.callback` for the callback URL. |
+| `@exact/bluetooth` | `requestBluetooth`, `state`, `scan`, `notifications` and `write` use [Core Bluetooth](https://developer.apple.com/documentation/corebluetooth/cbcentralmanager) in the foreground. |
+| `@exact/calls` | `callEvents` receives [PushKit VoIP](https://developer.apple.com/documentation/pushkit/pkpushtype/voip) and CallKit events. Sign the Watch app for push. |
+| `@exact/device` | `getInfo`, `getNetwork` and `networkChanges`. The Watch has neither MetricKit exit reports nor a widget pin request. |
+| `@exact/local-auth` | `canAuthenticate` and `authenticate` use the [device owner policy](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication). Omit the iOS secret and hold options. |
+| `@exact/local-network` | `nearbyServices` browses the Bonjour types in the app's `net.dns-sd` grants, subject to [Watch networking limits](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
+| `@exact/location` | `geolocationPermission` reads the current permission. `getCurrentPosition` asks when necessary. |
+| `@exact/media` | `startAudioRecording`, `audioLevel` and `stopAudioRecording` use the [audio recorder](https://developer.apple.com/documentation/avfaudio/avaudiorecorder). Camera capture and the playback view's level are unavailable. |
+| `@exact/notifications` | `notificationStatus`, `notificationSettings`, `requestNotificationPermission`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `pushSubscription` and `unsubscribePush`. The Watch reports `notSupported` for badges. The phone's notification event handlers do not run here. |
+| `@exact/passkeys` | `getClientCapabilities` checks device security. `isSupported` returns false because watchOS lacks the [platform credential provider](https://developer.apple.com/documentation/authenticationservices/asauthorizationplatformpublickeycredentialprovider) for creation, authentication and account updates. |
+| `@exact/sign-in` | `signInWithApple`, `getAppleCredentialState` and `signInWithGoogle`. Register the Watch bundle with the identity provider. |
+| `@exact/vision` | `cropImage` and `resizeImage` use [Image I/O](https://developer.apple.com/documentation/imageio). Grant `fs.read` for input folders. Vision detection requests are unavailable. |
+
+The other Swift providers depend on interfaces the Watch app cannot use.
+
+| Package | Why it is unavailable |
+|---|---|
+| `@exact/age-range` | The Declared Age Range service is unavailable. |
+| `@exact/app-icon`, `@exact/clipboard`, `@exact/dictionary`, `@exact/keyboard` | WatchKit has no alternate app icon, general pasteboard, reference library controller or UIKit keyboard responder. |
+| `@exact/background` | The sync coordinator uses BGTaskScheduler. Use Watch application refresh and background URL sessions in compiled code. |
+| `@exact/barcode-scanner`, `@exact/photos` | Camera metadata capture, the photo picker and PhotoKit library access are unavailable. |
+| `@exact/contacts` | The package only exports `selectContacts`, which needs the [contact picker](https://developer.apple.com/documentation/contactsui/cncontactpickerviewcontroller). Compiled code can use [CNContactStore](https://developer.apple.com/documentation/contacts/cncontactstore) directly. |
+| `@exact/in-app-browser`, `@exact/webview` | The Safari view controller and WKWebView are unavailable. |
+| `@exact/language-model`, `@exact/translation` | SystemLanguageModel and TranslationSession are unavailable. |
+| `@exact/local-server` | The provider binds a BSD listener. [Physical watches do not support BSD sockets](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
+| `@exact/login-item` | Login items require macOS. |
+| `@exact/maps`, `@exact/pencil` | Their native views require MKMapView or pencil interaction. |
+| `@exact/oauth` | The Swift session requires an issuer transport and the package cannot scope its issuer grant. Use `@exact/auth-session` to open the authorization page. |
+| `@exact/sensors` | Its only stream, `hingeChanges`, needs UIHingeInteraction. Compiled code can use Core Motion. |
 
 ## Call a package from TypeScript
 
@@ -604,19 +645,19 @@ and add it again, because its launcher entry gets another name.
 
 ### `@exact/auth-session`
 
-Web only. Opens a sign-in page in a popup and returns the callback URL
-after checking the `state` value.
+On the web, opens a sign-in page in a popup. On Apple Watch, opens the
+system authentication browser. Both return the callback URL after
+checking the `state` value.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `openAuthSession` | `url: string`, `callback: string`, `state: string`, `ephemeral?: bool` | `AuthResult` | `auth.callback` |
 
 `AuthResult` is `{ callbackUrl: string, ephemeral: bool }`. The `url` must
-use `https`, or `http` on a loopback address. On the web, also list the
-callback in `grants` as `"auth.callback <callback URL>"`, or the call
+use `https`, or `http` on a loopback address. List the callback in `grants` as `"auth.callback <callback URL>"`, or the call
 fails with `GrantDenied`.
 
-One window is open at a time, and other calls of the page go on meanwhile.
+On the web, one window is open at a time, and other calls of the page go on meanwhile.
 
 - If the person closes the window, the call stays pending: a browser can
   report an open sign-in page as closed. The next `openAuthSession` ends
@@ -2650,8 +2691,10 @@ To talk to a device that you found, call a function in `app.ts` that requests
 a device on the local
 network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
 A device that speaks something other than HTTP needs an [app-owned
-module](AUTHORING.md). On Linux every device does, because an app there cannot
-use `exact:http` beside a package.
+module](AUTHORING.md). On Linux, `app.ts` can use `exact:http` beside a package
+only in an app with
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux). Without
+it, every device needs an app-owned module there.
 
 In `app.test.contract`, send the services with `answer events`.
 
@@ -3557,9 +3600,9 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude `openWindow`, remote images, native views,
+Linux reminder windows also exclude remote images, native views,
 network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage`. The
+collection, `exactPage` and `openWindow`. The
 only other native modules they can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
@@ -4094,7 +4137,7 @@ makes them [on the other platforms only](#call-a-package-on-some-platforms-only)
 
 A Linux app that makes either call has the
 [limits of Linux reminders](#exactnotifications). For example, it cannot use
-`openWindow` or network requests. To keep those, leave Linux out in the same way.
+native views or network requests. To keep those, leave Linux out in the same way.
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:
@@ -4621,8 +4664,8 @@ to an origin. For an app that signs in to its own backend, see the
 ### `@exact/passkeys`
 
 Create a passkey for an account on your server, and sign in with it.
-Standalone iOS, macOS and Android apps and the web can use this package.
-`exact check` refuses it for other targets.
+Standalone iOS, macOS and Android apps and the web can create and use passkeys.
+[Apple Watch](#apple-watch) can check device security and passkey support.
 
 For iOS and macOS, set `passkeys.rpId` to the domain that the passkeys belong
 to. WebAuthn calls it the relying party ID. Android and the web need no

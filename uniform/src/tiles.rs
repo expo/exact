@@ -25,7 +25,7 @@ const LENT: i64 = 12;
 /// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
 /// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
 /// the GPU draws a tile fast once they are made.
-pub(crate) const SPARE: i64 = 4;
+pub const SPARE: i64 = 4;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
@@ -419,6 +419,12 @@ impl Tiles {
         self.renderer.give(key, pixels);
     }
 
+    /// Gives a picture that it has other pixels, as [`Renderer::repaint`] does.
+    pub fn repaint(&mut self, key: &RasterKey, pixels: Bytes) {
+        self.rests = false;
+        self.renderer.repaint(key, pixels);
+    }
+
     /// Whether it has a picture.
     pub fn has(&self, key: &RasterKey) -> bool {
         self.renderer.has(key)
@@ -510,6 +516,13 @@ impl Tiles {
             self.renderer.forget(&mut frame, &QuickSet::default(), 0);
         }
         frame
+    }
+
+    /// Lets go of the pictures of a page that is out of sight, by a frame, but for as many as have `spare` pixels.
+    /// Gives how many pixels are left.
+    pub fn keep(&mut self, spare: i64, frame: &mut Frame) -> i64 {
+        self.renderer.forget(frame, &QuickSet::default(), spare);
+        self.renderer.held()
     }
 
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.
@@ -762,12 +775,15 @@ impl Tiles {
             })
     }
 
-    /// The edges of all that the page shows when nothing in it is scrolled.
+    /// The edges of all that the page shows, however far what is in its scrollers is moved.
     pub fn extent(&self) -> [i32; 4] {
-        let placed = placed(&self.renderer.groups, |_| [0; 2]);
+        let groups = &self.renderer.groups;
+        let placed = placed(groups, |_| [0; 2]);
         let chunks = self.renderer.chunks.iter();
         let shown = chunks.map(|chunk| shown(chunk.bounds, placed[chunk.group], UNCLIPPED));
-        let union = shown.filter(|edges| !is_empty(*edges)).reduce(union);
+        let scrollers = groups.iter().zip(&placed).filter(|(it, _)| it.scrolls);
+        let all = shown.chain(scrollers.map(|(_, placed)| placed.clip));
+        let union = all.filter(|edges| !is_empty(*edges)).reduce(union);
         let [left, top, right, bottom] = union.unwrap_or_default();
         [left.floor(), top.floor(), right.ceil(), bottom.ceil()].map(|edge| edge as i32)
     }
@@ -1370,7 +1386,7 @@ impl Tiles {
 fn cuts_alike(groups: &[Group], window: &[Placed], group: usize) -> bool {
     let whole = |edges: [f32; 4]| edges.iter().all(|edge| edge.fract() == 0.);
     let Placed { clip, round, .. } = window[group];
-    let Corners { x, y } = groups[round].corners;
+    let Corners { x, y } = groups[round].corners.round();
     let radius = x.into_iter().fold(0., f32::max);
     whole(clip)
         && (round == 0 || whole(window[round].edges) && window[round].next == 0)

@@ -37,7 +37,8 @@ function windowRows(node,row){
         if(state.heights?.seen)for(const key of state.heights.seen.keys())if(!state.keys.has(key))state.heights.seen.delete(key);
         /*}else{*//*}row-content*//*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
-    const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
+    /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImageLifetime(state,signal);
+    /*}else{*//*}images*/const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
     /*options{*/if(node.role==='listbox')node._options={
@@ -186,7 +187,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   const {rail,port,slots,next:rows,rowAt,offsetAt}=state;
   if(!node.isConnected/*keep{*/&&!state.requestPins/*}else{*//*}keep*/)return;
   /*covered{*//*presented{*/const rested=state.covered;/*}else{*//*}presented*/if(state.covered=node.closest('[data-route-pane=""][inert]/*presented{*/:not([data-route-presenter])/*}else{*//*}presented*/'))return;/*presented{*/
-  // A page that shows again under a modal gets its scroll position back within a few frames, from
+  /*embed-presenter{*/// Back can scroll to the old band before placement. Drawing it would blank the page or move the live rows.
+  if(routePagesLeft?.placing===routeScrollEpoch)return state.queue();
+  /*}else{*//*}embed-presenter*/// A page that shows again under a modal gets its scroll position back within a few frames, from
   // the browser and then from the router. Rows that change before that would not keep their place.
   if(rested&&rested!==1&&node.closest('[data-route-presenter]')){
     state.covered=Math.abs(scrollY-state.at)<1?1:rested>1?rested-1:20;
@@ -217,7 +220,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     if(resized)offset+=state.leant-windowLead(state);/*}else{*//*}exact*/
   }/*exact{*/
   if(state.exact)state.leant=windowLead(state);/*}else{*//*}exact*/
-  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
+  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing/*window-element{*/,actual/*}else{*//*}window-element*/)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
   /*document-kept-port{*/
   // Of lists side by side, the first to correct the window in a frame keeps its row. Corrections of
   // lists above one another add up.

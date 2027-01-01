@@ -246,6 +246,61 @@ console.log(JSON.stringify({{ v1, frag1, v1Same, frag2, v1NewRev, v2, depthBefor
     assert_eq!(sres["resetUrls"], serde_json::json!(urls));
 }
 
+fn session_script(source: &str) -> String {
+    let compiled = contract::compile(source).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.development = false;
+    let options = crate::routes::Session {
+        deferred_local: true,
+        ..Default::default()
+    };
+    let session = crate::routes::session(&plan, options).unwrap();
+    let codec = emit_for_plan(&plan);
+    format!(
+        r#"{codec}
+const r={{isConnected:false,querySelector:()=>null,addEventListener(){{}}}};
+globalThis.navigation={{currentEntry:{{key:'k0',index:0,getState:()=>({{}})}},entries:()=>[],updateCurrentEntry(){{}},addEventListener(){{}}}};
+const location={{pathname:'/',search:'',hash:'',origin:'http://localhost'}};
+const history={{pushState(){{}},replaceState(){{}}}},addEventListener=()=>{{}},turn=fn=>fn();
+globalThis.MutationObserver=class{{observe(){{}}disconnect(){{}}}};
+{session}
+"#
+    )
+}
+
+#[test]
+fn a_peer_and_a_replacement_above_the_root_decode_once() {
+    for (call, setup) in [
+        (r#"replace(nav, "/new")"#, ""),
+        ("replace(nav, url)", "nav=routeMove('push',nav,'/draft');"),
+    ] {
+        let page = session_script(&format!(
+            r#"routes nav:
+  tab home "/":
+    newest "/new" peer
+    draft "/draft"
+component App:
+  action change(url: string):
+    nav = {call}
+  view:
+    button "Change" press=change("/new")
+"#
+        ));
+        let script = format!(
+            r#"(()=>{{{page}
+{setup}
+const decode=routeURL;
+let count=0;
+routeURL=(...args)=>{{count++;return decode(...args)}};
+const next=routeMove('replace',nav,'/new');
+console.log(JSON.stringify([next.stack.at(-1)[1],count]));
+}})();"#
+        );
+        let result = String::from_utf8(crate::tests::run_js(&script)).unwrap();
+        assert_eq!(result.trim(), r#"["newest",1]"#, "{call}");
+    }
+}
+
 /// The page's `replaceCovered` and the native router agree on every visit, refusal and new ID.
 /// A page that does not call it carries no code for it.
 #[test]
@@ -267,24 +322,13 @@ component App:
       button "Leave" press=leave
       button "Change" press=change(0, "/")
 "#;
-    let session = |source: &str| {
-        let compiled = contract::compile(source).unwrap();
-        let mut plan = Plan::new(&compiled);
-        plan.facts.development = false;
-        let options = crate::routes::Session {
-            deferred_local: true,
-            ..Default::default()
-        };
-        let session = crate::routes::session(&plan, options).unwrap();
-        (emit_for_plan(&plan), session)
-    };
     let plain = source.replace("replaceCovered(nav, visit, url)", "replace(nav, url)");
-    let (_, other) = session(&plain);
+    let other = session_script(&plain);
     assert!(
-        !other.contains("cover") && !other.contains(".was"),
+        !other.contains("cover") && !other.contains("replaceCovered") && !other.contains(".was"),
         "{other}"
     );
-    let (codec, js) = session(source);
+    let session = session_script(source);
     let pushes = ["/notes/1", "/notes/2?q=a", "/notes/3"];
     let cases = [
         (1, "/notes/9"),
@@ -300,22 +344,20 @@ component App:
         (1, "/missing"),
     ];
     let script = format!(
-        r#"(()=>{{{codec}
-const r={{isConnected:false,querySelector:()=>null,addEventListener(){{}}}};
-globalThis.navigation={{currentEntry:{{key:'k0',index:0,getState:()=>({{}})}},entries:()=>[],updateCurrentEntry(){{}},addEventListener(){{}}}};
-const location={{pathname:'/',search:'',hash:'',origin:'http://localhost'}};
-const history={{pushState(){{}},replaceState(){{}}}},addEventListener=()=>{{}},turn=fn=>fn();
-globalThis.MutationObserver=class{{observe(){{}}disconnect(){{}}}};
-{js}
+        r#"(()=>{{{session}
 for(const url of {pushes})nav=routeMove('push',nav,url);
-const before=nav;
+const before=nav,reports=[];
+console.error=error=>reports.push(error);
 console.log(JSON.stringify({cases}.map(([visit,url])=>{{
-  let next=before,refused=false;
-  try{{next=routeMove('replaceCovered',before,[visit,url]);}}catch{{refused=true;}}
-  return [refused,next===before,next.stack.map(e=>[e[0],e[1],e[2],e[5],e.length]),next.was||[]];
+  const next=routeMove('replaceCovered',before,[visit,url]);
+  const refused=reports.splice(0).length;
+  const visits=e=>[e[0],e[1],e[2],e[5],e.length];
+  const was=(next.was||[]).map(([id,url,to,hash])=>[id,url,hash,visits(to)]);
+  return [refused,next===before,next.stack.map(visits),was];
 }})));
 // A history entry of the visit opens its new address only from the address that it replaced.
 const changed=routeMove('replaceCovered',before,[1,'/notes/1?q=b']);
+record={{scope:routeScope}};
 console.log(JSON.stringify(['/notes/1','/notes/1?q=z'].map(url=>
   routeMove('go',changed,url,undefined,{{tab:'home',stack:[[0,'home','/'],[1,'note',url]]}}).stack.at(-1)[2])));
 // After a sign-out, no later history entry names an address that was replaced.
@@ -348,14 +390,21 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
                 let visit = |e: &exact_route::Entry| json!([e.id, e.name, e.url, e.fragment, 6]);
                 stack.iter().map(visit).collect()
             };
-            // The old ID and address of the changed visit, and the ID in its place.
+            // The old ID and address and the complete visit in its place.
             let (old, new) = (exact_route::stack(&start), exact_route::stack(&next));
             let was: Vec<_> = (old.iter().zip(new))
                 .filter(|(old, new)| old != new)
-                .map(|(old, new)| json!([old.id, old.url, new.id]))
+                .map(|(old, new)| {
+                    json!([
+                        old.id,
+                        old.url,
+                        old.fragment,
+                        [new.id, new.name, new.url, new.fragment, 6]
+                    ])
+                })
                 .collect();
             json!([
-                refusal.is_some(),
+                usize::from(refusal.is_some()),
                 next == start,
                 visits(exact_route::stack(&next)),
                 was
@@ -364,5 +413,41 @@ console.log(JSON.stringify([changed.was.length,routeMove('reset',changed,'/').wa
         .collect();
     for ((case, web), native) in cases.iter().zip(web.as_array().unwrap()).zip(&native) {
         assert_eq!(web, native, "{case:?}");
+    }
+}
+
+#[test]
+fn only_a_fallible_address_pays_for_the_early_path_check() {
+    for (call, matches, caught) in [
+        ("back(nav)", false, false),
+        (r#"select(nav, "settings")"#, false, false),
+        (r#"replace(nav, "/settings")"#, false, false),
+        (r##"replace(nav, "/settings#top")"##, false, false),
+        (r#"replace(nav, "/settings?extra=true")"#, true, false),
+        ("replace(nav, url)", true, true),
+        (r#"replace(nav, url != "" ? url : "/settings")"#, true, true),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"routes nav:
+  tab inbox "/"
+  tab settings "/settings"
+component App:
+  action leave:
+    nav = back(nav)
+  action visit(url: string):
+    nav = {call}
+  view:
+    main:
+      h1 top(nav).name
+      button "Leave" press=leave
+      button "Visit" press=visit("/settings")
+"#
+        ))
+        .unwrap();
+        let (_, body) = page.split_once("function routeMove(").unwrap();
+        let (before_capture, _) = body.split_once("routeCapture()").unwrap();
+        assert_eq!(before_capture.contains("false,true)"), matches, "{call}");
+        assert_eq!(page.contains("matchOnly"), matches, "{call}");
+        assert_eq!(page.contains("function $routeCall("), caught, "{call}");
     }
 }

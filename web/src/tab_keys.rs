@@ -6,8 +6,10 @@ use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use exact_plan::{ArmsId, EventKind, NodesId, NodesRow};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Selection {
+    // A request writes the markers. Its listener is already in the published script.
+    #[serde(skip)]
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
     /// The groups marked with data-exact-arrows.
@@ -577,13 +579,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let groups = &lists[&parent.0];
             let changing = changing || owner.changing;
             let (toolbar, grid) = (groups.contains("toolbar"), groups.contains("grid"));
-            if (toolbar || grid)
-                && has(PropId::Commandfor)
-                && props::binding(plan, id, PropId::Command).is_some_and(|binding| {
-                    crate::plan::literal_string(plan, binding.expr)
-                        .is_none_or(|command| command.eq_ignore_ascii_case("show-modal"))
-                })
-            {
+            if (toolbar || grid) && props::idref::opens_modal(plan, id) {
                 invokers.insert(parent.0);
             }
             if handles_keys && (toolbar || grid || choices(groups)) {

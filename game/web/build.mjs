@@ -172,7 +172,7 @@ export function assertKindCeilings(kinds, allow = {}, wasm, functions = []) {
 }
 export const refusalSources = (game, development = false) => [
   ['game/data/src/refusal.rs', 8], ['game/session/src/refusal.rs', 77], ['game/2d/src/refusal.rs', 48],
-  ['game/render-core/src/refusal.rs', 77], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
+  ['game/render-core/src/refusal.rs', 78], ['game/collide/src/refusal.rs', 18], ['game/kinematic/src/refusal.rs', 8],
   ['game/steer/src/refusal.rs', 18], ['game/camera/src/refusal.rs', 21], ['game/clips/src/refusal.rs', 45], ['game/replay/src/refusal.rs', 119],
   ['game/store/src/lending.rs', 1], ['game/store/src/refusal.rs', 6], ['game/core/src/scratch.rs', 1], ['game/core/src/present/scopes.rs', 5], ['game/core/src/content.rs', 11], ['game/scene/src/refusal.rs', 18], ['game/input/src/refusal.rs', 3], ['game/input/src/errors.rs', 8], ['game/mesh/src/refusal.rs', 1],
   ['game/core/src/save/migration.rs', 2], ...(development ? [['game/core/src/save.rs', 2]] : []), ['game/render-core/src/lit.rs', 2],
@@ -421,6 +421,7 @@ export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut =
   ...(models ? { models } : {}),
 });
 export function assertContentExports(game, exports, development) {
+  assert(!game.embed || !exports.includes('bridge_new') || exports.includes('messages_attach'), 'the embedded page exports bridge_new without messages_attach; fix: add exact_game_web::export_messages!() beside exact_game_web::export_bridge!()');
   assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
@@ -550,7 +551,6 @@ export function assertOutputDirectory(dist, tree, home, hasGit) {
   assert(!containsTree && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
 }
 
-// LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
 export const runtimeCeilings = {
   host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10 + 73 + 9 + 10,
   shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10 + 86 + 78 + 73 + 10,
@@ -850,7 +850,7 @@ async function buildPage(argv, game, place) {
     assertContentExports({ ...game, name: `${game.name} check example ${example}` }, probeExports, development);
     if (!development) assertNoRefusalSentences(probes, markers);
     await writeFile(`${dist}/check/${probe}`, probes);
-    const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, checkModule);
+    const test = instrumented ? instrument(baseSources['./host.mjs'], baseSources['./worker.mjs'], seed, html) : probing(prodSources['./host.mjs'], baseSources['./worker.mjs'], prodHtml, !development && checkModule);
     const checkProtocol = protocol({ ...messages, ...test.messages });
     const shared = ['schema.mjs', 'refusal.mjs', 'wire.mjs', 'record.mjs', ...(frameRate ? ['frames.mjs'] : []), ...(bridge ? ['worker-wire.mjs', 'bridge-read.mjs'] : []), ...(game.store ? ['store.mjs'] : []), ...(checkModule ? [checkModule.slice(2)] : [])];
     const checkSources = { ...prodSources, './check/host.mjs': test.host, './check/worker.mjs': test.worker, './check/protocol.mjs': checkProtocol, ...Object.fromEntries([...shared.map(name => [name, baseSources[`./${name}`]]), ...Object.entries(gated ? soundCheck(prodSources) : {}), ...(game.assets ? [['assets.mjs', pictureCheck(prodSources['./assets.mjs'])]] : [])].map(([name, code]) => [`./check/${name}`, code])) };

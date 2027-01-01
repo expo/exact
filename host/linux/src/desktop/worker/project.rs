@@ -1,5 +1,6 @@
 //! Turn one staged scene into the controls and the ground a presenter shows.
 use super::*;
+use crate::focus_group::Choices;
 
 fn material(palette: paint::Palette, meta: &exact_core_engine::TerminalNodeMeta) -> Option<u32> {
     let base = match meta.background_material.as_deref()? {
@@ -87,9 +88,9 @@ impl Control {
         }
     }
 
-    /// A box that takes a press itself, such as an `option` that the app builds from texts.
-    pub fn pressed_box(&self) -> bool {
-        self.kind == Kind::Box && self.meta.has_press
+    /// A box or a text that takes a press itself, such as an `option` of the app.
+    pub fn presses_itself(&self) -> bool {
+        matches!(self.kind, Kind::Box | Kind::Text) && self.meta.has_press
     }
 }
 
@@ -305,7 +306,7 @@ pub(super) fn project<const MOTION: bool>(
             .cloned()
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         let button = matches!(kind, Kind::Button | Kind::Pressable);
-        if button || kind == Kind::Box && meta.has_press {
+        if button || matches!(kind, Kind::Box | Kind::Text) && meta.has_press {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
         if button {
@@ -320,12 +321,16 @@ pub(super) fn project<const MOTION: bool>(
                 });
             }
         }
-        let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {
             Role::Link
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
+        let named = match role {
+            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
+            _ => scene.name(node),
+        };
+        let mut name = named.unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }
@@ -405,6 +410,7 @@ pub(super) fn project<const MOTION: bool>(
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
+        let mut in_button = false;
         let mut port = None;
         // The box that holds a fixed box is the first that can move it.
         let above = |id| fixed(id).map_or(scene.parent(id), |f| f.holder().filter(|_| !f.pinned));
@@ -483,6 +489,10 @@ pub(super) fn project<const MOTION: bool>(
                     .then(|| nearest(layers::hears_pointer))
                     .flatten()
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "commands")]
+                captures: path
+                    .clone()
+                    .any(|id| companion.node(id).is_some_and(|m| m.pointer.captures)),
                 #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
                 hovers: path
@@ -492,6 +502,11 @@ pub(super) fn project<const MOTION: bool>(
                         let hears = meta.has_hover && !meta.pointer_ignored;
                         hears.then_some((named(id)?, layers::crosses(meta)))
                     })
+                    .collect(),
+                looks: path
+                    .clone()
+                    .filter(|id| owners.contains(id) || paint::hover_paints(scene, companion, *id))
+                    .filter_map(named)
                     .collect(),
             };
             around.hears().then(|| Box::new(around))
@@ -828,6 +843,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !meta.has_press
                     && !layers::hears_pointer(&meta)
+                    && !layers::captures(&meta)
                     && !layers::asks_context(&meta)
                     && around.is_none()
                     && !bound
@@ -934,7 +950,9 @@ pub(super) fn project<const MOTION: bool>(
             let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
+                in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
+                meta.has_press = false;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
                 }
@@ -986,14 +1004,24 @@ pub(super) fn project<const MOTION: bool>(
                 .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
         #[cfg(all(feature = "commands", feature = "origin"))]
         let routed = routed || link.is_some();
+        let mut items = None;
         let keys = {
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
-                Role::Toolbar | Role::Grid | Role::Radiogroup if own().contains(&node) => None,
+                Role::Toolbar | Role::Grid | Role::Radiogroup | Role::Listbox | Role::Tree
+                    if own().contains(&node) =>
+                {
+                    None
+                }
                 Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
                 Role::Toolbar | Role::Radiogroup => Some(Row),
                 Role::Grid => Some(Grid),
+                Role::Listbox | Role::Tree => {
+                    let rtl = host.engine.is_rtl(node);
+                    items = Choices::read(scene, companion, node, rtl).map(std::sync::Arc::new);
+                    items.as_ref().map(|_| Column)
+                }
                 _ => None,
             }
         };
@@ -1074,6 +1102,7 @@ pub(super) fn project<const MOTION: bool>(
             role,
             written: scene.role(node).unwrap_or(Role::None),
             keys,
+            items,
             symbol,
             // On a scroller the flag says where its content starts.
             rtl: match keys {
@@ -1093,6 +1122,7 @@ pub(super) fn project<const MOTION: bool>(
             enabled,
             group,
             passive,
+            in_button,
             modal: in_dialog,
             #[cfg(feature = "custom-sidebar")]
             sidebar: in_sidebar.get(),

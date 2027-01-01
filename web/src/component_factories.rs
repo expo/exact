@@ -149,13 +149,7 @@ pub(crate) fn parallel_preemit_defs(
     split: bool,
     emit_body: fn(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
 ) -> Result<(), String> {
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    #[cfg(test)]
-    let available = census
-        .publication_work
-        .available_threads
-        .unwrap_or(available);
-    let threads = census.jobs.workers(available);
+    let threads = census.projection_workers(plan.nodes.len());
     if threads <= 1 {
         return Ok(());
     }
@@ -387,18 +381,14 @@ fn svg_tint_style(
             .iter()
             .nth(index as usize)
             .ok_or("missing tint argument")?;
-        expr::finite(
-            plan,
-            plan.arg(arg).expr,
-            &Scope::at_use(plan, u),
-            &mut |v| {
-                let key = quote(v.as_str().ok_or("expected a string tint")?);
-                if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {
-                    entry.insert(leaf(v)?);
-                }
-                Ok(String::new())
-            },
-        )?;
+        let scope = Scope::at_use(plan, u).checking_colors();
+        expr::finite(plan, plan.arg(arg).expr, &scope, &mut |v| {
+            let key = quote(v.as_str().ok_or("expected a string tint")?);
+            if let std::collections::btree_map::Entry::Vacant(entry) = colors.entry(key) {
+                entry.insert(leaf(v)?);
+            }
+            Ok(String::new())
+        })?;
     }
     Ok(match colors.len() {
         0 => None,
@@ -839,10 +829,26 @@ pub(crate) fn emit_use_call(
                 // Evaluate slot fill in the caller's lexical scope (preserving caller `$p`/`$a`/`$s`
                 // and item bindings) and hoist to a top-level view function when `scope.flat` is
                 // active so nested closures never accumulate across deep slot-wrapper chains.
-                let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
-                let window = crate::list_window::filled(plan, Some(slot_arm));
-                if let Some((_, window)) = window {
+                let mut slot_body = emit_body(plan, slot_arm, census, scope, split)?;
+                let mut measured = false;
+                let mut pitch = None;
+                for window in crate::list_window::filled(plan, Some(slot_arm)) {
                     census.list_windows.include(window);
+                    pitch = pitch.or(window.call_pitch());
+                    measured |= window.measured;
+                }
+                if measured && plan.keyed_fills().contains(&u.def) {
+                    // An edge action on a sibling can redraw the call during a jump
+                    // to the last row. Keep the rows until their inputs change.
+                    slot_body = crate::bindings::kept_children(
+                        plan,
+                        &format!("'w{id}'"),
+                        None,
+                        Some(slot_arm),
+                        scope,
+                        slot_body,
+                        census,
+                    )?;
                 }
                 let param = choose(plan.keyed_fills().contains(&u.def), "k", "()");
                 let rows = if scope.flat {
@@ -857,8 +863,8 @@ pub(crate) fn emit_use_call(
                 } else {
                     format!("{param}=>{slot_body}")
                 };
-                match window {
-                    Some((_, window)) => window.of_call(rows),
+                match pitch {
+                    Some(height) => format!("Object.assign({rows},{{pitch:{height}}})"),
                     None => rows,
                 }
             }

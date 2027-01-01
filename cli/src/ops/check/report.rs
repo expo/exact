@@ -270,7 +270,7 @@ pub(super) fn check_report(
             }
         }
 
-        if item.fixes.is_empty() && !is_generic {
+        if item.fixes.is_empty() && diag.fixes.is_empty() && !is_generic {
             diag = diag.fix(Fix::command(
                 format!("Explain `{}`", id.name),
                 Applicability::None,
@@ -343,6 +343,17 @@ pub(super) fn check_report(
                     });
                     findings.push(finding);
                 }
+            }
+        } else if host == "ios" && request.verb == "check" && !release && !is_origin {
+            if let Some((mut warning, bytes)) = map.admitted_manifest().and_then(|(m, bytes)| {
+                fixed_answers(app_dir, &plan, m).map(|warning| (warning, bytes))
+            }) {
+                manifest_file = app_dir.join("app.json");
+                warning.range = contract::Manifest::span_of(bytes, "/rust/module/package")
+                    .and_then(|span| {
+                        locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                    });
+                findings.push(warning);
             }
         }
         let mut bundles = None;
@@ -610,9 +621,24 @@ pub(super) fn check_report(
                 Ok(_) => {}
             }
         }
+        let macos = if host == "macos" {
+            exact_macos::admit::check_macos_product(
+                &plan,
+                app_dir,
+                Some(map),
+                is_origin,
+                account,
+                engine_admitted,
+                release,
+            )
+        } else {
+            Ok(())
+        };
         if let Some((mut missing, mut sites)) = gaps {
             if host == "ios" {
                 admit::prefer_style_refusals(&plan, &mut missing, &mut sites, &mut ios_refusals);
+            } else if let Err(refusals) = &macos {
+                admit::prefer_keyframe_refusal(&mut missing, &mut sites, refusals);
             }
             admit::push_admission_missing(
                 &ctx,
@@ -893,15 +919,7 @@ pub(super) fn check_report(
                 }
             }
         } else if host == "macos" {
-            if let Err(refusals) = exact_macos::admit::check_macos_product(
-                &plan,
-                app_dir,
-                Some(map),
-                is_origin,
-                account,
-                engine_admitted,
-                release,
-            ) {
+            if let Err(refusals) = macos {
                 for r in refusals {
                     if let Some(mut range) = r.range {
                         let file = app_dir.join(&range.file);
@@ -1141,12 +1159,17 @@ fn check_rust_app_code(
         .iter()
         .any(|(l, _)| *l == exact_library_build::Language::Rust);
     let target = check_rust_target(host, has_rust);
+    let crate_type = if host.is_none() && !has_rust {
+        exact_library_build::CrateType::Cdylib
+    } else {
+        exact_library_build::CrateType::StaticLib
+    };
     exact_library_build::Package {
         app,
         root: &root,
         work: &work,
         target: &target,
-        crate_type: exact_library_build::CrateType::StaticLib,
+        crate_type,
         env: &[],
         plans: Some(&plans),
     }
@@ -1162,6 +1185,7 @@ fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
             "x86_64-apple-ios"
         }),
         Some("android") => Some("aarch64-linux-android"),
+        Some("web") => Some("wasm32-unknown-unknown"),
         _ => None,
     };
     let Some(want) = want else {
@@ -1187,4 +1211,23 @@ fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
     } else {
         native
     }
+}
+
+fn fixed_answers(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    manifest: &contract::Manifest,
+) -> Option<Diagnostic> {
+    let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
+    if !exact_core_plan::has_app_sources(plan)
+        || !app.join("rust").is_dir()
+        || app.join("app.ts").is_file()
+        || app.join("app.ibc").is_file()
+        || exact_apple_tool::build::app_code::file(app).is_some()
+    {
+        return None;
+    }
+    let calls = exact_core_plan::app_sources(plan).join(", ");
+    let message = format!("iOS ignores the fixed answers for `{package}` in `rust/answers.json`. Use live Rust queries or export {calls} from `app.ts` beside `app.contract`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("rust.module.package"))
 }

@@ -198,10 +198,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   #endif
 }
+private func simulatorArgument(_: some StringProtocol) -> String? { nil }
 func argument(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name),
     index + 1 < CommandLine.arguments.count
-  else { return nil }
+  else { return simulatorArgument(name) }
   return CommandLine.arguments[index + 1]
 }
 /// A reported docked rectangle can be smaller than the bottom safe area.
@@ -328,7 +329,7 @@ class ScreenController: WindowScreen {
   }
 
   @inline(__always) final func mountSessions(
-    _ indices: Range<Int>, location: String, frame: (Int) -> CGRect
+    _ indices: Range<Int>, location: String, launch: Bool = true, frame: (Int) -> CGRect
   ) {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
@@ -356,6 +357,7 @@ class ScreenController: WindowScreen {
       followWatchState(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
+        guard launch else { continue }
         launchWhenMounted(self, session) { screen, session in
           let activity = i == 0 ? screen.restorationActivity : nil
           if activity != nil { screen.restorationActivity = nil }

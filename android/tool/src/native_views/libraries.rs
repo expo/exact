@@ -944,169 +944,21 @@ use manifest::manifest;
 
 const KOTLIN: &str = "org.jetbrains.kotlin:kotlin-stdlib";
 
-const STAGE: &str = r#"
-from pathlib import Path
-import fnmatch, hashlib, io, json, os, re, subprocess, sys, zipfile, zlib
+const STAGE: &str = concat!(
+    include_str!("libraries/metadata.py"),
+    r#"
+import hashlib, io, json, zlib
 import xml.etree.ElementTree as ET
 
 scratch = Path(sys.argv[1]) if sys.argv[1] else None
 out = scratch.parent if scratch else None
-rules = []
-services = {}
-origins = {}
 manifests = []
-refusals = []
 pins = []
 artifacts = []
 natives = []
 assets = []
-classes = {}
 kotlin, host, bindings = sys.argv[2:5]
 notices = []
-
-def refuse(source, problem, remedy):
-    line = f'{source}: {problem}. {remedy}.'
-    refusals.append(line if line.isprintable() else repr(line))
-
-# A rule consists of an optional condition and a class specification. The builder
-# replaces the classes of both with the names that they match in the library's scope.
-modifier = r'(?:allow(?:optimization|obfuscation|shrinking|accessmodification|repackage)|includecode|includedescriptorclasses)'
-keep = r'-keep(?:names|classmembers|classmembernames|classeswithmembers|classeswithmembernames)?'
-# Desugaring puts interface methods in a companion whose name ends in $-CC.
-pattern = r'[\w$.*?<>]+(?:\$-CC)?'
-kind = rf'(?:!?@{pattern}\s+|!?(?:public|final|abstract|synthetic)\s+)*!?(?:class|interface|@interface|enum)\s+'
-spec = rf'!?{pattern}(?:\s*,\s*!?{pattern})*(?:\s+(?:extends|implements)\s+(?:@{pattern}\s+)?{pattern})?\s*(?:\{{[\w$.*?<>@!,;()\[\]\s%]*\}})?'
-class_rule = re.compile(rf'((?:{keep}|-if)(?:\s*,\s*{modifier})*\s+{kind})({spec})')
-
-annotations = [f'Runtime{v}isible{on}Annotations' for v in ('V', 'Inv') for on in ('', 'Parameter', 'Type')]
-# The two lists hold every attribute of a class file (JVMS 4.7) except SourceFile and
-# LineNumberTable. R8 writes the same lines and file names without those when it renames nothing.
-attributes = ['Signature', 'InnerClasses', 'EnclosingMethod', 'Exceptions', 'MethodParameters', 'AnnotationDefault', *annotations,
-              'PermittedSubclasses', 'Record', 'NestHost', 'NestMembers', 'Deprecated', 'Synthetic', 'BootstrapMethods',
-              'ConstantValue', 'Code', 'Module', 'ModulePackages', 'ModuleMainClass']
-other_attributes = ['SourceDebugExtension', 'LocalVariableTable', 'LocalVariableTypeTable', 'StackMapTable']
-
-def attribute(name):
-    """The attributes that a name or a pattern selects, or None if a library cannot keep one of them."""
-    if name in ('*Annotation*', *attributes):
-        return name
-    return None if fnmatch.filter(other_attributes, name) else ','.join(fnmatch.filter(attributes, name))
-
-def consumer(source, data):
-    try:
-        lines = data.decode('utf-8-sig').splitlines()
-    except UnicodeError:
-        refuse(source, 'invalid consumer rules', 'Supply UTF-8 text')
-        return [], []
-    text = '\n'.join(line.partition('#')[0] for line in lines)
-    result = []
-    omitted = []
-    condition = None
-    # R8 accepts multiple options per line. Never pass an unparsed option or
-    # an @file include to the compiler, including after a closing brace.
-    for match in re.finditer(r'-(?:assume[a-z]+|identifiernamestring)\s[^{}-]*(?:\{[^{}]*\})?|-?(?:module-info|\$-CC|[^-])+|-', text):
-        rule = match[0].strip()
-        if not rule:
-            continue
-        number = text.count('\n', 0, match.start() + match[0].index(rule)) + 1
-        line = f'{source}:{number}'
-        valid = class_rule.fullmatch(rule)
-        if valid and (not condition or rule.startswith('-keep')):
-            if rule.startswith('-if'):
-                condition = valid.groups()
-                origin = line
-            else:
-                result.append((*valid.groups(), condition, number))
-                condition = None
-            continue
-        if not condition and (rule.startswith(('-assume', '-identifiernamestring'))
-                              or re.fullmatch(r'-keeppackagenames\b[\w\s$.,*?!]*', rule)):
-            # An assumption allows R8 to remove more, in subclasses and superclasses outside the
-            # library too. The others matter to a build that renames classes, and Exact renames none.
-            omitted.append(line + ' ' + rule.split()[0])
-            continue
-        warning = r'(?:module-info|[\w$]+(?:\.[\w$*?]+)+)'
-        kept = re.fullmatch(r'-keepattributes\s+([\w*]+(?:\s*,\s*[\w*]+)*)', rule)
-        kept = kept and {name: attribute(name) for name in re.findall(r'[\w*]+', kept[1])}
-        if not condition and re.fullmatch(rf'-dont(?:warn|note)\s+{warning}(?:\s*,\s*{warning})*', rule):
-            # These filters name missing types, which have no program class owner.
-            result.append((rule, '', None, number))
-        elif not condition and kept and None not in kept.values():
-            names = ','.join(filter(None, kept.values()))
-            if 'EnclosingMethod' in names and 'InnerClasses' not in names:
-                # R8 needs both. Libraries count on Android's default rules for the second one.
-                names += ',InnerClasses'
-            if names:
-                result.append(('-keepattributes ' + names, '', None, number))
-            if '' in kept.values():
-                idle = [name for name in kept if not kept[name]]
-                omitted.append(f"{line} -keepattributes {','.join(idle)}")
-        else:
-            unsupported = ','.join(name for name in kept or () if kept[name] is None)
-            refuse(line, f'unsupported consumer rule {rule.split()[0]} {unsupported}'.rstrip(), 'Remove it or use a library-scoped keep rule')
-            condition = None
-            for i, extra in enumerate(rule.splitlines()[1:], 1):
-                if extra.lstrip().startswith('@'):
-                    refuse(f'{source}:{number + i}',
-                           'unsupported consumer rule ' + extra.strip(), 'Remove the file include')
-    if condition:
-        refuse(origin, 'unpaired -if', 'Follow it with a keep rule')
-    return result, omitted
-
-def read_text(z, entry):
-    """The bytes of an entry that this script parses.
-
-    A small archive can hold a very large entry and declare a false size for it. A refusal ends the
-    reading of the archive, as damaged data does.
-    """
-    limit = 1 << 20
-    if entry.file_size > limit:
-        raise ValueError(f'{entry.filename} is {entry.file_size} bytes, more than the limit of 1 MiB')
-    # Some versions of zipfile unpack data of other methods whole, whatever the limit of the read.
-    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-        raise ValueError(f'{entry.filename} has the compression method {entry.compress_type}, which Java cannot read')
-    with z.open(entry) as f:
-        # Without a limit, zipfile unpacks all the data before it compares the size.
-        return f.read(limit)
-
-rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
-service_dir = 'META-INF/services/'
-binary = re.compile(r'[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*')
-
-def add_rules(source, data, jars):
-    directives, omitted = consumer(source, data)
-    if directives or omitted:
-        rules.append(dict(source=source, scope=jars, directives=directives, omitted=omitted))
-
-def targeted_rule(source, name):
-    number = r'(\d+(?:\.\d+)*)'
-    tag = re.fullmatch(rf'r8(?:-from-{number})?(?:-upto-{number})?', name)
-    if not tag:
-        if name.startswith('r8'):
-            refuse(source, 'invalid R8 version folder', 'Name it r8, r8-from-<version> or r8-upto-<version>')
-        return False
-    if name == 'r8':
-        return True
-    if not version:
-        jar = Path(os.environ.get('R8_JAR') or '/Applications/Android Studio.app/Contents/plugins/android/lib/r8.jar')
-        if not jar.is_file():
-            default = 'Library/Android/sdk' if sys.platform == 'darwin' else 'Android/Sdk'
-            sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
-            jar = Path(sdk or Path.home() / default) / 'cmdline-tools/latest/lib/r8.jar'
-        found = None
-        if jar.is_file():
-            try:
-                tool = subprocess.run(['java', '-cp', jar, 'com.android.tools.r8.R8', '--version'], capture_output=True)
-                found = re.search(rb'R8 (\d+\.\d+\.\d+)', tool.stdout)
-            except OSError:
-                pass
-            if not found:
-                refuse(str(jar), 'cannot read the version of R8', 'Install a JDK or set R8_JAR to a valid R8')
-        # Without R8 nothing shrinks. Every command then reads the rules for the newest one.
-        version.extend(map(int, found[1].split(b'.')) if found else [float('inf')])
-    low, high = tag.groups()
-    return ((not low or version >= list(map(int, low.split('.'))))
-            and (not high or version < list(map(int, high.split('.')))))
 
 def open_bind(source, data, car):
     """Clear ACC_FINAL only on the binding methods the host overrides (JVMS 4.1 and 4.6)."""
@@ -1155,43 +1007,6 @@ def open_bind(source, data, car):
     except (ValueError, KeyError, StopIteration):
         refuse(source, 'truncated or invalid class', 'Supply a complete Car App Library' if car else 'Supply a complete Wear library')
     return data
-
-version = []
-def metadata(z, source, jars):
-    legacy = []
-    targeted = []
-    for e in z.infolist():
-        n = e.filename
-        if e.is_dir():
-            continue
-        if n.startswith(rule_dirs):
-            if n.startswith(rule_dirs[0]):
-                legacy.append(e)
-            elif targeted_rule(source + '!/' + n, n.split('/')[2]):
-                targeted.append(e)
-        if n.startswith(service_dir):
-            interface = n[len(service_dir):]
-            member = source + '!/' + n
-            if not binary.fullmatch(interface):
-                refuse(member, 'invalid service name', 'Use a Java binary name')
-                continue
-            try:
-                lines = read_text(z, e).decode().splitlines()
-            except UnicodeError:
-                refuse(member, 'invalid service descriptor', 'Supply UTF-8 text')
-                continue
-            for i, line in enumerate(lines, 1):
-                name = line.partition('#')[0].strip()
-                if not name:
-                    continue
-                if not binary.fullmatch(name):
-                    refuse(f'{member}:{i}', 'invalid provider name', 'Use a Java binary name')
-                else:
-                    services.setdefault(interface, []).append(name)
-                    origins[interface] = member
-                    origins[name] = member
-    for entry in targeted or legacy:
-        add_rules(source + '!/' + entry.filename, read_text(z, entry), jars)
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
@@ -1289,7 +1104,10 @@ def extract(z, source, data, jars, digest, product, member):
                              if n.lower().endswith('.class') and n != 'module-info.class'
                              and not n.startswith('META-INF/'))
         if not definitions:
-            used = member and names or any(n.startswith(rule_dirs + (service_dir,)) for n in names)
+            # An AAR can carry only resources and properties in its classes.jar.
+            if member:
+                return
+            used = any(n.startswith(rule_dirs + (service_dir,)) for n in names)
             if (product or used) and all(n.startswith('META-INF/') for n in names):
                 return
             return refuse(source, 'expected a compiled Android library', 'Supply a JAR with compiled classes')
@@ -1440,13 +1258,15 @@ for user, used in uses.items():
 # library of its project. An archive beside it names no dependencies, so it counts as using all.
 owners = {id(a['jars']): a['module'] for a in artifacts}
 for rule in rules:
+    scope_filters(rule)
     key = owners[id(rule['scope'])]
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
     rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
 print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives, assets=assets,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
-"#;
+"#
+);
 
 #[cfg(test)]
 mod tests;

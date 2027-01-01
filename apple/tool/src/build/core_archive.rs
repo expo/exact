@@ -203,6 +203,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_socket, "exact_app_socket"),
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
+        (plan.world_models, "exact_world_models"),
         (plan.canvas_capture, "exact_canvas_capture"),
         (
             // A stream of compiled app code stays open as an iterator of `app.ts` does.
@@ -339,7 +340,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.hint_size, "exact_apple_hint_size"),
-            (plan.uikit.hint_choices, "exact_apple_hint_choices"),
+            (plan.hint_choices, "exact_apple_hint_choices"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -629,7 +630,6 @@ pub struct UIKitFeatures {
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) inline_cancel: bool,
-    pub(super) hint_choices: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) brightness: bool,
@@ -700,6 +700,7 @@ pub struct CoreArchivePlan {
     pub piece: String,
     pub images: bool,
     pub worlds: bool,
+    pub world_models: bool,
     pub canvas_capture: bool,
     pub tier2: bool,
     /// Whether the uniform renderer draws the page. The engine then lays text out in its font.
@@ -775,6 +776,7 @@ pub struct CoreArchivePlan {
     pub field_graphemes: bool,
     pub editor_find: bool,
     pub hint_size: bool,
+    pub hint_choices: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
     pub platform_paint: bool,
@@ -805,6 +807,7 @@ pub struct CoreArchivePlan {
     pub event_facts: bool,
     pub mac_characters: bool,
     pub mac_before_unload: bool,
+    pub mac_reports: bool,
     pub mac_relaunch: bool,
     pub mac_text_export: bool,
     pub mac_show_file: bool,
@@ -1311,6 +1314,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
         (mac && plan.mac_before_unload, "exact_mac_before_unload"),
+        (mac && plan.mac_reports, "exact_mac_reports"),
         (mac && plan.mac_relaunch, "exact_mac_relaunch"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),

@@ -1,6 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
-use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
+use exact_core_plan::{
+    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
 use exact_schema::{NodeType, PositionArea, PropId};
@@ -17,6 +19,7 @@ pub(super) const MENU: &[PropId] = {
         Popover,
         AccessibilityHasPopup,
         PositionAnchor,
+        ContextPopover,
     ]
 };
 
@@ -25,14 +28,16 @@ pub(super) const MENU: &[PropId] = {
 pub(super) struct Menus<'a> {
     /// Those that icons in the notification area open.
     icons: BTreeSet<&'a str>,
-    /// Those that buttons in the page and actions open.
+    /// Those that buttons in the page, secondary clicks and actions open.
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// A button in the page or an action computes the name, as each row of a list does.
+    /// An opener in the page computes the name, as each row of a list does.
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
+    /// Whether an action opens a popover by a computed name.
+    commanded: bool,
 }
 
 fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
@@ -78,6 +83,14 @@ impl<'a> Menus<'a> {
     pub(super) fn read(plan: &'a Plan) -> Self {
         let mut menus = Self::default();
         for node in plan.nodes.iter() {
+            if bound(plan, &node, PropId::ContextPopover) {
+                match literal(plan, &node, PropId::ContextPopover) {
+                    // An empty name opens nothing.
+                    Some("") => {}
+                    Some(id) => drop(menus.page.insert(id)),
+                    None => menus.computed = true,
+                }
+            }
             let names = bound(plan, &node, PropId::Popovertarget);
             if !names || hides(plan, &node) {
                 continue;
@@ -94,7 +107,7 @@ impl<'a> Menus<'a> {
         for command in popover_commands(plan).iter().filter(|c| !c.hides) {
             match command.target {
                 Some(id) => drop(menus.page.insert(id)),
-                None => menus.computed = true,
+                None => menus.commanded = true,
             }
         }
         for (index, node) in plan.nodes.iter().enumerate() {
@@ -119,8 +132,13 @@ impl<'a> Menus<'a> {
         self.roots.contains(&root)
     }
 
-    /// Whether a button opens the menu of this element.
+    /// Whether a button or an action opens the popover of this element.
     fn opens(&self, plan: &Plan, node: &NodesRow) -> bool {
+        self.names(plan, node) || self.commanded && bound(plan, node, PropId::Id)
+    }
+
+    /// The same without the computed names in actions, which open no hint.
+    fn names(&self, plan: &Plan, node: &NodesRow) -> bool {
         match literal(plan, node, PropId::Id) {
             Some(id) => {
                 self.icons.contains(id)
@@ -134,16 +152,15 @@ impl<'a> Menus<'a> {
 
     /// Whether some element is a popover that a button can name by `id`, or by a computed one. A
     /// computed `id` of a menu can be any name.
-    fn named(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
-        (!submenu && id.is_some_and(|id| self.icons.contains(id)))
-            || self.on_page(plan, id, submenu)
+    fn named(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
+        (!system && id.is_some_and(|id| self.icons.contains(id))) || self.on_page(plan, id, system)
     }
 
     /// The same for the popovers of the page alone.
-    fn on_page(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
+    fn on_page(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
         let mut roots = self.roots.iter().map(|&root| plan.node(root));
         roots.any(|root| {
-            (!submenu || menu(plan, &root))
+            (!system || menu(plan, &root))
                 && match literal(plan, &root, PropId::Id) {
                     Some(own) => id.is_none_or(|id| id == own),
                     None => bound(plan, &root, PropId::Id),
@@ -168,6 +185,18 @@ impl Report<'_> {
         }
         match kind {
             _ if bound(self.plan, node, PropId::Href) => true,
+            NodeType::Image
+                if node_bindings(self.plan, node)
+                    .find(|b| b.is_prop(PropId::ImageSource))
+                    .and_then(|b| {
+                        exact_core_plan::binding_closed_values(self.plan, &b, |v| {
+                            v.as_str()?.starts_with("symbol:").then_some(())
+                        })
+                    })
+                    .is_some() =>
+            {
+                !around(self.plan, node).any(|n| button(self.plan, &n))
+            }
             NodeType::Text => !around(self.plan, node).any(|n| button(self.plan, &n)),
             NodeType::View | NodeType::ScrollView => self.acts(node),
             _ => !button(self.plan, node),
@@ -190,8 +219,41 @@ impl Report<'_> {
                 self.refuse(TARGET.into(), None);
             } else if command.source.is_some_and(|id| !has(id)) {
                 self.refuse(SOURCE.into(), None);
+            } else if command.range && !self.plain_fields(command.source) {
+                self.refuse(RANGE_OF_SOURCE.into(), None);
             }
         }
+    }
+
+    /// Whether each element with this `id` is a field whose text a popover can point at. An
+    /// element whose `id` is computed can have it too. The window opens nothing at one that is no
+    /// field, but it cannot tell a search field from a plain one.
+    fn plain_fields(&self, source: Option<&str>) -> bool {
+        let plan = self.plan;
+        let plain = |node: &NodesRow| {
+            // A `color` input is a button here.
+            exact_core_plan::hears_paste(plan, node)
+                && !exact_core_plan::color_input(plan, node)
+                && !bound(plan, node, PropId::Atoms)
+                && matches!(
+                    (
+                        bound(plan, node, PropId::Markup),
+                        literal(plan, node, PropId::Markup)
+                    ),
+                    (false, _) | (_, Some("none"))
+                )
+        };
+        let own = |node: &NodesRow| literal(plan, node, PropId::Id);
+        let mut found = false;
+        plan.nodes.iter().all(|node| {
+            let named = own(&node).is_some();
+            if !bound(plan, &node, PropId::Id) || named && own(&node) != source {
+                return true;
+            }
+            let plain = plain(&node);
+            found |= plain;
+            plain || !named && node.node_type != NodeType::TextInput as u8
+        }) && found
     }
 
     /// Check one of [`MENU`].
@@ -223,12 +285,25 @@ impl Report<'_> {
             let opens = menus.opens(plan, node)
                 || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
-                _ if tip && !menus.opens(plan, node) => None,
+                _ if tip && !menus.names(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
                 _ if system && opens => None,
                 _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
+            }
+        } else if has(PropId::ContextPopover) {
+            let id = text(PropId::ContextPopover);
+            let field = node.node_type == NodeType::TextInput as u8
+                && !exact_core_plan::color_input(plan, node);
+            let run = node.node_type == NodeType::Text as u8
+                && around(plan, node).any(|n| n.node_type == NodeType::Text as u8);
+            let closed = |n: &NodesRow| menu(plan, n) || hint(plan, n, &self.hints);
+            if field || run || icon || closed(node) || around(plan, node).any(|n| closed(&n)) {
+                Some(CONTEXT_PLACE)
+            } else {
+                // An empty name opens nothing, also not the menu of an element around this one.
+                (id != Some("") && !menus.on_page(plan, id, true)).then_some(CONTEXT)
             }
         } else if has(PropId::PositionAnchor) {
             match tip {
@@ -243,8 +318,9 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let known =
-                bound(plan, node, PropId::Popovertarget) && menus.named(plan, target, submenu);
+            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let known = bound(plan, node, PropId::Popovertarget)
+                && menus.named(plan, target, submenu || show);
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action
@@ -254,8 +330,10 @@ impl Report<'_> {
             } else {
                 let works = if closes {
                     !icon
+                } else if action {
+                    show && !icon && !submenu && button(plan, node)
                 } else {
-                    !action && (icon || button(plan, node))
+                    icon || button(plan, node)
                 };
                 (!known || !works).then_some(POPOVER)
             }
@@ -281,14 +359,20 @@ const TITLE: &str =
 const POPOVER: &str =
     "On Windows, give a panel an `id` and `popover=\"auto\"` or `popover=\"manual\"` and name it in a button's `popovertarget` or in `showPopover`. A system menu needs `popover=\"auto\"` and `role=\"menu\"`. To close one, use `popovertargetaction=\"hide\"`.";
 
+const CONTEXT: &str =
+    "On Windows, give `contextPopover` the `id` of an element with `popover=\"auto\"` and `role=\"menu\"`. It does not open a panel or the menu of an icon in the notification area.";
+
+const CONTEXT_PLACE: &str =
+    "Windows opens no `contextPopover` on a text field, which has a menu of its own, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area. Put it on the element around the field or the outer `text`.";
+
 const TARGET: &str =
     "On Windows, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on the menu of an icon in the notification area.";
 
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const RANGE_OF_SOURCE: &str =
-    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
+const RANGE_OF_SOURCE: &str =
+    "On Windows, `selectionStart` and `selectionEnd` need the `id` of a plain text `input` or `textarea` as `source`. Remove them for a password or a search field, a field with `markup` or `atoms` and any other element, or pass `sourceRect` with a rectangle in it. If another such field has a computed `id`, give that field a constant one.";
 
 pub(super) const TOGGLE: &str =
     "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";
@@ -303,7 +387,7 @@ const NESTED: &str =
     "To open a menu inside a menu on Windows, name it in the `popovertarget` of a button in the outer menu. Keep the menu of a status icon flat.";
 
 pub(super) const PART: &str =
-    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with a text or an `aria-label`, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
+    "Windows shows only buttons and `hr` lines in a menu. Write each row as a `button` with text or an `aria-label` and an optional symbol, or remove `role=\"menu\"` to show a panel with fields, pictures and links.";
 
 const HINT_ANCHOR: &str =
     "Windows opens a hint at the element with `interestfor`. Remove `position-anchor`.";

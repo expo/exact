@@ -19,8 +19,6 @@ pub(crate) struct StyleFacts {
     subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
     /// The strings that the calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
-    reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
-    writes: Cell<crate::plan::NumberChecks>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -52,6 +50,15 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
         TypeKind::String => Some(StyleType::Text),
         TypeKind::Number => Some(StyleType::Number),
         _ => None,
+    }
+}
+
+impl Scope {
+    pub(crate) fn checking_colors(mut self) -> Self {
+        self.string_choices = true;
+        self.optional_style = true;
+        self.validate_only = true;
+        self
     }
 }
 
@@ -120,7 +127,8 @@ impl Entry {
             }
             _ => return,
         };
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
+        // An inlined alias already carries the choices of the prop it reads.
+        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
             self.among = passed(plan, id as u32);
             self.from_prop = self.among.is_some();
         }
@@ -134,8 +142,7 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
         return known.clone();
     }
-    let mut probe = plan.unselected();
-    probe.facts.styles.clone_from(&plan.facts.styles);
+    let probe = plan.style_probe();
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
@@ -172,18 +179,7 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     }
     // Read the subject in its outer scope. Its helpers belong only to the
     // real emission, and repeated reads of an outer row share this probe.
-    let mut probe = plan.unselected();
-    // Every unselected probe sees the same slots and writes. A nested
-    // subject can scan separately. Keep route-specific page checks apart.
-    probe.facts.reached = plan.facts.styles.reached.take();
-    probe.facts.finite_writes = plan.facts.styles.writes.take();
-    probe.facts.styles.clone_from(&plan.facts.styles);
-    #[cfg(test)]
-    probe
-        .facts
-        .publication_work
-        .clone_from(&plan.facts.publication_work);
-    probe.facts.derive_cache.set(plan.facts.derive_cache.get());
+    let probe = plan.style_probe();
     let mut outer = scope.clone().probe();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
@@ -191,8 +187,6 @@ fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
     let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
         .ok()
         .and_then(|v| v.selected_type());
-    plan.facts.styles.reached.set(probe.facts.reached);
-    plan.facts.styles.writes.set(probe.facts.finite_writes);
     cache.borrow_mut().insert(region, ty);
     ty
 }
@@ -382,8 +376,9 @@ fn numeric_css(
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
-        let percent = checked(&format!("{n}/({divisor})"), false);
-        return Ok(format!("({css}+{percent}+'%{end}')"));
+        return Ok(format!(
+            "((v)=>Number.isFinite(v)?{css}+v+'%{end}':'')({n}/({divisor}))"
+        ));
     }
     let math = length_template.is_some_and(|t| {
         ["min(", "max(", "clamp(", "calc("]
@@ -815,6 +810,12 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if cx.scope.validate_only && value.from_prop {
+                for item in items.iter() {
+                    map(item)?;
+                }
+                return Ok(String::new());
+            }
             if value.from_prop && items.len() == 1 && !*cx.traps {
                 return map(&items[0]);
             }

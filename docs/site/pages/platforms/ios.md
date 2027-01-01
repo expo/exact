@@ -92,11 +92,27 @@ component Reviews:
 
 The label changes from “2 reviews” to “2 ratings” when you save. Tapping One shows “1 rating.” Your selected tab, scroll position and field contents stay in the running session.
 
-Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. After each such save, press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. When a whole-linked app supports these edits, changing `app.ts` or linking a new executable relaunches it at its current URL. Apps with multiple windows, a canvas or a module SDK link still relaunch on changes. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
+Changing the condition, an action or the view tree needs a rebuild. You may also need to rebuild if the text doubles as a state value or if the edit moves code the session still uses. The terminal tells you why and the current screen stays open. After each such save, press `r` to relaunch or run `exact dev ios` again. Without a terminal, as in a script or an agent’s background job, `exact dev ios` opens the app again by itself, on the page that was open. When a whole-linked app supports these edits, changing `app.ts` or linking a new executable relaunches it at its current URL. Apps with multiple windows or a canvas still relaunch on changes. A module SDK link relaunches by default. For saves on a development iPhone, use [the device build](#build-the-app). `--lan` shares the web preview.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
 For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md) or a [standard package](../../../@main/modules/PACKAGES.md), keep `exact dev ios` running. Changing a Contract label, an event handler or `app.ts` reuses the linked executable. Changing the Swift source links a new one.
+
+To edit a web and iOS app with a local Swift view, run the web preview in the app directory.
+
+```sh
+EXACT_DEV_EMIT_IOS=on-demand exact dev web
+```
+
+In a second terminal in the same directory, use the origin printed by the first command. Keep both commands running.
+
+```sh
+EXACT_IOS_LIVE_SERVER=http://127.0.0.1:8765 exact dev ios
+```
+
+With a reusable module or standalone link, open a page such as `/detail` and change a label or the TypeScript function that supplies it. The app opens the new revision at the same URL in the same process. Local state can reset. The iOS terminal first reports approval of the save, then prints the revision the app applied. If the new plan cannot open `/detail`, the terminal names the refused revision and the one still on screen. Restore the route and save again.
+
+Editing a Swift view or changing a native capability can require a new installation. Exact reopens the current URL if the new app can still open it. Reopening the installed app from the Simulator Home Screen also resumes that URL while the launcher runs. A fresh `exact dev ios` starts at the app’s initial URL.
 
 If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone. All checkouts share the development hosts in `.cache/exact3/ios-development`. When Exact builds a new one, it removes those that no run has used for 14 days.
 
@@ -123,8 +139,8 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), in an app that uses a Swift provider, including one from a standard package. An installed toolchain refuses every app with this setting. A [seeded Swift preview](#seed-a-swift-preview) has UIKit’s drawing.
 - `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
-- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas or declares a game world.
-- The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a collection, draws a canvas or declares a game world.
+- An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas from its `data/` crate or declares a game world.
+- The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a local collection, draws a canvas from its `data/` crate or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text`.
 
 To balance a short heading, build the app with `exact build ios --sdk simulator`. Leave out `color` to use the system label colour in light and dark mode.
@@ -282,7 +298,7 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
 
-An app with [compiled app code](../compiled-app-code.md) (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, or `app.aln`) builds as a standalone app (omit `--host-pack`). In `exact dev ios`, edits limited to compiled app code with unchanged exported sources and direct signatures recompile only `AppCode.dylib` and relaunch at the current screen. `app.swift` requires iOS 16.0 or later, which is the default for a standalone build. If you set `host.ios.minimumOS`, use `"16.0"` or later.
+An app with [compiled app code](../compiled-app-code.md) builds as a standalone app (omit `--host-pack`). In `exact dev ios`, edits limited to compiled app code with unchanged exported sources and direct signatures recompile only `AppCode.dylib` and relaunch at the current screen. `app.swift` requires iOS 16.0 or later, which is the default for a standalone build. If you set `host.ios.minimumOS`, use `"16.0"` or later.
 
 For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
 

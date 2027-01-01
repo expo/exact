@@ -143,6 +143,11 @@ entry!(exact_origin_view_development_sites | exact_account_view_development_site
     v.call(|engine| engine.development_sites(table)).is_some()
 });
 
+#[cfg(exact_native_measure)]
+entry!(exact_origin_view_native_destination | exact_account_view_native_destination(s, host: *const exact_apple_session::native_destination::Host) -> bool {
+    exact_apple_session::native_destination::update(s.engine().ok().map(|v| v.engine), host)
+});
+
 entry!(exact_origin_view_set_split_width | exact_account_view_set_split_width(s, route: u32, width: u32) -> i32 {
     s.report_layout(|engine| engine.set_split_width(route, width))
 });
@@ -272,6 +277,16 @@ entry!(exact_origin_view_scroll_interactive | exact_account_view_scroll_interact
 // row is ever renewed for the host to reset.
 entry!(exact_origin_view_take_renewed | exact_account_view_take_renewed(v, context: *mut c_void, emit: extern "C" fn(*mut c_void, u32)) -> () {
     let _ = (v, context, emit);
+});
+
+#[cfg(exact_tier2_text)]
+entry!(exact_origin_view_font_ref | exact_account_view_font_ref(v, face: u32, size: u32) -> *const c_void {
+    v.engine().map_or(ptr::null(), |view| exact_apple_session::tier2_text::font_ref(view.engine, face, size))
+});
+
+#[cfg(exact_tier2_text)]
+entry!(exact_origin_view_tier2_invalidate_env | exact_account_view_tier2_invalidate_env(v) -> u64 {
+    v.engine().map_or(0, |view| exact_apple_session::tier2_text::invalidate_env(view.engine))
 });
 
 // The session's entries for what a host measures, over this kind of view.

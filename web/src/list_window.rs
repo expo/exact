@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, optional, select};
+use crate::control_emission::{choose, optional, pick, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_core_engine::{DevStyleSnapshot, SsrCollection};
@@ -65,7 +65,7 @@ pub(crate) struct Window {
     patch_items: bool,
     /// A command can scroll smoothly to a row across rows of unknown height.
     glides: bool,
-    /// A command can build an item before the strip scrolls to it.
+    /// A command can build an item before the list scrolls to it.
     goals: bool,
     fragment_children: bool,
     pub edge_margin: bool,
@@ -79,6 +79,8 @@ pub(crate) struct Window {
     covered: bool,
     /// A modal visit can leave the page around the list in view. The list then stays up to date.
     presented: bool,
+    /// The browser can restore the window before the session places the embedded page.
+    embedded_presenter: bool,
     pub row_root: usize,
 }
 
@@ -584,7 +586,14 @@ fn admit(
         _ => None,
     };
     let options = role.as_deref() == Some("listbox");
+    let images = lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image));
     let covered = document && crate::page_scroll::selected(plan) && crate::routes::layered(plan);
+    // Measured heights serve the return to a visit. An app that restores no scroll box keeps none.
+    let keeps = fixed.is_none() && crate::route_scroll::places(plan);
+    let presented = (covered || keeps || images)
+        && !plan.facts.split_navigation
+        && crate::routes::layered(plan)
+        && crate::output::has_overlay(plan);
     Some(Window {
         widget,
         options,
@@ -607,7 +616,7 @@ fn admit(
         glides: fixed.is_none()
             && (crate::commands::selected(plan).smooth_seek
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
-        goals: across && crate::commands::selected(plan).seek,
+        goals: crate::commands::selected(plan).seek,
         padded,
         keep,
         estimate,
@@ -625,9 +634,10 @@ fn admit(
         lazy,
         recycle,
         item_only_key,
-        images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
+        images,
         covered,
-        presented: covered && crate::page_scroll::modal_presenter(plan),
+        presented,
+        embedded_presenter: presented && covered && plan.facts.route_options.embedded,
         row_root: root,
     })
 }
@@ -1118,7 +1128,7 @@ pub(crate) fn contains(
     crate::mode::ancestry(plan, crate::mode::dom_parent(plan, parent, arm)).any(listed)
         || plan
             .arm_path(arm)
-            .any(|(arm, _)| filled(plan, Some(arm)).is_some())
+            .any(|(arm, _)| filled(plan, Some(arm)).next().is_some())
 }
 
 pub(crate) fn widgets(plan: &Plan) -> bool {
@@ -1164,6 +1174,11 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
 
+/// Cold markup precedes the selection of the windows for the live script.
+pub(crate) fn presents_modal(plan: &Plan) -> bool {
+    windows(plan).values().any(|window| window.presented)
+}
+
 pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, bool)> {
     let mut ports = (false, false);
     for (&site, window) in windows(plan).iter().filter(|(_, window)| window.measured) {
@@ -1179,25 +1194,38 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
     Some(ports)
 }
 
+/// A measured list can follow the host window without owning its scroll position.
+pub(crate) fn route_capture(node: &str, boxes_only: bool) -> String {
+    let own = pick(boxes_only, "&&s.port===n");
+    format!(
+        "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0{own})s.heights.leading=a&&[key,...a];return {node};}}"
+    )
+}
+
 pub(crate) fn route_restore(
     runtime: &str,
-    keep_rows: bool,
-    document_window: bool,
+    (keep_rows, document_window): (bool, bool),
+    places_window: bool,
     split: bool,
 ) -> Result<String, String> {
     let entry_key = "/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/";
     let wait_at = choose(split, "waitAt(path)", "waiting=true");
     let element_target = format!("if(next===undefined){wait_at};else y=next;");
     let restore_row = if document_window {
+        let page = optional(places_window, || {
+            format!("else if(top===recorded)top=windowRestore(list,{entry_key},top);")
+        });
         format!(
-            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}else if(top===recorded)top=windowRestore(list,{entry_key},top);"
+            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}{page}"
         )
     } else if keep_rows {
         format!("const next=windowRestore(windowLists.get(node),{entry_key},y);{element_target}")
     } else {
         String::new()
     };
-    let (before, after) = if document_window {
+    let (before, after) = if !places_window {
+        ("", "")
+    } else if document_window {
         let pending = if split {
             "if(top===undefined){top=recorded;waiting=outside=true;}"
         } else {
@@ -1330,7 +1358,8 @@ window_flags! {
     fragment_children => window.fragment_children,
     images => window.images,
     covered => window.covered,
-    presented => window.presented,
+    pub presented => window.presented,
+    embedded_presenter => window.embedded_presenter,
     no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,

@@ -27,6 +27,7 @@ impl Module {
     pub(crate) fn read(app: &AppModule, modules: &Modules, assets: &Files) -> Option<Self> {
         let mut app = app.clone();
         let mut modules = modules.clone();
+        let calls = crate::app_data::esm::stateless_calls(&app.assets);
         let mut files = std::mem::take(&mut app.assets);
         // Only the entry may move in the document. Keep all other addresses in the facts,
         // including the separate TypeScript module of a combined entry.
@@ -46,7 +47,7 @@ impl Module {
         } else {
             return None;
         };
-        let facts = format!("{modules:?}{app:?}");
+        let facts = format!("{modules:?}{app:?}{calls}");
         files.contains_key(&entry).then_some(Self {
             entry,
             files,
@@ -273,7 +274,9 @@ fn sort_import_map(html: &mut Vec<u8>) -> Option<()> {
 /// `bytes` with the new names, or `None` if it holds no old one.
 fn replaced(bytes: &[u8], names: &Names) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
-    for (old, new) in names {
+    // A digest without `+` and `/` has the same letters in a file name as in an `integrity`, which
+    // adds padding. Backwards, the padded name comes first and keeps its own alphabet.
+    for (old, new) in names.iter().rev() {
         let text = out.as_deref().unwrap_or(bytes);
         let mut places = memchr::memmem::find_iter(text, old).peekable();
         if places.peek().is_none() {

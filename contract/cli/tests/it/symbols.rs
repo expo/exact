@@ -1323,6 +1323,21 @@ fn a_kept_mutation_keeps_its_authored_symbols() {
     }
 }
 
+#[test]
+fn a_status_read_refers_to_the_input() {
+    let src = "source load() -> string:\n  url \"https://notes.example/a\"\ncomponent App:\n  resource note = load() as shape string\n  view:\n    Status(value=note)\ncomponent Status(value: string):\n  view:\n    text (pending(value) ? \"a\" : \"b\")\n";
+    let f = Fixture::new();
+    for graph in [f.query(src), f.editor_query(src)] {
+        let used = at_line(&graph, "value", line(src, "pending(value)"));
+        assert_eq!(used.len(), 1, "{graph}");
+        assert_eq!(spelling(used[0]), "value");
+        assert_eq!(
+            target(&graph, used[0]),
+            definition(&graph, "prop", "value", None)
+        );
+    }
+}
+
 /// A second source adds only the reference to itself: the resource stays one definition, and
 /// what reads, refreshes or tests it refers to that one.
 #[test]
@@ -1363,5 +1378,25 @@ fn a_second_source_leaves_one_resource() {
             assert_eq!(found.len(), count, "{at}: {graph}");
             assert!(found.iter().all(|r| target(&graph, r) == x));
         }
+    }
+}
+
+#[test]
+fn refreshes_links_to_the_input_that_supplies_the_resource() {
+    let injected = include_str!("child_state_lifetime/parent-editor.contract");
+    let forwarded = injected.replace(
+        "  mutation saved",
+        "  view:\n    Save(entries=entries)\ncomponent Save(entries: string[]):\n  mutation saved",
+    );
+    let f = Fixture::new();
+    for (source, kind, component) in [(injected, "inject", "Editor"), (&forwarded, "prop", "Save")]
+    {
+        let graph = f.query(source);
+        let reads = at_line(&graph, "entries", line(source, "refreshes entries"));
+        assert_eq!(reads.len(), 1, "{graph}");
+        let input = target(&graph, reads[0]);
+        assert_eq!(input["kind"], kind);
+        assert_eq!(input["component"], component);
+        assert_eq!(spelling(reads[0]), "entries");
     }
 }

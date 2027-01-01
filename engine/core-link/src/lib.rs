@@ -19,7 +19,8 @@ mod appkit;
 #[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{
-    appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs, uikit_vertical_refusals,
+    appkit_fill_keyframes, appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs,
+    uikit_vertical_refusals,
 };
 mod atoms;
 // A host made for one app links this crate too, without the readers of features it lacks.
@@ -53,13 +54,13 @@ use links::{
 mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
-    admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
-    app_manifest, check_android_commands, check_android_source_plan, clipboard_writer,
-    each_appkit_style, each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development,
-    emit_apple_product, emit_apple_with_sites, emit_images, emit_images_tier2,
-    emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
-    emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
-    reads_update_length, refused_filter, uikit_filter_repair, uikit_paint_repair,
+    admit_ios_with_sites, android_image_literals, android_presenter_refusals, android_target,
+    app_clipboard_writer, app_manifest, check_android_commands, check_android_source_plan,
+    clipboard_writer, each_appkit_style, each_uikit_style, emit, emit_android, emit_appkit,
+    emit_appkit_development, emit_apple_product, emit_apple_with_sites, emit_images,
+    emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours, emit_tier2,
+    emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals, linked_styles,
+    paint_refusal, reads_update_length, refused_filter, uikit_filter_repair, uikit_paint_repair,
     unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
     PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
     ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
@@ -78,10 +79,12 @@ pub mod reader;
 mod returned_lengths;
 mod style;
 mod style_entries;
+mod style_reader;
 pub use lengths::{loaded_input, record_texts};
 pub use open_colours::follows_view;
 pub use style::{accent_follows_dial, app_accent, font_stack};
 use style_entries::style_entries;
+pub use style_reader::StyleReader;
 mod terminal;
 pub mod tier2;
 
@@ -106,8 +109,13 @@ const STYLE_CHOICES: u32 = exact_core_plan::GUARD_CALLS | KEYWORDS | exact_core_
 /// Emit the native collection entries named by the admitted plan's census, the page loop
 /// among them when the plan was read from a paged envelope.
 pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String {
+    let pages = if plan.plan().resource_pages.is_empty() {
+        ""
+    } else {
+        ".with_resource_pages()"
+    };
     if exact_plan::collection::notebook_write_stamps(plan) {
-        return String::from("exact_engine_origin::CollectionLinks::NOTEBOOK");
+        return format!("exact_engine_origin::CollectionLinks::NOTEBOOK{pages}");
     }
     let declaration = plan.declaration();
     let mut links = String::from("exact_engine_origin::CollectionLinks::FLAT");
@@ -126,6 +134,7 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     if plan.paging().is_some() {
         links.push_str(".with_paging()");
     }
+    links.push_str(pages);
     links
 }
 
@@ -139,6 +148,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     use exact_core_plan::BindingKey;
     exact_plan::code_links::Archive {
         paged: plan.needs_code_paging(),
+        resource_pages: !plan.resource_pages.is_empty(),
         defaults: !plan.declared_defaults().is_empty(),
         functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
         live: plan.has_live_sources(),
@@ -385,6 +395,9 @@ fn link_product<const EMIT: bool>(
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, any)?;
+    if !p.resource_pages.is_empty() {
+        out.push_str(exact_plan::code_links::RESOURCE_PAGES);
+    }
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
@@ -714,7 +727,7 @@ fn link_product<const EMIT: bool>(
         Some(with) => format!("Some(exact_core_plan::{with}::<{rows}>(){options})"),
     };
     let mut edges = BTreeSet::new();
-    let (mut styles, rotation_calls) = style_entries::<true>(
+    let (mut styles, rotation_calls, pane_queries) = style_entries::<true>(
         p,
         &used_overflows,
         &mut edges,
@@ -726,9 +739,12 @@ fn link_product<const EMIT: bool>(
         style_links,
         host,
         &mut sites.paint,
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
-    .unwrap_or_else(|| ("None".into(), false));
+    .unwrap_or_else(|| ("None".into(), false, false));
+    if any || pane_queries {
+        out.push_str(exact_plan::code_links::PANE_QUERIES);
+    }
     if host == AdmissionHost::UIKit && !sites.paint.is_empty() {
         return Err(native::paint_refusal(p, &sites.paint).0);
     }
@@ -736,7 +752,9 @@ fn link_product<const EMIT: bool>(
     if android && unread_filter {
         return Err(ANDROID_FILTER_REPAIR.into());
     }
-    let motion_permission = has("send.@requestPermission");
+    let game_send = exact_plan::GAME_SENDS
+        .iter()
+        .any(|name| has(&format!("send.{name}")));
     let mut data = "None".to_owned();
     if uses_data {
         let local = p
@@ -752,8 +770,7 @@ fn link_product<const EMIT: bool>(
         } else if !has("opcode.Send") {
             "READS"
         } else {
-            let call_sends =
-                has("send.sources") || has("send.@share") || motion_permission || activity;
+            let call_sends = has("send.sources") || has("send.@share") || game_send || activity;
             match (call_sends, has("send.scheduled")) {
                 (true, true) => "SOURCES",
                 (true, false) => "CALL_SENDS",
@@ -943,7 +960,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || motion_permission
+            || game_send
             || apple && (has("command.openURL.reply") || has("command.canOpenURL"))
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))

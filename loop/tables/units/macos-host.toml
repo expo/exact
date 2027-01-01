@@ -36,6 +36,7 @@ paths = [
     "docs/site/pages/platforms/macos.md",
     "web/tests/fixtures/video-part/assets/numbers.mp4",
     "apple/account-origin/swift",
+    "apple/border/BorderPatterns.swift",
     "apple/glass/Availability.swift",
     "apple/haptics/HapticCommands.swift",
     "apple/preview/PreviewDisplay.swift",
@@ -72,6 +73,7 @@ paths = [
     "apple/controls/FieldGraphemes.swift",
     "apple/controls/FieldLimit.swift",
     "apple/controls/FieldSpans.swift",
+    "apple/controls/SegmentWarnings.swift",
     "apple/fonts/AtomPill.swift",
     "apple/fonts/AtomPress.swift",
     "apple/fonts/EditorLines.swift",
@@ -317,6 +319,7 @@ paths = [
     "apple/tool/tests/alerts/panel-commands.contract",
     "apple/tool/tests/companion",
     "apple/tool/tests/list/shelf.contract",
+    "apple/tool/tests/motion_ios/RepeatedEntries.swift",
     "game/fixtures/easel/assets/art/sign.png",
     "game/fixtures/easel/assets/art/tiles.png",
 ]

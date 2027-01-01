@@ -898,7 +898,7 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
         ("letter-spacing=`${points}px`", "Infinity"),
         ("letter-spacing=`-${points}px`", "-1"),
         ("font-stretch=`${points}%`", "-1"),
-        ("scroll-padding-top=`calc(100% / ${points})`", "0"),
+        ("scroll-padding-top=`calc(100% / ${points})`", "-1"),
     ] {
         let value = printed(style);
         let output = crate::tests::run_js(&format!(
@@ -1422,6 +1422,48 @@ buttons(root)[0].onclick(ev());
 if (!walk(root).includes('60')) throw Error(walk(root));
 buttons(root)[1].onclick(ev());
 if (!walk(root).includes('79')) throw Error(walk(root));
+"#,
+    );
+}
+
+#[test]
+fn a_shared_color_prop_follows_the_scheme_and_mode_of_its_children() {
+    let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+        ink = light-dark(#112233, #aabbcc)\n    when density=roomy: #334455\n";
+    let source = r##"component App:
+  view:
+    column color="ink":
+      Sample(fg="ink")
+      Sample(fg="#456")
+component Sample(fg: string):
+  state on = false
+  action flip:
+    on = !on
+  view:
+    button press=flip color=fg:
+      column color-scheme="dark":
+        text (on ? "On" : "Off")
+      column -exact-mode="density=roomy":
+        text "Roomy"
+"##;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    std::fs::write(request.app.join("app.forma"), design).unwrap();
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let js = extract_scripts(std::str::from_utf8(&site.files["index.html"]).unwrap());
+    assert!(js.contains("function _c"));
+    super::component_dom::run(
+        &js,
+        r#"
+const assert = require('node:assert/strict');
+const [themed, fixed] = buttons(root);
+themed.onclick(ev());
+assert.match(themed.getAttribute('style'), /--exact-mode-c:light-dark\(#112233ff, #aabbccff\)/);
+assert.match(themed.children[0].getAttribute('style'), /color:var\(--exact-mode-c,/);
+assert.match(themed.getAttribute('style'), /--exact-mode-c-1:#334455ff/);
+assert.match(themed.children[1].getAttribute('style'), /--exact-mode-c:var\(--exact-mode-c-1\)/);
+assert.match(fixed.parentElement.getAttribute('style'), /--exact-mode-c-1:#334455ff/);
+assert.match(fixed.getAttribute('style'), /--exact-mode-c:initial/);
 "#,
     );
 }

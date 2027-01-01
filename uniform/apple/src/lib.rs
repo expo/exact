@@ -15,7 +15,7 @@ use encoded::Encoded;
 pub use encoded::Lease;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
-use exact_uniform::{Scheme, State};
+use exact_uniform::{Face, Scheme, State};
 use fonts::Lend;
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
@@ -177,12 +177,16 @@ pub unsafe extern "C" fn exact_uniform_contrast(
 pub unsafe extern "C" fn exact_uniform_platform_paint(
     view: *mut c_void,
     context: *mut c_void,
-    pair: unsafe extern "C" fn(*mut c_void, u32, bool, *mut [u32; 2]) -> bool,
+    pair: unsafe extern "C" fn(*mut c_void, u32, *const u8, usize, *mut [u32; 2]) -> bool,
+    gradient: unsafe extern "C" fn(*mut c_void, u32, *mut exact_scene::LinearGradient),
 ) {
-    unsafe { held(view) }.platform_paint(|node, ink| {
-        let mut both = [0; 2];
-        unsafe { pair(context, node, ink, &mut both) }.then_some(both)
-    });
+    unsafe { held(view) }.platform_paint(
+        |node, name| {
+            let mut both = [0; 2];
+            unsafe { pair(context, node, name.as_ptr(), name.len(), &mut both) }.then_some(both)
+        },
+        |node, row| unsafe { gradient(context, node, row) },
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -208,6 +212,17 @@ pub extern "C" fn exact_uniform_own_font(face: u32, size: u32) -> *const c_void 
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn exact_uniform_system_font(
+    weight: u32,
+    italic: bool,
+    fixed: bool,
+    size: u32,
+) -> *const c_void {
+    let face = Face::system(weight as u16, italic, fixed);
+    face.map_or(null(), |face| exact_uniform_own_font(face.index(), size))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_picture(
     view: *mut c_void,
     source: *const u8,
@@ -220,6 +235,16 @@ pub unsafe extern "C" fn exact_uniform_picture(
     if let (Ok(source), Some(image)) = (source, image.and_then(Encoded::new)) {
         unsafe { held(view) }.picture(source, image);
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_forget(
+    view: *mut c_void,
+    context: *mut c_void,
+    gone: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) {
+    let gone = |source: &str| unsafe { gone(context, source.as_ptr(), source.len()) };
+    unsafe { held(view) }.forget(gone);
 }
 
 #[unsafe(no_mangle)]

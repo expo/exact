@@ -5,7 +5,7 @@ use super::{
 };
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
-    Shot, WindowsInput, WindowsStart, WindowsTestHost,
+    Shot, WindowsEnded, WindowsInput, WindowsStart, WindowsTestHost,
 };
 use std::{
     os::windows::ffi::OsStrExt,
@@ -14,8 +14,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
+    Security::*,
     Storage::Xps::{PrintWindow, PW_CLIENTONLY},
-    System::{StationsAndDesktops::*, Threading::*},
+    System::{StationsAndDesktops::*, SystemServices::SECURITY_MANDATORY_MEDIUM_RID, Threading::*},
     UI::{HiDpi::*, WindowsAndMessaging::*},
 };
 
@@ -27,14 +28,48 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     let calls = package.display_calls;
     Ok(Box::new(move |display| {
         let display = match display {
-            Some((name, path)) if calls.contains(name) => Some(path),
-            Some((name, _)) => return Err(format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test.")),
+            Some((name, path)) => {
+                let admitted = calls.get(name).ok_or_else(|| format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test."))?;
+                admitted.clone()?;
+                Some(path)
+            }
             None => None,
         };
         Ok(Box::new(
             Window::open(&exe, display).map_err(|e| e.to_string())?,
         ))
     }))
+}
+
+/// Whether the Vulkan loader ignores a variable that names a driver. It does so in a process
+/// whose integrity level is above medium, which this program and the app that it starts share.
+fn ignores_driver_variables() -> bool {
+    let named = ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"];
+    named.iter().any(|name| std::env::var_os(name).is_some()) && integrity() > MEDIUM
+}
+
+const MEDIUM: u32 = SECURITY_MANDATORY_MEDIUM_RID as u32;
+
+fn integrity() -> u32 {
+    let mut token = null_mut();
+    // The label and its SID, which is at most SECURITY_MAX_SID_SIZE bytes.
+    let mut label = [0u64; 16];
+    let mut size = size_of_val(&label) as u32;
+    // SAFETY: The buffer is aligned for the label, and the SID that it points to lies in it.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return MEDIUM;
+        }
+        let at = label.as_mut_ptr().cast();
+        let read = GetTokenInformation(token, TokenIntegrityLevel, at, size, &mut size) != 0;
+        CloseHandle(token);
+        if !read {
+            return MEDIUM;
+        }
+        let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let last = u32::from(*GetSidSubAuthorityCount(sid)).saturating_sub(1);
+        *GetSidSubAuthority(sid, last)
+    }
 }
 
 struct Window {
@@ -72,9 +107,8 @@ const LIMIT: Duration = Duration::from_secs(15);
 impl Window {
     fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
-        if let Some(path) = display {
-            receipt::prepare_display(path, data.path())?;
-        }
+        let mut vars: Vec<_> = std::env::vars_os().collect();
+        receipt::stage_displays(display, data.path(), &mut vars)?;
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
             data.path().file_name().unwrap().to_string_lossy()
@@ -83,7 +117,6 @@ impl Window {
         .chain([0])
         .collect();
         let program: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
-        let mut vars: Vec<_> = std::env::vars_os().collect();
         for key in ["LOCALAPPDATA", "APPDATA", "EXACT_TEST_DIRECTORY"] {
             vars.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
             vars.push((key.into(), data.path().as_os_str().to_owned()));
@@ -251,7 +284,13 @@ impl Window {
     }
 
     /// Read the crop while the window presents nothing. None if the page changed meanwhile.
-    fn still(&mut self, seen: &Frame, id: &str, rect: [u32; 4]) -> Result<Option<Shot>, Problem> {
+    fn still(
+        &mut self,
+        seen: &Frame,
+        id: &str,
+        rect: [u32; 4],
+        requested: Crop,
+    ) -> Result<Option<Shot>, Problem> {
         let request = self.holds;
         self.post(seen.window, seen.hold, request, 0)
             .map_err(Problem::Incomplete)?;
@@ -263,13 +302,16 @@ impl Window {
         if held.version != seen.version {
             return Ok(None);
         }
-        let Region::Ready(crop) = receipt::region(&held, id, rect)? else {
+        let Region { crop, drawing } = receipt::region(&held, id, rect)?;
+        if drawing || crop != requested {
             return Ok(None);
-        };
+        }
         let drawn = (!held.bitmap).then(|| self.data.path().join("picture"));
-        self.on_desktop(held.window, move |hwnd| Ok(picture(hwnd, crop, drawn)))
-            .unwrap_or_else(|why| Err(unread(&why)))
-            .map(Some)
+        self.on_desktop(held.window, move |hwnd| {
+            Ok(picture(hwnd, crop, &held, drawn))
+        })
+        .unwrap_or_else(|why| Err(unread(&why)))
+        .map(Some)
     }
 }
 
@@ -277,9 +319,41 @@ fn unread(why: &str) -> Problem {
     Problem::Incomplete(format!("Windows gave no picture of the window: {why}"))
 }
 
-/// Copy a part of the client area as the window's own bitmap has it, with its child windows. `drawn` is the
-/// file with what is under these, of a window whose bitmap lacks it.
-fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Problem> {
+/// Physical display rectangles in the same client coordinates as the crop.
+/// The virtual screen rectangle alone would include gaps between displays.
+unsafe fn monitors(hwnd: HWND) -> Result<Vec<[i32; 4]>, Problem> {
+    unsafe extern "system" fn add(
+        _: HMONITOR,
+        _: HDC,
+        rect: *mut RECT,
+        data: LPARAM,
+    ) -> windows_sys::core::BOOL {
+        // EnumDisplayMonitors borrows this vector only during the call.
+        let all = &mut *(data as *mut Vec<[i32; 4]>);
+        let r = *rect;
+        all.push([r.left, r.top, r.right, r.bottom]);
+        1
+    }
+    let mut origin = POINT::default();
+    let mut all = Vec::<[i32; 4]>::new();
+    if ClientToScreen(hwnd, &mut origin) == 0
+        || EnumDisplayMonitors(null_mut(), null(), Some(add), &mut all as *mut _ as LPARAM) == 0
+    {
+        return Err(unread(
+            "Windows could not locate the window on its displays.",
+        ));
+    }
+    for r in &mut all {
+        for (edge, offset) in r.iter_mut().zip([origin.x, origin.y, origin.x, origin.y]) {
+            *edge = edge.saturating_sub(offset);
+        }
+    }
+    Ok(all)
+}
+
+/// Use the held crop wherever the presenter drew it. Only a native child
+/// window needs PrintWindow there.
+fn picture(hwnd: HWND, crop: Crop, held: &Frame, drawn: Option<PathBuf>) -> Result<Shot, Problem> {
     let failed = |what: &str| unread(&format!("{what}: {}", io::Error::last_os_error()));
     // SAFETY: `on_desktop` has checked the window and gives this thread to the copy alone. The
     // bitmap outlives the slice, and each object is freed once.
@@ -296,6 +370,30 @@ fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Probl
         if width <= 0 || height <= 0 {
             return Err(unread("The window is minimized."));
         }
+        held.check_client(width as u32, height as u32, crop)?;
+        let children = if let Some(file) = drawn {
+            let rgb = fs::read(file).map_err(|e| unread(&e.to_string()))?;
+            if rgb.len() != crop.size.0 * crop.size.1 * 3 {
+                return Err(unread(
+                    "The presenter could not supply the whole screenshot region.",
+                ));
+            }
+            let children = Children::of(hwnd).map_err(|why| unread(&why))?;
+            let ((x, y), (w, h)) = (crop.at, crop.size);
+            let area = RECT {
+                left: x as i32,
+                top: y as i32,
+                right: (x + w) as i32,
+                bottom: (y + h) as i32,
+            };
+            if RectInRegion(children.0, &area) == 0 {
+                return Ok(Shot { width: w, rgb });
+            }
+            Some((children, rgb))
+        } else {
+            None
+        };
+        let monitors = monitors(hwnd)?;
         let mut info = BITMAPINFO::default();
         info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         info.bmiHeader.biWidth = width;
@@ -309,26 +407,32 @@ fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Probl
             Err(failed("CreateDIBSection"))
         } else {
             let old = SelectObject(dc, bitmap);
-            let printed =
-                PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0 && GdiFlush() != 0;
-            let shot = if printed {
-                let (width, height) = (width as usize, height as usize);
+            let (width, height) = (width as usize, height as usize);
+            let shot = receipt::printed(|fill| {
                 let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
-                let whole = drawn.map_or(Ok(()), |file| {
-                    let drawn = fs::read(file).map_err(|e| e.to_string())?;
-                    let children = Children::of(hwnd)?;
-                    receipt::under(rows, width, &drawn, |x, y| children.cover(x, y))
-                });
-                whole
-                    .map_err(|why| unread(&why))
-                    .and_then(|()| receipt::cut(rows, width, crop))
-                    .map(|rgb| Shot {
-                        width: crop.size.0,
-                        rgb,
-                    })
-            } else {
-                Err(failed("PrintWindow"))
-            };
+                for range in receipt::crop_rows(rows.len(), width, crop)? {
+                    rows[range].fill(fill);
+                }
+                if PrintWindow(hwnd, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) == 0
+                    || GdiFlush() == 0
+                {
+                    return Err(failed("PrintWindow"));
+                }
+                let rows = std::slice::from_raw_parts_mut(bits.cast::<u32>(), width * height);
+                let mut rgb = receipt::cut(rows, width, crop)?;
+                receipt::under(
+                    &mut rgb,
+                    crop,
+                    children.as_ref().map(|(_, rgb)| rgb.as_slice()),
+                    |x, y| children.as_ref().is_some_and(|(c, _)| c.cover(x, y)),
+                    &monitors,
+                )?;
+                Ok(rgb)
+            })
+            .map(|rgb| Shot {
+                width: crop.size.0,
+                rgb,
+            });
             SelectObject(dc, old);
             shot
         };
@@ -342,36 +446,51 @@ fn picture(hwnd: HWND, crop: Crop, drawn: Option<PathBuf>) -> Result<Shot, Probl
 struct Children(HRGN);
 
 impl Children {
+    unsafe fn include(&self, child: HWND) -> bool {
+        let mut edges = RECT::default();
+        if GetWindowRect(child, &mut edges) == 0 {
+            return false;
+        }
+        let mut corner = POINT {
+            x: edges.left,
+            y: edges.top,
+        };
+        if ScreenToClient(GetAncestor(child, GA_ROOT), &mut corner) == 0 {
+            return false;
+        }
+        let own = Children(CreateRectRgn(0, 0, 0, 0));
+        if own.0.is_null() {
+            return false;
+        }
+        if GetWindowRgn(child, own.0) == RGN_ERROR {
+            let (width, height) = (edges.right - edges.left, edges.bottom - edges.top);
+            if SetRectRgn(own.0, 0, 0, width, height) == 0 {
+                return false;
+            }
+        }
+        OffsetRgn(own.0, corner.x, corner.y) != RGN_ERROR
+            && CombineRgn(self.0, self.0, own.0, RGN_OR) != RGN_ERROR
+    }
+
     /// # Safety
     /// The window outlives the call.
     unsafe fn of(hwnd: HWND) -> Result<Self, String> {
         unsafe extern "system" fn add(child: HWND, all: LPARAM) -> windows_sys::core::BOOL {
-            let all = all as HRGN;
-            let mut edges = RECT::default();
-            if IsWindowVisible(child) == 0 || GetWindowRect(child, &mut edges) == 0 {
+            // EnumChildWindows does not report whether the callback stopped early.
+            let all = &mut *(all as *mut Option<Children>);
+            if IsWindowVisible(child) == 0 || all.as_ref().is_some_and(|r| r.include(child)) {
                 return 1;
             }
-            let mut corner = POINT {
-                x: edges.left,
-                y: edges.top,
-            };
-            ScreenToClient(GetAncestor(child, GA_ROOT), &mut corner);
-            let own = CreateRectRgn(0, 0, 0, 0);
-            if GetWindowRgn(child, own) == RGN_ERROR {
-                let (width, height) = (edges.right - edges.left, edges.bottom - edges.top);
-                SetRectRgn(own, 0, 0, width, height);
-            }
-            OffsetRgn(own, corner.x, corner.y);
-            CombineRgn(all, all, own, RGN_OR);
-            DeleteObject(own);
-            1
+            *all = None;
+            0
         }
         let all = CreateRectRgn(0, 0, 0, 0);
         if all.is_null() {
             return Err(io::Error::last_os_error().to_string());
         }
-        EnumChildWindows(hwnd, Some(add), all as LPARAM);
-        Ok(Self(all))
+        let mut region = Some(Self(all));
+        EnumChildWindows(hwnd, Some(add), &mut region as *mut _ as LPARAM);
+        region.ok_or_else(|| "Windows could not locate a native child window.".into())
     }
 
     fn cover(&self, x: usize, y: usize) -> bool {
@@ -388,6 +507,15 @@ impl Drop for Children {
 }
 
 impl WindowsTestHost for Window {
+    fn end(&mut self, errors: Option<&Path>) -> WindowsEnded {
+        let canvases =
+            receipt::canvases(&self.data.path().join("shown"), ignores_driver_variables());
+        // The app can still be writing, and a line that comes later is no part of this case.
+        let from = self.data.path().join("stderr");
+        let stderr = errors.is_some_and(|to| receipt::keep_errors(&from, to).unwrap_or(false));
+        WindowsEnded { canvases, stderr }
+    }
+
     fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
         use receipt::Event;
         if let WindowsInput::Key {
@@ -468,10 +596,11 @@ impl WindowsTestHost for Window {
                 Err(Problem::Failed(why)) => Err(Some(why)),
                 _ => Ok(frame.clone()),
             })?;
-            receipt::region(&seen, id, rect)?;
+            // A hold also asks the host for an updated canvas status.
+            let crop = receipt::region(&seen, id, rect)?.crop;
             self.holds += 1;
-            let hold = Hold::new(self.data.path(), self.holds).map_err(|e| e.to_string())?;
-            let shot = self.still(&seen, id, rect);
+            let hold = Hold::new(self.data.path(), self.holds, crop).map_err(|e| e.to_string())?;
+            let shot = self.still(&seen, id, rect, crop);
             hold.release().map_err(|e| e.to_string())?;
             if let Some(shot) = shot? {
                 self.since = seen.change_count();

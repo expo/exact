@@ -846,6 +846,24 @@ fn a_framed_view_shows_over_its_box_and_inside_its_border() {
 }
 
 #[test]
+fn a_page_reaches_as_far_as_its_scroller() {
+    let list = Drawing {
+        rectangle: (10., 60., 80., 1000.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let clipper = Clipper {
+        node: 5,
+        within: None,
+        clip: (0., 0., 100., 200.),
+        content: Some((100., 1060.)),
+    };
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = lower(&[list], &[clipper], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    assert_eq!(Window::new(&page).tiles.extent(), [0, 0, 100, 200]);
+}
+
+#[test]
 fn a_window_over_another_place_of_a_page_draws_what_is_there() {
     let far = Drawing {
         rectangle: (3000.5, -20., 100., 40.),
@@ -950,6 +968,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     window.tiles.clear();
     let frame = window.tiles.forget();
     assert_eq!(pictures::made(&frame), [0, window.pictures]);
+}
+
+#[test]
+fn a_page_out_of_sight_keeps_as_many_pictures_as_there_is_room_for() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    for key in &window.wanted {
+        window.tiles.give(*key, key.resample(&halves(4, 2)));
+    }
+    window.plan(0);
+    let pictures = window.pictures;
+    let mut keep = |spare| {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let left = window.tiles.keep(spare, &mut frame);
+        (left, pictures::made(&frame)[1])
+    };
+    let (room, _) = keep(i64::MAX);
+    assert_eq!(keep(room), (room, 0));
+    let (left, ended) = keep(room - 1);
+    assert!(0 < left && left < room && 0 < ended);
+    assert_eq!(keep(0), (0, pictures - ended));
 }
 
 #[test]

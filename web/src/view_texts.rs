@@ -20,7 +20,7 @@ pub(crate) const START: &str = "";
 /// Where the script of a page has its texts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
-    /// The base table is in the script, and each other language has one file.
+    /// One table per language. The script embeds the base table unless the preview fetches it.
     Whole,
     /// The boot loads the texts before the activation. The data split chooses between this and
     /// `Whole` once it knows which documents it splits (`parts`).
@@ -205,7 +205,7 @@ impl<'a> Texts<'a> {
 /// Removes the one file of each language, unless the script of a page that no splitter took asks
 /// for it.
 fn drop_whole<'t>(files: &mut BTreeMap<String, Vec<u8>>, tags: impl Iterator<Item = &'t str>) {
-    let ask = crate::texts::ask_whole();
+    let ask = crate::texts::ask_whole("/");
     let mut pages = files.iter().filter(|(name, _)| name.ends_with(".html"));
     if !pages.any(|(_, page)| String::from_utf8_lossy(page).contains(&ask)) {
         for tag in tags {

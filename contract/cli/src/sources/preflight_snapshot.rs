@@ -90,35 +90,75 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
     manifest.watch().ok().flatten().map(|watch| watch.source)
 }
 
-// Follow possible source values only. A path in a condition need not be an image.
-fn check_android_image(src: &Expr, errors: &mut Vec<CompileError>) {
-    match src {
-        Expr::Str(path, span)
-            if path.trim_start_matches("./").starts_with("assets/")
-                && Path::new(path)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) =>
-        {
+fn snapshot_roots(manifest: &Manifest) -> impl Iterator<Item = String> {
+    let widgets = manifest.widgets().unwrap_or_default();
+    let activities = manifest.live_activities().unwrap_or_default();
+    widgets
+        .into_iter()
+        .map(|w| w.component)
+        .chain(activities.into_iter().map(|a| a.component))
+}
+
+impl Sources {
+    pub(super) fn check_android_snapshots(&self, file: &mut File) -> Vec<CompileError> {
+        let mut errors = Vec::new();
+        let mut sites = BTreeSet::new();
+        // The snapshot painter opens only original raster assets. A drawing
+        // that the app bakes for its own image loader cannot serve it.
+        for name in self.manifest.iter().flat_map(snapshot_roots) {
+            let root = self.entry_name(super::Kind::Component, &name);
+            let Some(index) = file.components.iter().position(|c| c.name == root) else {
+                continue;
+            };
+            file.components.swap(0, index);
+            contract_lower::visit_svg_images(file, |source, path, span, _| {
+                if path.starts_with("assets/") && sites.insert((span, path.to_owned())) {
+                    errors.push(super::name_error(
+                        "android-svg-image",
+                        format!("Android widgets and live activities cannot draw `{source}`. Use a PNG asset."),
+                        span,
+                    ));
+                }
+            });
+            file.components.swap(0, index);
+        }
+        errors
+    }
+}
+
+pub(crate) fn check_android_images(
+    file: &File,
+    root: &Path,
+    plan: Option<&exact_plan::Plan>,
+) -> Vec<CompileError> {
+    let load_sizes = std::cell::LazyCell::new(|| {
+        if let Some(plan) = plan {
+            return exact_core_plan::load_sizes(plan);
+        }
+        // Preflight has no plan. Inline the mounted components and their action arguments.
+        let (expanded, _) =
+            contract_syntax::inline::expand_pruned(file, false, &Default::default(), false);
+        contract_types::takes_image_load_size(&expanded.root)
+    });
+    let mut files = HashMap::new();
+    let mut sites = BTreeSet::new();
+    let mut errors = Vec::new();
+    contract_lower::visit_svg_images(file, |source, path, span, _| {
+        if !path.starts_with("assets/") || !sites.insert((span, path.to_owned())) {
+            return;
+        }
+        let error = files
+            .entry(path.to_owned())
+            .or_insert_with(|| crate::android_svg(root, path, *load_sizes).err());
+        if let Some(reason) = error {
             errors.push(super::name_error(
                 "android-svg-image",
-                format!(
-                    "Android cannot load `{path}` as an image. Use an inline `svg` or a PNG asset."
-                ),
-                *span,
+                format!("Android cannot draw `{source}` ({reason}). Add a readable static SVG under assets/ or use a PNG."),
+                span,
             ));
         }
-        Expr::Ternary(_, yes, no, _)
-        | Expr::Match {
-            some: yes,
-            none: no,
-            ..
-        } => {
-            check_android_image(yes, errors);
-            check_android_image(no, errors);
-        }
-        Expr::Let { body, .. } => check_android_image(body, errors),
-        _ => {}
-    }
+    });
+    errors
 }
 
 // Only the header needs to be known. The payload may depend on the current row.

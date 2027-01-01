@@ -414,7 +414,15 @@ component Board:
                 .any(|p| p.ends_with("BackgroundLayers.swift")),
             layers
         );
-        for files in [embedded.required_sources, app] {
+        let mut uniform = Vec::new();
+        hooks.uniform = true;
+        crate::build::swift_hooks::window_hooks::attach_gradients(
+            &hooks,
+            &plan,
+            false,
+            &mut uniform,
+        );
+        for files in [embedded.required_sources, app, uniform] {
             let has = |name: &str| files.iter().any(|p| p.ends_with(name));
             assert_eq!(has("GradientPaint.swift"), named, "{image}");
             assert!(
@@ -448,5 +456,20 @@ component Board:
     crate::build::swift_link::text_sources(&mut sources, true, true, &plan, None);
     for name in ["GlyphTextView.swift", "InlineParagraph.swift"] {
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
+    }
+}
+
+#[test]
+fn balanced_text_without_styling_links_the_paint_fallback_once() {
+    for appearance in [false, true] {
+        let mut swift = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            tier2_text: true,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        // Style.swift brings its own.
+        assert_eq!(swift.contains("func platformPair<"), !appearance);
     }
 }

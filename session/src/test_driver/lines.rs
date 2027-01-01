@@ -93,6 +93,7 @@ pub(super) fn run_lines(
     let mut held_events = emit::Held::default();
     let mut midi_facts = Vec::<&MidiStep>::new();
     let mut layouts = layout::Layouts::default();
+    let mut server = request::Server::default();
     let mut jars = BTreeMap::<&str, cookies::Jar>::new();
     for step in steps {
         {
@@ -101,6 +102,7 @@ pub(super) fn run_lines(
                 break;
             }
             table.active_step = step.span();
+            table.calling_tool = matches!(step, Step::CallTool { .. });
             if table.arm(step) {
                 drop(table);
                 // A socket that is open hears the new schedule from now on.
@@ -122,7 +124,11 @@ pub(super) fn run_lines(
             } => {
                 let persona =
                     (persona.as_deref()).map(|name| (name, jars.entry(name).or_default()));
-                request::send(method, path, body.as_deref(), persona, *status)
+                server
+                    .address(app.path)
+                    .and_then(|addr| {
+                        request::send(addr, method, path, body.as_deref(), persona, *status)
+                    })
                     .map_err(|why| format!("{span}: request {method}: {why}"))?;
             }
             Step::Reload { .. } => {
@@ -254,7 +260,10 @@ pub(super) fn run_lines(
                     take_requests(client, Some(faults))?;
                 }
                 let op = match step {
-                    Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
+                    Step::Scroll { .. } => Op::Input(Event::Reveal {
+                        node,
+                        to: exact_engine_api::RevealTo::Nearest,
+                    }),
                     Step::Drag { dx, dy, .. } => Op::TestPointerMount {
                         node,
                         by: [*dx, *dy],
@@ -391,7 +400,7 @@ pub(super) fn run_lines(
                 }
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
-                let (label, request) = crate::test_value::request(step)?;
+                let (label, request) = crate::test_value::request(step, faults)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };
@@ -476,14 +485,28 @@ pub(super) fn run_lines(
             | Step::ReleaseCall { .. } => {
                 fetch::defer(client, step, faults)?;
             }
-            _ => input::run(
-                client,
-                step,
-                Some((app.fixtures, &mut *result)),
-                Some(faults),
-                has_request_assertions,
-                |target| missing_hint(target, &known_ids),
-            )?,
+            _ => {
+                match menu::reach(client, step)? {
+                    Ok(()) => {}
+                    Err(Unmeasured::Unknown(why)) => {
+                        let span = step.span();
+                        result.unknown = Some((span, format!("line {}: {why}", span.line)));
+                        break;
+                    }
+                    Err(Unmeasured::Absent(why)) => {
+                        fail(why);
+                        break;
+                    }
+                }
+                input::run(
+                    client,
+                    step,
+                    Some((app.fixtures, &mut *result)),
+                    Some(faults),
+                    has_request_assertions,
+                    |target| missing_hint(target, &known_ids),
+                )?
+            }
         }
     }
     Ok(())

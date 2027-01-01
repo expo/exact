@@ -74,6 +74,9 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 
 fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
     normalize_syntax(file, whole, split)?;
+    if split {
+        bind::task_callbacks(file);
+    }
     crate::inline::visit_visible::declare(file);
     Ok(())
 }
@@ -348,6 +351,7 @@ fn component_needs_normalization(c: &Component) -> bool {
         || has_infer
         || !c.resources.is_empty()
         || !c.mutations.is_empty()
+        || outcome::reads_input_status(c)
 }
 
 fn stmts_have_match_arms(stmts: &[Stmt]) -> bool {
@@ -864,7 +868,6 @@ fn ensure_media_resource(file: &mut File, needed: &[(&str, &str)]) {
             transient: false,
             keep: false,
             gate: None,
-            tests_idle: false,
             span,
         });
     }

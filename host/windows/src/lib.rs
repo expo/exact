@@ -83,6 +83,8 @@ pub mod field;
 mod fonts;
 #[cfg(feature = "forms")]
 pub use fonts::Fonts;
+#[cfg(feature = "drops")]
+pub mod drops;
 #[cfg(feature = "controls")]
 pub mod files;
 #[cfg(feature = "forms")]
@@ -126,6 +128,8 @@ mod newest;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
 mod turns;
+#[cfg(feature = "drops")]
+use turns::pointer_positions;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
 #[cfg(all(feature = "titlebar", any(windows, test)))]
@@ -649,7 +653,11 @@ impl Program {
         if let Some(name) = app_source_names(&plan).find(|name| !_calls.answers(name)) {
             return Err(format!("Missing Windows application function `{name}`"));
         }
-        if exact_core_plan::native_tables::plan_uses_transfers(&plan) {
+        #[cfg(feature = "drops")]
+        let transfers = !(C::DROPS && viewport::only_drops(&plan));
+        #[cfg(not(feature = "drops"))]
+        let transfers = true;
+        if transfers && exact_core_plan::native_tables::plan_uses_transfers(&plan) {
             #[cfg(feature = "text-drag")]
             viewport::admit_drag::<C>(&plan, writer)?;
             #[cfg(not(feature = "text-drag"))]
@@ -681,7 +689,7 @@ impl Program {
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             #[cfg(feature = "tray")]
-            ("showPopover" | "togglePopover", 2 | 3) | ("hidePopover", 1) => false,
+            ("showPopover", 2..=4) | ("togglePopover", 2 | 3) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -804,6 +812,8 @@ pub enum Input {
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
     Cancel,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    ClearSelection,
     Wheel(i32, i32, f32),
     /// Travel as in `Wheel`, from a finger or a touchpad that can pull a page to refresh it.
     #[cfg(feature = "pull-refresh")]
@@ -819,6 +829,9 @@ pub enum Input {
     /// A key that types a character, outside a field.
     #[cfg(feature = "tray")]
     Typed(char, Held, bool),
+    /// A key that the page heard before the focused field, and that the field then left.
+    #[cfg(feature = "forms")]
+    Left(&'static str, Held, bool),
     #[cfg(feature = "fields")]
     FieldFocus(bool),
     #[cfg(feature = "fields")]
@@ -830,13 +843,35 @@ pub enum Input {
     Close,
 }
 
+impl Targets {
+    fn for_program<C: Sources>(_program: &Program) -> Self {
+        let targets = Self::default();
+        #[cfg(feature = "drops")]
+        if C::DROPS && drops::takes_drops(_program.app.plan()) {
+            let mut targets = targets;
+            let tree = Arc::get_mut(&mut targets.tree).expect("a new window owns its targets");
+            tree.drops = Some(Box::default());
+            return targets;
+        }
+        targets
+    }
+
+    #[cfg(any(windows, all(test, feature = "web-pictures")))]
+    fn platform_events(&self) -> bool {
+        let events = cfg!(feature = "system-theme");
+        #[cfg(feature = "drops")]
+        let events = events || self.tree.drops.is_some();
+        events
+    }
+}
+
 /// A window gives messages the identity of the targets visible at receipt.
 #[derive(Clone, Default)]
 pub struct Targets {
     #[cfg(all(windows, feature = "surfaces"))]
     canvas: Arc<std::sync::Mutex<Option<surfaces::composition::Target>>>,
     #[cfg(feature = "semantics")]
-    tree: tree::Slot,
+    tree: Arc<tree::Slot>,
     #[cfg(feature = "button-access")]
     buttons: buttons::Slot,
     #[cfg(feature = "picker-result")]
@@ -1057,7 +1092,7 @@ impl<C: Sources> Display<C> {
         let targets = Targets {
             #[cfg(feature = "picker-result")]
             picker: C::PICKER_SHORTCUT,
-            ..Default::default()
+            ..Targets::for_program::<C>(&program)
         };
         Self::start(&program, calls, pixels, dpi, targets, wake)
     }
@@ -1216,6 +1251,10 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(any(feature = "fields", feature = "follow-end"))]
         let mut host = host;
+        #[cfg(all(windows, feature = "tray"))]
+        if let Some(labels) = labels.as_ref().filter(|_| host.points_at_text()) {
+            host.draws_text(Box::new(labels.measurer()));
+        }
         #[cfg(feature = "follow-end")]
         host.scroll_scale(dpi as f32 / 96.);
         Ok(Self {
@@ -1268,6 +1307,12 @@ impl<C: Sources> Display<C> {
     #[cfg(feature = "forms")]
     pub fn forms(&self) -> forms::Shown {
         self.view.forms.publish(&self.host, self.view.shown)
+    }
+
+    /// Tell the window what to do with the key that it offered, if there is one.
+    #[cfg(feature = "forms")]
+    pub fn answer_key(&mut self) {
+        self.view.forms.answer();
     }
 
     /// What the app asked of that editor since the last call, in order.
@@ -1349,6 +1394,8 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "forms")]
         if C::FORMS {
             let event = message.field.filter(|_| input.is_some());
+            #[cfg(feature = "hints")]
+            let event = event.filter(|event| !self.view.hints.closes_with(event));
             let key = event.map(|e| self.view.forms.deliver(&mut self.host, e));
             return Ok(key.transpose()?.flatten().or(input));
         }

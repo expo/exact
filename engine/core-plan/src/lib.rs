@@ -181,6 +181,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a corner calculation can read the viewport when the scene is painted.
+pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
@@ -222,17 +224,17 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, pill, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
-    clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
-    file_input, file_inputs, follows_box_test, gaps_lines, handles, hosts_spinbutton,
-    is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes, markdown_field, mount_parents,
-    names_shortcut, needs_checkbox, needs_clips, needs_date_picker, needs_popup, needs_slider_text,
-    needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
-    pinches, plain_line, plan_reads_orientation, pointer_events, popup_button, pressed_look,
-    pressed_row, pressed_rows, range_input, range_inputs, reads_orientation, reads_pointers,
-    relative_paths, requests_leading, scales_font, scroll_drags, selection_events,
-    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
-    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
-    DATE_STEP_REPAIR,
+    clock_minutes, cuts_middle, disclosures, display_corner_test, dragged_text, enclosing_row,
+    file_drop_filter, file_input, file_inputs, follows_box_test, gaps_lines, handles,
+    hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes,
+    markdown_field, mount_parents, names_shortcut, needs_checkbox, needs_clips, needs_date_picker,
+    needs_popup, needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
+    outside_drop_filter, own_spinbutton, permanent_title, pinches, plain_line,
+    plan_reads_orientation, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, requests_leading,
+    scales_font, scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,
+    snap_changes, takes_load_size, text_fields, unkept_date_step, uses_display_corner,
+    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -886,10 +888,11 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit and Linux can select GTK. An APK always
-        // uses its compiled presenter, even when it can load another plan.
+        // The test runner can select UIKit and Linux can select GTK. A mobile product
+        // keeps its compiled presenter even when it can load another plan.
         #[cfg(all(
             not(target_os = "android"),
+            not(all(target_os = "ios", exact_core_product)),
             any(not(exact_core_product), not(exact_native), target_os = "linux")
         ))]
         if let Some(host) = self.native.and_then(|t| t.host) {
@@ -948,6 +951,11 @@ impl Links {
         let authored = host == AdmissionHost::UIKit
             && self.native.and_then(|t| t.host) == Some(AdmissionHost::UIKit);
         move |key| {
+            // Only an authored input can call a tool in either hostless model.
+            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+            if key == "table.tools" && (authored || self.native.is_some_and(|t| t.unpainted)) {
+                return Some(Lower::Metadata);
+            }
             // A build tool can inspect a UIKit target. A running session needs the reader.
             if authored
                 && !cfg!(all(exact_native, exact_field_decorations))
@@ -1119,10 +1127,10 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
-                        && (apple && !uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
+                        && (apple || uniform || !matches!(key, "style.text_stroke_width" | "style.text_stroke_color"))
                         && (uniform || matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || !appkit && *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
-                        && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
+                        && (apple || windows_fields || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
                 .or_else(|| metadata(appkit && MAC_BEFORE_UNLOAD && key == "handlers.event.beforeunload"))
                 .or_else(|| metadata(clipboard_writer && key == "command.copyText"))
@@ -1165,7 +1173,7 @@ impl Links {
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
                 .or_else(|| metadata((apple || authored || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
-                .or_else(|| metadata(DOWN_CAPTURE && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.pointerdowncapture"))
+                .or_else(|| metadata(DOWN_CAPTURE && (apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.pointerdowncapture"))
                 // A list with `bind`, which the other hosts refuse, has it.
                 .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 .or_else(|| metadata(appkit && (key == "timers.wait.2"

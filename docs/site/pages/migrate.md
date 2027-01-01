@@ -42,7 +42,7 @@ pads.contract: unchanged
 - **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, macOS, Android and web, the [sounds module](../../@main/modules/AUTHORING.md#schedule-short-sounds) plays short takes. On standalone iOS, macOS, Android and web, the [MIDI module](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) reads notes and control changes from a keyboard. There is no `@exact/media-capture` package. On standalone iOS, macOS, Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
 - **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
 - **Sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on all six hosts.
-  - On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too. An app that needs one of these there can import the component that plays sounds with `use Pads from "./pads.contract" by platform`. A build for macOS then reads `pads.macos.contract` when that file exists. Give that file the same component without sounds.
+  - On iOS and macOS, omit collections and `worlds`. On iOS, omit Canvas drawers in `data/` too. On macOS, omit `surfaces` and [shader canvases](../../@main/contract/reference/docs/recipes/gpu-shader.md) too. An app that needs one of these there can import the component that plays sounds with `use Pads from "./pads.contract" by platform`. A build for macOS then reads `pads.macos.contract` when that file exists. Give that file the same component without sounds.
   - `exact dev ios` plays sounds. If the app uses a Swift or Rust provider, including one from a standard package, run it with a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
   - To [build an iOS app with sounds](platforms/ios.md#build-the-app), use that CLI on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`. Both options and the installed toolchain require a prebuilt host that lacks the sound player.
   - For Android, build from a source checkout on macOS or Linux, or on Windows for a plain Contract development APK.
@@ -105,9 +105,10 @@ Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-
 - **Copy text.** All six hosts support `writeText` from `@exact/clipboard` as a statement. Check the [clipboard limits by host](../../@main/modules/PACKAGES.md#clipboard-limits-by-host), especially for web pages with account sign-in.
 - **Read copied text.** Call `readText` from a button press on web pages without account sign-in, or in standalone iOS, macOS and Android apps without collections. Linux supports it in apps with or without a collection. On Windows, call it from a press in Contract.
 - **Read a copied picture.** The same web pages and iOS, macOS and Android apps can [paste a picture](../../@main/modules/PACKAGES.md#paste-a-picture) with `readImage`. So can Linux apps without account sign-in and Windows apps. On Windows, call `readImage` from a button press in Contract.
-- **Copy other content.** The web, Windows and the same iOS, macOS, Android and Linux apps support `writeHtml`. Web pages without account sign-in and the same iOS, macOS, Android, Linux and Windows apps support `writeUrl`. Those iOS, macOS, Android, Linux and Windows apps can also read `clipboardKinds`. Web pages without account sign-in, the same iOS, macOS, Android and Linux apps, and Windows apps can [copy a picture by its address](../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) with `writeImage`. On Windows, call it from a Contract action only. On web pages without account sign-in and in the same iOS, macOS, Android and Linux apps, `app.ts` can [call `writePng`](../../@main/modules/PACKAGES.md#exactclipboard).
+- **Copy other content.** Standalone iOS, macOS and Android apps without collections, Linux apps with or without a collection, and Windows apps can copy HTML with `writeHtml`, an address with `writeUrl` or [a picture by its address](../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address) with `writeImage`. They can also follow `clipboardKinds`. On Windows, use Contract for all four. The web supports `writeHtml` and, without account sign-in, `writeUrl` and `writeImage`.
+- **Copy PNG bytes.** Where `writeImage` works, `app.ts` can also [call `writePng`](../../@main/modules/PACKAGES.md#exactclipboard), except on Windows.
 - **Reminders.** Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Linux supports both with or without a [device-local collection](data.md#check-which-hosts-run-it), subject to the [Linux notification requirements](../../@main/modules/PACKAGES.md#exactnotifications). [Windows](platforms/windows.md#show-a-reminder) supports both while the app runs. Only iOS, macOS and Android can [set a time](../../@main/modules/PACKAGES.md#remind-at-a-set-time). The web supports `scheduleLocal` for immediate reminders and refuses `cancelLocal`.
-- **App badges.** The iOS and macOS apps that can call `scheduleLocal` can also [show a number on the app's icon](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon) with `setAppBadge` and `clearAppBadge`. Linux and Windows apps can do both, but only from a Contract action. Installed web apps can do both where the browser has the Badging API. `exact check` refuses both calls on Android.
+- **App badges.** The iOS, macOS and Linux apps that can call `scheduleLocal` can also [show a number on the app's icon](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon) with `setAppBadge` and `clearAppBadge`. Windows apps can too. On Linux and Windows, call both only from a Contract action. Installed web apps can do both where the browser has the Badging API. `exact check` refuses both calls on Android.
 - **Record audio.** Use `@exact/media` on the web or in standalone iOS, macOS and Android apps without collections.
 
 To read the clipboard, copy HTML, links or PNGs, use `clipboardKinds`, schedule or cancel reminders, or record audio on iOS, leave out Canvas drawers in `data/`. To do any of these with `surfaces` or `worlds` on iOS or macOS, build the app [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
@@ -125,7 +126,8 @@ For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules
 | `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
 | `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A drag along a scroll box moves it: `tap "port" drag 0 -80`. A wheel or another gesture [needs a host](testing.md#steps). |
-| `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |
+| `secret` | In a hostless test, put [`stored secret "rooms.session" "seed:fixture"`](testing.md#steps) before launch. Declare `secret.keep rooms.session` in the `grants` export of `app.ts`. |
+| `hold fetch` | Set the reply with `answer fetch`, then [`defer fetch` and `release fetch`](testing.md#deliver-an-old-reply-late) with the same URL. For a launch read, put `before data` before the answer and `clock data` after the deferral. |
 | `request POST` | Drive the action that sends the write and check its method, URL and body with `expect request POST`. For a direct setup write, [set the loopback server](testing.md#set-up-a-test-server) and keep the `request POST` step. |
 
 To test a late read in `apps/notes`, answer the write first. Use the ticket numbers from `exact requests`. Here 3 is the PATCH and 2 is the earlier GET for the same URL. Both reads of the title should print `Ideas, sorted`.
@@ -231,17 +233,76 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Every other macOS build with a collection refuses `app.ts`. Keep private records in the account collection.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
+
+In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
+
+For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
+
+```text
+use RoomList from "./list.contract" by platform
+
+component App:
+  state room = "general" restore
+  resource title = heading(room) as shape string
+  view:
+    column:
+      text title
+      RoomList()
+```
+
+Both builds use the same `app.ts`.
+
+```ts
+export function heading(room: string): string {
+  return "Chat in " + room
+}
+```
+
+Define `component RoomList:` in `list.contract` for hostless tests, in `list.web.contract` for the web and in `list.macos.contract` for the Mac. Use a source for the web list. In the Mac file, a [device-local collection](data.md#check-which-hosts-run-it) can share the window with a status menu and an app-owned Swift module. Send the room title to a Swift provider with a mutation. In the mutation’s `then` action, write the reply to the collection. This combination runs stateless TypeScript. For a client that keeps sockets open between calls, use a session actor in a Mac app without the local collection.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
 | Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. After sign-in, [Android](sign-in.md#sign-in-on-android) can send a bearer header to the HTTPS origin of `auth.resource`. If the provider issues a refresh token, Android renews an expired access token and can restore the sign-in after the app restarts. Without one, the person must sign in again after the access token expires or the activity is recreated. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds, Android and Windows refuse session actors, so use a declared WebSocket stream there. |
+| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. On the web, on Linux, and in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account), a [session actor](typescript.md#share-typescript-state-across-calls) in `app.ts` can open a `WebSocket` of its own. iOS release builds and Windows refuse session actors, and a session actor on Android cannot open a `WebSocket`, so use a declared WebSocket stream there. |
+| Mac message attachments | With a local collection, use [file transfers](typescript.md#send-an-app-file), [`resizeImage`](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload), [`copyImage`](../../@main/modules/BUILTINS.md#copy-a-picture) and [`DataTransfer`](interactions.md#drag-and-drop). |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | `persist window`, or a choice kept for one tab | Declare [root state with `restore`](data.md#keep-a-value-with-its-window). |
 | Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web and Windows refuse both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
 | `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web, Android, iOS and macOS. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
+
+For a Mac chat app with a local collection, save each attachment once. The host creates missing directories and replaces the file when the whole successful reply has arrived. Send a separate mutation for each part. Use the returned end offset as progress so retrying a part never counts it twice.
+
+```ts
+import { fetch } from "exact:http"
+export const grants = `net.fetch https://files.example.org
+fs.write app:/data/mail
+fs.read app:/data/mail
+fs.read app:/tmp/picked`
+const path = "app:/data/mail/photo.jpg"
+
+export function download(): number {
+  const reply = fetch("https://files.example.org/photo", { exactBodyTo: path })
+  if (!reply.exactBodyTo) throw new Error("Download failed")
+  return reply.exactBodyTo.bytes
+}
+
+export function sendPart(start: number, end: number): number {
+  const url = "https://files.example.org/part/" + start
+  const options = { method: "PUT", exactBodyFrom: { path, start, end } }
+  let reply = fetch(url, options)
+  if (reply.status === 503) reply = fetch(url, options)
+  if (reply.status !== 200) throw new Error("Upload failed")
+  return end
+}
+```
+
+For 10 MiB parts, set `end` to the smaller of `start + 10485760` and the file size. The host reads the range. For progress within a part, `uploadProgress()` requires a data actor, which a local Mac collection cannot use.
+
+In `app.json`, list `@exact/vision` in `packages` and add `fs.read app:/data/mail` and `clipboard.write` to `grants`. Call `resizeImage(image="app:/data/mail/photo.jpg", maxSide=80)` for a JPEG preview. To copy the displayed picture, give the mounted `image` the ID `photo` and call `copyImage("#photo")` from a button. To drag the original, wrap the image in a link with `draggable=true` and `dataTransfer=DataTransfer(files=["app:/data/mail/photo.jpg"], names=["Photo.jpg"])`.
+
+For a range you need to inspect, use `FileHandle.seek(toOffset:)` and `read(upToCount:)` in an [app-owned Swift module](../../@main/modules/AUTHORING.md). Use `Data.write(to:options:)` with `.atomic` for replacement, `URL.resourceValues` for size and `FileManager` for directories, copies and removal. The [Mac attachment example](../../@main/host/macos/tests/ibex/crop.rs) includes the provider and its grants.
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 
@@ -257,7 +318,7 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
 | Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
 
-Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new binary for Exact 3 on Mac or mobile. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. For a [direct Mac release](../../@main/toolchain/guides/app.md#sign-a-mac-update), start a separate stream for each native build. A Mac app with a collection needs a new binary for each update. Leave `delivery.json` out of that build. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
 
 The [`variants`](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) of an Exact 2 app keep their members, except `host.macos.icon`: a Mac app takes its icon from `icons`. In Exact 3, the app's own schemes in `protocol_handlers` also take the suffix, so add the variant's sign-in callback to your login server.
 

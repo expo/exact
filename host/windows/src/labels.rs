@@ -8,9 +8,13 @@ mod kept;
 mod lines;
 #[cfg(exact_markdown_labels)]
 mod markdown;
+#[cfg(feature = "tray")]
+mod ranges;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
+#[cfg(all(feature = "pointers", feature = "copy-text"))]
+mod select;
 #[cfg(feature = "forms")]
 pub(crate) use runs::generic;
 pub use runs::Face;
@@ -242,6 +246,24 @@ pub(crate) fn line_box(
     Ok((height, lines[0].baseline + (height - natural) / 2.))
 }
 
+/// Give each line of a field the height and the baseline of `face`, whatever fonts it shows.
+fn even_lines(
+    measure: &Measurer,
+    layout: &IDWriteTextLayout,
+    face: &Face,
+    height: Option<f32>,
+) -> Result<f32> {
+    let (height, baseline) = line_box(
+        &measure.factory,
+        face,
+        height,
+        #[cfg(feature = "forms")]
+        measure.list(face)?.as_ref(),
+    )?;
+    unsafe { layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, baseline)? };
+    Ok(height)
+}
+
 // Split extra leading equally above and below the natural line.
 fn space_lines(layout: &IDWriteTextLayout, height: Option<f32>) -> Result<(Metrics, f32)> {
     let (height, gap) = height.map_or((None, 0.), exact_core::style_ir::named::line_and_room);
@@ -344,6 +366,8 @@ pub struct Labels {
     #[cfg(feature = "dialog-blur")]
     pub(super) blur: bool,
     pub(super) shown: Grid,
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    selection: Option<Box<select::Selection>>,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
     kept: kept::Kept,
@@ -373,6 +397,8 @@ impl Labels {
                 #[cfg(feature = "dialog-blur")]
                 blur: false,
                 shown: Grid::ONE,
+                #[cfg(all(feature = "pointers", feature = "copy-text"))]
+                selection: None,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
                 kept: Default::default(),
@@ -399,7 +425,11 @@ impl Labels {
 
     /// Start a frame. Forget the pixels of what neither of the last two frames drew, and
     /// its layouts too once there are many.
-    pub(super) fn begin(&mut self, grid: Grid) {
+    pub(super) fn begin(&mut self, grid: Grid, _palette: Palette) {
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if let Some(s) = &mut self.selection {
+            s.begin(_palette);
+        }
         self.grid = grid;
         self.frame += 1;
         let recent = self.frame.saturating_sub(2);
@@ -407,6 +437,11 @@ impl Labels {
         if self.layouts.len() > LAYOUTS {
             self.layouts.retain(|_, laid| laid.frame >= recent);
         }
+    }
+
+    #[cfg(feature = "tray")]
+    pub(crate) fn measurer(&self) -> Measurer {
+        self.measure.clone()
     }
 
     /// Use these metrics when creating the engine for this window.
@@ -539,6 +574,21 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let selectable = body
+            && !hidden
+            && view.companion.caption(id).selectable
+            && view
+                .companion
+                .open_modals
+                .iter()
+                .rev()
+                .find_map(|name| view.companion.dialog(name))
+                .is_none_or(|dialog| {
+                    std::iter::successors(Some(id), |&n| snapshot.parent(n)).any(|n| n == dialog)
+                });
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        let plain = plain && !selectable;
         #[cfg(feature = "forms")]
         let plain = plain && label.runs.iter().all(|run| run.line_look.is_none());
         #[cfg(feature = "field-decorations")]
@@ -615,15 +665,7 @@ impl Labels {
                 if label.field(view) {
                     // A hint in one line has the baseline of the text that replaces it.
                     let lead = if several { shown } else { face };
-                    let (height, baseline) = line_box(
-                        &self.measure.factory,
-                        &lead,
-                        style.height,
-                        #[cfg(feature = "forms")]
-                        self.measure.list(&lead)?.as_ref(),
-                    )?;
-                    let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
-                    layout.SetLineSpacing(uniform, height, baseline)?;
+                    even_lines(&self.measure, &layout, &lead, style.height)?;
                 }
                 if !body && !several {
                     layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
@@ -717,6 +759,44 @@ impl Labels {
                     fill_inline::<true>(frame, batch, self, area, clip, rgba);
                 }
             })?;
+        }
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if selectable {
+            let text = nested
+                .as_ref()
+                .map_or_else(|| style.single(label.text, lang).chars, |r| r.chars.clone());
+            let origin = (rect.x as f32 + shift * sx, rect.y as f32);
+            let generation = snapshot.item(id).unwrap().node.generation;
+            if let Some(range) = self.remember(
+                (id, generation),
+                rect.intersect(clip.rect),
+                origin,
+                &layout,
+                text,
+            ) {
+                use windows::Win32::Graphics::Gdi::{
+                    GetSysColor, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
+                };
+                let system = |key| {
+                    let [r, g, b, _] = unsafe { GetSysColor(key) }.to_le_bytes();
+                    u32::from_be_bytes([r, g, b, 255])
+                };
+                let mut hits = vec![Default::default(); 4];
+                let contrast = self.selection.as_ref().and_then(|s| s.contrast);
+                let ground = contrast.map_or_else(|| system(COLOR_HIGHLIGHT), |c| c.highlight);
+                for hit in boxes(&layout, range, &mut hits)? {
+                    let area = Rect::snap(
+                        origin.0 + hit.left * sx,
+                        origin.1 + hit.top * sy,
+                        hit.width * sx,
+                        hit.height * sy,
+                    );
+                    fill_inline::<true>(frame, batch, self, area, clip, ground);
+                }
+                let ink =
+                    contrast.map_or_else(|| system(COLOR_HIGHLIGHTTEXT), |c| c.highlight_text);
+                inks.push((range, ink));
+            }
         }
         #[cfg(feature = "forms")]
         let rules = match &nested {
@@ -1214,6 +1294,13 @@ impl Native for Labels {
         frame.border(rect, radii, outer, [ink; 4], clip);
         let (rect, radii) = inner(rect, radii, outer);
         frame.border(rect, radii, width(1.), [ink ^ 0xffffff00; 4], clip);
+    }
+
+    #[cfg(all(feature = "pointers", feature = "copy-text"))]
+    fn cover_selection(&mut self, seen: Rect) {
+        if let Some(s) = &mut self.selection {
+            s.cover(seen);
+        }
     }
 
     fn grid(&self) -> Grid {

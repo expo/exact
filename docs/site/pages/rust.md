@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other [compiled languages](compiled-app-code.md) such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), [`app.swift`](swift.md), [`app.kt`](kotlin.md), and [`app.aln`](alien.md); each source or direct function lives in one file.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other [compiled languages](compiled-app-code.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -331,7 +331,7 @@ while let Some(msg) = rx.recv().await? {
 tx.close(1000, "done").await?;
 ```
 
-- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Backpressure and ordered close.** Each `rx.recv().await?` returns one message. On native hosts, the first call that finds the queue empty asks for a read. Exact delivers all complete messages from that read together, even when there is only one. It waits for the reader to drain them and ask again before reading more. You receive queued messages in order before the peer’s close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
 - **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
 - **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and ignore `net.websocket local-network`.
 
@@ -573,6 +573,7 @@ For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|
 | --- | --- |
 | iOS | `ios_window_scene()` (`UIWindowScene`), `ios_window()` (`UIWindow`), `ios_view_controller()` (`UIViewController`) |
 | macOS | `macos_window()` (`NSWindow`) |
+| watchOS | `watchos_application()` (`WKApplication`), `watchos_device()` (`WKInterfaceDevice`) |
 | Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
 | Windows | `windows_hwnd()` (`HWND`) |
 | Linux | `linux_gtk_window()` (`GtkWindow`) |
@@ -802,7 +803,38 @@ On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only wh
 
 ### Widgets and Apple Watch
 
-When an app declares a `watch` entry or `widgets` with a `refresh` source exported by `app.rs`, Exact links the compiled app code library into the watch app and into the iPhone, Apple Watch, and Mac widget extensions. The watch app and widget extensions get the full library session — including `http`, tables, and concurrent calls — without artificial Exact limits.
+A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood` or `app.swift`. A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
+
+To call WatchKit from Swift, use `Platform.mainThread`. The application and device are borrowed for the duration of the closure.
+
+```swift
+#if os(watchOS)
+  let width = try await Platform.mainThread { handles in
+    Double(handles.device!.screenBounds.width)
+  }
+#endif
+```
+
+Declare additional system frameworks in `app.json`, for example `"host": {"watchos": {"frameworks": ["HealthKit", "CoreMotion"]}}`. Supply the entitlements and purpose strings the framework requires. Put an app-owned Swift provider in `modules/<slug>/watchos/`.
+
+See the [Watch package list](../../@main/modules/PACKAGES.md#apple-watch) for the operations available on the Watch. For example, add `@exact/location` to `packages`, grant `geolocation` and supply `NSLocationWhenInUseUsageDescription` in `apple.permissions`. Read the current permission without opening a prompt.
+
+```rust
+let permission = exact_packages::location::geolocation_permission().await?;
+let state = permission.state.as_str();
+```
+
+A shared `app.rs` can read the clipboard on the phone and export a separate greeting for the Watch. If only the compiled code refers to a package operation without a Watch provider, the Watch build warns with the package name and omits the operation. Calling it on the Watch returns `E_UNSUPPORTED`. Naming the same operation in the Watch Contract is a build error.
+
+**Networking on a Watch**
+
+- Use HTTP for ordinary connections. The shared `URLSession` transport supports replies in parts, uploads and file transfers. A [background session](https://developer.apple.com/documentation/watchkit/wkurlsessionrefreshbackgroundtask) can continue while the app is suspended. On a wake, Exact reconnects by session identifier. It completes each task after the session delivers its events and the app finishes processing them, or sooner if watchOS expires the task. Scheduling and delivery depend on the system's budget.
+- Schedule [application refresh](https://developer.apple.com/documentation/watchkit/wkapplicationrefreshbackgroundtask) for work that can wait. watchOS chooses the delivery time and can throttle requests. An earliest date is no guarantee of a wake.
+- A physical Watch restricts WebSockets and low-level TCP and UDP connections. [Apple TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos) lists the permitted cases, including active audio streaming, an active CallKit VoIP call and a DeviceDiscoveryUI connection to a tvOS listener. Use Network.framework for low-level connections. Outside the allowed cases the path may be unsatisfied and the system can report `ENETDOWN`. The Watch Simulator allows low-level connections, including BSD sockets, which watchOS does not support on a device.
+
+A WidgetKit extension that calls a compiled refresh source links the app library for its own target.
+
+If the app has a `watchos.ts`, the watch entry takes all its app sources from that file and none from `app.rs`. Widgets on the watch still take their `refresh` sources from `app.rs`. To answer the watch entry from `app.rs`, leave `watchos.ts` out. See [An Apple Watch app](../../@main/contract/reference/APP-JSON.md#an-apple-watch-app).
 
 WidgetKit enforces its own operating-system limits on every widget extension:
 
@@ -825,7 +857,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from `app.rs` and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores
@@ -837,5 +869,6 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android and Windows, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and 2D `export_draw!` canvases on macOS).
+- On Android, `dataActor` needs [a standalone APK built from source](typescript.md#share-typescript-state-across-calls), without a host pack or the Play profile. In that app, `app.ts` and the local files it imports cannot import `exact:app` or `exact:table`.
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

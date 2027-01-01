@@ -61,6 +61,8 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
+
 A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
 
 A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
@@ -185,6 +187,30 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. In a window that does not match, a row in `@media` changes nothing: a `column` with `flex-direction="row"` for wide windows is a column in a narrow one. An element's own attributes win over the rows in `@media`, as they win over the rest of the style. An element also takes `@media` directly, among its attributes. iOS, Android, macOS, Linux and Windows refuse a `grid-template-columns` or `grid-template-rows` in `@media` (`style-binding.computed`). Write one list that fits its columns to the width, such as `repeat(auto-fill, minmax(160px, 1fr))`, or put a grid for each width under an `if`, as below. To show other elements in a narrow window, read `width` from [`exactViewport()`](../../@main/modules/BUILTINS.md#viewport-fields) and branch on it with `if`.
 
+Use `vw` for a length that grows with the window. The card below has an 8-pixel corner radius in a 400-pixel window and a 12-pixel radius in a 600-pixel window. Its border follows the root font size (`rem`). Use `em` to follow the card’s own font size.
+
+```contract
+component App:
+  view:
+    scroll height=240 scroll-padding="max(8px, 2vw)":
+      column border-style="solid" border-width="0.125rem" border-radius="max(8px, 2vw)" padding=16 scroll-margin="calc(1vw + 2px)":
+        text "Gallery" font-size="min(6vw, 24px)" letter-spacing="0.25vw"
+```
+
+On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
+
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. After simplification, a native track calculation must give one length in `px` or `rem`, a percentage, or `min()` of two such values. A sum such as `calc(1rem + 2px)` needs the web, even inside `min()`. So do `max()` and `clamp()` when their result still depends on the available space. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+
+This grid caps the first column at 12rem and gives the rest of the width to the second column.
+
+```contract
+component App:
+  view:
+    box display="grid" grid-template-columns="min(50%, 12rem) 1fr":
+      text "Item"
+      text "Description"
+```
+
 ### Choose a style from state
 
 Use `class=(selected ? Selected : Plain)` to choose between two styles. For more choices, nest conditions in either arm. Each arm names a style or uses `none` to leave the element unstyled. An element's own attributes still apply.
@@ -199,7 +225,7 @@ Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android
 
 ### Set the height of a line
 
-Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts.
+Omit `line-height` to let each line use the heights of its fonts, including the gap the font reserves between lines. Making the text selectable keeps the same baselines on iOS and macOS. An inline button contributes the height of its label. A [symbol](#put-a-symbol-in-front-of-a-word) beside a word leaves the line height alone on those hosts, unless the app uses the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
 
 With Poppins Regular in `assets/Poppins-Regular.ttf`, the middle line here grows to 48 px. The other two stay at 25 px each.
 
@@ -426,6 +452,17 @@ component App:
 
 Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
 
+With `box-sizing="border-box"`, the minimum height includes the padding and border. On all four sides, percentage padding uses the width of the containing block. For a grid item, that width is the width of its grid area.
+
+```contract
+component App:
+  view:
+    view width=120:
+      text "a\nb\nc\nd" white-space="pre-wrap" line-height=1 font-size=24 text-fit="shrink 75%" min-height=96 box-sizing="border-box" padding="10% 0"
+```
+
+The 12 points of padding above and below leave 72 points for four lines. Each line fits at 18 points. If the parent is 180 points wide, each edge takes 18 points. The text stays at its 18-point limit and the box grows to 108 points.
+
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
@@ -506,7 +543,14 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-macOS draws one `text-shadow` on a standalone label with visible overflow. Remove `-exact-content-transition` to keep the shadow when the digits change. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS draws one `text-shadow` on a standalone `text` with visible overflow. `exact check macos` refuses the shadow in these cases:
+
+- **On a container, a button or an image.** For a container or a custom button (`appearance="none"`), put `text-shadow` on the `text` inside it, or `box-shadow` on the box. A native button refuses `text-shadow` on its `text` too.
+- **On a `text` inside another `text`, or a `text` with elements inside it.** Use a separate `text` for the words with the shadow.
+- **On a `text` with any `overflow` other than `visible`.** Keep the overflow visible.
+- **On a `text` whose digits roll with `-exact-content-transition`.** Remove one of the two.
+
+macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). There, what scrolls inside the element is not in its `drop-shadow()`. In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -515,7 +559,7 @@ iOS draws one of these shadows for each element:
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
-For a caption over video, give the letters a contrasting outline. On the web and on standalone iOS and macOS labels, `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
+For a caption over video, give the letters a contrasting outline. On the web, on standalone iOS and macOS labels, and on Linux and Windows with the [uniform renderer](platforms/windows.md#before-you-ship), `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
 
 ```contract
 component App:
@@ -523,7 +567,7 @@ component App:
     text "On the air" font-size=36 color="light-dark(#ffffff, #101010)" -webkit-text-stroke="6px light-dark(#101010, #ffffff)" text-shadow="0 1px 3px #00000066"
 ```
 
-Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS and macOS, use a single horizontal `text` with the platform renderer. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, Linux and Windows, omit the stroke. The web also accepts an explicit `paint-order`.
+Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS, macOS, Linux and Windows, use a single horizontal `text`. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, and for other Linux and Windows apps, omit the stroke. The web also accepts an explicit `paint-order`.
 
 ### Blur a picture
 
@@ -586,7 +630,7 @@ This app passes `exact check` on the web, iOS, macOS and Android. Each host take
 - **Windows and Linux** take the gradients of iOS in an app with the [uniform renderer](platforms/windows.md#before-you-ship).
 - **Other Windows and Linux apps and terminal apps** refuse `background-image`. Use `background-color` instead.
 
-On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). UIKit and AppKit resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
+On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Use fixed colors, `light-dark()` or [tokens with a platform colour](forma.md). On iOS and macOS, both renderers resolve each named stop before mixing the colours. On Android, write stop positions as percentages or omit them. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
@@ -921,7 +965,7 @@ On Android, iOS and macOS, you can write `field-sizing="fixed"` on the search in
 
 On iOS, macOS and Linux, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`.
 
-On Android, use the same range on text inputs and textareas with fixed bounds. Leave out the hint size on growing textareas and vertical inputs because the field measures its content in the editor’s font. Here the hint stays at 16dp when the reader changes the body size.
+On Android, use a whole number from 1 to 127 on a text input or textarea. With `field-sizing="content"`, an empty textarea or vertical input wraps the hint at its own size and keeps room for at least one line of entered text. A unitless `line-height` multiplies the hint’s size. A length such as `"24px"` sets the same line height for both. Here the hint stays at 16dp when the reader changes the body size and uses the line height ratio of `-exact-body`. Type to size the field from the entered text. Clear it to size it from the hint again.
 
 ```contract
 component App:
@@ -929,7 +973,7 @@ component App:
   action change(value: string):
     query = value
   view:
-    textarea value=query input=change height=96 placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+    textarea value=query input=change field-sizing="content" width="12rem" placeholder="Search by title or author" aria-label="Search" font="-exact-body":
       ::placeholder:
         font-size=16
 ```
@@ -1071,7 +1115,7 @@ component Price:
       text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
 ```
 
-`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. In a UIKit or AppKit view, a [token with a platform colour](forma.md) can give the line its own system colour. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
 
@@ -1109,7 +1153,7 @@ component Status:
       text "."
 ```
 
-Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. A symbol taller than the letters does not make the line taller on iOS and macOS. Screen readers say its `aria-label`, and copied text leaves it out.
+Write `width` and `height` in px. The symbol stands on the baseline of its line and wraps with the word behind it. On iOS and macOS, a symbol taller than the letters makes its line taller only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). Screen readers say its `aria-label`, and copied text leaves it out.
 
 On iOS, macOS and Linux, `exact check` refuses any other image there, and a margin or an action on the symbol. Android and Windows refuse every `image` inside a `text`. Put those images beside the `text`.
 
@@ -1170,7 +1214,9 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
+Declare a `font` outside any component. Exact checks every declaration and ships every face of it, also when no style selects the family: a canvas, a module or your own style sheet can ask for it by name. Remove the declaration to leave its files out.
+
+Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
 ```contract
 font "Inter" = "assets/fonts/InterVariable.ttf"
@@ -1194,6 +1240,30 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
+To switch families at run time, return a literal list from each arm of a conditional or a `match`. You can call a function in an arm and pass the result through a component prop. Here the button switches the greeting to the system font.
+
+```contract
+font "Inter" = "assets/fonts/InterVariable.ttf"
+
+enum Language = English | Arabic
+fn greetingFont(lang: Language) -> string = match lang { case English => "Inter, system-ui", case Arabic => "system-ui, sans-serif" }
+
+component App:
+  state lang = Language.English
+  action arabic:
+    lang = Language.Arabic
+  view:
+    column:
+      Greeting(family=greetingFont(lang))
+      button "AR" press=arabic
+
+component Greeting(family: string):
+  view:
+    text "Hello" font-family=family
+```
+
+Exact checks the faces in every arm, including arms the app skips at launch. Windows and the web require a finite choice. Where a host accepts a runtime string, it can name only installed and generic fonts. If a literal arm names a bundled family alongside an open choice, `exact check` points to that arm (`lower-font-runtime-bundled`). Return a literal fallback such as `"system-ui"` in place of the open value.
+
 Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
@@ -1215,7 +1285,9 @@ row align-items="baseline" gap=6:
     text "km" font="-exact-body"
 ```
 
-On every host except Windows, each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text. On Windows, use `progress aria-label="Loading distance"` in the loading branch.
+Each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text.
+
+On Linux with the default renderer, some parts of an app rule out `visibility`, such as an action that calls `copyText`. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

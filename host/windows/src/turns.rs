@@ -175,7 +175,7 @@ pub(crate) fn pointer(extra: u32) -> crate::PointerType {
 }
 
 /// Hit the painted cell, but report the position within it to event handlers.
-fn pointer_positions<C: Sources>(
+pub(super) fn pointer_positions<C: Sources>(
     host: &Host<C>,
     view: Option<&Viewport>,
     x: i32,
@@ -465,6 +465,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.surfaces.skip_ended(host, held.shift);
             }
         }
+        #[cfg(feature = "forms")]
+        Input::Left(key, held, repeat) => {
+            if host.stroke_offered(key, held, repeat)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
         #[cfg(feature = "tray")]
         Input::Typed(key, held, repeat) => {
             let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;
@@ -487,6 +493,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         Input::Physical(..) | Input::Pointing(..) | Input::BlurCanvas => (),
         #[cfg(feature = "dialog-blur")]
         Input::EffectsChanged => (),
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        Input::ClearSelection => (),
         Input::Expose | Input::Tick => (),
         #[cfg(feature = "pull-refresh")]
         Input::Pull(..) => unreachable!("it has become a turn"),
@@ -521,6 +529,15 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 exact_core_plan::backdrops::backdrop(view.plan, dataset)
                     .is_some_and(|b| b.blur > 0.)
             });
+    }
+    #[cfg(all(
+        windows,
+        feature = "directwrite",
+        feature = "pointers",
+        feature = "copy-text"
+    ))]
+    if let Some(labels) = view.as_deref_mut().and_then(|v| v.labels.as_mut()) {
+        due |= labels.select(host, input)?;
     }
     due |= native && resized;
     #[cfg(all(windows, feature = "uniform"))]
@@ -601,12 +618,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             continue;
         }
-        #[cfg(feature = "shell")]
-        if !host.stale() && !due && reports.next().is_some() && host.report_rests()? {
-            continue;
-        }
-        if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
-            continue;
+        if !host.stale() && !due && reports.next().is_some() {
+            #[cfg(feature = "shell")]
+            if host.report_rests()? {
+                continue;
+            }
+            if host.report_cuts()? {
+                continue;
+            }
+            #[cfg(feature = "forms")]
+            if host.report_sizes()? {
+                continue;
+            }
         }
         if !host.stale() && !due {
             debug_assert!(still);
@@ -695,7 +718,7 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 ..
             }) => {
                 commands.clear();
-                labels.begin(Grid::new(host.size(), dest));
+                labels.begin(Grid::new(host.size(), dest), host.palette());
                 #[cfg(feature = "dialog-blur")]
                 {
                     labels.blur = blur;

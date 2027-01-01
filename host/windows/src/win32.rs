@@ -28,6 +28,8 @@ pub(super) mod access;
 pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
+#[cfg(feature = "drops")]
+mod drops;
 mod engine;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
@@ -36,6 +38,8 @@ pub(crate) mod ime;
 mod keys;
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
+#[cfg(feature = "authored-tests")]
+pub use observations::keep_errors;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "sounds")]
@@ -529,7 +533,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         caption: app.program.caption.then(Default::default),
         #[cfg(feature = "post-attention")]
         attention: C::POST_ATTENTION.is_some().then(Default::default),
-        ..Default::default()
+        ..Targets::for_program::<C>(&app.program)
     };
     #[cfg(all(feature = "titlebar", not(feature = "warp")))]
     let cutout = const {
@@ -668,7 +672,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         windows::Win32::UI::Shell::DragAcceptFiles(windows::Win32::Foundation::HWND(hwnd), true);
     }
     // A late answer must not keep the input channel connected after close.
-    let platform_events = cfg!(feature = "system-theme");
+    let platform_events = targets.platform_events();
     #[cfg(feature = "player")]
     let platform_events = platform_events || app.calls.media().is_some();
     #[cfg(feature = "controls")]
@@ -676,6 +680,13 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "drops")]
+    let _drops = targets
+        .tree
+        .drops
+        .is_some()
+        .then(|| drops::register(hwnd, &targets, sender.clone()))
+        .transpose()?;
     #[cfg(feature = "system-theme")]
     let _theme = theme::watch(settings.as_ref(), targets.clone(), sender.clone().unwrap());
     #[cfg(feature = "appearance")]
@@ -728,7 +739,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut panel = None;
     let mut msg = MSG::default();
     let status = loop {
-        match GetMessageW(&mut msg, null_mut(), 0, 0) {
+        #[cfg(feature = "forms")]
+        let next = port.next_message(&mut msg);
+        #[cfg(not(feature = "forms"))]
+        let next = GetMessageW(&mut msg, null_mut(), 0, 0);
+        match next {
             -1 => break Err(error("GetMessageW")),
             0 if msg.wParam == 0 => break Ok(()),
             0 if msg.wParam == 2 => break Err("Windows input queue exceeded 256 messages".into()),
@@ -1011,6 +1026,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "copy-text")]
     let foreground = || in_foreground(hwnd);
+    #[cfg(feature = "drops")]
+    if message == drops::FAILED {
+        drops::report(hwnd, &targets);
+        return 0;
+    }
     #[cfg(feature = "controls")]
     if message == options::FAILED {
         options::report(hwnd, wparam);
@@ -1273,6 +1293,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "surfaces")]
             if message == WM_KILLFOCUS {
                 post(Input::BlurCanvas);
+            }
+            #[cfg(all(feature = "pointers", feature = "copy-text"))]
+            if message != WM_CAPTURECHANGED {
+                post(Input::ClearSelection);
             }
             post(Input::Cancel);
             return DefWindowProcW(hwnd, message, wparam, lparam);

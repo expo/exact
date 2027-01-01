@@ -29,7 +29,7 @@ pub use output::{Extended, LayoutOutput, ScrollPort, FIELD_MARGINS};
 use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
-pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest};
+pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, RunElement, TextRequest};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
@@ -51,7 +51,28 @@ pub struct AtomSource {
 /// A native view factory answers a width in points from the tag and the current props.
 /// The optional baseline is measured from the top of the returned height.
 #[cfg(exact_native_measure)]
-pub type NativeMeasure = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+pub type NativeFit = fn(&str, &str, f32) -> Option<(f32, Option<f32>)>;
+
+/// A session may already be open when the host attaches its destination.
+/// Keep the binding shared with leaves created by that first layout.
+#[cfg(exact_native_measure)]
+pub struct NativeMeasure {
+    pub fit: NativeFit,
+    pub destination: core::cell::RefCell<Option<Box<dyn NativeDestination>>>,
+}
+
+#[cfg(exact_native_measure)]
+pub trait NativeDestination {
+    fn measure(
+        &self,
+        slot: SlotId,
+        tag: &str,
+        props: &str,
+        width: f32,
+    ) -> Option<(f32, Option<f32>)>;
+    fn changed(&self, slot: SlotId) -> bool;
+    fn retire(&self, slot: SlotId);
+}
 
 #[cfg(exact_native_measure)]
 impl crate::Turn<'_> {
@@ -69,6 +90,28 @@ impl crate::Turn<'_> {
                 } else {
                     while !driver.set_text(id, value.unwrap_or("{}"))? {}
                 }
+                s.layout.needs_flush = true;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+))]
+impl crate::Turn<'_> {
+    pub fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            if !s.layout.rows.get(id).is_some_and(|row| {
+                matches!(row.kind, LayoutKind::Field | LayoutKind::TextArea)
+                    && row.style.get().content_sized_field()
+            }) {
+                return Ok(());
+            }
+            if let Some(driver) = s.layout_links.driver.as_mut() {
+                driver.set_hint_size(id, size)?;
                 s.layout.needs_flush = true;
             }
             Ok(())

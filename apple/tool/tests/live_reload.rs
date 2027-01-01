@@ -92,6 +92,11 @@ fn start_mock_dev_server() -> (u16, Arc<Mutex<ServerState>>) {
 /// Check the revision, page and transport after a refused replacement.
 #[cfg(target_os = "macos")]
 fn check_replacement(device: &exact_apple_tool::simulator::Simulator) {
+    check_reload(device, false);
+}
+
+#[cfg(target_os = "macos")]
+fn check_reload(device: &exact_apple_tool::simulator::Simulator, linked: bool) {
     let (port, state) = start_mock_dev_server();
     let dir = tempfile::tempdir().unwrap();
     let harness = dir.path().join("Harness.swift");
@@ -101,7 +106,34 @@ fn check_replacement(device: &exact_apple_tool::simulator::Simulator) {
             r#"import Foundation
 import UIKit
 
-func argument(_ name: String) -> String? {{ name == "--host-socket" ? "driver" : nil }}
+#if LINKED_LIVE
+import CryptoKit
+let approval = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+let status = approval.appendingPathExtension("status")
+func reported(_ applied: String, _ refused: String? = nil) -> Bool {{
+  guard let bytes = try? Data(contentsOf: status),
+    let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+  else {{ return false }}
+  return reply["applied"] as? String == applied && reply["refused"] as? String == refused
+}}
+func exact_session_url(_ session: UnsafeMutableRawPointer, _ output: Int) -> String {{ "/detail?q=1" }}
+func stringBytes(_ fetch: (Int) -> String) -> String {{ fetch(0) }}
+func approve(_ number: Int, mismatch: String = "") {{
+  func hash(_ field: String, _ prefix: String) -> String {{
+    let bytes = Data((prefix + String(number)).utf8)
+    return field == mismatch ? "" : SHA256.hash(data: bytes).map {{ String(format: "%02x", $0) }}.joined()
+  }}
+  let fields = ["origin": "http://127.0.0.1:{port}", "plan": hash("plan", "EXPL-plan-"),
+                "sites": hash("sites", "XST\u{{1}}-sites-"), "ibc": hash("ibc", "IBC0-code-")]
+  try! JSONEncoder().encode(fields).write(to: approval, options: .atomic)
+}}
+#endif
+func argument(_ name: String) -> String? {{
+  #if LINKED_LIVE
+  if name == "--live-revision" {{ return approval.path }}
+  #endif
+  return name == "--host-socket" ? "driver" : nil
+}}
 
 final class PollDelegate: NSObject, URLSessionDelegate {{
   let invalidation = AsyncStream<Void>.makeStream()
@@ -122,6 +154,12 @@ final class SessionView: UIView {{
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
   }}
+  func open(_ path: String, launching: Bool, staging: Bool = false) {{
+    precondition(!launching, "replayed a cold launch during reload")
+    precondition(superview != nil, "viewport measured offscreen")
+    precondition(staging, "replacement presented before retirement")
+    openInteractive(path, staging: staging)
+  }}
   func dispose() {{ disposed = true }}
 }}
 
@@ -140,13 +178,16 @@ class ScreenController: UIViewController {{
     sessions.first?.openInteractive(location)
   }}
 
-  func mountSessions(_ indices: Range<Int>, location: String, frame: (Int) -> CGRect) {{
+  func mountSessions(_ indices: Range<Int>, location: String, launch: Bool = true, frame: (Int) -> CGRect) {{
     for i in indices {{
       let next = SessionView(frame: frame(i))
       next.transport = launchTransports.removeLast()
       next.refusesOpen = refuse
       sessions.append(next)
       view.addSubview(next)
+      #if LINKED_LIVE
+      if launch {{ next.open(location, launching: true) }}
+      #endif
       candidate = next
     }}
   }}
@@ -168,6 +209,14 @@ struct LiveReloadCheck {{
     }}
     var commits: [LiveDevRevision] = []
 
+    #if LINKED_LIVE
+    defer {{
+      try? FileManager.default.removeItem(at: approval)
+      try? FileManager.default.removeItem(at: status)
+    }}
+    precondition(LiveDevReloader.serverBaseURL() == nil)
+    approve(1)
+    #endif
     // 1. Complete revision 1 commits both plan and bytecode.
     let ok1 = await reloader.pollOnce(base: base) {{ rev in
       commits.append(rev)
@@ -191,6 +240,9 @@ struct LiveReloadCheck {{
     precondition(reloader.currentRevision?.plan == Data("EXPL-plan-1".utf8))
     precondition(reloader.currentRevision?.ibc == Data("IBC0-code-1".utf8))
 
+    #if LINKED_LIVE
+    precondition(reported("rev-1", "rev-2"), "missing report of incomplete revision")
+    #endif
     // 3. Switch server to rev-3 (complete pair). Must recover and commit rev-3.
     _ = try! await URLSession.shared.data(from: URL(string: "http://127.0.0.1:{port}/__test/set/rev-3")!)
     let screen = ScreenController()
@@ -212,6 +264,14 @@ struct LiveReloadCheck {{
     check(!screen.reloadLiveDevSessions(), "opened without a viewport")
     check(screen.launchTransports.isEmpty, "left a launch transport on the screen")
     screen.view.frame = old.frame
+    #if LINKED_LIVE
+    for field in ["plan", "sites", "ibc"] {{
+      approve(3, mismatch: field)
+      let loaded = await reloader.pollOnce(base: base) {{ _ in fatalError("accepted wrong " + field) }}
+      precondition(!loaded && reloader.currentRevision?.id == "rev-1")
+    }}
+    approve(3)
+    #endif
     let refused = await reloader.pollOnce(base: base) {{ _ in screen.reloadLiveDevSessions() }}
     check(!refused && screen.sessions.first === old && !old.disposed, "lost previous session")
     check(old.superview === screen.view && old.transport === transport, "lost old transport or view")
@@ -219,11 +279,20 @@ struct LiveReloadCheck {{
     check(screen.candidate?.disposed == true && screen.candidate?.superview == nil, "kept refused view")
     check(screen.launchTransports.isEmpty, "kept unused transport after refusal")
     check(reloader.currentRevision?.id == "rev-1", "lost previous revision")
+    #if LINKED_LIVE
+    check(reported("rev-1", "rev-3"), "did not report the refused open")
+    try! FileManager.default.removeItem(at: status)
+    _ = await reloader.pollOnce(base: base) {{ _ in false }}
+    check(!FileManager.default.fileExists(atPath: status.path), "reported every retry")
+    #endif
     screen.refuse = false
     let ok3 = await reloader.pollOnce(base: base) {{ rev in
       commits.append(rev)
       return screen.reloadLiveDevSessions()
     }}
+    #if LINKED_LIVE
+    check(reported("rev-3"), "did not report recovery on the same revision")
+    #endif
     check(screen.launches == 0, "repeated launch work")
     check(screen.sessions.first?.interactiveLocation == "/detail?q=1", "lost current page")
     check(screen.sessions.first?.transport !== transport, "reused retired transport")
@@ -266,11 +335,13 @@ struct LiveReloadCheck {{
     let live_reload = root().join("apple/development/LiveReload.swift");
     let cache = root().join("target/swift-cache");
     let s = |p: &Path| p.display().to_string();
-    let compile = Command::new("xcrun")
+    let mut compiler = Command::new("xcrun");
+    compiler.args(["--sdk", "iphonesimulator", "swiftc"]);
+    if linked {
+        compiler.args(["-D", "LINKED_LIVE"]);
+    }
+    let compile = compiler
         .args([
-            "--sdk",
-            "iphonesimulator",
-            "swiftc",
             "-parse-as-library",
             "-target",
             "arm64-apple-ios16.0-simulator",
@@ -308,6 +379,13 @@ struct LiveReloadCheck {{
         spawn.status.success() && stdout.contains("LIVE_RELOAD_CHECK_PASS"),
         "simulator run failed:\nstdout: {stdout}\nstderr: {stderr}"
     );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn linked_replacement_checks_each_digest_and_stages_the_first_frame() {
+    let device = exact_apple_tool::simulator::Simulator::named("linked-replacement").unwrap();
+    check_reload(&device, true);
 }
 
 /// Run the Swift probe and the stamped host on the same device. The host must post V0,

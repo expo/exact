@@ -452,7 +452,7 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::register(
-            prefix,
+            selected.view_prefix(),
             selected.archive_plan.copy_image,
             header,
             swift,
@@ -731,7 +731,7 @@ struct MacPress {
                 exact_apple_tool::build::NO_VIEW_TIMELINE
             },
             include_str!("../swift/Timelines.swift"),
-            if selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
+            if selected.swipes && selected.drag_timelines { include_str!("../swift/DragTimelines.swift") } else { r#"
 struct MacDragTargets {
   func reset() {}
   func remove(_: UInt32) {}
@@ -1001,7 +1001,7 @@ struct MacVideoSeek {{
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        crate::links::emit_world_view(selected, swift);
+        crate::links_optional::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }

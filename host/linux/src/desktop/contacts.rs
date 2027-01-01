@@ -8,13 +8,10 @@ use gtk4::{
     EventSequenceState::{Claimed, Denied},
     GestureDrag, ScrolledWindow,
 };
+use native::yields::{gestures, room, PAN, PRESSES};
 
 /// How far the pointer moves before a press becomes a drag, in layout pixels.
 const DRAG: f64 = 4.;
-/// How far a finger moves in a scroller before the scroller takes it.
-const PAN: f64 = 8.;
-/// Names the controllers that make a widget the innermost one for a press.
-const PRESSES: &str = "exact-presses";
 /// Names the controllers that make a widget the innermost one for a move with no button down.
 const MOVES: &str = "exact-moves";
 /// The class of a button that is a field, and keeps its press as other fields do.
@@ -44,7 +41,7 @@ impl Trail {
         tx: &Sender<Action>,
         mut contact: Contact,
     ) {
-        use ContactEdge::{Cancel, Down, Move, Over, Up};
+        use ContactEdge::{Cancel, Down, Early, Move, Over, Up};
         let to = contact.at.client;
         let from = self.last.replace(Some(to));
         let from = from.filter(|_| contact.edge != Down).unwrap_or(to);
@@ -56,6 +53,8 @@ impl Trail {
         let heard = match contact.edge {
             // The engine finds what a press is on, which its later events can keep.
             Down => hears.down || contact.aim.is_some(),
+            // The window tells it.
+            Early => false,
             Move | Over => hears.moves,
             Up => hears.up,
             Cancel => hears.cancel || hears.up,
@@ -284,6 +283,17 @@ impl Listener {
         self.end(ContactEdge::Up);
     }
 
+    /// Whether the mouse, which has no sequence, or this finger holds the press.
+    fn held_by(&self, sequence: Option<&gdk::EventSequence>) -> bool {
+        self.held.borrow().as_ref().is_some_and(|hold| {
+            sequence
+                == match &hold.holder {
+                    Holder::Button(_) => None,
+                    Holder::Touch(finger) => Some(finger),
+                }
+        })
+    }
+
     fn end(&self, edge: ContactEdge) {
         let held = self.held.take();
         if let Some(hold) = held {
@@ -298,12 +308,6 @@ fn inside<'a>(widget: &'a Widget, hit: &Widget) -> impl Iterator<Item = Widget> 
     around.take_while(move |w| w != widget)
 }
 
-fn gestures(widget: &Widget) -> Vec<gtk4::Gesture> {
-    let all = widget.observe_controllers();
-    let all = all.iter::<glib::Object>().flatten();
-    all.filter_map(|c| c.downcast().ok()).collect()
-}
-
 /// Whether a widget has the controller of this name, or a page of its own that hears the pointer.
 fn hears(widget: &Widget, name: &str) -> bool {
     let controllers = widget.observe_controllers();
@@ -312,17 +316,6 @@ fn hears(widget: &Widget, name: &str) -> bool {
         controller.and_then(|c| c.name()).as_deref() == Some(name)
     });
     named || widget.type_().name().starts_with("WebKit")
-}
-
-fn room(scroller: &ScrolledWindow) -> [bool; 2] {
-    let [across, down] = scroller.policy().into();
-    [
-        (across, scroller.hadjustment()),
-        (down, scroller.vadjustment()),
-    ]
-    .map(|(policy, axis)| {
-        policy != gtk4::PolicyType::Never && axis.upper() - axis.lower() > axis.page_size()
-    })
 }
 
 /// Whether a scroller around the press can take its finger.
@@ -394,6 +387,10 @@ pub(super) fn attach(
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let to = listener.clone();
     gesture.connect_drag_begin(move |gesture, _, _| {
+        // It begins again once a second finger is gone.
+        if to.held.borrow().is_some() {
+            return;
+        }
         let (widget, event) = (gesture.widget(), gesture.current_event());
         if !widget
             .zip(event)
@@ -406,9 +403,17 @@ pub(super) fn attach(
     let to = listener.clone();
     let unmap = widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
     let to = listener.clone();
-    gesture.connect_cancel(move |_, _| to.end(ContactEdge::Cancel));
+    gesture.connect_cancel(move |_, sequence| {
+        if to.held_by(sequence) {
+            to.end(ContactEdge::Cancel);
+        }
+    });
     let to = listener.clone();
-    gesture.connect_drag_end(move |gesture, _, _| {
+    gesture.connect_end(move |gesture, sequence| {
+        // A second finger ends the gesture too, and the first goes on.
+        if !to.held_by(sequence) {
+            return;
+        }
         // Text that claims the press ends the other gestures on it, and from GTK 4.22 also those
         // around it. As in a browser, the element hears the rest of that press.
         let selects = gesture.widget().is_some_and(|widget| {
@@ -432,6 +437,7 @@ pub(super) fn attach(
             match event.event_type() {
                 MotionNotify | TouchUpdate => listener.follow(&widget, &gesture, event),
                 ButtonRelease | TouchEnd => listener.release(&widget, &gesture, event),
+                TouchCancel if !listener.held_by(Some(&event.event_sequence())) => {}
                 TouchCancel | GrabBroken => listener.end(ContactEdge::Cancel),
                 _ => {}
             }
@@ -474,6 +480,86 @@ fn hover(widget: &Widget, listener: Rc<Listener>, queue: Rc<native::crossing::Qu
         glib::Propagation::Proceed
     });
     widget.add_controller(events);
+}
+
+const SHOWS: &str = "exact-shows";
+
+/// Let a widget of a dialog name the element, which `content` places.
+pub(super) fn show(widget: &Widget, target: Target, content: &Widget) {
+    // SAFETY: `SHOWS` holds this pair written and read only on this GTK thread.
+    unsafe { widget.set_data(SHOWS, (target, content.downgrade())) }
+}
+
+/// The element at or around a widget, and the widget that places it.
+fn shown(hit: &Widget) -> Option<(Target, Widget)> {
+    std::iter::successors(Some(hit.clone()), WidgetExt::parent).find_map(|widget| {
+        // SAFETY: As in `show`. The value is copied before GTK can drop it.
+        let dialog = unsafe {
+            let shows = widget.data::<(Target, glib::WeakRef<Widget>)>(SHOWS);
+            shows.map(|shows| shows.as_ref().clone())
+        };
+        match dialog {
+            Some((target, content)) => Some((target, content.upgrade()?)),
+            None => Some((native::target(&widget)?, widget)),
+        }
+    })
+}
+
+/// Tell the engine of each press in the window of `widget` before a gesture of any element hears
+/// it. The engine finds the listeners, because GTK sends a disabled widget nothing and holds a
+/// fixed box outside the element that it is written in.
+pub(super) fn hear_early(
+    widget: &Widget,
+    queue: &Rc<native::crossing::Queue>,
+    tx: &Sender<Action>,
+) {
+    if queue.early.get() {
+        return;
+    }
+    let (queue, tx) = (queue.clone(), tx.clone());
+    let attach = move |widget: &Widget| {
+        let Some(root) = widget.root().filter(|_| !queue.early.replace(true)) else {
+            return;
+        };
+        let events = gtk4::EventControllerLegacy::new();
+        events.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let tx = tx.clone();
+        events.connect_event(move |events, event| {
+            if let Some((target, contact)) = events.widget().and_then(|root| early(&root, event)) {
+                let _ = tx.send(Action::Contact(target, Box::new(contact)));
+            }
+            glib::Propagation::Proceed
+        });
+        root.add_controller(events);
+    };
+    if widget.is_mapped() {
+        attach(widget);
+    } else {
+        widget.connect_map(attach);
+    }
+}
+
+fn early(root: &Widget, event: &gdk::Event) -> Option<(Target, Contact)> {
+    let begins = match event.downcast_ref::<gdk::ButtonEvent>() {
+        Some(button) => {
+            event.event_type() == gdk::EventType::ButtonPress
+                && button.button() == gdk::BUTTON_PRIMARY
+        }
+        None => {
+            event.event_type() == gdk::EventType::TouchBegin
+                && event
+                    .downcast_ref::<gdk::TouchEvent>()
+                    .is_some_and(|touch| touch.is_emulating_pointer())
+        }
+    };
+    if !begins {
+        return None;
+    }
+    let hit = gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?;
+    let (target, widget) = shown(&hit)?;
+    let contact = forms::contact(&widget, event)?;
+    let edge = ContactEdge::Early;
+    Some((target, Contact { edge, ..contact }))
 }
 
 #[cfg(test)]

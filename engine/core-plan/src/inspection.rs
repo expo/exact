@@ -45,7 +45,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             exact_core_dynamic,
             exact_mac_file_drops
         )),
-        _ => false,
+        AdmissionHost::Portable => links.windows_forms(),
+        #[cfg(any(not(exact_core_product), exact_android_placement))]
+        AdmissionHost::AndroidHybrid => false,
     };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
@@ -117,7 +119,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         support(&mut a, false);
         return Ok(a);
     }
-    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, record);
+    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, &mut site, record);
     let rule_key = |kind: BindingKind, id: u16| (u128::from(kind as u8) << 16) | u128::from(id);
     let mut rules = KeyTable::<(String, Option<Lower>, usize, [u16; 4])>::new();
     use selected::{BindingPage, CheckedBinding};
@@ -1143,7 +1145,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             values.iter().all(|v| (unit.parse)(p, &b, v).is_some())
                         })
                     }),
-                    AdmissionHost::Gtk => b.direct_text(p).is_some(),
+                    AdmissionHost::Gtk | AdmissionHost::Portable => b.direct_text(p).is_some(),
                     _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
                         .is_some_and(|check| check(p, &n, &b)),
@@ -1240,8 +1242,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && !(host == AppKit
                     && links.native.is_some_and(|n| n.selection_groups)
                     && crate::style_selection::selects_rows(p, &n))
-                // Both Linux presenters select a passive label directly, including its runs.
-                && !(host == AdmissionHost::Gtk
+                // Desktop presenters select a passive label directly, including its runs.
+                && !((host == AdmissionHost::Gtk || links.windows_forms())
                     && selection_binding(p, &b)
                     && n.node_type == NodeType::Text as u8
                     && !runs::in_text(&opt_outs.mounts, &n)

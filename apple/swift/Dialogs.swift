@@ -75,7 +75,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private(set) var controllerIDs: [ObjectIdentifier: UInt32] = [:]
   private var dismissEpochs: [ObjectIdentifier: DismissEntry] = [:]
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: Presentation)] = [:]
-  private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
+  private var pendingPostedCloses: [UInt64: [Presentation]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
   var hasPendingShow: Bool { !pendingShows.isEmpty }
   private var drainingPendingShows = false
@@ -107,6 +107,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
+    cancelSheetLayout(host, old)
     let key = ObjectIdentifier(old)
     controllerIDs.removeValue(forKey: key)
     if !(old.isBeingDismissed && dismissEpochs[key]?.controller() === old) {
@@ -116,6 +117,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    cancelSheetLayout(host, controllers[id])
     endPanel(id)
     let opener = actionSheetOpeners.removeValue(forKey: id)
     if !retiring { restoreBarFocus(opener, item.seq) }
@@ -334,9 +336,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
     var modalPanel = false
     var opener: SheetOpener?
+    enum FirstLayout { case idle, opening, waiting }
+    var firstLayout = FirstLayout.idle
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
     private var pending = false
+
+    var needsFirstLayout: Bool {
+      firstLayout != .idle && isBeingPresented && !isBeingDismissed
+    }
 
     // Coalesce callbacks from the same layout. A scene application may start the next one.
     func scheduleReport() {
@@ -353,6 +361,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       super.viewDidLayoutSubviews()
       if let content = viewIfLoaded as? SceneContent, let host = content.host {
         paintFitSheet(host, UInt32(content.tag))
+      }
+      if needsFirstLayout {
+        pending = false
+        report?(self, false)
+        if lastLayout == nil { scheduleReport() }
+        return
       }
       guard let lastLayout, !isBeingPresented, presentedViewController == nil,
         lastLayout != (view.bounds.size, view.safeAreaInsets)
@@ -871,6 +885,17 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil && existing?.presentingViewController == nil
+    // Finish reporting the old mode even if UIKit can present the new one immediately.
+    if panel {
+      func sameMount(_ shown: NativeTarget) -> Bool {
+        shown.target.node == id && shown.target.generation == presentedTarget.target.generation
+      }
+      if pendingPostedCloses.values.contains(where: { batch in
+        batch.contains { $0.popover == asSheet && sameMount($0.shown) }
+      }) || (!asSheet && deferredRetirements.contains { sameMount($0.1) }) {
+        return queueShow()
+      }
+    }
     let blockedByQueue = !fromQueue && !pendingShowOrder.isEmpty && pendingShowOrder.first != id
     guard !blockedByQueue, ready else {
       queueShow()
@@ -932,8 +957,17 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       announceBanner(host, id)
     } else if let controller = controller as? ContentController {
       withAnimationsEnabled(animate) {
+        if controller.report != nil, controller.lastLayout == nil,
+          controller.modalPresentationStyle == .pageSheet
+        {
+          controller.firstLayout = .opening
+        }
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
-          guard let self, let controller, self.controllers[id] === controller,
+          guard let self, let controller else { return }
+          defer {
+            if let host = self.host { finishSheetLayout(host, controller) }
+          }
+          guard self.controllers[id] === controller,
             controller.presentingViewController != nil, !controller.isBeingDismissed
           else { return }
           controller.watchOutside(self.row(id)?.closedby == 2)
@@ -964,8 +998,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       dialogMenuChanged(self)
       reportStack()
+      if panel { reportPopover(self, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
+      cancelSheetLayout(host, controller)
       stopFollowingAnchor(controller)
       queueShow()
     }
@@ -1111,6 +1147,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
     let target = presented.removeValue(forKey: id)
+    cancelSheetLayout(host, controller)
     let opener = actionSheetOpeners.removeValue(forKey: id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil) {
       [weak self] _ in
@@ -1124,15 +1161,18 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
   }
 
-  private func reopened(_ target: NativeTarget) -> Bool {
-    presented[target.target.node]?.shown.target.generation == target.target.generation
+  /// The same mount can switch between a modal and a popover in one action.
+  private func reopened(_ item: Presentation) -> Bool {
+    guard let current = presented[item.shown.target.node] else { return false }
+    return current.shown.target.generation == item.shown.target.generation
+      && current.popover == item.popover
   }
   private func postClosedTargets(
     _ targets: [Presentation], timing: AlertClose, barrierSeq: UInt64 = 0
   ) {
     guard let host else { return }
     if timing == .afterPostedTurn {
-      let dialogs = targets.compactMap { $0.popover ? nil : $0.shown }
+      let dialogs = targets.filter { !reopened($0) }
       guard !dialogs.isEmpty else { return }
       pendingPostedCloses[barrierSeq] = dialogs
       // The posted turn frees queue room before Close delivers the dismissed dialog's target.
@@ -1141,20 +1181,29 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         defer {
           self.pendingPostedCloses[barrierSeq] = nil
           self.flushRetirements()
+          if self.hasPendingShow { self.retryPendingShows() }
         }
         guard let host = self.host else { return }
         for held in self.pendingPostedCloses[barrierSeq] ?? [] {
-          guard let target = dialogTarget(held, in: host) else { continue }
-          host.nativeInput(target, .close)
+          if !held.popover, let target = dialogTarget(held.shown, in: host) {
+            host.nativeInput(target, .close)
+          }
+          reportPopover(self, held.shown, open: false)
         }
       }
     } else {
       let barrier = closeBarrierSeq()
-      for (seq, target, popover) in targets where !popover && !reopened(target) {
+      for item in targets where !reopened(item) {
+        let (seq, target, popover) = item
+        if popover {
+          reportPopover(self, target, open: false)
+          continue
+        }
         if barrier > seq {
           deferredRetirements.append((seq, target))
         } else if let current = dialogTarget(target, in: host) {
           host.nativeInput(current, .close)
+          reportPopover(self, current, open: false)
         }
       }
     }
@@ -1207,7 +1256,12 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     DispatchQueue.main.async { [weak self] in self?.completeRequest(next) }
   }
   private func retire(_ item: Presentation?) {
-    guard let (seq, target, popover) = item, !popover else { return }
+    guard let item else { return }
+    let (seq, target, popover) = item
+    if popover {
+      if !reopened(item) { reportPopover(self, target, open: false) }
+      return
+    }
     let barrier = closeBarrierSeq()
     guard pending != nil || (barrier > 0 && seq <= barrier) else { return postRetirement(target) }
     host?.worked("dialog-retirement-deferred", target.target.node)
@@ -1225,14 +1279,15 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     #endif
     guard let target = dialogTarget(captured, in: host) else { return }
     host.nativeInput(target, .close, reportError: false)
+    reportPopover(self, target, open: false)
   }
   private func flushRetirements(above minSeq: UInt64 = 0) {
     guard pending == nil, !deferredRetirements.isEmpty else { return }
     let floor = max(minSeq, closeBarrierSeq())
     let ready = floor == 0 ? deferredRetirements : deferredRetirements.filter { $0.0 > floor }
     deferredRetirements.removeAll { floor == 0 || $0.0 > floor }
-    for (_, target) in ready.sorted(by: { $0.0 > $1.0 })
-    where !reopened(target) {
+    for (seq, target) in ready.sorted(by: { $0.0 > $1.0 })
+    where !reopened((seq, target, false)) {
       postRetirement(target)
     }
   }
@@ -1263,7 +1318,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let cascaded = pendingCascaded == completed
     let pendingSeq = presented[id]?.seq ?? 0
     (pending, pendingCascaded) = (nil, nil)
-    defer { flushRetirements() }
+    defer {
+      flushRetirements()
+      if hasPendingShow { retryPendingShows() }
+    }
     guard host != nil else { return }
     if cascaded
       || controllers[id].map({ $0.presentingViewController == nil && !$0.isBeingDismissed }) == true
@@ -1354,8 +1412,12 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 @MainActor @inline(__always) private func paintDialogBackdrop(
   _: some UIViewController, _: ExactSceneDialog, _: SessionView
 ) {}
+@MainActor private func reportPopover(_: some AnyObject, _: NativeTarget, open _: Bool) {}
 @MainActor private func dialogMenuChanged(_: some AnyObject) {}
 @MainActor private func announceBanner(_: some UIView, _: UInt32) {}
+
+@MainActor private func finishSheetLayout(_: some UIView, _: DialogHost.ContentController) {}
+@MainActor private func cancelSheetLayout(_: (some UIView)?, _: UIViewController?) {}
 
 @MainActor private func bindDialogOwner(
   _: some UIView, _: DialogHost.ContentController, _: UInt32

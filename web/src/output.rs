@@ -246,10 +246,24 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
+macro_rules! presents_modal {
+    () => {
+        ":has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen]))"
+    };
+}
+
+// Several sheets can be visible, but only the one just below the active modal regains input.
+pub(crate) const MODAL_PRESENTER: &str =
+    concat!(r#"[data-route-pane=""][inert]"#, presents_modal!());
+
 /// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
 /// modal in another tab is itself inert and must reveal nothing.
 pub(crate) fn covered_under_modals(plan: &Plan) -> Cow<'static, str> {
-    const COVERED: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+    const COVERED: &str = concat!(
+        r#"[data-route-pane=""][inert]:not("#,
+        presents_modal!(),
+        ")"
+    );
     if crate::routes::split::stacked_sheets(plan) {
         format!("{COVERED}:not(:has(+dialog[data-route-sheet]:modal))").into()
     } else {
@@ -360,6 +374,30 @@ pub(crate) fn image_preloads(page: &Page) -> String {
     page.hero_preloads.iter().map(|href| link(href)).collect()
 }
 
+fn size_sheet(sizes: &str) -> String {
+    // Preserve comparison operators in the media prelude. Only raw-text
+    // terminators need escaping in the generated size sheet.
+    if sizes.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<style>{}</style>",
+            crate::sanitize::escape_inline_style(sizes)
+        )
+    }
+}
+
+/// Page metadata follows the document sheet and any size sheet, before the app's head.
+pub(crate) fn before_metadata<'a>(head: &'a str, sizes: &str) -> Option<(&'a str, &'a str)> {
+    let end = format!("{DOCUMENT_BASE_CSS}</style>");
+    let mut at = head.find(&end)? + end.len();
+    let sheet = size_sheet(sizes);
+    if head[at..].starts_with(&sheet) {
+        at += sheet.len();
+    }
+    Some(head.split_at(at))
+}
+
 pub(crate) fn open_document(
     title: &str,
     (lang, rtl): (&str, bool),
@@ -383,16 +421,7 @@ pub(crate) fn open_document(
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;
     let preloads = image_preloads(page);
-    // Preserve comparison operators in the media prelude. Only raw-text
-    // terminators need escaping in the generated size sheet.
-    let sizes = if sizes.is_empty() || !page.media_styles {
-        String::new()
-    } else {
-        format!(
-            "<style>{}</style>",
-            crate::sanitize::escape_inline_style(sizes)
-        )
-    };
+    let sizes = size_sheet(pick(page.media_styles, sizes));
     let app_head = &page.app_head;
     let root = pick(
         !app_head.is_empty() && !markup.contains(r#" id="exact-root""#),
@@ -443,7 +472,7 @@ pub(crate) fn publish_with_measure(
     files: BTreeMap<String, Vec<u8>>,
     measure: Measure,
 ) -> Result<Outcome, Box<Diagnostic>> {
-    publish_recorded(out, files, None, &mut Default::default(), measure)
+    publish_recorded(out, files, None, &mut Default::default(), measure, None)
 }
 
 /// The name a case-insensitive filesystem that ignores canonical Unicode equivalence
@@ -637,6 +666,7 @@ pub(crate) fn publish_recorded(
     receipt: Option<crate::build_record::Receipt>,
     assets: &mut crate::assets::Cache,
     measure: Measure,
+    server: Option<Box<crate::request::Archive>>,
 ) -> Result<Outcome, Box<Diagnostic>> {
     let mut assets: BTreeMap<_, _> = assets
         .values_mut()
@@ -770,6 +800,9 @@ pub(crate) fn publish_recorded(
     let replaced = check_replaceable().map_err(unrelated)?;
     let digests = artifacts.iter().map(|a| a.revision.clone());
     let digests = names.iter().cloned().zip(digests).collect();
+    let private = server
+        .map(|server| server.stage(parent, &digests))
+        .transpose()?;
     let mut receipt = receipt
         .map(|r| r.stage(out, stage.path(), digests))
         .transpose()?;
@@ -805,6 +838,9 @@ pub(crate) fn publish_recorded(
         json!({"files":measured}),
         format!("Built {} files", names.len()),
     );
+    if let Some(private) = private {
+        private.publish(&mut outcome);
+    }
     outcome.artifacts = artifacts;
     #[cfg(test)]
     {

@@ -24,6 +24,7 @@ enum SceneNativeEvent: UInt32 {
   case activate = 1
   case close = 2
   case requestclose = 3
+  case toggle = 4
 }
 struct ExactSceneHeader {
   var session: UInt64 = 1
@@ -141,9 +142,14 @@ final class SessionView: UIView {
   var acknowledgement: Bool?
   var fill: (() -> Void)?
   func flushReports(finishedOnly: Bool) { fill?() }
+  var sample: (CGSize, UIEdgeInsets)?
+  var sampleResult: Int32 = 0
+  var takes = 0
   var refusals: [String] = []
   var events: [(UInt32, SceneNativeEvent)] = []
   var closes: [ExactSceneTarget] = []
+  var applyingRevision = false
+  var toggles: [String] = []
   var allowRetired = false
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
@@ -152,6 +158,10 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .toggle {
+      toggles.append(value)
+      if applyingRevision && reportError { refusals.append("busy") }
+    }
     if kind == .close { closes.append(input.target) }
     events.append((input.target.node, kind))
     return true
@@ -173,6 +183,31 @@ extension DialogHost {
 final class TransitioningOwner: UIViewController {
   var fakeMoving = false
   override var isBeingPresented: Bool { fakeMoving }
+}
+
+struct ExactContentOwnerId {
+  let node: UInt32
+  let generation: UInt32
+}
+func exact_session_update_owner(
+  _: UnsafeMutableRawPointer, _: ExactContentOwnerId, _: UnsafeRawPointer?
+) -> Int32 { 0 }
+func usesOwnerKeyboard(_: SessionView) -> Bool { false }
+func watchOwnerEdge(_: UIView, changed: @escaping @MainActor () -> Void) {}
+
+extension SessionView {
+  func sessionError() -> String { "sample refused" }
+  func submitControllerSample(
+    _: UIViewController, _ content: UIView, _: UInt32, _: UInt32, _: UnsafeMutableRawPointer,
+    safe: UIEdgeInsets, cover: Bool
+  ) -> Int32? {
+    guard !content.bounds.isEmpty else { return nil }
+    sample = (content.bounds.size, safe)
+    return sampleResult
+  }
+  func take(resizingDialog: Bool = false) {
+    if !deferForSheetLayout(self) { takes += 1 }
+  }
 }
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
@@ -240,6 +275,113 @@ struct DialogsMain {
     check(host.refusals.isEmpty, "sheet configuration refused")
   }
 
+  static func checkOpeningSheetLayout() {
+    final class OpeningSheet: DialogHost.ContentController {
+      var opening = true
+      var dismissing = false
+      weak var presenter: UIViewController?
+      override var isBeingPresented: Bool { opening }
+      override var isBeingDismissed: Bool { dismissing }
+      override var presentingViewController: UIViewController? { presenter }
+    }
+    final class Presenter: UIViewController {
+      var duringPresentation: (() -> Void)?
+      var finish: (() -> Void)?
+      override func present(
+        _ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil
+      ) {
+        (controller as! OpeningSheet).presenter = self
+        duringPresentation?()
+        view.addSubview(controller.view)
+        finish = completion
+      }
+    }
+    enum Layout: CaseIterable {
+      case unchanged, refused, late, absent, synchronous, dismissed, panel, replaced, detached,
+        closed
+    }
+    for layout in Layout.allCases {
+      let host = makeSheet()
+      let owner = Presenter()
+      let window = UIWindow(frame: UIScreen.main.bounds)
+      owner.view = host
+      window.rootViewController = owner
+      window.isHidden = false
+      defer { window.isHidden = true }
+      let sheet = OpeningSheet()
+      sheet.modalPresentationStyle = .pageSheet
+      sheet.view = UIView()
+      sheet.additionalSafeAreaInsets.bottom = 17
+      host.dialogues.controllers[1] = sheet
+      bindDialogOwner(host, sheet, 1)
+      if layout == .synchronous {
+        owner.duringPresentation = {
+          check(deferForSheetLayout(host), "a reply bypassed layout inside present")
+        }
+      }
+      host.dialogues.show(1, animated: false)
+      if layout != .synchronous {
+        check(deferForSheetLayout(host), "the reply did not wait for a page sheet")
+      }
+      let size = CGSize(width: 653, height: 284)
+      sheet.view.bounds.size = .zero
+      sheet.viewDidLayoutSubviews()
+      check(host.takes == 0 && sheet.lastLayout == nil, "empty bounds released a reply")
+      switch layout {
+      case .absent: break
+      case .dismissed: sheet.dismissing = true
+      case .panel: host.snapshot?.dialogs[1]?.kind = 3
+      case .replaced, .detached, .closed:
+        sheet.opening = layout != .detached
+        sheet.presenter = nil
+        if layout == .replaced {
+          host.snapshot?.nodes[1]?.generation += 1
+          host.dialogues.refresh(replaced: [1])
+        } else if layout == .detached {
+          host.dialogues.reconcilePresented()
+        } else {
+          host.dialogues.close(1)
+        }
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        wait { drained }
+        check(host.takes == 1, "losing a sheet stranded the reply: \(layout)")
+      case .unchanged, .refused, .late, .synchronous:
+        host.sampleResult = layout == .refused ? -1 : 0
+        sheet.view.bounds.size = size
+        if layout == .late {
+          sheet.opening = false
+          wait { host.sample != nil }
+        } else {
+          if layout != .synchronous { sheet.viewSafeAreaInsetsDidChange() }
+          sheet.viewDidLayoutSubviews()
+        }
+        check(
+          host.sample?.0 == size,
+          "the first sheet layout left the window width for the next revision")
+        check(host.sample?.1 == sheet.view.safeAreaInsets, "the sheet lost its safe area")
+        if layout == .refused {
+          check(
+            host.refusals == ["sample refused"] && host.takes == 0,
+            "a refused sample released a reply")
+        } else {
+          check(host.takes == 1, "an unchanged sample stranded the reply: \(layout)")
+        }
+        if layout == .synchronous {
+          let before = sheet.view.safeAreaInsets.bottom
+          sheet.additionalSafeAreaInsets.bottom += 10
+          sheet.viewSafeAreaInsetsDidChange()
+          wait { host.sample?.1.bottom != before }
+          check(host.sample?.1.bottom == before + 10, "a later inset was lost during presentation")
+        }
+      }
+      sheet.opening = false
+      owner.finish?()
+      check(
+        host.takes == (layout == .refused ? 0 : 1), "wrong reply count at completion: \(layout)")
+    }
+  }
+
   /// A sheet can be larger than its dialog. The dialog's surface continues through it.
   static func checkSheetGround() {
     let host = makeSheet()
@@ -290,14 +432,18 @@ struct DialogsMain {
     }
   }
 
-  static func checkBannerFocus() {
-    let host = makeSheet()
-    let scene = host.snapshot!
+  static func addBanner(_ scene: Snapshot) {
     scene.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
     scene.nodes[2] = scene.nodes[1]
     scene.nodes[2]?.node = 2
     scene.paint[2] = ExactScenePaint(background_light: 255)
     scene.all.append(2)
+  }
+
+  static func checkBannerFocus() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    addBanner(scene)
     let window = UIWindow(frame: UIScreen.main.bounds)
     let owner = UIViewController()
     owner.view = host
@@ -311,12 +457,77 @@ struct DialogsMain {
     check(host.dialogues.exposesLiveText(2), "a visible banner could not announce its text")
     host.dialogues.close(2)
     check(host.trace.isEmpty, "closing a banner moved VoiceOver")
+    check(host.toggles == ["closed,open", "open,closed"], "missing banner transitions")
+    host.dialogues.show(2, animated: false)
+    host.dialogues.close(2, timing: .afterPostedTurn)
+    let deferred = host.toggles.count == 3
+    host.dialogues.show(2, animated: false)
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    let reopened = host.toggles == ["closed,open", "open,closed", "closed,open", "closed,open"]
+    scene.inertNodes.insert(2)
+    host.dialogues.close(2)
+    scene.inertNodes.remove(2)
+    let skippedInert = host.toggles.last == "closed,open"
+    host.dialogues.show(2, animated: false)
+    host.applyingRevision = true
+    let panel = scene.dialogs.removeValue(forKey: 2)
+    host.dialogues.refresh(replaced: [])
+    host.applyingRevision = false
+    check(
+      deferred && reopened && skippedInert && host.toggles.count == 5 && host.refusals.isEmpty,
+      "deferred \(deferred), reopened \(reopened), inert \(skippedInert), events \(host.toggles), refusals \(host.refusals)"
+    )
+    scene.dialogs[2] = panel
+    host.dialogues.refresh(replaced: [])
     host.dialogues.returnFocus(nil)
     check(host.trace == [["close"]], "missed the request to return focus")
     host.dialogues.show(2, animated: false)
     host.dialogues.show(1, animated: false)
     check(host.dialogues.coversAccessibility(of: owner), "the sheet did not cover the page")
     check(!host.dialogues.exposesLiveText(2), "a covered banner could announce its text")
+  }
+
+  static func checkModalToPopover(behindBanner: Bool) {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let owner = UIViewController()
+    owner.view = host
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let dialogs = host.dialogues
+    dialogs.show(1, animated: false)
+    check(host.toggles.isEmpty, "ordinary sheet reported a toggle")
+    // A fresh presenter can show the popover before the posted close runs.
+    let next = UIViewController()
+    owner.view = nil
+    next.view = host
+    window.rootViewController = next
+    if behindBanner {
+      addBanner(scene)
+      dialogs.refresh(replaced: [])
+      dialogs.show(2, animated: false)
+      check(dialogs.stands(2), "banner did not open")
+      dialogs.close(2, timing: .afterPostedTurn)
+    }
+    // The sheet's row returns to its declared popover kind when the modal ends.
+    scene.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 1, closedby: 0)
+    scene.paint[1] = ExactScenePaint(background_light: 255)
+    UIView.performWithoutAnimation {
+      dialogs.close(1, timing: behindBanner ? .immediate : .afterPostedTurn)
+    }
+    dialogs.refresh(replaced: [1], animated: false)
+    dialogs.show(1, animated: false)
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    check(dialogs.stands(1), "popover did not reopen")
+    check(host.closes.count == 1, "opening a popover lost the modal close")
+    let banner = behindBanner ? ["closed,open", "open,closed"] : []
+    check(host.toggles == banner + ["open,closed", "closed,open"], "switch order: \(host.toggles)")
   }
 
   static func checkCloseTargets() {
@@ -513,11 +724,14 @@ struct DialogsMain {
 
   static func main() {
     checkSheet()
+    checkOpeningSheetLayout()
     checkSheetGround()
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)
     checkAbandonedUpdate()
     checkBannerFocus()
+    checkModalToPopover(behindBanner: false)
+    checkModalToPopover(behindBanner: true)
     checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)

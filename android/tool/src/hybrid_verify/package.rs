@@ -23,6 +23,9 @@ pub fn package_hybrid_to(
     plan: Option<&Plan>,
     assets: Option<&Path>,
 ) -> Result<HybridSizes> {
+    if stage.is_some() {
+        crate::check_plain_app(app)?;
+    }
     package(stage, app, output, plan, assets, false)
 }
 
@@ -483,7 +486,7 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
             | crate::activity::LOCALES
             | HYBRID_ADMISSION
             | HYBRID_LAUNCH_EXLS => {}
-            name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
+            name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) || assets::is_drawing(name) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }
     }

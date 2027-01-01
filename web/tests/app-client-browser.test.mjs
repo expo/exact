@@ -4,107 +4,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { webPublisher } from './support/browser.mjs';
+import { build, CONTRACT, published, source } from './support/app-client.mjs';
 import { withPublicationHost } from './route-loading/publication-host.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'exact-client-'));
 let browser, server, site;
 const sockets = [];
-
-const CONTRACT = `routes nav:
-  home "/" Home
-  detail "/detail/:id" Detail
-
-component App:
-  state ratio = 0
-  state asked = 0
-  resource items = list() as shape string else empty()
-  resource other = plain(asked) as shape string else empty()
-  mutation saved as shape string refreshes items
-  mutation held as shape string
-  action follow(url: string):
-    nav = go(nav, url)
-  action save(text: string):
-    send saved = add(text)
-  action wait:
-    send held = hold()
-  action leave:
-    nav = reset(nav, path("home"))
-    send saved = add("after")
-  action ask:
-    asked = asked + 1
-  action refuse:
-    nav = reset(nav, path("home"))
-    send saved = add("refused")
-    ratio = 1 / 0
-  view:
-    main navigationKey=\`\${top(nav).id}\` navigate=follow:
-      text items testId="items"
-      text other testId="other"
-      text (match saved { case some(s) => s, case none => "" }) testId="saved"
-      match failure(held):
-        some(f):
-          text f.message testId="held"
-        none:
-          text "waiting"
-      button "Save" press=save("milk")
-      button "Wait" press=wait
-      button "Later" press=save("later")
-      button "Every" press=save("every")
-      button "Connect" press=save("connect")
-      button "Elsewhere" press=save("elsewhere")
-      button "Leave" press=leave
-      button "Refuse" press=refuse
-      button "Ask" press=ask
-      outlet
-
-component Home:
-  view:
-    link "Open" href=path("detail", "7")
-
-component Detail:
-  props:
-    id: string
-  view:
-    text id testId="detail"
-`;
-
-const source = port => `export const grants = "net.websocket ws://127.0.0.1:${port}"
-type Row = { readonly text: string }
-const store: Row[] = []
-let socket: WebSocket | undefined
-let retry: ReturnType<typeof setTimeout> | undefined
-let drops = 0
-
-function connect(url: string) {
-  socket = new WebSocket(url, "v1")
-  socket.onopen = () => socket?.send("hello " + drops)
-  socket.onmessage = ({ data }) => { store.push({ text: String(data) }) }
-  socket.addEventListener("error", (event) => { store.push({ text: (event as unknown as { message: string }).message }) })
-  socket.onclose = ({ code }) => {
-    store.push({ text: "closed " + code })
-    if (drops++ < 5) retry = setTimeout(() => connect(url), 20)
-  }
-}
-
-export function add(text: string): string {
-  if (text === "later") retry = setTimeout((word: string) => { throw new Error(word) }, 300, "a retired timer ran")
-  else if (text === "every") setInterval(() => { store.push({ text: "tick" }) }, 20)
-  else if (text === "connect") connect("ws://127.0.0.1:${port}/feed")
-  else if (text === "elsewhere") { drops = 9; connect("ws://localhost:${port}/feed") }
-  else store.push({ text })
-  return text
-}
-export function list(): string { return store.map((row) => row.text).join(",") }
-export function hold(): Promise<string> { return new Promise(() => {}) }
-
-let calls = 0
-export function plain(asked: number): string {
-  calls++
-  try { setTimeout(() => {}, 0); return "a timer" } catch (error) { return asked + " " + calls + " " + (error as Error).name }
-}
-`;
 
 function app(name, manifest = {}, files = {}) {
   const dir = join(root, name);
@@ -121,17 +27,6 @@ function app(name, manifest = {}, files = {}) {
   };
   for (const [file, text] of Object.entries(written)) writeFileSync(join(dir, file), text);
   return dir;
-}
-
-function build(dir, ...flags) {
-  const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', dir, '--out', join(dir, 'site'), ...flags]);
-  return { ok: run.exitCode === 0, text: run.stdout.toString() + run.stderr.toString(), site: join(dir, 'site') };
-}
-
-function published(dir, ...flags) {
-  const out = build(dir, ...flags);
-  expect(out.ok, out.text).toBe(true);
-  return out.site;
 }
 
 beforeAll(async () => {
@@ -557,6 +452,19 @@ export function saveFile(path: string, name: string) { Object.assign(window, { s
   });
 }, 15000);
 
+test('the build names a source that the web module lacks', () => {
+  const trusted = { modules: ['app-sources'], dataActor: undefined }, file = 'modules/web/index.mjs';
+  const body = (name, text) => {
+    mkdirSync(join(root, name, 'modules/web'), { recursive: true });
+    return build(app(name, trusted, { [file]: text }));
+  };
+  const out = body('lacking', 'export function implementation() { return { add: t => t, list: () => "" }; }');
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('App source hold is missing from the object that implementation() returns');
+  // Another object may hold the rest.
+  expect(body('spread', 'const rest = {}; export const implementation = () => ({ ...rest });').ok).toBe(true);
+}, 15000);
+
 test('the build refuses what a client on the web cannot do', () => {
   const words = "export const grants = 'net.websocket local-network'\nexport function add(t: string) { return t }\nexport function list() { return '' }\nexport function hold() { return '' }\nexport function plain() { return '' }";
   const refused = (name, reason, manifest, files) => {
@@ -688,28 +596,48 @@ for (const trusted of [false, true]) {
   });
 }
 
-test('a paginated actor resource takes one answer per page', () => {
-  const out = build(app('iterator-pages', {
+test('a paginated actor resource keeps the last yield of each page', async () => {
+  site = published(app('iterator-pages', {
     dataActor: { scope: 'session-reset', sources: ['batch'] },
   }, {
-    'app.contract': `type Page = { token: string? }
+    'app.contract': `type Page = { label: string, token: string? }
 component App:
   resource feed = batch(cursor)
     pages cursor: string
     next page => page.token
     limit 3
     as shape Page
+  action advance:
+    more feed
   view:
-    text feed.length.toString()
+    column:
+      text feed.map(p => p.label).join(",") testId="items"
+      button "More" press=advance
 `,
-    'app.ts': 'export async function* batch() { yield { token: null } }',
+    'app.ts': `export function batch(cursor: string | null) { return loadPage(cursor); }
+async function* loadPage(cursor: string | null) {
+  yield { label: "loading", token: null };
+  yield { label: cursor ?? "first", token: cursor ? null : "second" };
+}`,
   }));
-  expect(out.ok).toBe(false);
-  expect(out.text).toContain('Check `batch`. An async iterator needs a source in dataActor');
+  await open(async ({page, press, errors}) => {
+    await page.getByText('first', {exact: true}).waitFor();
+    await press('More');
+    await page.getByText('first,second', {exact: true}).waitFor();
+    expect(errors).toEqual([]);
+  });
 });
 
-test('a page whose actor resources all have pages carries no code that asks again', () => {
-  const site = published(app('pages-reset', { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
+for (const [form, source] of [
+  ['function', 'export function batch(cursor: string | null) { return { token: null } }'],
+  ['next', 'export function batch(cursor: string | null) { return { next: null } }'],
+  ['arrow', 'export const batch = (cursor: string | null) => ({ token: null })'],
+  ['block', 'export const batch = (cursor: string | null) => { return { token: null } }'],
+  ['branches', 'export function batch(cursor: string | null) { if (cursor) return {token:null}; return {token:"b"} }'],
+  ['helper', 'function loadPage(cursor: string | null) { return {token:cursor} } export function batch(cursor: string | null) { return loadPage(cursor) }'],
+  ['typed', 'type Page = { token: string | null }; export function batch(cursor: string | null): Page { const page = {token:cursor}; return page }'],
+]) test('an ordinary actor page omits the page reader, ' + form, () => {
+  const site = published(app('pages-reset-' + form, { dataActor: { scope: 'session-reset', sources: ['batch'] } }, {
     'app.contract': `type Page = { token: string? }
 routes nav:
   home "/"
@@ -727,13 +655,13 @@ component App:
     column:
       text \`\${feed.length} \${top(nav).url}\`
       button "Leave" press=leave
-`,
-    'app.ts': 'export function batch(cursor: string | null) { return { token: null } }',
+`.replaceAll('token', form === 'next' ? 'next' : 'token'),
+    'app.ts': source,
   }));
   const scripts = readdirSync(site, { recursive: true }).filter(name => /\.(html|js)$/.test(name))
     .map(name => readFileSync(join(site, name), 'utf8')).join('\n');
   expect(scripts).toContain('$clientOpen');
-  expect(scripts).not.toMatch(/\$client(Restart|Gates)/);
+  expect(/\$client(Restart|Gates)|pageAgain|pageCursor|pageRead\(|row\.reads/.test(scripts)).toBe(false);
 });
 
 test('each screen and each item of a list follows its own iterator', async () => {

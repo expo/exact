@@ -826,3 +826,137 @@ fn braced_slot_and_provide_bindings_share_the_indentation_repair() {
         assert!(err.message.contains("indented block"), "{err}");
     }
 }
+
+#[test]
+fn repacked_fields_follow_state_and_keep_the_callers_scope() {
+    let source = r#"type Pair = { a: number, b: number }
+component App:
+  state first = 4
+  state second = 9
+  action change:
+    second = 16
+  view:
+    column:
+      button "Change" press=change
+      Swap(pair=Pair(a=first, b=second))
+component Swap(pair: Pair):
+  provide:
+    swapped = pair with { a: pair.b, b: pair.a }
+  view:
+    Reader()
+component Reader:
+  inject:
+    swapped: Pair
+  state second = 1
+  action keep:
+    second = swapped.a
+  view:
+    button "Keep" press=keep appearance="none" padding=second
+"#;
+    let mixed = source.replace("a: pair.b", "a: pair.b + 1");
+    for (program, values) in [(source, [9., 16.]), (mixed.as_str(), [10., 17.])] {
+        let mut runtime = boot(contract::compile(program).unwrap()).unwrap();
+        let children = runtime
+            .kernel()
+            .node(runtime.roots()[0])
+            .unwrap()
+            .children();
+        let (change, keep) = (children[0], children[1]);
+        for (step, expected) in values.into_iter().enumerate() {
+            if step == 1 {
+                runtime.dispatch(change, Event::Press).unwrap();
+            }
+            runtime.dispatch(keep, Event::Press).unwrap();
+            assert_eq!(
+                runtime.kernel().node(keep).unwrap().style.padding_top,
+                Dimension::Points(expected)
+            );
+        }
+    }
+    let bad = source.replace("a=first", "a=false");
+    assert_eq!(contract::compile(&bad).unwrap_err().id, "type-argument");
+}
+
+/// The arm that is not taken is not evaluated, and an action keeps the record that it was given.
+#[test]
+fn a_condition_around_a_provided_record_follows_state() {
+    let source = r#"type Pair = { a: number, b: number }
+component App:
+  state first = 4
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button "Turn" press=turn
+      Outer(pair=Pair(a=first, b=9), on=on)
+component Outer(pair: Pair, on: bool):
+  derive more = pair.a + 1
+  provide:
+    next = on ? Pair(a=more, b=pair.b + pair.a) : pair with { b: more }
+    on
+  view:
+    Inner()
+component Inner:
+  inject:
+    next: Pair
+    on: bool
+  state kept = 0
+  derive sum = next.a + next.b
+  action keep(pair: Pair, extra: number):
+    kept = pair.a * 100 + pair.b + extra
+  provide:
+    store = keep(Pair(a=next.b, b=sum + next.a))
+    shown = kept
+  view:
+    Reader()
+component Reader:
+  inject:
+    store: action(number)
+    shown: number
+  view:
+    button "Store" press=store(1000) appearance="none" padding=shown
+"#;
+    let mut runtime = boot(contract::compile(source).unwrap()).unwrap();
+    let root = runtime.kernel().node(runtime.roots()[0]).unwrap();
+    let (turn, store) = (root.children()[0], root.children()[1]);
+    // `next` is (5, 13), then (4, 5).
+    for expected in [1300. + 23. + 1000., 500. + 13. + 1000.] {
+        runtime.dispatch(store, Event::Press).unwrap();
+        let padding = &runtime.kernel().node(store).unwrap().style.padding_top;
+        assert_eq!(*padding, Dimension::Points(expected));
+        runtime.dispatch(turn, Event::Press).unwrap();
+    }
+}
+
+#[test]
+fn repacking_a_root_inject_preserves_duplicate_field_errors() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b, a: p.a }).a)
+"#;
+    assert_eq!(
+        contract::compile(src).unwrap_err().id,
+        "type-record-duplicate"
+    );
+}
+
+#[test]
+fn lean_keeps_the_declared_input_and_update_shape() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b }).a)
+"#;
+    let lean = contract::lean::lean(src, "PairUpdate").unwrap();
+    assert!(lean.contains("(.record \"Pair\" (.some (.typed "), "{lean}");
+}

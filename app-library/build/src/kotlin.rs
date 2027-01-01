@@ -158,16 +158,15 @@ pub(crate) fn collect_kotlin_sources(
     main_source: &Path,
     cfg: &kotlin_maven::KotlinConfig,
 ) -> Result<Vec<PathBuf>, String> {
-    let main_canon = main_source
-        .canonicalize()
-        .unwrap_or_else(|_| main_source.to_path_buf());
+    let clean = |p: PathBuf| crate::c::msvc_path(&p.canonicalize().unwrap_or(p));
+    let main_canon = clean(main_source.to_path_buf());
     let mut out = vec![main_canon.clone()];
     let mut siblings = Vec::new();
     if let Ok(entries) = fs::read_dir(app) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("kt") {
-                let canon = p.canonicalize().unwrap_or(p);
+                let canon = clean(p);
                 if canon != main_canon {
                     siblings.push(canon);
                 }
@@ -181,7 +180,7 @@ pub(crate) fn collect_kotlin_sources(
         }
     }
     for s in &cfg.sources {
-        let canon = s.canonicalize().unwrap_or_else(|_| s.clone());
+        let canon = clean(s.clone());
         if !out.contains(&canon) {
             out.push(canon);
         }
@@ -267,7 +266,7 @@ pub(crate) fn render_kotlin_generated(
     Ok((types_src, entry_src, app_ir))
 }
 
-fn render_used_kotlin_packages(
+pub(crate) fn render_used_kotlin_packages(
     app: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Option<String>, String> {
@@ -504,7 +503,6 @@ struct PreparedJvmInputs {
     compile_cp: String,
     extra_flags: Vec<String>,
     runtime_jars: Vec<PathBuf>,
-    proguard_files: Vec<PathBuf>,
     jni_libs: std::collections::BTreeMap<String, Vec<PathBuf>>,
     artifacts: Vec<kotlin_maven::StagedArtifact>,
     watch_files: Vec<PathBuf>,
@@ -572,7 +570,6 @@ fn prepare_kotlin_jvm_inputs(
                 &tools.jar,
                 &mut coro_dep,
             )?;
-            deps.proguard_files.extend(coro_dep.proguard_files);
             deps.artifacts.extend(coro_dep.artifacts);
             runtime_jars.push(tools.coroutines_jar.clone());
             tools.coroutines_jar.clone()
@@ -621,7 +618,6 @@ fn prepare_kotlin_jvm_inputs(
         compile_cp: cp_parts.join(CP_SEP),
         extra_flags,
         runtime_jars,
-        proguard_files: deps.proguard_files,
         jni_libs: deps.jni_libs,
         artifacts: deps.artifacts,
         watch_files: watch_set.into_iter().collect(),
@@ -711,6 +707,9 @@ fn ensure_exact_types_wasm_klib(
 
 impl Package<'_> {
     pub(crate) fn check_kotlin(&self, source: &Path, release: bool) -> Result<(), String> {
+        if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
+            return self.check_kotlin_native(source, release);
+        }
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -755,6 +754,13 @@ impl Package<'_> {
         if self.target.starts_with("wasm32") {
             return self.build_kotlin_wasm(release, source);
         }
+        if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
+            return self.build_kotlin_native(release, source);
+        }
+        self.build_kotlin_jvm(release, source)
+    }
+
+    pub(super) fn build_kotlin_jvm(&self, release: bool, source: &Path) -> Result<Built, String> {
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -833,13 +839,6 @@ impl Package<'_> {
             fs::copy(rjar, &dest).map_err(|e| format!("copy {}: {e}", rjar.display()))?;
             src_to_staged.insert(rjar.clone(), dest.clone());
             staged_jars.push(dest);
-        }
-        if !prepared.proguard_files.is_empty() {
-            fs::create_dir_all(&pg_dir).map_err(|e| format!("{}: {e}", pg_dir.display()))?;
-            for (i, pro) in prepared.proguard_files.iter().enumerate() {
-                let dest = pg_dir.join(format!("pg-{i:02}.pro"));
-                fs::copy(pro, &dest).map_err(|e| format!("copy {}: {e}", pro.display()))?;
-            }
         }
         for (abi, libs) in &prepared.jni_libs {
             let abi_dir = jni_dir.join(abi);

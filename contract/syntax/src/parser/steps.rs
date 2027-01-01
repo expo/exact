@@ -370,6 +370,22 @@ impl Parser<'_> {
         Ok((width, height))
     }
 
+    /// How a `contextmenu` step asks: `at x y`, `keyboard`, or in the middle.
+    fn menu_from(&mut self) -> R<MenuFrom> {
+        if self.at_ident("keyboard") {
+            self.next();
+            return Ok(MenuFrom::Keyboard);
+        }
+        if !self.at_ident("at") {
+            return Ok(MenuFrom::Middle);
+        }
+        self.next();
+        Ok(MenuFrom::Point(
+            self.step_number("the click's x in the target box")?,
+            self.step_number("the click's y in the target box")?,
+        ))
+    }
+
     /// A step's number, a leading `-` included (a drag's offsets).
     pub(super) fn step_number(&mut self, what: &str) -> R<f64> {
         let negative = self.eat_punct("-");
@@ -414,8 +430,7 @@ impl Parser<'_> {
     }
 
     /// `clock until state <path> == <literal> within <ms>`, after `until`:
-    /// the driver's own words, the
-    /// literal as JSON text.
+    /// keep the literal as JSON text.
     fn clock_until(&mut self) -> R<String> {
         if !self.at_ident("state") {
             return self.err(
@@ -426,26 +441,7 @@ impl Parser<'_> {
         self.next();
         let path = self.state_path()?;
         self.expect_punct("==")?;
-        let token = self.next();
-        let value = match token.kind {
-            TokenKind::Str(s) => super::json::json_string(&s),
-            // A number too large for a double is no JSON the driver reads back.
-            TokenKind::Number(n) if n.is_finite() => format!("{n}"),
-            TokenKind::Punct("-") if matches!(self.peek_kind(), TokenKind::Number(n) if n.is_finite()) => {
-                format!("-{}", self.step_number("a number")?)
-            }
-            TokenKind::Ident(w) if w == "true" || w == "false" || w == "null" => w.into_owned(),
-            other => {
-                return Err(SyntaxError {
-                    id: "syntax-expected-step",
-                    message: format!(
-                        "`clock until state {path} ==` takes a string, a number, true, false or null, not {}",
-                        describe(&other)
-                    ),
-                    span: token.span,
-                })
-            }
-        };
+        let value = self.clock_literal()?;
         if !self.at_ident("within") {
             let found = describe(&self.peek_kind().clone());
             return self.err(
@@ -471,7 +467,7 @@ impl Parser<'_> {
                 return self.err(
                     "syntax-expected-step",
                     format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `answer fetch`, `fail fetch`, `fail call`, `pass fetch`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`, `fail fetch`), found {}",
                     describe(&other)
                 ),
                 )
@@ -522,7 +518,7 @@ impl Parser<'_> {
                         match w.as_ref() {
                             "hover" => TapForm::Hover,
                             "dblclick" => TapForm::Dblclick,
-                            "contextmenu" => TapForm::Contextmenu,
+                            "contextmenu" => TapForm::Contextmenu(self.menu_from()?),
                             "pinch" => {
                                 // `tap "id" pinch <scale> [at x y]` (stocks: the agent op, refused as a newline).
                                 let scale = self.step_number("the pinch's scale, a number greater than 0")?;
@@ -947,6 +943,27 @@ impl Parser<'_> {
             "fail" | "pass" => self.fault_step(&word, span)?,
             // @ref LLP 1116.006 D8 — `request POST "/items" {"title": "Bread"} as grace`.
             "request" => self.request_step(span)?,
+            "call" => {
+                self.expect_word("tool")?;
+                let name = self.launch_str("call tool", "the declared tool name")?;
+                self.expect_word("with")?;
+                if !self.at_punct("{") {
+                    return self.err("syntax-expected-step", "give the tool arguments as a JSON object, or `{}` for no arguments");
+                }
+                let arguments = self.json_value(true)?;
+                let failed = self.at_ident("expect");
+                if failed {
+                    self.next();
+                    self.expect_word("failure")?;
+                }
+                let returns = if self.at_ident("returns") {
+                    self.next();
+                    Some(self.json_value(true)?)
+                } else {
+                    None
+                };
+                Step::CallTool { name, arguments, failed, returns, span }
+            }
             "reload" => Step::Reload { span },
             "close" => Step::Close { span },
             // @ref LLP 1116.006 D4 — the platform's Back from what is on top: it names no target.
@@ -1169,6 +1186,8 @@ impl Parser<'_> {
                         let name = self.state_path()?;
                         let comparison = if self.eat_punct("==") {
                             StateComparison::Equal
+                        } else if self.eat_punct("!=") {
+                            StateComparison::NotEqual
                         } else if self.eat_punct(">=") {
                             StateComparison::AtLeast
                         } else if self.eat_punct("<=") {
@@ -1179,7 +1198,7 @@ impl Parser<'_> {
                         } else {
                             return self.err(
                                 "syntax-expected-step",
-                                "`expect state` takes `==`, `>=`, `<=`, or `in`",
+                                "`expect state` takes `==`, `!=`, `>=`, `<=`, or `in`",
                             );
                         };
                         let start = self.pos;
@@ -1197,11 +1216,11 @@ impl Parser<'_> {
                                 }
                                 Expr::List(values.into(), span)
                             }
-                            StateComparison::Equal if self.at_ident("state") => {
+                            StateComparison::Equal | StateComparison::NotEqual if self.at_ident("state") => {
                                 let at = self.next().span;
                                 Expr::Ident(self.state_path()?, at)
                             }
-                            StateComparison::Equal => self.state_literal()?,
+                            StateComparison::Equal | StateComparison::NotEqual => self.state_literal()?,
                         };
                         if !matches!(
                             self.peek_kind(),
@@ -1240,7 +1259,7 @@ impl Parser<'_> {
                 return Err(SyntaxError {
                     id: "syntax-expected-step",
                     message: format!(
-                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
+                    "expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `{other}`"
                 ),
                     span,
                 })

@@ -270,7 +270,7 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -378,7 +378,7 @@ pub type ShaperAttachHook =
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
@@ -584,6 +584,10 @@ impl CoreSession {
         let mut s = Self::new(session_id);
         s.layout_links.text = TextSource::custom(measurer);
         s
+    }
+    /// The horizontal and vertical travel when the driver measured this scrollport.
+    pub fn scroll_travel(&self, id: SlotId) -> Option<(f64, f64)> {
+        Some(self.layout.row(id).ok()?.scroll_bounds()?.travel())
     }
     /// The layout driver reported scrollport bounds on flush. A scroll reads only the settled row.
     pub fn scroll_port(&self, id: SlotId) -> Option<ScrollPort> {

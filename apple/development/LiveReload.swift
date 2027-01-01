@@ -2,6 +2,33 @@ import Foundation
 import ObjectiveC
 import UIKit
 
+#if LINKED_LIVE
+  import CryptoKit
+
+  // The launcher replaces this file atomically after checking the native inputs.
+  private struct LinkedRevision: Decodable {
+    let origin: String
+    let plan: String
+    let sites: String
+    let ibc: String?
+
+    static func read() -> Self? {
+      guard let path = argument("--live-revision"),
+        let bytes = try? Data(contentsOf: URL(fileURLWithPath: path))
+      else { return nil }
+      return try? JSONDecoder().decode(Self.self, from: bytes)
+    }
+
+    func accepts(_ revision: LiveDevRevision) -> Bool {
+      func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+      }
+      return plan == digest(revision.plan) && sites == digest(revision.sites)
+        && ibc == revision.ibc.map(digest)
+    }
+  }
+#endif
+
 /// One complete iOS development revision: a plan paired with any required bytecode.
 struct LiveDevRevision {
   let id: String
@@ -31,6 +58,29 @@ final class LiveDevReloader {
   private var pollTask: Task<Void, Never>?
   private var active: LiveDevRevision?
   private let session: URLSession
+
+  #if LINKED_LIVE
+    private struct Report: Encodable, Equatable {
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let applied: String?
+      let refused: String?
+      let reason: String?
+    }
+
+    private var lastReport: Report?
+
+    private func report(refused: String? = nil, reason: String? = nil) {
+      let reply = Report(applied: active?.id, refused: refused, reason: reason)
+      guard reply != lastReport, let path = argument("--live-revision") else { return }
+      do {
+        let file = URL(fileURLWithPath: path).appendingPathExtension("status")
+        try JSONEncoder().encode(reply).write(to: file, options: .atomic)
+        lastReport = reply
+      } catch {
+        NSLog("Exact cannot report the live revision: %@", error.localizedDescription)
+      }
+    }
+  #endif
 
   static func attached(to screen: ScreenController) -> LiveDevReloader? {
     objc_getAssociatedObject(screen, key) as? LiveDevReloader
@@ -68,9 +118,13 @@ final class LiveDevReloader {
   var currentRevision: LiveDevRevision? { active }
 
   static func serverBaseURL(from bundle: Bundle = .main) -> URL? {
-    guard let raw = bundle.object(forInfoDictionaryKey: "ExactLiveDevServer") as? String,
-      !raw.isEmpty
-    else { return nil }
+    #if LINKED_LIVE
+      guard let raw = LinkedRevision.read()?.origin else { return nil }
+    #else
+      guard let raw = bundle.object(forInfoDictionaryKey: "ExactLiveDevServer") as? String else {
+        return nil
+      }
+    #endif
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     let withScheme = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
@@ -89,6 +143,10 @@ final class LiveDevReloader {
   func startIfConfigured(bundle: Bundle = .main) {
     guard pollTask == nil, let base = Self.serverBaseURL(from: bundle) else { return }
     NSLog("Exact live dev: listening to %@", base.absoluteString)
+    #if LINKED_LIVE
+      // A save can need this process before it has a revision to report.
+      report()
+    #endif
     pollTask = Task { @MainActor [weak self] in
       await self?.pollLoop(base: base)
     }
@@ -119,12 +177,14 @@ final class LiveDevReloader {
     return data
   }
 
+  private static func validID(_ id: String) -> Bool {
+    !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+  }
+
   /// Fetch one complete revision (manifest, plan, and any required bytecode).
   /// Returns nil without mutating `active` if any required artifact is missing, mismatched, or invalid.
   func fetchCompleteRevision(base: URL, expectedRevision: String) async -> LiveDevRevision? {
-    guard !expectedRevision.isEmpty,
-      expectedRevision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
-    else { return nil }
+    guard Self.validID(expectedRevision) else { return nil }
     let prefix = "/__exact_dev/ios/\(expectedRevision)/"
     func artifact(_ name: String, magic: [UInt8]? = nil) async -> Data? {
       guard let url = URL(string: base.absoluteString + prefix + name) else { return nil }
@@ -162,15 +222,28 @@ final class LiveDevReloader {
     else { return false }
 
     guard let candidate = await fetchCompleteRevision(base: base, expectedRevision: rev) else {
+      #if LINKED_LIVE
+        if !Task.isCancelled, Self.validID(rev) {
+          report(refused: rev, reason: "incomplete or invalid download")
+        }
+      #endif
       return false
     }
+    #if LINKED_LIVE
+      guard LinkedRevision.read()?.accepts(candidate) == true else { return false }
+    #endif
     let previous = active
     active = candidate
-    if previous == nil && candidate.matchesBundle { return true }
-    if !onCommit(candidate) {
+    if !(previous == nil && candidate.matchesBundle) && !onCommit(candidate) {
       active = previous
+      #if LINKED_LIVE
+        if !Task.isCancelled { report(refused: rev, reason: "could not open the current page") }
+      #endif
       return false
     }
+    #if LINKED_LIVE
+      report()
+    #endif
     return true
   }
 
@@ -220,12 +293,23 @@ extension ScreenController {
     sessions.removeAll()
     // A layout with no sessions would run launch handlers and deliver shared text again.
     for (index, old) in previous.enumerated() {
-      let current = old.interactiveLocation
+      #if LINKED_LIVE
+        let current =
+          old.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      #else
+        let current = old.interactiveLocation
+      #endif
       let path = current.isEmpty ? location : current
       prepareAppTransport(self, restartingAt: path)
-      mountSessions(index..<(index + 1), location: path) { _ in old.frame }
+      mountSessions(index..<(index + 1), location: path, launch: false) { _ in old.frame }
       let next = sessions[index]
-      if next.failure == nil { next.openInteractive(path, staging: true) }
+      if next.failure == nil {
+        #if LINKED_LIVE
+          next.open(path, launching: false, staging: true)
+        #else
+          next.openInteractive(path, staging: true)
+        #endif
+      }
       if next.session == nil || next.failure != nil {
         retire(sessions)
         sessions = previous

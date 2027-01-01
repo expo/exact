@@ -28,11 +28,63 @@ impl GestureRuntime {
             return Ok(());
         };
         if program.is_swipe() {
-            hold.began_input[0] -= self.arena.initial_swipe_dx(event.gesture_id);
+            let [dx, dy] = self.arena.initial_swipe_travel(event.gesture_id);
+            hold.began_input[0] -= dx;
+            hold.began_input[1] -= dy;
             event.kind = GestureEventKind::Changed;
             self.apply_arena_event(event, engine, out)?;
         }
         Ok(())
+    }
+
+    /// Whether the horizontal swipe also moves the element vertically.
+    pub fn swipe_follows_y(&self, node: u64) -> bool {
+        super::programs_on(&self.by_gesture, node).any(|pid| {
+            matches!(&self.programs[pid], RegisteredProgram::Single { program, .. } if program.follow_y)
+        })
+    }
+
+    /// Return a released swipe to its authored place whatever its `commit` offset, for a host
+    /// that leaves no element open.
+    pub fn return_swipes(&mut self, node: u64) {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single { program, .. }) = self.programs.get_mut(pid) {
+                if let ReleaseRule::CommitThreshold {
+                    committed_target, ..
+                } = &mut program.release
+                {
+                    *committed_target = None;
+                }
+            }
+        }
+    }
+
+    /// Signed distance from the authored rest, in percent of the release threshold.
+    pub fn swipe_percent(&self, engine: &super::Engine, node: u64, x: f64) -> Option<f64> {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single {
+                program:
+                    SingleProgram {
+                        release: ReleaseRule::CommitThreshold { threshold, .. },
+                        ..
+                    },
+                origin,
+                ..
+            }) = self.programs.get(pid)
+            {
+                // A spring still travels from the drag's origin. Once it settles,
+                // only a swipe that left the card open has a displacement.
+                let distance = if engine.has_hold_or_return(node, super::Property::Translate) {
+                    x - origin
+                } else {
+                    self.swiped
+                        .get(&node)
+                        .map_or(0., |[left, rest]| left - rest)
+                };
+                return Some(distance * 100. / threshold);
+            }
+        }
+        None
     }
 
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps

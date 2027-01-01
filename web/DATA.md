@@ -13,6 +13,8 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
 
+For a pure calculation, use a [named import from an installed npm package](../docs/site/pages/typescript.md#split-code-into-files). The browser loads the package when a source needs it and runs each call in a fresh worker. A package that needs access to the page requires [trusted browser sources](#trusted-browser-sources).
+
 With the TypeScript tools installed, `exact check web` and static publication check the selected `app.ts` files against the same generated source declarations as `contract build`. A call such as `greet(name)` cannot use an export requiring both `name` and `suffix`. Supply the second argument or make it optional in the export. Editor checks use the supplied Contract buffers.
 
 When the installed toolchain pins the TypeScript tools, Exact fetches them on first use and stops if it cannot verify them. With a source build or a release without that pin, [install the tools locally](../docs/site/pages/start.md#typescript-tools). If the local tools are unavailable, `web.ts-check-skipped` reports the missing signature check. The publisher still checks imports, exports and purity.
@@ -71,6 +73,34 @@ A keyed read can use a declared HTTP source or a pure TypeScript export. Members
 To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
 Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. An address passes if it starts with `http://` or `https://`, or with a single `/` for a page of the same origin. It can hold no user name or password, and no space, tab, line break, other control character or backslash. So `javascript:`, `data:`, `mailto:`, `//host` and `checkout` are refused, and the console says so without the address. On the web, `openURL(url, id)` needs `target="_self"`.
+
+Keep passwords, payment details and one-time codes out of URLs. A shared button can keep one value local and open a public URL with another. The web publisher follows each call's value to its own action, including through a nested component or a value kept between presses.
+
+```contract
+component App:
+  state secret = ""
+  state saved = ""
+  state publicPath = "home"
+  action editSecret(value: string):
+    secret = value
+  action storeOnly(value: string):
+    saved = value
+  action openPublic(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=editSecret aria-label="Password"
+      Link(label="Keep locally", value=secret, follow=storeOnly)
+      Link(label="Open home", value=publicPath, follow=openPublic)
+
+component Link(label: string, value: string, follow: action(string)):
+  action submit(chosen: string):
+    follow(chosen)
+  view:
+    button label press=submit(value)
+```
+
+The **Open home** button opens `https://a.example/home`. If you change `value=publicPath` to `value=saved`, it can include the password that **Keep locally** saved. The build then refuses the page with `web.credential-in-address`. When the publisher cannot tell which call supplied a value, it checks every possible action.
 
 ### Open a hosted checkout in this tab
 
@@ -259,7 +289,7 @@ Declare it in Contract as you would a TypeScript source: `mutation sent as shape
 - **Test it with `exact test web`.** `exact test` runs without a page and needs every source in `app.ts`.
 - **On the web only.** Android, iOS, Linux, macOS and Windows do not make the HTTP requests of a Rust source. Send the part there with [`exactBodyFrom` in `app.ts`](../docs/site/pages/typescript.md#send-an-app-file).
 
-To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. `exact check web` names a source that is missing from an object literal that `implementation()` returns. It cannot check an object that is built in another way. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The browser passes the chosen files to `pickFiles` as an array of `File` objects. Return one picked record per file in order, or a promise of them. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
@@ -540,7 +570,7 @@ Inside the component, use `resource event = updates() when account.state == "sig
 
 For a credential scoped to an HTTP origin, `wss` uses the grant for `https` and `ws` uses the grant for `http` at the same host and port. The socket still needs its own `net.websocket` grant.
 
-On Linux and Windows, a stream follows no redirect and sends no cookies. Its source can set literal headers and headers from arguments, but no `{secret:NAME}` except in a Linux app with an account. A Linux app with a stream cannot also have sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. A Windows app with a stream cannot have sample rows.
+On Linux and Windows, a stream follows no redirect and sends no cookies. Its source can set literal headers and headers from arguments, but no `{secret:NAME}` except in a Linux app with an account. A Linux app with a stream cannot also have sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates without `dataActor` or compiled app code, server regions or a game. A Windows app with a stream cannot have sample rows.
 
 In a Linux app whose collection has an [account partition](../docs/site/pages/sign-in.md#keep-records-per-account), use server-sent events or NDJSON over HTTP. Linux account apps cannot open WebSocket streams. An HTTP stream can send the sign-in credential that `auth.secret` names, as in `header "Authorization" "Bearer {secret:auth.access_token}"`. The URL of such a stream must be at `auth.issuer`. Open it with `when account.state == "signed-in"`. When the person signs out or another account signs in, the connection closes, and the next account opens its own. A stream does not refresh an expired credential by itself. It opens again with the new one after another request has refreshed it, if `reconnect` is on.
 
@@ -631,6 +661,23 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
 The publisher includes the shared Rust reader only for a changing binding. In a release of an app with `client_shell` or several routes, the pages load it from one file, `/assets/reader.<hash>.wasm`, when the page first shows a changing text, a Markdown field or a field with `atoms`. The browser fetches it once if the host lets it keep `/assets/`. Until it arrives, the text shows its source. If the request fails, the page asks again when the browser is back online, when another such text or field appears, and after pauses that double from two seconds to an hour. A page that another covers asks only when it is shown. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the browser refuses to run the reader, the source stays visible. The reader formats up to 64 KiB of UTF-8, where a curly quote or a dash takes three bytes. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal, `##` and `**` included, and a development page says so in the console. To format a text with links, set [`data-markdown-links="true"`](#links-tables-and-previews) on it. Use typed runs for feeds.
+
+If a split list contains the only preview, the browser waits until the list fits beside its detail or the visitor returns to the list. A preview inside a closed dialog or popover waits until it opens. In this example, edit the draft before pressing Preview. The dialog formats the latest draft.
+
+```contract
+component App:
+  state draft = "**first**"
+  action edit(value: string):
+    draft = value
+  action open:
+    showModal("preview")
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft"
+      button "Preview" press=open
+      dialog id="preview" aria-label="Preview":
+        text draft markup="markdown"
+```
 
 ### Quote across a Markdown preview
 

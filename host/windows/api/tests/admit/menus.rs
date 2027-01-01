@@ -65,6 +65,16 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         admit(&plan(PAGE), &App::default()).unwrap(),
         Runner::Standard
     );
+    let show = PAGE.replace(
+        r#"button "Actions""#,
+        r#"button "Actions" popovertargetaction="show""#,
+    );
+    assert_eq!(
+        admit(&plan(&show), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let panel = show.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
+    assert!(refused(&plan(&panel)).contains("give a panel an `id`"));
     let panel = PAGE.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
     for mode in ["auto", "manual"] {
         let panel = plan(&panel.replace("auto", mode));
@@ -90,7 +100,7 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         ),
         (
             row,
-            "button \"Save\" press=save:\n          image \"symbol:star\"\n        button \"More\"",
+            "button \"Save\" press=save:\n          image \"photo.png\"\n        button \"More\"",
             "only buttons and `hr` lines",
         ),
         (
@@ -335,7 +345,7 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         (
             "source=\"anchor\"",
             "source=\"anchor\", selectionStart=1, selectionEnd=3",
-            "`selectionStart`",
+            "need the `id` of a plain text `input`",
         ),
         (
             "text \"Report\"",
@@ -372,4 +382,232 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
     let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
     let message = refused(&plan(&page));
     assert!(message.contains("the menu of an icon"), "{message}");
+}
+
+/// Offsets count in the text of a field that shows it as it is.
+#[test]
+fn seeded_a_range_needs_a_plain_field() {
+    const PAGE: &str = r#"atom person prefix="@"
+
+component App:
+  state draft = "the tide"
+  state name = "note"
+  action point:
+    showPopover("info", source="note", selectionStart=4, selectionEnd=8)
+  view:
+    column:
+      input id="note" aria-label="Note" bind=draft
+      button "Point" press=point id="other"
+      column id="info" popover="manual":
+        text "Tide"
+"#;
+    for (from, to, admitted) in [
+        ("", "", true),
+        ("input id", "textarea id", true),
+        ("id=\"note\"", "id=name", true),
+        (
+            "input id=\"note\"",
+            "input type=\"password\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "input type=\"search\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "textarea markup=\"markdown\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\" aria-label=\"Note\" bind=draft",
+            "input type=\"color\" id=\"note\" aria-label=\"Note\" value=\"#102030\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "textarea atoms=\"person\" atomFaces=[] id=\"note\"",
+            false,
+        ),
+        // A search field whose name is computed can be the source too.
+        (
+            "input id=\"note\"",
+            "input type=\"search\" id=name aria-label=\"Find\" bind=draft\n      input id=\"note\"",
+            false,
+        ),
+        ("source=\"note\"", "source=\"other\"", false),
+        // A computed name does not excuse a page that has no such field.
+        (
+            "input id=\"note\" aria-label=\"Note\" bind=draft",
+            "text draft id=name",
+            false,
+        ),
+    ] {
+        let page = plan(&PAGE.replacen(from, to, 1));
+        let result = admit(&page, &App::default());
+        match admitted {
+            true => assert_eq!(result.unwrap(), Runner::Standard, "{to}"),
+            false => assert!(
+                refused(&page).contains("need the `id` of a plain text"),
+                "{to}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn desktop_styles_and_a_checked_symbol_row() {
+    let source = r#"component App:
+  state note = ""
+  action add:
+    note = "added"
+  view:
+    main:
+      header appearance="none":
+        button "Filled" buttonStyle="filled" press=add
+        button "Bordered" buttonStyle="bordered" press=add
+        button "Plain" buttonStyle="plain" press=add
+        button "Menu" popovertarget="actions"
+      column id="actions" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=true press=add:
+          image "symbol:add" alt="" aria-hidden=true
+          text "Add Item"
+      text "Select me" user-select="text"
+      input aria-label="Note" bind=note caret-color="transparent"
+"#;
+    assert_eq!(refused(&plan(source)), "");
+    let dynamic = source.replace(
+        r#""symbol:add""#,
+        r#"(note == "" ? "symbol:add" : "symbol:star")"#,
+    );
+    assert_eq!(refused(&plan(&dynamic)), "");
+    assert!(!refused(&plan(&dynamic.replace("symbol:star", "star.png"))).is_empty());
+}
+#[test]
+fn styled_buttons_use_the_system_palette() {
+    let button = view(r#"button "Pin" buttonStyle="plain""#);
+    assert_eq!(admit(&button, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
+fn selection_requires_a_literal_on_text() {
+    let mut app = App::default();
+    app.uniform = true;
+    let label = view(r#"text "Select" user-select="text""#);
+    assert!(admit(&label, &app)
+        .unwrap_err()
+        .iter()
+        .any(|r| r.message.contains("user-select")));
+    assert!(refused(&view(r#"column user-select="text""#)).contains("user-select"));
+    let computed = plan(
+        r#"component App:
+  state active = true
+  view:
+    text "Note" user-select=(active ? "text" : "none")
+"#,
+    );
+    assert!(refused(&computed).contains("user-select"));
+}
+
+#[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
+
+/// A secondary click opens a menu of the system, from any element but a field.
+#[test]
+fn seeded_a_secondary_click_opens_a_menu_of_the_page() {
+    const PAGE: &str = r#"component App:
+  state name = "actions"
+  action save:
+    name = "other"
+  view:
+    column:
+      row id="row" contextPopover="actions":
+        box contextPopover=""
+        text "Report"
+      column id="actions" popover="auto" role="menu":
+        button "Save" press=save
+"#;
+    for (from, to) in [
+        ("", ""),
+        ("contextPopover=\"actions\"", "contextPopover=name"),
+        ("id=\"actions\"", "id=name"),
+        ("row id", "row contextmenu=save id"),
+    ] {
+        let page = plan(&PAGE.replacen(from, to, 1));
+        let runner = admit(&page, &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{to}");
+    }
+    let menu = "on a text field, which has a menu of its own";
+    for (from, to, reason) in [
+        (
+            "contextPopover=\"actions\"",
+            "contextPopover=\"row\"",
+            "give `contextPopover` the `id`",
+        ),
+        (" role=\"menu\"", "", "give `contextPopover` the `id`"),
+        (
+            "text \"Report\"",
+            "input aria-label=\"Name\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "text \"Report\"",
+            "text:\n          text \"Report\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "button \"Save\"",
+            "button \"Save\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "role=\"menu\"",
+            "role=\"menu\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
+            "text \"Report\"",
+            "button \"Icon\" -exact-menu=\"status\" popovertarget=\"actions\"",
+            "of its own",
+        ),
+    ] {
+        let page = PAGE.replacen(from, to, 1);
+        assert_ne!(page, PAGE, "{from}");
+        let message = refused(&plan(&page));
+        assert!(message.contains(reason), "{to}: {message}");
+    }
+    // No click arrives on a hint, on an icon in the notification area or in the menu of one.
+    for rest in [
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"hint\" HERE:\n          text \"Saves\"",
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"hint\":\n          text \"Saves\" HERE",
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"manual\" role=\"tooltip\":\n          text \"Saves\" HERE",
+        "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tray\" HERE\n        column id=\"tray\" popover=\"auto\" role=\"menu\":\n          button \"Hide\"",
+        "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tray\"\n        column id=\"tray\" popover=\"auto\" role=\"menu\":\n          button \"Hide\" HERE",
+    ] {
+        let page = PAGE.replacen("text \"Report\"", rest, 1);
+        let runner = admit(&plan(&page.replace(" HERE", "")), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{rest}");
+        let page = page.replace("HERE", "contextPopover=\"actions\"");
+        let message = refused(&plan(&page));
+        assert!(message.contains(menu), "{rest}: {message}");
+    }
+    // An empty name opens nothing, so it is no opener of a menu with a computed `id`.
+    let page = PAGE.replace("\"actions\":", "\"\":");
+    let page = page.replace("id=\"actions\"", "id=name");
+    let message = refused(&plan(&page));
+    assert!(message.contains("name it in a button's"), "{message}");
 }

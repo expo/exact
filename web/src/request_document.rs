@@ -2,7 +2,7 @@
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
 use crate::routes::requests::{GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD};
-use crate::{plan::Facts, projection::Page, request_answers, route_documents};
+use crate::{plan::Facts, projection::Page, request_answers};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
 
@@ -11,9 +11,9 @@ const ANSWER_BYTES: usize = 512 * 1024;
 
 /// What a projection of the published plan starts from, as on a thread of the publisher.
 pub(super) struct Recipe {
-    facts: Box<dyn Fn() -> Facts + Send + Sync>,
-    census: Box<dyn Fn() -> Census + Send + Sync>,
-    mode_css: BTreeMap<(String, usize), String>,
+    pub(super) facts: Box<dyn Fn() -> Facts + Send + Sync>,
+    pub(super) census: Box<dyn Fn() -> Census + Send + Sync>,
+    pub(super) mode_css: BTreeMap<(String, usize), String>,
     turn_candidate: bool,
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
@@ -32,6 +32,7 @@ pub(super) struct Shell {
     /// from the first script after it.
     pub parts: [String; 5],
     classes: Vec<crate::css_sheet::Class>,
+    keys: crate::tab_keys::Selection,
     pattern: bool,
     place_boxes: bool,
     /// The published script that hides a guarded page.
@@ -53,7 +54,7 @@ impl Recipe {
     pub(super) fn new(
         plan: &Plan,
         census: &Census,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         files: &BTreeMap<String, Vec<u8>>,
         public: &BTreeSet<String>,
     ) -> Self {
@@ -68,9 +69,9 @@ impl Recipe {
             digest,
             facts: Box::new(plan.facts.worker()),
             census: Box::new(census.inputs()),
-            mode_css: shared.control_mode_css.clone(),
+            mode_css: shared.control_mode_css.iter().cloned().collect(),
             turn_candidate: shared.turn_candidate,
-            title: shared.title.into(),
+            title: shared.title.clone(),
             failure_reads: request_answers::failure_reads(plan),
             browser_asks: [&BTreeSet::new(), public].map(|public| {
                 let rows = plan.resources.iter();
@@ -92,6 +93,7 @@ impl Recipe {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
         census.mode_css.clone_from(&self.mode_css);
+        census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;
         census.markup_only = true;
         census.request_placement = shell.place_boxes;
@@ -124,7 +126,7 @@ impl Shell {
         plan: &Plan,
         census: &Census,
         recipe: &Recipe,
-        shared: &route_documents::Shared,
+        shared: &Pages,
         (url, file): (&str, &str),
         html: &str,
     ) -> Result<Self, String> {
@@ -149,17 +151,17 @@ impl Shell {
             // Use only a script whose hash the published page already allows.
             place_boxes: content[first_script..].starts_with(&projection::placement_script()),
             classes: census.css_sheet.classes_in(head),
+            keys: shared.keys.get(file).cloned().unwrap_or_default(),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
             guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
-        let page = recipe.page(&view, shared.routes, &shell, false)?;
-        let (head, rest) = head
-            .split_once(crate::head::METADATA_END)
-            .ok_or_else(whole)?;
+        let page = recipe.page(&view, &shared.routes, &shell, false)?;
+        let (head, rest) =
+            output::before_metadata(head, census.pointer.sheets().1).ok_or_else(whole)?;
         let tags = crate::head::tags(&page.head);
-        let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        let rest = rest.strip_prefix(&tags).ok_or_else(whole)?;
         // The images stand before the first style, also where the published page asks for none.
         let (head, sheets) = head.split_at(head.find("<style").ok_or_else(whole)?);
         let preloads = crate::output::image_preloads(&page);
@@ -219,8 +221,6 @@ pub(super) struct Answers {
     replies: BTreeMap<usize, BTreeMap<String, serde_json::Value>>,
     pub left_out: BTreeSet<String>,
     browser_asks: BTreeSet<String>,
-    /// The reads that failed for an argument that is not finite.
-    not_finite: BTreeSet<(usize, String)>,
     failure_reads: BTreeSet<usize>,
 }
 
@@ -308,11 +308,11 @@ impl Answers {
         engine: &CoreEngine,
         request: &Request,
         mut sent: serde_json::Value,
-    ) -> Result<(), Answer> {
+    ) {
         let plan = engine.plan();
         let mut rows = plan.resources.iter();
         let Some(index) = rows.position(|r| plan.str(r.name) == request.target()) else {
-            return Ok(());
+            return;
         };
         let reads = engine.document.as_ref();
         if let Some(failure) = reads.and_then(|reads| reads.failure.as_ref()) {
@@ -328,21 +328,10 @@ impl Answers {
                 }
             }
         }
-        let (finite, address) = (request.finite(engine), request.address().to_owned());
-        let row = (index, address.clone());
-        let replies = self.replies.entry(index).or_default();
-        // The browser names both arguments `null`, and would take one answer for both.
-        if replies.contains_key(&address) && self.not_finite.contains(&row) == finite {
-            return Err(Answer::refused(format!(
-                "{} asks with none and with a number that is not finite, which the browser cannot tell apart",
-                request.target()
-            )));
-        }
-        if !finite {
-            self.not_finite.insert(row);
-        }
-        replies.insert(address, sent);
-        Ok(())
+        self.replies
+            .entry(index)
+            .or_default()
+            .insert(request.address().to_owned(), sent);
     }
 
     fn script(&self, digest: &str, url: &str) -> String {
@@ -350,9 +339,8 @@ impl Answers {
         let data = json!(self.replies).to_string();
         // The opening script cannot tell what it does not start, so it asks for the whole page.
         let rest = pick(!self.left_out.is_empty(), r#" data-exact-rest="1""#);
-        let any = pick(!self.not_finite.is_empty(), r#" data-exact-any="1""#);
         format!(
-            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}{any}>{}</script>"#,
+            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}>{}</script>"#,
             request_answers::MARK,
             projection::escape(url),
             self.waves,

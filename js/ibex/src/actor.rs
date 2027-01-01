@@ -98,7 +98,7 @@ struct Realm {
     exports: usize,
     rows: Rows,
     clock: bool,
-    fixed: Rc<Cell<Option<i64>>>,
+    system_clock: Rc<Cell<bool>>,
     local: Option<Rc<RefCell<Host>>>,
     /// The guest function that runs a timer or takes an event of a socket.
     run: Rc<OnceCell<HostRoot>>,
@@ -249,8 +249,8 @@ impl IbexActorRuntime {
             engine.clock = clock;
         }
         #[cfg(feature = "test-zone")]
-        if let Some(crate::clock::Clock::Test(zone)) = carrier.map(|app| &app.engine().clock) {
-            engine.clock = crate::clock::Clock::Test(zone.clone());
+        if let Some(crate::clock::Clock::Test(test)) = carrier.map(|app| &app.engine().clock) {
+            engine.clock = crate::clock::Clock::Test(test.clone());
         }
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
@@ -273,8 +273,11 @@ impl IbexActorRuntime {
             .as_ref()
             .zip(local.as_ref())
             .map(|(binding, host)| binding.bind(host.clone()));
-        let fixed = Rc::new(Cell::new(engine.clock.fixed()));
-        let read = fixed.clone();
+        let system_clock = Rc::new(Cell::new(matches!(
+            engine.clock,
+            crate::clock::Clock::System
+        )));
+        let read = system_clock.clone();
         let state = engine.host_state.clone();
         let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
         let (mint, secrets) = kept.unzip();
@@ -319,7 +322,7 @@ impl IbexActorRuntime {
             exports,
             rows,
             clock: grants.clock,
-            fixed,
+            system_clock,
             local,
             run,
             _binding: binding,
@@ -361,6 +364,33 @@ impl IbexActorRuntime {
         source: &str,
         args: &[u8],
     ) -> Result<ActorTicket, RuntimeFault> {
+        self.start_call(instance, carrier, source, args, |_| {})
+    }
+
+    /// Also return the request IDs issued by the source before its first wait.
+    /// Preparing a fresh realm runs the initializer and drains its microtasks first.
+    pub fn start_local_call_with_requests(
+        &mut self,
+        instance: &ActorInstance,
+        carrier: &IbexAppCarrier,
+        source: &str,
+        args: &[u8],
+    ) -> Result<(ActorTicket, std::ops::RangeInclusive<u64>), RuntimeFault> {
+        let mut first = 0;
+        let ticket = self.start_call(instance, carrier, source, args, |realm| {
+            first = realm.local.as_ref().unwrap().borrow().last_request() + 1;
+        })?;
+        Ok((ticket, first..=self.own.1))
+    }
+
+    fn start_call(
+        &mut self,
+        instance: &ActorInstance,
+        carrier: &IbexAppCarrier,
+        source: &str,
+        args: &[u8],
+        before_invoke: impl FnOnce(&Realm),
+    ) -> Result<ActorTicket, RuntimeFault> {
         self.admit(instance)?;
         if self.mode != ExecutionMode::StatefulActor {
             return Err(RuntimeFault::BadArguments {
@@ -378,14 +408,23 @@ impl IbexActorRuntime {
             instance: instance.clone(),
             id,
         };
-        self.realm.as_mut().unwrap().pending.push(Pending {
+        let realm = self.realm.as_mut().unwrap();
+        realm.pending.push(Pending {
             ticket: ticket.clone(),
             source: source.into(),
             result: signature.result.clone(),
             reader: None,
         });
+        before_invoke(realm);
         self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
+    }
+
+    pub fn has_requests(&self) -> bool {
+        self.realm
+            .as_ref()
+            .and_then(|r| r.local.as_ref())
+            .is_some_and(|host| !host.borrow().requests.is_empty())
     }
 
     pub fn take_requests(&mut self) -> Vec<(ActorOperation, LocalRequest)> {
@@ -732,7 +771,7 @@ impl IbexActorRuntime {
         if let Some(engine) = &mut self.engine {
             if let Some(realm) = &self.realm {
                 engine.clock = crate::clock::Clock::Fixed(now);
-                realm.fixed.set(Some(now));
+                realm.system_clock.set(false);
                 let vm = engine.pooled_vm.as_mut().unwrap();
                 crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {

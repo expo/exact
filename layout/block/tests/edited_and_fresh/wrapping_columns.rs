@@ -911,3 +911,154 @@ fn an_edit_ends_in_a_column_that_had_its_width_or_cannot_wrap() {
         &[Edit::Text(3, 1), Edit::Text(3, UNEVEN[0])],
     );
 }
+
+/// The basis of an item stands in for its `height: 50%`. The item, or the column in it, begins to
+/// break its lines at that height, and ends to.
+#[test]
+fn a_column_begins_to_wrap_at_a_height_that_a_basis_replaces() {
+    let centered = BoxStyle {
+        align_self: AlignSelf::Center,
+        ..column()
+    };
+    let item = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        min_size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        flex_grow: 1.,
+        ..column()
+    };
+    let wraps = |s: &BoxStyle| BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..s.clone()
+    };
+    let sized = |width, height| node(super::sized(px(width), px(height)), vec![]);
+    let boxes = vec![sized(40., 16.), sized(20., 20.)];
+    let high = BoxStyle {
+        size: [LengthValue::Auto, px(400.)],
+        ..column()
+    };
+    let around = |item| {
+        let centered = node(centered.clone(), vec![item]);
+        node(high.clone(), vec![node(column(), vec![centered])])
+    };
+    let own = around(node(item.clone(), boxes.clone()));
+    let edits = [wraps(&item), item.clone(), wraps(&item)];
+    assert_fresh(own, &edits.map(|s| Edit::Style(3, s)));
+    let row = BoxStyle {
+        flex_direction: FlexDirection::Row,
+        ..item
+    };
+    let inside = around(node(row, vec![node(column(), boxes)]));
+    let edits = [wraps(&column()), column(), wraps(&column())];
+    assert_fresh(inside, &edits.map(|s| Edit::Style(4, s)));
+}
+
+/// A resize lays out a wrapping column deep in a list of percentage height no more often than one in
+/// a list of automatic height: neither list gives it a height.
+#[test]
+fn a_percentage_height_around_a_list_lays_out_no_wrapping_column_again() {
+    let work = |height| {
+        let page = |width| BoxStyle {
+            size: [px(width), px(30.)],
+            ..column()
+        };
+        let list = BoxStyle {
+            size: [LengthValue::Auto, height],
+            flex_grow: 1.,
+            ..column()
+        };
+        let row = BoxStyle {
+            flex_shrink: 0.,
+            ..flex(FlexDirection::Row)
+        };
+        let wrapping = BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            ..column()
+        };
+        let boxes = [40., 20.].map(|width| node(super::sized(px(width), px(20.)), vec![]));
+        let row = node(row, vec![node(wrapping, boxes.into())]);
+        let content = BoxStyle {
+            flex_shrink: 0.,
+            ..column()
+        };
+        let list = node(
+            content.clone(),
+            vec![node(list, vec![node(content, vec![row])])],
+        );
+        let widths = [280., 260., 240.].map(|width| Edit::Style(0, page(width)));
+        let [work, _] = assert_fresh(node(page(300.), vec![list]), &widths);
+        work
+    };
+    assert_eq!(work(LengthValue::Percent(1.)), work(LengthValue::Auto));
+}
+
+/// A row of automatic height gives its stretched column a height, at half of which a wrapping column
+/// in it breaks while its width is found. That is so in a new page and in one that was wider.
+#[test]
+fn a_row_that_stretches_a_column_breaks_a_wrapping_column_in_it() {
+    let centered = BoxStyle {
+        align_self: AlignSelf::Center,
+        ..column()
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        min_size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        flex_grow: 1.,
+        ..column()
+    };
+    let sized = |width, height| node(super::sized(px(width), height), vec![]);
+    let boxes = vec![sized(40., LengthValue::Auto), sized(20., px(36.))];
+    let centered = node(centered, vec![node(wrapping, boxes)]);
+    let item = node(column(), vec![centered, sized(55., LengthValue::Auto)]);
+    let row = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let widths = [180., 320.].map(|width| Edit::Style(0, row(width)));
+    assert_fresh(node(row(320.), vec![item]), &widths);
+}
+
+/// A maximum height around gives the middle column a height, but no definite one. That shrinks the
+/// wrapping column, which then breaks and is as wide as its lines.
+#[test]
+fn a_height_that_is_not_definite_breaks_a_column_that_it_shrinks() {
+    let limited = |max| BoxStyle {
+        max_size: [LengthValue::Auto, px(max)],
+        ..column()
+    };
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        align_self: AlignSelf::FlexStart,
+        min_size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..column()
+    };
+    let page = |max, middle, items| {
+        let inside = node(middle, vec![node(wraps.clone(), items)]);
+        node(
+            style(Display::Block),
+            vec![node(limited(max), vec![inside])],
+        )
+    };
+    let low = BoxStyle {
+        min_size: [LengthValue::Auto, px(0.)],
+        ..column()
+    };
+    let none = BoxStyle {
+        size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        ..column()
+    };
+    let pages = [
+        page(30., low, vec![rigid(55., 20.), rigid(40., 20.)]),
+        page(0., none, vec![rigid(40., 0.), rigid(55., 20.)]),
+    ];
+    for page in pages {
+        assert_fresh(page.clone(), &[Edit::Window(300)]);
+        let width = turns(&in_width(320), &page, &[], Lay::Fresh).0[0][3]
+            .2
+            .width;
+        assert_eq!(width, units(95));
+    }
+}

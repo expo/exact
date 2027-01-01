@@ -34,7 +34,7 @@ pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
-pub use bundled::{image_svg_paths, SvgImages};
+pub use bundled::{image_svg_paths, may_select_svg, visit_svg_images, SvgImages};
 mod button_spinner;
 mod buttons;
 mod cells;
@@ -46,8 +46,10 @@ mod components;
 mod components_admit;
 mod components_admit_sites;
 mod components_census;
+mod components_costs;
 pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+pub use components_costs::CostOutput;
 mod components_drawings;
 mod components_empty;
 mod components_frames;
@@ -65,7 +67,7 @@ mod containment;
 mod control_roles;
 pub mod controls;
 pub mod cx;
-pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD};
+pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD, LINT_VIEWPORT};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -127,6 +129,7 @@ mod overflow;
 mod pages;
 pub mod params;
 mod plurals;
+pub use plurals::message_edits;
 mod popover_surface;
 mod region_nodes;
 mod repeats;
@@ -150,6 +153,7 @@ mod shorthands;
 mod sites;
 mod skipped_lists;
 mod sounds;
+mod spacing;
 mod spelling;
 mod state_looks;
 mod states;
@@ -339,8 +343,8 @@ pub(crate) struct Lowerer<'a> {
     declaration_arms: std::collections::HashSet<(u32, u8)>,
     /// Rows `var_tokens::carry` rewrote by this design's token names.
     carried_rows: &'a [Attr],
-    /// Every generic and declared family name to its stack id.
-    pub font_stacks: BTreeMap<String, StacksId>,
+    /// Checked declarations and the stacks reached so far.
+    font_stacks: BTreeMap<String, fonts::FontStack<'a>>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
     declared_fonts: BTreeMap<String, DeclaredFont>,
     /// Each font file whose faces' weights `declare_fonts` read from it, as
@@ -435,6 +439,8 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    /// Set when each view of a route gets room to grow.
+    pub(crate) spacing: Option<spacing::Spacing>,
     anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
@@ -594,6 +600,7 @@ fn lower_with_sites(
         fills: Vec::new(),
         route_entry_var: None,
         route_arm_name: None,
+        spacing: None,
         anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
@@ -643,6 +650,11 @@ fn lower_with_sites(
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
             l.anchors.check()?;
+            // A canvas, a module's element or the site's own style sheet can ask for a
+            // declared family by name, which no style of the view shows.
+            for font in &file.fonts {
+                l.single_family(&font.name);
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -794,6 +806,10 @@ fn lower_body<'a>(
             l.b.mutation_refreshes(id, &refreshes);
         }
     }
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     for (i, a) in root.actions.iter().enumerate() {
         // Tool callers use the plan's names. Only the body needs the
         // inliner's suffix to distinguish bindings (LLP 1089).
@@ -819,7 +835,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
-        l.visit_asks(&a.body, root, &mut writes)?;
+        l.visit_asks(&a.body, root, &scope, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -829,10 +845,6 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let mut scope = types.component_scope(root, root_types);
-    if let Some(routes) = &file.routes {
-        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
-    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
@@ -919,6 +931,17 @@ fn lower_body<'a>(
     // A continuation can read the row item or visit that supplies its props.
     // Its lexical scope becomes available when the view has been lowered.
     let mut callbacks = BTreeMap::new();
+    for (i, slot) in root.states.iter().enumerate() {
+        if let Some(key) = slot.name.strip_prefix("@report:") {
+            if let owner @ Owner::Arm { .. } = ex.owners[i] {
+                let action = format!("@read:{key}");
+                callbacks.insert(
+                    l.action_names[action.as_str()],
+                    ((owner, ex.state_instances[i]), false),
+                );
+            }
+        }
+    }
     for m in &root.mutations {
         if ex.instance_mutations.contains(&m.name) {
             for (name, _) in m.continuations() {
@@ -1056,10 +1079,13 @@ fn lower_body<'a>(
             &prep.keyed,
         )?;
     }
+    if let Some(routes) = file.routes.as_ref().filter(|_| l.cx.spaced_views) {
+        l.spacing = Some(spacing::Spacing::new(&routes.slot, root));
+    }
     let view = l.scene_view(view);
     l.list_menus(&view, &scope)?;
     l.nodes(&view, None, None, &scope, 0, None);
-    if !l.errors.is_empty() {
+    if !l.errors.is_empty() || file.excess().is_some() {
         // Row slots name regions a refused element may not have lowered.
         return Err(Vec::new());
     }

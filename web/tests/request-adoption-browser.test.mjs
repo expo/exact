@@ -1,8 +1,7 @@
 // A page rendered for a request, which the browser takes over with its answers (LLP 1153.004 §8).
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
-import {createHash} from 'node:crypto';
-import {mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -10,19 +9,13 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-let work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
+let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   return {server, origin: 'http://127.0.0.1:' + server.address().port};
 };
-
-/** The sources of the publisher's own policy: the page's inline scripts, files and view modules. */
-function policy(html) {
-  const scripts = html.matchAll(/<script(?![^>]*application\/json)[^>]*>([^]*?)<\/script>/g);
-  const digest = text => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
-  return "script-src 'self' blob: 'wasm-unsafe-eval' " + Array.from(scripts, ([, text]) => digest(text)).join(' ');
-}
 
 beforeAll(async () => {
   work = realpathSync(mkdtempSync(join(tmpdir(), 'exact-request-adoption-')));
@@ -40,11 +33,25 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
+    if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
-    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy(read(join(kind, published)))}).end(read(file));
+    const policies = JSON.parse(readFileSync(join(work, kind + '-policies.json'), 'utf8'));
+    const policy = policies[published];
+    assert.ok(policy, kind + ' needs a recorded policy for ' + published);
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy});
+    const html = read(served === 'fallback' ? join(kind, published) : file);
+    if (!paused(kind)) return void response.end(html);
+    const cut = served === 'fallback' ? html.indexOf('<script', html.indexOf('<main')) : html.indexOf('<script type="application/json" data-exact-answers');
+    assert.ok(cut >= 0, 'expected a script after the controls');
+    pause.then(() => response.end(html.slice(cut)));
+    if (!stream) return void response.write(html.slice(0, cut));
+    const start = html.lastIndexOf('<input', html.indexOf('aria-label="Later"'));
+    assert.ok(start > 0 && start < cut);
+    stream.then(() => response.write(html.slice(start, cut)));
+    response.write(html.slice(0, start));
   });
 }, 600000);
 afterAll(() => {
@@ -53,12 +60,19 @@ afterAll(() => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
+async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, chunk, address = '/products/7'} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
+  const {promise, resolve: resume} = Promise.withResolvers();
+  pause = promise;
+  stream = chunk?.promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    await page.addInitScript(() => {
+      window.blocked = [];
+      document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
+    });
     // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
       const heading = document.querySelector('h1');
@@ -66,13 +80,194 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     }).observe(document, {childList: true, subtree: true}));
     const reads = (id, text) => page.waitForFunction(([id, text]) =>
       document.querySelector(`[data-testid="${id}"]`)?.textContent === text, [id, text], {timeout: 5000});
-    await page.goto(site.origin + address, {waitUntil: 'networkidle'});
-    await check(page, reads);
+    await page.goto(site.origin + address, {waitUntil: paused(session) ? 'commit' : 'networkidle'});
+    const checkPolicy = async () => {
+      assert.deepEqual(await page.evaluate(() => window.blocked), [], 'the published policy blocked a resource');
+    };
+    if (!paused(session)) await checkPolicy();
+    await check(page, reads, resume);
+    if (paused(session)) await checkPolicy();
     assert.deepEqual(errors, []);
   } finally {
+    chunk?.resolve();
+    resume();
     await context.close();
   }
 }
+
+test('activation keeps edits and media events on elements added by an answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
+  await page.getByLabel('Ready').press('Space');
+  await page.getByLabel('Choice').press('b');
+  await page.locator('summary').press('Enter');
+  await page.getByTestId('pane').evaluate(n => n.scrollTop = 42);
+  const field = page.getByLabel('Search');
+  await field.pressSequentially('ab');
+  await field.press('ArrowLeft');
+  await page.waitForFunction(() => document.images.length === 2 && [...document.images].every(n => n.complete), null, {polling: 20});
+  const snapshot = () => field.evaluate(n => [
+    n.value, n.selectionStart, n.selectionEnd, n === document.activeElement,
+    document.querySelector('[aria-label="Ready"]').checked,
+    document.querySelector('[aria-label="Always"]').checked,
+    document.querySelector('[aria-label="Choice"]').value,
+    document.querySelector('details').open, document.querySelector('[data-testid=pane]').scrollTop,
+  ]);
+  const before = await snapshot();
+  assert.deepEqual(before, ['ab', 1, 1, true, true, true, 'b', true, 42]);
+  resume();
+  await page.waitForLoadState('load');
+  assert.deepEqual(await snapshot(), before);
+  await page.getByTestId('save').click();
+  assert.equal(await page.getByTestId('save').textContent(), 'Saved');
+  await reads('always', 'Always true');
+  assert.equal(await page.getByTestId('result').textContent(), 'ab true b 1 1');
+}, {session: 'controls'}));
+
+test('a press keeps the choice recorded before it', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Ready').press('Space');
+  await page.getByRole('button', {name: 'Count'}).press('Enter');
+  resume();
+  await reads('count', 'Count 1');
+  await reads('result', ' true a 1 1');
+}, {session: 'controls'}));
+
+test('a deferred script keeps an edit on a field added by the answer', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Draft').fill('ab');
+  resume();
+  await reads('draft', 'ab/');
+}, {session: 'lazy-controls'}));
+
+test('a press before the next field arrives reads its initial value', () => {
+  const chunk = Promise.withResolvers();
+  return visit(async (page, reads, resume) => {
+    await page.getByRole('button', {name: 'Snapshot'}).press('Space');
+    chunk.resolve();
+    await page.getByLabel('Later').fill('edited');
+    resume();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.getByTestId('sent').textContent(), 'initial');
+    assert.equal(await page.getByLabel('Later').inputValue(), 'edited');
+  }, {session: 'shell-forms', chunk});
+}, 30000);
+
+test('early login submits each field once even when focus moves', () => visit(async (page, reads, resume) => {
+  await page.locator('form>button[hidden][type=submit]').waitFor({state: 'attached'});
+  await page.getByLabel('Name', {exact: true}).press('Enter');
+  await page.getByLabel('Password').press('Enter');
+  await page.getByLabel('Message').focus();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'NP');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit skips a field disabled by an earlier press', () => visit(async (page, reads, resume) => {
+  await page.getByRole('button', {name: 'Lock'}).press('Space');
+  const field = page.getByLabel('Message');
+  await field.press('Enter');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.ok(await field.isDisabled());
+  assert.equal(await page.getByTestId('sent').textContent(), '');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit warns when the command needs a more recent press', () => visit(async (page, reads, resume) => {
+  const warnings = [];
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().includes('needs a more recent press')) warnings.push(message.text());
+  });
+  const field = page.getByLabel('Copy');
+  await field.press('Enter');
+  await page.getByLabel('Mixed').press('Enter');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+    navigator.clipboard.writeText = async () => { window.copied = true; };
+  });
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'N');
+  assert.equal(warnings.length, 1);
+  assert.equal(await page.evaluate(() => !!window.copied), false);
+}, {session: 'shell-forms'}), 30000);
+
+test('a refused shell URL releases the early submit listener', () => visit(async (page, reads, resume) => {
+  const field = await page.getByLabel('Message').elementHandle();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(JSON.parse(await page.locator('body').textContent()).reason, 'Utf8');
+  assert.ok(await field.evaluate(input => {
+    const form = document.body.appendChild(input.parentElement);
+    return form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  }));
+}, {session: 'shell-forms', address: '/products/%FF'}), 30000);
+
+for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
+  const field = page.getByLabel('Draft');
+  await field.fill('ab');
+  // WebKit can defer animation frames until the parser resumes. Space activates the button now.
+  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).press('Space');
+  else {
+    await page.evaluate(() => window.addEventListener('submit', e => window.submission = e, {capture: true, once: true}));
+    await field.press('Enter');
+    assert.equal(await page.evaluate(() => window.submission?.defaultPrevented), true);
+  }
+  await field.fill('cd');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session: 'shared-edits'}), 30000);
+
+test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Here').press('Space');
+  await page.getByLabel('Child').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('here').textContent(), 'Here true');
+  assert.equal(await page.getByTestId('child').textContent(), 'Child true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', page: 'fallback'}), 30000);
+
+test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
+  const loading = Promise.withResolvers(), start = Promise.withResolvers();
+  await page.route('**/regions/**', async route => {
+    loading.resolve();
+    await start.promise;
+    await route.continue();
+  });
+  resume();
+  try {
+    await loading.promise;
+    const field = page.getByLabel('Draft');
+    await field.fill('ab');
+    await page.getByText('Keep', {exact: true}).click();
+    await field.fill('cd');
+    await field.press('Enter');
+    await field.fill('ef');
+  } finally {
+    start.resolve();
+  }
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'ef/abcd');
+}, {session: 'shared-edits'}), 30000);
+
+test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
+  resume();
+  await page.waitForLoadState('load');
+  const field = page.getByLabel('Draft');
+  await field.fill('saved');
+  await reads('draft', 'saved/');
+  const reload = Promise.withResolvers();
+  pause = reload.promise;
+  try {
+    await page.reload({waitUntil: 'commit'});
+    // Browsers can restore text during parsing without sending an input event.
+    await field.evaluate(n => n.value = 'restored');
+  } finally {
+    reload.resolve();
+  }
+  await page.waitForLoadState('load');
+  assert.equal(await field.inputValue(), 'saved');
+}, {session: 'stored'}));
 
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
@@ -100,6 +295,22 @@ for (const [session, asks] of Object.entries({component: again, root: again, laz
     assert.deepEqual(asked.toSorted(), asks, 'a later visit asks for itself');
   }, {session}), 30000);
 }
+
+test('a request page observes its scroll box and reveals its last item', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  const box = page.locator('#items');
+  await reads('size', '150');
+  await reads('visible', 'outside');
+  assert.equal(await box.evaluate(e => e.scrollTop), 0);
+  await page.getByRole('button', {name: 'Nudge'}).click();
+  await page.waitForFunction(() => document.querySelector('#items').scrollTop === 10);
+  await page.getByRole('button', {name: 'Reveal'}).click();
+  await reads('result', 'arrived');
+  await reads('visible', 'inside');
+  assert.ok(await box.evaluate(e => e.scrollTop > 10));
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+  assert.deepEqual(asked, []);
+}, {session: 'scroll'}), 30000);
 
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);
@@ -269,6 +480,29 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
+test('a wrong hash in the published policy blocks a script and fails the visit', async () => {
+  const file = join(work, 'public-policies.json'), original = readFileSync(file, 'utf8');
+  const policies = JSON.parse(original), route = 'routes/1.html';
+  policies[route] = policies[route].replace(/'sha256-[^']+'/, "'sha256-" + 'A'.repeat(43) + "='");
+  try {
+    writeFileSync(file, JSON.stringify(policies));
+    await assert.rejects(visit(() => {}, details), /the published policy blocked a resource/);
+  } finally {
+    writeFileSync(file, original);
+  }
+}, 30000);
+
+test('a mixed page keeps the public answer and reads notification status on the list', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page));
+  await page.locator('[data-testid="again"]').click();
+  await reads('title', 'Browser 7');
+  await page.locator('[data-testid="back"]').click();
+  const permission = await page.evaluate(() => globalThis.Notification?.permission);
+  await reads('permission', permission === 'default' ? 'prompt' : permission ?? 'denied');
+}, {...details, session: 'public-mixed'}), 30000);
+
 test('a failed read of the host stays failed until a refresh', () => visit(async (page, reads) => {
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
@@ -320,6 +554,7 @@ for (const [session, id, text, options = {}] of [
   ['numbered-paged', 'left', 'Ask in the shop'],
   ['numbered-pages', 'count', 'No reviews'],
   ['public-numbered', 'cost', 'No price', details],
+  ['public-numbered-members', 'cost', 'true 0 1', details],
   ['public-numbered-paged', 'cost', 'No price', details],
   ['public-numbered-pages', 'cost', 'No price', details],
 ]) test('the browser does not ask for a read that failed for its argument: ' + session, () => visit(async (page, reads) => {
@@ -333,17 +568,45 @@ for (const [session, id, text, options = {}] of [
   assert.deepEqual(asked, []);
 }, {...options, session}), 30000);
 
-test('a press that asks with a number that is not finite is refused, and nothing is sent', () => visit(async (page, reads) => {
-  await page.locator('[data-testid="again"]').click();
+test('the answer to none is stale for a non-finite number', () => visit(async (page, reads) => {
+  await reads('cost', '1 true false');
+  await page.getByTestId('again').click();
+  await reads('title', 'Browser 7');
+  assert.equal(await page.getByTestId('cost').textContent(), '1 false true');
+  await page.getByTestId('again').click();
+  await reads('cost', '9 true false');
+}, {...details, session: 'public-optional'}), 30000);
+
+test('a press commits when its read fails for a number that is not finite', () => visit(async (page, reads) => {
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/product/7')),
+    page.getByTestId('again').click(),
+  ]);
   await page.locator('[data-testid="save"]').click();
   await reads('save', 'Saved');
-  await reads('left', '3 left');
-  assert.deepEqual(asked, []);
+  await reads('left', 'Ask in the shop');
+  assert.deepEqual(asked, ['/api/product/7']);
 }, {session: 'numbered-later'}), 30000);
 
-test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
+for (const session of ['public', 'public-numbered', 'public-numbered-members', 'public-numbered-pages'])
+  test('a page at another address calls app.ts only with valid arguments: ' + session, () => visit(async (page, reads) => {
+    await reads('title', 'Browser 8');
+    if (session !== 'public') await reads('cost', session.endsWith('members') ? 'true 0 9' : 'No price');
+    await page.getByTestId('save').click();
+    await reads('save', 'Saved');
+  }, {session, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');
+test('a rejected answer leaves only unconditional choices to replay', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Always').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(asked.toSorted(), again);
+  await reads('always', 'Always true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', seed: stale}));
+
 for (const [what, seed, address, session] of [
   ['another plan', stale],
   ['another plan in a lazy script', stale, undefined, 'lazy'],
@@ -368,19 +631,15 @@ for (const [what, seed, address, session] of [
   }, {seed, address, session}), 30000);
 }
 
-const patched = (from, to) => html => {
-  assert.ok(html.includes(from), 'the seed finds its text');
-  return html.replace(from, to);
-};
-for (const [what, seed, why] of [
-  ['the answers left out', html => html.replace(/<script type="application\/json" data-exact-answers[^]*?<\/script>/, ''), /asks for nothing/],
-  ['a view mounted anew', patched('readAnswers();', 'readAnswers();r.replaceChildren(...[...r.children].map(n=>n.cloneNode(true)));'), /keeps its nodes/],
-]) {
-  test('the seed "' + what + '" is refused', () => visit(async (page, reads) => {
-    await assert.rejects(opens(page, reads), why);
-    if (why.source.includes('nothing')) assert.equal(asked.length, 2);
-  }, {seed}), 30000);
-}
+test('the seed "the answers left out" is refused', () => visit(async (page, reads) => {
+  await assert.rejects(opens(page, reads), /asks for nothing/);
+  assert.equal(asked.length, 2);
+}, {seed: html => html.replace(/<script type="application\/json" data-exact-answers[^]*?<\/script>/, '')}), 30000);
+
+test('the seed "a view mounted anew" is refused', () => visit(async (page, reads) => {
+  await page.locator('h1').evaluate(node => node.replaceWith(node.cloneNode(true)));
+  await assert.rejects(opens(page, reads), /keeps its nodes/);
+}), 30000);
 
 test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
-  {...details, seed: text => text.replace('url:row.signature??row.lastKey', 'url:0')}), 30000);
+  {...details, seed: text => text.replace(String.raw`"[\"7\"]":`, String.raw`"[\"8\"]":`)}), 30000);

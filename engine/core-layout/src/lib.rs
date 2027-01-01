@@ -108,6 +108,16 @@ const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
 /// A slot's box, optional root viewport and shared style.
 type NewBox = (NodeKey, Option<NodeKey>, Rc<ComputedStyle>);
 
+#[derive(Clone, Debug)]
+struct Reservation {
+    text: Rc<str>,
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    hint_size: Option<u8>,
+}
+
 pub struct CoreLayoutDriver {
     job: DriverJob,
     key_to_slot: Pages<SlotId>,
@@ -149,7 +159,7 @@ pub struct CoreLayoutDriver {
     /// Host-reported natural sizes of replaced image boxes, in points.
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
-    reservations: BTreeMap<SlotId, Rc<str>>,
+    reservations: BTreeMap<SlotId, Reservation>,
     /// For the symbol of each button that names other titles, the width its host last reported
     /// for the whole face, and how much of a face is not its title.
     face_rooms: [BTreeMap<SlotId, (f32, i32)>; SIZING_TITLES as usize],
@@ -269,6 +279,10 @@ impl CoreLayoutDriver {
             }
             for _ in 0..32 {
                 let Some(item) = self.undo.pop() else { break };
+                #[cfg(exact_native_measure)]
+                if let DriverUndo::Remove { slot, old, .. } = &item {
+                    self.retire_native_offer(*slot, old.kind);
+                }
                 drop(item);
             }
         }
@@ -341,6 +355,17 @@ impl CoreLayoutDriver {
         self.rollback_count.take().map(|n| n as u64)
     }
 
+    #[cfg(exact_native_measure)]
+    fn retire_native_offer(&self, id: SlotId, kind: LayoutKind) {
+        if kind == LayoutKind::NativeView {
+            if let Some(measure) = &self.measurer.borrow().native_measure {
+                if let Some(host) = measure.destination.borrow().as_deref() {
+                    host.retire(id);
+                }
+            }
+        }
+    }
+
     fn undo_one(&mut self, item: DriverUndo) {
         fn restore<T>(map: &mut BTreeMap<SlotId, T>, slot: SlotId, old: Option<T>) {
             if let Some(value) = old {
@@ -357,7 +382,10 @@ impl CoreLayoutDriver {
                 was_root,
                 was_abs,
             } => {
-                self.nodes.remove(&slot_key(slot));
+                if let Some(_old) = self.nodes.remove(&slot_key(slot)) {
+                    #[cfg(exact_native_measure)]
+                    self.retire_native_offer(slot, _old.kind);
+                }
                 if let Some(k) = key {
                     self.key_to_slot.remove(&k);
                 }
@@ -885,6 +913,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let recased = meta.style.text_transform() != style.text_transform()
             || self.dividing(&meta.style).map(|(_, language)| language)
                 != self.dividing(style).map(|(_, language)| language);
+        // A native offer uses its provider's font. The host invalidates it
+        // separately when the destination changes the traits it used.
+        let native_offer = cfg!(exact_native_measure) && kind == LayoutKind::NativeView;
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
                 || exact_core::style_ir::ANDROID_IMAGE_SIZES
@@ -892,7 +923,7 @@ impl LayoutDriver for CoreLayoutDriver {
                     && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
-                || font_size(kind, &meta.style) != font_size(kind, style)
+                || !native_offer && font_size(kind, &meta.style) != font_size(kind, style)
                 || cfg!(exact_button_metrics)
                     && (matches!(
                         kind,
@@ -912,7 +943,7 @@ impl LayoutDriver for CoreLayoutDriver {
                                 | LayoutKind::Checkbox
                         ) && meta.style.button_configuration()[1]
                             != style.button_configuration()[1])
-                || if self.typography.is_some() {
+                || if !native_offer && self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
                     matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
@@ -1135,13 +1166,35 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_leaf_baseline(id, baseline)
     }
 
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    fn set_hint_size(&mut self, id: SlotId, size: Option<u8>) -> Result<(), CoreFault> {
+        unmounted!(self, "set_hint_size");
+        let old = self.reservations.get(&id);
+        if old.and_then(|r| r.hint_size) == size {
+            return Ok(());
+        }
+        let text = old.map(|r| r.text.clone()).unwrap_or_default();
+        self.set_leaf_reservation(id, Some(&text), size)
+    }
+
     fn set_text_reservation(
         &mut self,
         id: SlotId,
         reservation: Option<&str>,
     ) -> Result<(), CoreFault> {
         unmounted!(self, "set_text_reservation");
-        self.set_leaf_reservation(id, reservation)
+        self.set_leaf_reservation(
+            id,
+            reservation,
+            #[cfg(all(
+                exact_native,
+                any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+            ))]
+            self.reservations.get(&id).and_then(|r| r.hint_size),
+        )
     }
 
     fn set_table_span(

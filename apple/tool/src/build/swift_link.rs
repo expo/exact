@@ -544,10 +544,9 @@ pub(super) fn select_opt_in_hosts(
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,
         native_controllers: own.packages.may_embed_controller(),
-        widget_back: !canvas
-            && (resident || exact_core_plan::back_guards_required(plan))
-            && own.packages.may_supply_history()
-            && (resident || selection::uikit_navigation_chrome(plan)),
+        widget_back: selection::widget_back(plan, canvas, resident)
+            && own.packages.may_supply_history(),
+        bar_space: own.packages.views && selection::bar_space(plan, canvas, reloadable),
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
         sized_select: reloadable
@@ -578,6 +577,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.widget_back, "native-views/WidgetBack");
+    sources.swift(hooks.bar_space, "native-views/BarSpace");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
     hooks.select_push =
@@ -657,7 +657,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
     swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
     let (animations, motion) = crate::admit::uikit_motion(plan, canvas)?;
-    hooks.motion = !canvas && (reloadable || motion);
+    hooks.motion = reloadable || motion;
     if hooks.motion {
         let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
         sources.group("motion", &tracks);
@@ -855,6 +855,7 @@ pub(super) fn host_defines(
     flags: &SwiftFlags,
 ) -> impl IntoIterator<Item = (bool, &'static str)> {
     [
+        (hooks.linked_live, "LINKED_LIVE"),
         (hooks.picture_cache.is_some(), "KEPT_PICTURES"),
         (hooks.scroll, "SCROLL"),
         (flags.accessibility_hidden, "ACCESSIBILITY_HIDDEN"),
@@ -896,6 +897,8 @@ pub(super) fn host_defines(
         (flags.authored_inert, "AUTHORED_INERT"),
         (hooks.colour_scopes, "COLOUR_SCOPES"),
         (hooks.uniform, "UNIFORM"),
+        (hooks.uniform, "TURNED_PICTURES"),
+        (hooks.uniform, "UNIFORM_COLUMNS"),
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
@@ -1070,12 +1073,12 @@ pub(super) fn compile_and_link(
 ) -> Result<Option<Product>> {
     // A restored link copies the token along with the executable. Signing changes
     // the executable's bytes even when the link is unchanged.
-    if ctx.own.config.uikit.simulator_saves {
+    let hooks = &ctx.hooks;
+    if ctx.own.config.uikit.simulator_saves || hooks.linked_live && !ctx.own.module_host {
         let mut token = [0; 16];
         getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
         fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
     }
-    let hooks = &ctx.hooks;
     let Options {
         simulator,
         development,
@@ -1305,9 +1308,6 @@ pub(super) fn compile_and_link(
     if ctx.own.config.update_refusals && ctx.delivery_json.is_some() {
         args.extend(strings(&["-D", "EXACT_UPDATE_REFUSALS"]));
     }
-    if ctx.flags.field_change && per_app {
-        args.extend(strings(&["-D", "FIELD_CHANGE"]));
-    }
     // App Intents uses reflection to match a parameter to its stored field.
     let app_swift = has_app_swift(packages, false) || ctx.own.has_intent_parameters();
     let mut exported_hooks = Vec::new();
@@ -1346,10 +1346,10 @@ pub(super) fn compile_and_link(
     let captured = ctx
         .selected_inputs
         .filter(|_| per_app && ctx.origin.is_none());
-    args.extend(swift_defines([(
-        per_app && hooks.has_acceptance(),
-        "ACCEPTANCE",
-    )]));
+    args.extend(swift_defines([
+        (per_app && ctx.flags.field_change, "FIELD_CHANGE"),
+        (per_app && hooks.has_acceptance(), "ACCEPTANCE"),
+    ]));
     args.extend(swift_defines(captured_defines(captured)));
     sources.swift(ctx.observed || hooks.notes_acceptance, "swift/Observation");
     if ctx.own.simulator_checks(ctx.options) {

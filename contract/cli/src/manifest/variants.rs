@@ -3,9 +3,10 @@
 
 use crate::preflight::{segment, Issues};
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+#[cfg(feature = "exact-delivery")]
+use std::path::Path;
 
-pub use exact_module_schema::local::variant::{apply_variant, variant, VARIANT};
+pub use exact_module_schema::local::variant::{apply_variant, delivery_file, variant, VARIANT};
 
 /// `name`, or a name of its own for the output of the chosen variant.
 pub fn for_variant(name: &str) -> String {
@@ -15,23 +16,31 @@ pub fn for_variant(name: &str) -> String {
     }
 }
 
-/// Where the app declares its signed updates: `delivery.json`, or `delivery.<variant>.json`.
-pub fn delivery_file(app: &Path) -> PathBuf {
-    app.join(match variant() {
-        Some(variant) => format!("delivery.{variant}.json"),
-        None => "delivery.json".to_owned(),
-    })
-}
-
 /// Check the signed root against the identities and keys of the other builds.
 #[cfg(feature = "exact-delivery")]
 pub fn delivery_bootstrap(
     app: &Path,
     raw: &[u8],
 ) -> Result<exact_delivery::DeliveryBootstrap, String> {
+    exact_delivery::DeliveryBootstrap::parse_and_validate(raw).map_err(|e| {
+        let e = e.to_string();
+        match e.contains("RootExpired") {
+            true => format!("{e}. Renew the root with `exact keys renew` and copy the new delivery.json into the app"),
+            false => e,
+        }
+    })?;
+    shipped_bootstrap(app, raw)
+}
+
+/// The same checks for the file of a shipped build, whose root can have run out.
+#[cfg(feature = "exact-delivery")]
+pub fn shipped_bootstrap(
+    app: &Path,
+    raw: &[u8],
+) -> Result<exact_delivery::DeliveryBootstrap, String> {
     use exact_delivery::DeliveryBootstrap;
     use std::io::Read;
-    let (boot, root) = DeliveryBootstrap::parse_and_validate(raw).map_err(|e| e.to_string())?;
+    let (boot, root) = DeliveryBootstrap::parse_for_launch(raw).map_err(|e| e.to_string())?;
     let (manifest, bytes) = super::Manifest::read_with_source(app)?;
     if !manifest.declared {
         return Ok(boot);

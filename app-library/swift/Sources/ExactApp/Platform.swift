@@ -4,10 +4,9 @@
 // `Platform.mainThread` closure.
 
 import CExactLibrary
-import os
 
-#if canImport(Darwin)
-  import Darwin
+#if os(watchOS)
+  import WatchKit
 #endif
 #if canImport(UIKit)
   import UIKit
@@ -58,6 +57,18 @@ public struct PlatformHandles: ~Copyable {
   public var rawMacOSWindow: UnsafeMutableRawPointer? { raw.macos_window }
   public var rawWindowsHWND: UnsafeMutableRawPointer? { raw.windows_hwnd }
   public var rawLinuxGtkWindow: UnsafeMutableRawPointer? { raw.linux_gtk_window }
+  public var rawWatchOSApplication: UnsafeMutableRawPointer? { raw.watchos_application }
+  public var rawWatchOSDevice: UnsafeMutableRawPointer? { raw.watchos_device }
+
+  #if os(watchOS)
+    public var application: WKApplication? {
+      raw.watchos_application.map { Unmanaged<WKApplication>.fromOpaque($0).takeUnretainedValue() }
+    }
+
+    public var device: WKInterfaceDevice? {
+      raw.watchos_device.map { Unmanaged<WKInterfaceDevice>.fromOpaque($0).takeUnretainedValue() }
+    }
+  #endif
   public var rawAndroidApplication: UnsafeMutableRawPointer? { raw.android_application }
   public var rawAndroidActivity: UnsafeMutableRawPointer? { raw.android_activity }
   public var rawJavaVM: UnsafeMutableRawPointer? { raw.java_vm }
@@ -115,10 +126,10 @@ private struct UnsafeHandlesBox: @unchecked Sendable {
 
 private final class SwiftMainJob: @unchecked Sendable {
   private let body: @MainActor @Sendable (borrowing PlatformHandles) -> Void
-  private let cancelled: OSAllocatedUnfairLock<Bool>
+  private let cancelled: ExactLockedBox<Bool>
 
   init(
-    cancelled: OSAllocatedUnfairLock<Bool>,
+    cancelled: ExactLockedBox<Bool>,
     _ body: @escaping @MainActor @Sendable (borrowing PlatformHandles) -> Void
   ) {
     self.cancelled = cancelled
@@ -134,17 +145,15 @@ private final class SwiftMainJob: @unchecked Sendable {
     if alreadyCancelled {
       return
     }
-    #if canImport(Darwin)
-      if pthread_main_np() != 0 {
-        let box = UnsafeHandlesBox(raw: handles)
-        let fn = body
-        MainActor.assumeIsolated {
-          let borrowed = PlatformHandles(raw: box.raw)
-          fn(borrowed)
-        }
-        return
+    if exactIsMainThread() {
+      let box = UnsafeHandlesBox(raw: handles)
+      let fn = body
+      MainActor.assumeIsolated {
+        let borrowed = PlatformHandles(raw: box.raw)
+        fn(borrowed)
       }
-    #endif
+      return
+    }
     let nonisolatedBody = unsafeBitCast(body, to: NonisolatedMainBody.self)
     let borrowed = PlatformHandles(raw: handles)
     nonisolatedBody(borrowed)
@@ -172,11 +181,17 @@ public enum Platform {
   public static func mainThread<R: Sendable>(
     _ body: @escaping @MainActor @Sendable (borrowing PlatformHandles) throws -> R
   ) async throws -> R {
+    if exactIsWasm {
+      throw ExactError.code(
+        "E_UNSUPPORTED",
+        "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead."
+      )
+    }
     guard let runtime = currentRuntimeOnTurnThread() else {
       throw ExactError.code("E_THREAD", "Platform.mainThread must run on the library's turn thread")
     }
-    let resultBox = OSAllocatedUnfairLock<Result<R, any Error>?>(initialState: nil)
-    let cancelled = OSAllocatedUnfairLock<Bool>(initialState: false)
+    let resultBox = ExactLockedBox<Result<R, any Error>?>(nil)
+    let cancelled = ExactLockedBox<Bool>(false)
     let job = SwiftMainJob(cancelled: cancelled) { handles in
       let outcome: Result<R, any Error>
       do {

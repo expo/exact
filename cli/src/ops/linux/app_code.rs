@@ -9,6 +9,36 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn copy_libraries(
+    dir: &Path,
+    lib: &Path,
+    surfaces: bool,
+    app_code: bool,
+) -> std::io::Result<()> {
+    use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
+    for file in fs::read_dir(dir)? {
+        let file = file?;
+        let name = file.file_name();
+        let text = name.to_string_lossy();
+        // This private staging directory contains the runtime dependencies selected by the linker.
+        let runtime = app_code
+            && text.starts_with("lib")
+            && text.ends_with(".so")
+            && text != api::app_code::FILE
+            && file.file_type()?.is_file();
+        if runtime || text.starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+        }
+    }
+    if surfaces {
+        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
+    }
+    if app_code {
+        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
+    }
+    Ok(())
+}
+
 pub(super) fn collection_inputs(
     root: &Path,
     map: &contract::SourceMap,
@@ -43,45 +73,10 @@ pub(super) fn app_code_host(
     let provider = bound.provider(plan);
     let http = bound.app_code.as_ref().is_some_and(|code| code.http);
     let push_window_parts = |f: &mut Vec<&'static str>| {
-        if api::iframe(plan) {
-            f.push("reader");
-        }
-        if api::opens_browser(plan) {
-            f.push("web-links");
-        }
-        if api::status_item(plan) {
-            f.push("tray");
-        }
-        if bound.surfaces.is_some() {
-            f.push("surfaces");
-        }
-        if api::videos::used(plan) {
-            f.push("videos");
-        }
-        if api::sounds::used(plan) {
-            f.push("sounds");
-        }
-        if api::clock(bound, plan) {
-            f.push("wall-clock");
-        }
+        f.extend(super::parts(bound, plan).iter().map(super::feature));
+        // `parts` names menus and panels only beside live queries.
         if api::context_presenter(plan) {
             f.push("context-menus");
-        }
-        if exact_core_link::plan_uses_refresh(plan) {
-            f.push("gtk-refresh");
-        }
-        if api::popover_actions(plan) {
-            f.push("popover-commands");
-        }
-        if bound.draws_ranges(plan) {
-            f.push("field-decorations");
-        }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
-                "socket-streams"
-            } else {
-                "event-streams"
-            });
         }
         if let Some(code) = &bound.app_code {
             for svc in &code.services {
@@ -96,6 +91,10 @@ pub(super) fn app_code_host(
             }
         }
     };
+    let client = match http {
+        true => ["script-actor", "desktop-script-app-code-http"],
+        false => ["script-actor", "desktop-script-app-code"],
+    };
     let (mut features, entry_call) = if signed {
         let mut f = vec!["signed-network"];
         match provider {
@@ -103,6 +102,7 @@ pub(super) fn app_code_host(
             api::Provider::AppCodeHttp => f.push("desktop-app-code-http"),
             api::Provider::ScriptAppCode => f.push("desktop-script-app-code"),
             api::Provider::ScriptAppCodeHttp => f.push("desktop-script-app-code-http"),
+            api::Provider::ScriptActor => f.extend(client),
             other => {
                 return Err(format!(
                     "unexpected signed Linux app-code presenter {other:?}"
@@ -151,11 +151,7 @@ pub(super) fn app_code_host(
             }
             // `base` is that of an app.ts without compiled code.
             api::Provider::Script if provider == api::Provider::ScriptActor => {
-                let mut f = vec!["script-actor"];
-                f.push(match http {
-                    true => "desktop-script-app-code-http",
-                    false => "desktop-script-app-code",
-                });
+                let mut f = client.to_vec();
                 push_window_parts(&mut f);
                 (f, "exact_linux::desktop::script::actor::run()".to_owned())
             }
@@ -250,12 +246,6 @@ pub(super) fn app_code_host(
                     }
                     _ => unreachable!(),
                 };
-                if api::live::keeps_secrets(bound) {
-                    f.push("query-secrets");
-                }
-                if api::live::keeps_files(bound) {
-                    f.push("query-files");
-                }
                 f.push(if http { "app-code-http" } else { "app-code" });
                 push_window_parts(&mut f);
                 (
@@ -296,7 +286,7 @@ pub(super) fn link_app_code_host(
     }
     let (features, entry_call) = app_code_host(&bound, plan, updates.is_some())?;
     let main = format!("exact_linux::desktop_main!({entry_call});\n");
-    link_window(root, features, main.into(), release, output)?;
+    link_window(root, plan, features, main.into(), release, output)?;
     if let Some(updates) = updates {
         updates.bind_app_code(output, &bound, plan)?;
     } else {
@@ -333,9 +323,43 @@ pub(super) fn systemd_timer_cleanup_scripts(root: &Path, app_id: &str) -> std::i
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    #[test]
+    fn debian_keeps_the_swift_runtime_beside_the_app_library() {
+        let stage = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let files = [
+            super::api::app_code::FILE,
+            "libswiftCore.so",
+            "libdispatch.so",
+        ];
+        for name in files {
+            std::fs::write(stage.path().join(name), name).unwrap();
+        }
+        super::copy_libraries(stage.path(), dest.path(), false, true).unwrap();
+        for name in files {
+            assert!(dest.path().join(name).is_file(), "{name}");
+        }
+    }
+
     use ring::signature::{Ed25519KeyPair, KeyPair};
     use sha2::{Digest, Sha256};
+
+    /// The delivery.json of an app before its first release.
+    pub(in crate::ops::linux) fn delivery(id: &str) -> String {
+        serde_json::json!({
+            "domain": id,
+            "channel": "stable",
+            "origin": "https://updates.example.com",
+            "root_version": 1,
+            "root_text": signed_root(id, "stable"),
+            "target": "linux",
+            "runtime_abi": 1,
+            "plan_format": exact_plan::FORMAT_VERSION,
+            "schema_version": 1
+        })
+        .to_string()
+    }
 
     fn signed_root(domain: &str, channel: &str) -> String {
         let pair = |seed: u8| Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
@@ -565,28 +589,12 @@ component App:
             {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
-                let root_text = signed_root("org.example.linupd", "stable");
                 std::fs::write(
                     root.join("app.json"),
                     r#"{"app":{"id":"org.example.linupd","name":"LinUpd"},"host":{"linux":{"updates":{"mode":"nextLaunch"}}}}"#,
                 )
                 .unwrap();
-                std::fs::write(
-                    root.join("delivery.json"),
-                    serde_json::json!({
-                        "domain": "org.example.linupd",
-                        "channel": "stable",
-                        "origin": "https://updates.example.com",
-                        "root_version": 1,
-                        "root_text": root_text,
-                        "target": "linux",
-                        "runtime_abi": 1,
-                        "plan_format": exact_plan::FORMAT_VERSION,
-                        "schema_version": 1
-                    })
-                    .to_string(),
-                )
-                .unwrap();
+                std::fs::write(root.join("delivery.json"), delivery("org.example.linupd")).unwrap();
                 std::fs::write(
                     root.join("app.contract"),
                     // The update presenter shows no panel, and that of compiled code does.
