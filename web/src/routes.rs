@@ -751,10 +751,25 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         let end = "})();</script>";
         // A large app's script has tens of megabytes, so these parts go into it in place.
         if script.ends_with(end) {
-            let back = split::back_script(&selected);
-            page.boot.extend_tail(back.len());
-            script.reserve_exact(back.len());
-            script.insert_str(script.len() - end.len(), &back);
+            let at = script.len() - end.len();
+            let loads = match census.tx_split {
+                true => split::BackLoads::Region {
+                    router: page.boot.nav.is_some(),
+                },
+                false => split::BackLoads::Nothing,
+            };
+            let back = split::back_script(&selected, loads);
+            if census.split_regions && plan.facts.cold_region.is_none() {
+                let edit = split::continued_back(&selected, census.literal_regions, &back);
+                page.region_edits.extend(
+                    edit.map(|(back, from, to)| crate::regions::Edit::at(at + back, from, to)),
+                );
+            }
+            if !back.is_empty() {
+                page.boot.extend_tail(back.len());
+                script.reserve_exact(back.len());
+                script.insert_str(at, &back);
+            }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
             let body = script

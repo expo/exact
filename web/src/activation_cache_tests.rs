@@ -527,3 +527,23 @@ fn a_repeated_script_adds_its_records_to_those_of_the_page() {
         together["binding 3:1"].contains("markup") && together["binding 3:1"].contains("script")
     );
 }
+
+#[test]
+fn cached_pages_keep_the_targets_of_row_commands() {
+    let source = r#"routes nav:
+  home "/" render=build
+  doc "/docs/:slug" render=build pages=["a", "b", "c"]
+component App:
+  action edit:
+    focus("entry")
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item press=edit
+        input id="entry" aria-label="Entry"
+"#;
+    let (uncached, _) = publish(source, false, 1, false);
+    let (cached, census) = publish(source, false, 1, true);
+    assert!(census.activation_cache.as_ref().unwrap().lock().hits >= 2);
+    assert_eq!(cached.files, uncached.files);
+}
