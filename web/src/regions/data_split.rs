@@ -58,7 +58,7 @@ fn runtime(
     mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
-    submit: bool,
+    controls: crate::control::ModuleControls,
     media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
@@ -73,6 +73,7 @@ fn runtime(
     // The texts of each view by file, for a page whose boot loads texts.
     texts: Option<&str>,
 ) -> String {
+    let submit = controls.submit;
     let guarded = guards.is_some();
     // With guards the session names the views (`GUARDED_START`).
     let restore = optional(!groups.is_empty(), || {
@@ -185,7 +186,7 @@ fn runtime(
         let [press, submit, others] = late;
         let why = "exact: a press from before the page was ready did nothing. Its command needs a more recent press.";
         (
-            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.localName==='form'?e:e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
+            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.localName==='form'?e:e.type==='submit'&&e.form,late=e!==form&&at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
             "&&!late(n)",
         )
     };
@@ -217,7 +218,7 @@ fn runtime(
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
             "r.removeEventListener('click',door,true);{unsubmit}door.held=null;{press}",
-            "{rewind}{after}{redrawn}{early}",
+            "{complete}{rewind}{after}{redrawn}{early}",
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){submit}{arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
@@ -263,6 +264,14 @@ fn runtime(
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
         initial = pick(media, "=first"),
+        // A press can precede the markup for some fields. Their later edits
+        // belong only to snapshots taken after those fields arrived.
+        complete = optional(controls.input || controls.textarea || controls.select, || {
+            let select = pick(controls.select,
+                "n.options?([...n.options].find(o=>o.defaultSelected)??n.options[0])?.value??'':");
+            let check = pick(checkbox, "n.type==='checkbox'?n.value:");
+            format!("for(const[,values]of held)while(values.length<now.length){{const[n]=now[values.length];values.push([n,{select}{check}n.defaultValue,n.defaultChecked])}}")
+        }),
         rewind = rewind,
         unclicked = pick(!media, unclicked),
         closed = pick(
@@ -875,14 +884,20 @@ pub(crate) fn split(
         modules.extend(views);
     }
     let mut media = false;
-    let mut submit = false;
+    let mut controls = crate::control::ModuleControls::default();
     let mut sources = false;
     let mut deferred = false;
     for (file, index, _) in &placed {
         if modules.contains_key(plan.str(plan.routes[*index].name)) {
             if let Some(cold) = census.cold_documents.get(file) {
                 media |= cold.media;
-                submit |= cold.module_controls.submit;
+                let page = cold.module_controls;
+                if page.click || page.submit {
+                    controls.submit |= page.submit;
+                    controls.input |= page.input;
+                    controls.select |= page.select;
+                    controls.textarea |= page.textarea;
+                }
                 deferred |= cold.deferred;
                 sources |= cold.early.sources;
             }
@@ -990,7 +1005,7 @@ pub(crate) fn split(
         mouse,
         drawings,
         checkbox,
-        submit,
+        controls,
         media,
         &groups,
         cooperative,
@@ -1119,20 +1134,24 @@ pub(crate) fn split(
             )
         };
         map.attach(import_map, &file, range.start + recorder.len());
-        html.splice(range, map.markup.bytes().chain(boot.bytes()));
-        if !recorder.is_empty() {
-            let text = std::str::from_utf8(html).map_err(|error| error.to_string())?;
+        let position = if recorder.is_empty() {
+            None
+        } else {
+            let text = std::str::from_utf8(markup).map_err(|error| error.to_string())?;
             let (_, body) = text
                 .split_once("</head><body")
                 .ok_or("Missing document body")?;
             let (_, mut content) = body.split_once('>').ok_or("Missing document content")?;
             // The login listener must route an implicit click before we record the submit.
-            while let Some(script) = content.strip_prefix(crate::control::RECORDER) {
+            while let Some(script) = content.strip_prefix("<script") {
                 (_, content) = script
                     .split_once("</script>")
                     .ok_or("Unclosed control script")?;
             }
-            let start = html.len() - content.len();
+            Some(markup.len() - content.len())
+        };
+        html.splice(range, map.markup.bytes().chain(boot.bytes()));
+        if let Some(start) = position {
             html.splice(start..start, recorder.bytes());
         }
         entries.insert(

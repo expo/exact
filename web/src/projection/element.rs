@@ -240,6 +240,7 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     page.media
         .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
+    page.cold.module_controls.include(tag.as_bytes());
     if enabled && *live {
         page.cold.module_controls.observe(plan, &authored);
     }

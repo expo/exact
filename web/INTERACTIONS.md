@@ -146,7 +146,7 @@ component App:
       text kept
 ```
 
-On a published fallback for a request route, a checkbox shown by `if top(nav).name == "product"` keeps its choice even when a separate branch reads a resource. A choice inside a branch that depends on the answer waits for the browser to accept that answer.
+On a published fallback for a request route, a checkbox directly under `if top(nav).name == "product"` keeps its choice even when a separate branch reads a resource. A choice inside a branch that depends on the answer waits for the browser to accept that answer. The same applies when a shared component or slot hides which branch supplied the choice.
 
 Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. These pages keep `submit` events and button presses even when the page is outside admission. A page with a shared script records presses from the first control, while the rest of the markup is still arriving.
 

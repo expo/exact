@@ -259,6 +259,11 @@ fn split() -> String {
 
 fn forms() -> String {
     let actions = r#"  state sent = ""
+  state draft = "initial"
+  action edit(value: string):
+    draft = value
+  action saveDraft:
+    sent = sent + draft
   state locked = false
   action lock:
     locked = true
@@ -274,11 +279,16 @@ fn forms() -> String {
         button "Lock" press=lock
         input aria-label="Message" disabled=locked submit=sendName
         input aria-label="Copy" submit=copy
+        input aria-label="Mixed" press=copy submit=sendName
+        button "Snapshot" press=saveDraft
+        input aria-label="Later" value=draft input=edit
         text sent testId="sent"
         link href="/""#;
     replace(
         &client(&split()),
         &[
+            ("        text \"Offer 0\"", "        text device.pointer"),
+            ("component App:", "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device"),
             ("  action follow", actions),
             (r#"        link href="/""#, fields),
         ],
