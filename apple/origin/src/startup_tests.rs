@@ -1066,7 +1066,10 @@ fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
     let update = clock_fixture(&source.replace("Sample", "New sample"));
     check(&update.envelope).unwrap();
     for (added, missing) in [
-        (r#"input type="checkbox" aria-label="Done""#, "prop.accessibilityLabel"),
+        (
+            r#"input type="checkbox" aria-label="Done""#,
+            "prop.accessibilityLabel",
+        ),
         (r#"view margin-top="-33.333%""#, "margin-top"),
     ] {
         let line = format!("      {added}\n      button");

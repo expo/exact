@@ -39,9 +39,13 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let mut cfg: HostConfig = serde_json::from_slice(&cfg).unwrap();
     let script = b"embedded";
     fs::write(cfg.embedded_dir.join("app.ibc"), script).unwrap();
-    cfg.embedded_assets.insert("app.ibc".into(), Blob {
-        sha256: sha256(script), bytes: script.len() as u64,
-    });
+    cfg.embedded_assets.insert(
+        "app.ibc".into(),
+        Blob {
+            sha256: sha256(script),
+            bytes: script.len() as u64,
+        },
+    );
     let cfg = serde_json::to_vec(&cfg).unwrap();
     let v2 = build_signed_bundle(&keys, 2, base_now + 100, b"swift-v2");
     let v2_meta = SignedUpdateMetadata {
