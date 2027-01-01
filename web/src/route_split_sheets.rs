@@ -3,16 +3,41 @@ use super::{
     asks_on_top, asks_overlay, compact_sheet, compact_sheets, declared_sheets, has_route_modal,
     owns_modal_presentation, pane, selected, top_only,
 };
-use crate::{plan::Plan, projection::props};
+use crate::{control_emission::pick, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
 
-pub(super) const BACK_JS: &str = include_str!("route-back.js");
-
-/// Whether a page over another can have the control that `navigationBack` names.
+/// A cold region handles modal panes itself. Declared sheets wait for the route session.
+/// The compiler gives a root without a Back control an empty name.
 pub(crate) fn names_back(plan: &Plan) -> bool {
-    declared_sheets(plan)
-        || has_route_modal(plan)
-            && (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, PropId::NavigationBack))
+    (declared_sheets(plan) && plan.facts.cold_region.is_none() || has_route_modal(plan))
+        && plan.nodes.iter().any(|node| {
+            crate::plan::first_prop(plan, &node, PropId::NavigationBack)
+                .is_some_and(|b| super::literal_value(plan, b.expr) != Some(""))
+        })
+}
+
+/// The shared Back lookup and the Escape listener for panes outside a native dialog.
+pub(crate) fn back_script(plan: &Plan) -> String {
+    let named = names_back(plan);
+    let press = pick(named, include_str!("route-back.js"));
+    if !has_route_modal(plan) {
+        return press.into();
+    }
+    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
+    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = match plan.facts.route_options.slide {
+        true => format!("routeSlide(()=>{back})"),
+        false => back.into(),
+    };
+    let pane = "r.querySelector('[data-route-modal]:not([inert])')";
+    let (test, unless) = match named {
+        true => (
+            format!("const page={pane};if(page)"),
+            "if(!routeBackPress(page))",
+        ),
+        false => (format!("if({pane})"), ""),
+    };
+    format!("{press}addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;{test}{{e.preventDefault();{unless}{back};}}}});")
 }
 
 /// Whether the runtime of declared sheets can present this page. A page that computes its
@@ -151,6 +176,7 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     let stacked = super::stacked_sheets(plan);
     let source = crate::routes::select_template(&source, "stacked", stacked);
     let source = crate::routes::select_template(&source, "focus-claim", claims);
+    let source = crate::routes::select_template(&source, "back", names_back(plan));
     let source = crate::routes::select_template(&source, "asks", asks_overlay(plan));
     let under = !split && !top_only(plan);
     let under = under && (plan.facts.binding_graph.get() || selected(plan));
@@ -210,7 +236,7 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
     let runtime = sheet_template(plan, &runtime)
         .replace("$asksOnTop", &asks)
         .replace("$asksAt", &initial);
-    format!("const routeSheets={specs};{}{runtime}", BACK_JS)
+    format!("const routeSheets={specs};{runtime}")
 }
 
 const MODAL: &str = "[navigationpresentation=modal]";

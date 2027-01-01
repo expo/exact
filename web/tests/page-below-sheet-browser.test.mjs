@@ -107,10 +107,11 @@ async function open(name, source, {width = 900, flags = [], path = '/', init} = 
     const file = new URL(route.request().url()).pathname;
     return route.fulfill({path: join(site, /\.\w+$/.test(file) ? file : join(file, 'index.html'))});
   });
-  await page.goto('https://app.test' + path);
+  const response = await page.goto('https://app.test' + path);
   const node = id => page.locator(`[data-testid=${id}]`);
   return {
     page,
+    html: () => response.text(),
     node,
     press: id => node(id).click(),
     text: id => node(id).textContent(),
@@ -668,6 +669,7 @@ ${'        text "Row"\n'.repeat(90)}
       if page == "next":
         text "Next"
 `);
+  expect(await at.html()).not.toContain('data-sheet-back');
   await at.settled();
   await at.press('open');
   await at.node('more').waitFor();
@@ -675,10 +677,9 @@ ${'        text "Row"\n'.repeat(90)}
   await at.close();
 }, 15000);
 
-test('Escape over a computed modal presses the control that navigationBack names', async () => {
-  const at = await open('computed-escape', `routes nav:
-  home "/"
-    note "/note"
+const escapePage = `routes nav:
+  home "/" render=build:
+    note "/note" render=build
 component App:
   state asked = 0
   state modal = true
@@ -696,17 +697,66 @@ component App:
       else:
         column navigationKey=\`\${top(nav).id}\` navigationPresentation=(modal ? "modal" : ""):
           if named:
-            button "Cancel" id="shut" press=ask
+            button "Cancel" id="shut" press=ask disabled=(asked == 1)
           button "Drop" press=drop testId="drop"
           text \`asked \${asked}\` testId="asked"
-`);
+${'          text "Row"\n'.repeat(48)}`;
+
+for (const path of ['/', '/note']) {
+  test(`Escape over a computed modal presses the control that navigationBack names, starting at ${path}`, async () => {
+    const at = await open(path === '/' ? 'escape-home' : 'escape-note', escapePage, {path});
+    const html = await at.html();
+    expect(html).toContain('coldPatch=true');
+    expect(html).toMatch(/<main [^>]*data-sheet-back="shut"/);
+    if (path === '/') await at.press('open');
+    await at.node('asked').waitFor();
+    await at.page.keyboard.press('Escape');
+    expect(await at.text('asked')).toBe('asked 1');
+    // A disabled Cancel holds the page. Removing it restores the router's Back.
+    await at.page.keyboard.press('Escape');
+    expect(await at.text('asked')).toBe('asked 1');
+    expect(new URL(at.page.url()).pathname).toBe('/note');
+    await at.press('drop');
+    await at.page.keyboard.press('Escape');
+    await at.node('open').waitFor();
+    await at.close();
+  }, 15000);
+}
+
+test('a declared sheet reads navigationBack from the published root', async () => {
+  const source = escapePage.replace('"/note" render', '"/note" modal render')
+    .replace(' navigationPresentation=(modal ? "modal" : "")', '');
+  const at = await open('escape-sheet', source);
+  expect(await at.html()).toMatch(/<main [^>]*data-sheet-back="shut"/);
   await at.press('open');
-  await at.node('asked').waitFor();
+  await at.page.locator('dialog:modal').waitFor();
   await at.page.keyboard.press('Escape');
   expect(await at.text('asked')).toBe('asked 1');
-  expect(new URL(at.page.url()).pathname).toBe('/note');
-  await at.press('drop');
-  await at.page.keyboard.press('Escape');
-  await at.node('open').waitFor();
   await at.close();
-});
+}, 15000);
+
+test('Escape presses Cancel on a request page before the route continuation loads', async () => {
+  const at = await open('escape-request', `routes nav:
+  home "/" render=build:
+    note "/note" render=request
+    edit "/edit" modal render=build
+component App:
+  state asked = 0
+  action follow(url: string):
+    nav = go(nav, url)
+  action ask:
+    asked = asked + 1
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigationBack="shut" navigate=follow:
+      if top(nav).name == "home":
+        link "Open" href="/note"
+      else:
+        column navigationKey=\`\${top(nav).id}\` navigationPresentation=(asked >= 0 ? "modal" : ""):
+          button "Cancel" id="shut" press=ask
+          text asked testId="asked"
+`, {path: '/note'});
+  expect(await at.html()).toContain('regionState');
+  await at.page.keyboard.press('Escape');
+  expect(await at.text('asked')).toBe('1');
+  await at.close();
+}, 15000);

@@ -625,7 +625,13 @@ pub(super) fn open(
                         attrs.push_str(" data-exact-surface=\"widget\"");
                     }
                 }
-                PropId::NavigationBack if value.as_str() == Some("") => {}
+                PropId::NavigationBack => {
+                    if let Some(name) = value.as_str().filter(|s| !s.is_empty()) {
+                        if split::names_back(plan) {
+                            attrs.push_str(&format!(" data-sheet-back=\"{}\"", escape(name)));
+                        }
+                    }
+                }
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
                         return Err(

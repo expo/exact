@@ -178,8 +178,8 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   node._sheet=true;
   const back=()=>{
     if(node.inert||!node.isConnected)return;
-    if(routeBackPress(node))return;
-    /*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
+    /*back{*/if(routeBackPress(node))return;
+    /*}else{*//*}back*//*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
   };
   node.addEventListener('cancel',e=>{
     if(e.defaultPrevented)return;
