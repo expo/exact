@@ -37,6 +37,7 @@ pub(crate) struct Selection {
     close_dialog: bool,
     defer_dialog: bool,
     field_dialog: bool,
+    window_focus: bool,
     pub(crate) focus: bool,
     select_text: bool,
     /// The app moves the focus itself, with `focus` or `selectText`.
@@ -506,6 +507,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.copy_commands |= crate::modules::copies(plan, name);
                     seen.browser = true;
                 }
+                "focus" if instruction.args[1] == 0 => seen.window_focus = true,
                 "scrollBy" if instruction.args[1] == 2 => {
                     seen.browser = true;
                     seen.scrolls = true;
@@ -584,7 +586,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.motion_end
             || seen.open_here_answer
             || seen.fields;
-        seen.browser |= seen.focus;
+        seen.browser |= seen.focus || seen.window_focus;
         if seen.dialog {
             // Defer when one handler can both navigate and open a dialog.
             // A separate navigation button must preserve dialog rollback.
@@ -876,6 +878,7 @@ impl Selection {
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.window_focus
             || self.scrolls_window
             || self.blur
             || self.clear_selection
