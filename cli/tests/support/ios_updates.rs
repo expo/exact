@@ -130,3 +130,58 @@ fn ios_update_accepts_controls_in_the_recovery_plan_of_an_older_build() {
         }
     }
 }
+
+#[test]
+fn ios_preparation_requires_the_staged_plans_exports() {
+    let plan = contract::compile(
+        "component App:
+  resource title = heading() as shape string else empty()
+  view:
+    text title",
+    )
+    .unwrap()
+    .encode();
+    let module = |function| {
+        let source = format!("export function {function}() {{return 'Today'}}");
+        exact_js_ibex_compile::compile_module("app.ts", &source)
+            .unwrap()
+            .bytes
+    };
+    let (f, bootstrap) = ios_fixture();
+    let record = serde_json::to_vec(&release_record(&plan, &bootstrap, false)).unwrap();
+    let good = module("heading");
+    let other = module("label");
+    let prior = [
+        ("evolution.json", STATE),
+        ("hello.plan", &plan),
+        ("app.ibc", &good),
+    ];
+    for bytes in [Some(&good), Some(&other), None] {
+        let mut next = prior[..2].to_vec();
+        if let Some(bytes) = bytes {
+            next.push(("app.ibc", bytes));
+        }
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [(1, &prior), (2, &next)],
+        );
+        let mut files = pair.inputs();
+        files.push(("App.app/App", b"release"));
+        files.push(("linked-expressions.json", &record));
+        for command in [
+            CHECK.to_owned(),
+            format!("{CHECK} {}", selected_build(&record)),
+        ] {
+            let (out, _) = run(&command, &files);
+            if bytes == Some(&good) {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            } else {
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                let why = &out.findings[0].message;
+                assert!(why.contains("app.ibc") && why.contains("heading"), "{why}");
+            }
+        }
+    }
+}

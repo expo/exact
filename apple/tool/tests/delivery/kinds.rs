@@ -398,7 +398,11 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let overflow = next
         .replace("padding-top", "margin-top")
         .replace("env(safe-area-inset-top)", "-21474836.48%");
-    let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
+    let position = next.replace(
+        r#"padding-top="env(safe-area-inset-top)""#,
+        r#"position=(count == 1 ? "absolute" : "relative")"#,
+    );
+    let (mut journey, origin, [damaged, unlinked, outside, moved, good]) = install_with(
         dir.path(),
         "f3-update-check-behaviour-inset",
         installed,
@@ -406,6 +410,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
             (&next, None),
             (&calc, None),
             (&overflow, None),
+            (&position, None),
             (&next, None),
         ],
         "exact_delivery_is_staged",
@@ -422,6 +427,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
         (1, damaged, "padding-top"),
         (2, unlinked, "padding-top"),
         (3, outside, "margin-top"),
+        (4, moved, "position"),
     ] {
         origin.serve(release.json());
         let running = journey.launch();
@@ -430,7 +436,9 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
         let refusal = journey.logged(&running, "refused the update");
         eprintln!("{refusal}");
         assert!(
-            refusal.contains(&format!("View element 0, {property} at offset")),
+            refusal.contains(&format!(
+                "The installed app cannot read View element 0, {property} at offset 24."
+            )),
             "{refusal}"
         );
         if count == 1 {
@@ -441,7 +449,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     origin.serve(good.json());
     let kept = journey.launch();
     assert_eq!(label_top(&kept, "Today"), 24.);
-    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
+    journey.until("sequence 6 staged", 30, |r| sequence(&r["a"]) == Some(6));
     journey.stop(&kept);
 
     origin.serve(Vec::new());
@@ -449,7 +457,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     // The default viewport already starts below the safe area.
     assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
     assert_eq!(label_top(&updated, "Today"), 0.);
-    assert_eq!(sequence(&journey.record()["a"]), Some(5));
+    assert_eq!(sequence(&journey.record()["a"]), Some(6));
     journey.stop(&updated);
 }
 
@@ -534,4 +542,93 @@ fn moving_display_to_text_needs_the_scope_reader() {
         app,
         "The installed app cannot read Text element 1, display at offset 11.",
     );
+}
+
+#[test]
+#[ignore = "runs signed account updates on a Simulator"]
+fn an_account_update_checks_the_exports_of_its_collection() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = exact_apple_tool::root().join("contract/tests/fixtures/account");
+    fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = dir.path().join("app.contract");
+    let installed = fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace(
+            "  resource account =",
+            "  resource title = label() as shape string else empty()\n  resource account =",
+        )
+        .replace("    column:", "    column:\n      text title");
+    fs::write(&source, installed.replace("label()", "heading()")).unwrap();
+    let contract::PortCompiled::Collection(next) =
+        contract::compile_path_ported_for_target(&source, "ios").unwrap()
+    else {
+        panic!("expected an account collection");
+    };
+    assert!(next.plan.account_partition().is_some());
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let mut blobs = BTreeMap::new();
+    let [missing, matching] = [(2, "label"), (3, "heading")].map(|(seq, function)| {
+        let module = format!("export function {function}() {{return 'Updated'}}");
+        let bytes = exact_js_ibex_compile::compile_module("app.ts", &module)
+            .unwrap()
+            .bytes;
+        let release = keys.release_named(
+            seq,
+            base + 10 * seq,
+            ("origin.plan", &next.envelope),
+            &[],
+            Some(("app.ibc", &bytes)),
+        );
+        blobs.insert(encode_hex(sha256(&bytes)), bytes);
+        release
+    });
+    let (digest, bytes) = missing.blob.clone();
+    blobs.insert(digest, bytes);
+    let origin = Origin::start(blobs);
+    write_bootstrap(
+        dir.path(),
+        &keys.root(base),
+        &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+        base,
+    );
+    fs::write(&source, installed).unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        "export function label() { return 'Embedded' }",
+    )
+    .unwrap();
+    let name = "f3-update-check-behaviour-account";
+    let app = build::build_path(OPTIONS, name, &source, false).unwrap();
+    let device = Simulator::fresh_for_automation(name).unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+    // Account views publish their first pixel to the store without writing a tree.
+    origin.serve(missing.json());
+    let first = journey.device.start(&journey.app, &[]).unwrap();
+    journey.refused(1, None);
+    let refusal = journey.logged_pid(first, "refused the update");
+    eprintln!("{refusal}");
+    assert!(refusal.contains("export `heading` not found"), "{refusal}");
+    journey.stop_pid(first);
+    origin.serve(matching.json());
+    let second = journey.device.start(&journey.app, &[]).unwrap();
+    journey.until("account update selected", 30, |r| {
+        sequence(&r["a"]) == Some(3)
+    });
+    journey.stop_pid(second);
+    origin.serve(Vec::new());
+    journey.device.start(&journey.app, &[]).unwrap();
+    journey.until("account update healthy", 60, |r| {
+        sequence(&r["a"]) == Some(3) && blessed(r)
+    });
 }

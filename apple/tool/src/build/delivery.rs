@@ -547,21 +547,29 @@ fn source_needs(
 pub fn check_ios_bytecode(
     manifest: &exact_delivery::BundleManifest,
     plan: Option<&exact_plan::Plan>,
-    bytes: &[u8],
+    bytes: Option<&[u8]>,
 ) -> std::result::Result<(), String> {
+    // Only the installed app knows which sources its compiled code answers.
+    let script_plan = plan.filter(|_| {
+        !manifest
+            .linked_capabilities
+            .iter()
+            .any(|key| key.starts_with(exact_delivery::IOS_APP_CODE))
+    });
+    let Some(bytes) = bytes else {
+        if let Some(name) = script_plan.and_then(|p| exact_core_plan::app_source_names(p).next()) {
+            return Err(format!(
+                "The update plan calls `{name}` but the manifest omits app.ibc. Compile app.ts with the plan and include app.ibc in the update."
+            ));
+        }
+        return Ok(());
+    };
     let grants = exact_js_ibex::secret_grants(bytes)
         .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
     if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
         return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
     }
-    // The manifest identifies compiled code by digest. Only the installed
-    // app knows which exports that code supplies.
-    if let Some(plan) = plan.filter(|_| {
-        !manifest
-            .linked_capabilities
-            .iter()
-            .any(|key| key.starts_with(exact_delivery::IOS_APP_CODE))
-    }) {
+    if let Some(plan) = script_plan {
         use exact_js_ibex::IbexAppCarrier;
         let loaded = if manifest.linked_capabilities.contains(SECRET_STORE) {
             IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[])

@@ -205,9 +205,7 @@ fn plan_needs(
         return Ok(());
     }
     let candidate = read_plan(plan)?;
-    if let Some(bytes) = ibc {
-        exact_apple_tool::build::delivery::check_ios_bytecode(manifest, candidate.as_ref(), bytes)?;
-    }
+    exact_apple_tool::build::delivery::check_ios_bytecode(manifest, candidate.as_ref(), ibc)?;
     let origin = manifest
         .assets
         .get("origin.plan")
@@ -321,28 +319,6 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
 #[cfg(test)]
 mod tests {
     use exact_plan::{builder::PlanBuilder, TypeKind, Value};
-
-    #[test]
-    fn ios_preparation_requires_the_staged_plans_exports() {
-        let plan = contract::compile(
-            "component App:\n  resource title = heading() as shape string else empty()\n  view:\n    text title\n",
-        ).unwrap().encode();
-        let manifest: exact_delivery::BundleManifest = serde_json::from_value(serde_json::json!({
-            "target": "ios-arm64", "runtime_abi": 1, "plan_format": exact_plan::FORMAT_VERSION,
-            "grants": [], "linked_capabilities": [],
-            "schema": {"min_read": 0, "max_read": 0, "writes": 0},
-            "assets": {},
-        }))
-        .unwrap();
-        let check = |function| {
-            let source = format!("export function {function}() {{return 'Today'}}");
-            let js = exact_js_ibex_compile::compile_module("app.ts", &source).unwrap();
-            super::plan_needs(&manifest, &plan, &plan, Some(&js.bytes), None)
-        };
-        let why = check("label").unwrap_err();
-        assert!(why.contains("app.ibc") && why.contains("heading"), "{why}");
-        check("heading").unwrap();
-    }
 
     #[test]
     fn a_state_that_is_already_out_does_not_hold_a_fix_of_an_app_without_a_store() {

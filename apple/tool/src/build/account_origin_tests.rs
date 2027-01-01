@@ -976,10 +976,13 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
             false,
         )
         .unwrap();
-        assert_eq!(
-            args.iter().any(|a| a.contains("exact_update_script")),
-            json.is_some()
-        );
+        for flag in ["exact_update_script", "exact_update_collection"] {
+            assert_eq!(
+                args.iter().any(|a| a.contains(flag)),
+                json.is_some(),
+                "{flag}"
+            );
+        }
     }
     edit_manifest(
         app.path(),

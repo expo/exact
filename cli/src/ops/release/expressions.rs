@@ -203,26 +203,18 @@ impl PlanCheck for Build {
         let mut seen = std::collections::BTreeSet::new();
         self.record
             .each_missing_style_binding(&plan, |id| {
-                use exact_core_plan::{AdmissionSite, BindingKey};
-                let row = plan.binding(id);
-                let name = row.style_id().map_or("style", |id| id.name());
-                let offset = row.expr.offset;
-                let site = AdmissionSite::Binding(id).style_element(&plan);
-                if seen.insert((site.clone(), name)) {
-                    use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
-                    let property = STYLE_NAMES
-                        .iter()
-                        .find_map(|&(attr, _, ref target)| {
-                            matches!(target, AttrTarget::Styles([id]) if id.name() == name)
-                                .then_some(attr)
-                        })
-                        .unwrap_or(name);
-                    let location = match site {
-                        Some(site) => format!("{site}, {property} at offset {offset}"),
-                        None => format!("{property} at offset {offset}"),
-                    };
-                    names.push(AdmissionSite::update_style_refusal(&location));
-                }
+                use exact_core_plan::AdmissionSite;
+                let site = AdmissionSite::Binding(id);
+                let location = match site.style_property(&plan) {
+                    Some((property, offset)) => {
+                        if !seen.insert(property.clone()) {
+                            return;
+                        }
+                        format!("{property} at offset {offset}")
+                    }
+                    None => format!("binding {}", id.0),
+                };
+                names.push(AdmissionSite::update_style_refusal(&location));
             })
             .map_err(|e| format!("iOS expressions and styles not checked. {e}"))?;
         self.coverage.set(Coverage::Compared {

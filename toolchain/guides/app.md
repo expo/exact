@@ -603,9 +603,13 @@ three build comparisons.
 
 Check the prepared files with the recovery plan before publication. This
 step also checks bytecode grants that the source check cannot see. When
-TypeScript supplies all the app sources, it checks that the prepared
-`app.ibc` exports the functions the plan calls. Use the bundled bootstrap,
-which can differ from the source file.
+TypeScript supplies all the app sources, the check requires `app.ibc` and
+verifies that it exports each function the plan calls. If the check names
+a missing function, compile `app.ts` with the updated plan and include the
+resulting `app.ibc` in the manifest. In a mixed app, only the installed
+binary knows which functions the compiled code supplies. It checks the
+remaining exports before selection. Use the bundled bootstrap, which can
+differ from the source file.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \

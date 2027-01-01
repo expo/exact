@@ -136,20 +136,28 @@ impl AdmissionSite {
 
     /// An update has no source map. Identify the element in the plan instead.
     pub fn style_location(self, plan: &Plan) -> Option<String> {
+        let (property, offset) = self.style_property(plan)?;
+        Some(format!("{property} at offset {offset}"))
+    }
+
+    /// Repeated reader failures on one element count once, at the first offset.
+    pub fn style_property(self, plan: &Plan) -> Option<(String, u32)> {
         let binding = match self {
             Self::Binding(id) | Self::NodeBinding(_, id) => id,
             _ => return None,
         };
         let row = plan.binding(binding);
-        let name = row.style_id()?.name().replace('_', "-");
-        let name = format!("{name} at offset {}", row.expr.offset);
-        match self.style_element(plan) {
-            Some(element) => Some(format!("{element}, {name}")),
-            None => Some(name),
-        }
+        let style = row.style_id()?;
+        let name = catalog::name(catalog::STYLE_ALIASES, style as u16)
+            .map(String::from)
+            .unwrap_or_else(|| style.name().replace('_', "-"));
+        let property = match self.style_element(plan) {
+            Some(element) => format!("{element}, {name}"),
+            None => name,
+        };
+        Some((property, row.expr.offset))
     }
 
-    /// A build tool can supply the property's author-facing spelling.
     pub fn style_element(self, plan: &Plan) -> Option<String> {
         let index = match self {
             Self::NodeBinding(id, _) => id.0 as usize,

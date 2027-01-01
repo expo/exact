@@ -154,6 +154,7 @@ paths = [
   "contract/cli/src/vocab",
   "contract/cli/src/vocab.rs",
   "contract/lib/content.contract",
+  "contract/lower/src/style_names.in",
   "contract/lower/src/style_names.rs",
   "contract/lower/src/tables.rs",
   "contract/lower/src/tags",

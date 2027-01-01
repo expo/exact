@@ -38,6 +38,18 @@ fn ios_against_checks_the_source_with_the_pinned_release_links() {
         why.contains("element") && why.contains("padding-top at offset"),
         "{why}"
     );
+    let out = check(
+        r#"position=(count == 1 ? "absolute" : "relative")"#,
+        &pin,
+        "",
+        &bootstrap,
+    );
+    assert!(
+        out.findings[0]
+            .message
+            .contains("The installed app cannot read View element 0, position at offset 24."),
+        "{out:?}"
+    );
     let out = check(r#"margin-top="-21474836.48%""#, &pin, "", &bootstrap);
     assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
     assert!(out.findings[0].message.contains("margin-top"));
