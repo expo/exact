@@ -2,7 +2,7 @@
 
 Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows. A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other compiled languages such as [`app.rs`](rust.md), [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), [`app.blood`](blood.md), and [`app.swift`](swift.md). Each source or direct function lives in one file. Exact refuses to combine `app.kt` with `app.aln` because both ship a garbage collector.
+Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -130,7 +130,7 @@ test "Adds a trip and refuses an empty name":
 - `app.kt` has no `package` declaration.
 - The `val exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class constructor (`::App`) and each source as Contract spells it.
 - Methods can be ordinary functions or `suspend` functions.
-- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Swift.
+- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Swift, and Alien.
 - `exact check` compiles `app.kt` too (pass `exact check android` to check against `android.jar` and Android Maven dependencies).
 
 ## Match the types

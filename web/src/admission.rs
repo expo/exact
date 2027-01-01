@@ -161,7 +161,14 @@ fn check_build(
     census.dev_previews = true;
     census.jobs = jobs.clone();
     census.app_code = Some(std::mem::take(app_code));
-    let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled));
+    let mut installed = None;
+    let prepared = crate::build_prepare::prepare_mapped(
+        &options,
+        &mut census,
+        Some(&compiled),
+        &mut installed,
+    );
+    let map = installed.as_ref().unwrap_or(&compiled.1);
     *app_code = census.app_code.unwrap_or_default();
     let mut findings = match prepared {
         Err(errors) => errors,
@@ -195,7 +202,7 @@ fn check_build(
     }
     let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
     if !findings.iter().any(refused) {
-        findings.extend(inert_notes(&compiled.0, &compiled.1, &root));
+        findings.extend(inert_notes(&compiled.0, map, &root));
     }
     if findings.is_empty() {
         return findings;
@@ -204,8 +211,7 @@ fn check_build(
     // Published provenance includes the app directory. The check API returns
     // paths within the app, including sources supplied by an editor overlay.
     let parent = root.parent().unwrap_or(&root);
-    let sources: std::collections::BTreeMap<_, _> = compiled
-        .1
+    let sources: std::collections::BTreeMap<_, _> = map
         .compiled_sources()
         .filter_map(|(file, _)| {
             Some((
@@ -539,6 +545,16 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    if let Some(name) = plan
+        .slots
+        .iter()
+        .find_map(|s| plan.str(s.name).strip_prefix("@collect:"))
+    {
+        return Err(unsupported(
+            format!("The web cannot collect `{name}` from mounted components for `beforeunload`."),
+            "Keep the pending state in the root and remove the collect and report sections.",
+        ));
+    }
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && map.language_documents() {
         return Err(refusal(
@@ -840,3 +856,37 @@ mod hatch_plan_tests;
 #[cfg(test)]
 #[path = "labelled_by_tests.rs"]
 mod labelled_by;
+
+#[test]
+fn mounted_reports_need_a_reader_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let source = r#"component App:
+  collect:
+    saving: bool = any
+  action before:
+    if saving:
+      preventDefault()
+  view:
+    column beforeunload=before:
+      Editor()
+component Editor:
+  report:
+    saving = true
+  view:
+    text "Draft"
+"#;
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Editor","id":"org.example.editor"},"lang":"en"}"#,
+    )
+    .unwrap();
+    std::fs::write(&entry, source).unwrap();
+    let findings = check_source(&entry, source);
+    assert!(
+        findings
+            .iter()
+            .any(|d| d.message.contains("collect `saving`")),
+        "{findings:?}"
+    );
+}

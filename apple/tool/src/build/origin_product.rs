@@ -98,8 +98,14 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             "exact_account_display",
         ),
         (plan.appkit_host && plan.development, "exact_names_issuers"),
+        (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
         (plan.restoration_state, "exact_restoration_state"),
+        (plan.kept_mutations, "exact_kept_mutations"),
+        (
+            plan.kept_mutations && !plan.development,
+            "exact_kept_release",
+        ),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
@@ -282,6 +288,7 @@ pub(super) fn account_archive<'a>(
         app_socket: hooks.app_socket,
         app_code: hooks.app_code,
         app_http: hooks.app_http,
+        picture_cache: hooks.picture_cache.is_some(),
         app_services: hooks.app_services,
         restoration_state: hooks.state_only_scene,
         catalogue,
@@ -393,6 +400,13 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (development, "", "exact_preview_clock"),
+        (selected.kept_mutations, "-kept", "exact_kept_mutations"),
+        (
+            selected.kept_mutations && !development,
+            "",
+            "exact_kept_release",
+        ),
         (selected.widget_values, "-widgets", "exact_widget_values"),
         (hooks.link_moves, "-link-moves", "exact_link_drags"),
         (hooks.drag_results, "-drag-results", "exact_drag_results"),
@@ -477,6 +491,11 @@ pub(super) fn command(
             selected.button_subtitles,
             "-subtitles",
             "exact_button_subtitles",
+        ),
+        (
+            hooks.picture_cache.is_some(),
+            "-pictures",
+            "exact_picture_cache",
         ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (

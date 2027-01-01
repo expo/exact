@@ -2,7 +2,12 @@
 //!
 //! The window's half, which shows it, is `win32/popover.rs`.
 use super::*;
-use display::{frame::Grid, host::menus::Opened, paint::Control, Rect};
+use display::{
+    frame::Grid,
+    host::menus::Opened,
+    paint::{part_of_source, Control},
+    Rect,
+};
 
 /// The part of a menu that stands at a coordinate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,9 +40,9 @@ impl Shown {
 }
 
 impl<C: Sources> Display<C> {
-    /// The menu to show at its button, or at the box that it names while that shows, or in the
-    /// middle of the window when an action named no source. None when it has only lines, or when
-    /// neither shows, as with a button that is scrolled away.
+    /// The menu to show where a context menu was asked for, or at its button, or at the box that
+    /// it names while that shows, or in the middle of the window when an action named no source.
+    /// None when it has only lines, or when neither shows, as with a button that is scrolled away.
     pub fn popover(&self) -> Option<Shown> {
         let host = &self.host;
         let menu = host.opened_menu()?;
@@ -51,6 +56,13 @@ impl<C: Sources> Display<C> {
         };
         let button = host.menu_button().and_then(|n| find(&frame.controls, n));
         let button = button.map_or(Rect::default(), |b| grid.rect(b.rect.intersect(b.clip)));
+        // A pointer has no extent, and the menu of a key leaves the focused element uncovered.
+        if let Some([x, y, w, h]) = menu.binding.anchor {
+            let at = Rect { x, y, w, h };
+            let beside = (!at.is_empty()).then(|| grid.rect(at));
+            let shown = place(menu, grid.rect(at), button);
+            return Some(Shown { beside, ..shown });
+        }
         if host.centres_menu() {
             let (w, h) = self.view.shown;
             let (across, down) = ((w as i32 / 2, Edge::Middle), (h as i32 / 2, Edge::Middle));
@@ -72,8 +84,15 @@ impl<C: Sources> Display<C> {
         if opener.is_none() && menu.binding.command.is_none() {
             return None;
         }
-        let at = named.filter(shows).or(opener.filter(shows))?;
-        Some(place(menu, grid.rect(at.rect), button))
+        let opener = opener.filter(shows);
+        let at = match menu.binding.command.filter(|c| c.part.is_some()) {
+            Some(command) => {
+                let source = opener?;
+                part_of_source(&command, source.rect, source.rect.intersect(source.clip))?
+            }
+            None => named.filter(shows).or(opener)?.rect,
+        };
+        Some(place(menu, grid.rect(at), button))
     }
 
     /// The menu to show in the window. One that cannot show closes, so that it does not open later.

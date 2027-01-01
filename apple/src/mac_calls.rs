@@ -636,11 +636,23 @@ impl Worker {
         let requests = &self.requests;
         #[cfg(feature = "script-streams")]
         let readers = &mut self.readers;
+        #[cfg(feature = "script-streams")]
+        let waiting = &mut self.waiting;
         self.nested.try_iter().map(move |work| {
             // Once a resource has yielded, its subscription must not hold up a save.
             #[cfg(feature = "script-streams")]
-            if work.request.operation == crate::app_modules::YIELD && work.request.id == 1 {
-                readers.insert(Interim::info(&work.capability).ticket);
+            if work.request.operation == crate::app_modules::YIELD {
+                let ticket = Interim::info(&work.capability).ticket;
+                match work.request.id {
+                    1 => {
+                        readers.insert(ticket);
+                    }
+                    0 => {
+                        readers.remove(&ticket);
+                        *waiting -= 1;
+                    }
+                    _ => {}
+                }
             }
             work.bind(requests.clone())
         })
@@ -871,6 +883,11 @@ impl Worker {
                         settle(loaded);
                     }
                 }
+            }
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            if loaded.engine.take_adopted_settings() {
+                settle(loaded);
             }
             #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
