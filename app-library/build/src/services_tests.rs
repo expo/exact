@@ -702,6 +702,12 @@ class Base { func title(_ out: Stream<String>) async throws { try out.push("Room
 final class Rooms: Base {}
 let exactApp = exactExport(Rooms.self, "title")
 "#;
+    const KOTLIN: &str = r#"class Rooms {
+    suspend fun title(): String = "Room"
+    suspend fun live(out: Stream<String>) { out.push("Room") }
+}
+val exactApp = exactExport(::Rooms, "title", "live")
+"#;
     const TARGET: &str = r#"#[cfg(target_os = "macos")]
 mod outer { pub mod inner; }
 #[cfg(target_os = "ios")]
@@ -732,6 +738,8 @@ exact_app::export!(App: title, live);"#;
         (IOS, Language::Rust, TARGET, "title", Some(false)),
         (MAC, Language::Rust, NAMES, "title", Some(false)),
         (MAC, Language::Swift, SWIFT, "title", Some(true)),
+        (MAC, Language::Kotlin, KOTLIN, "title", Some(false)),
+        (MAC, Language::Kotlin, KOTLIN, "live", Some(true)),
         (IOS, Language::Rust, SPACED, "title", Some(false)),
         (IOS, Language::Rust, SPACED, "live", Some(true)),
         (MAC, Language::Rust, IMPORT, "title", Some(true)),
@@ -757,6 +765,10 @@ exact_app::export!(App: title, live);"#;
             }
             Language::Rust => codegen::types_source_for(app, &plans, target)
                 .map(|s| s.contains("open_for_current_call")),
+            Language::Kotlin => {
+                crate::kotlin_native::render_kotlin_native_generated(app, &plans, target)
+                    .map(|(_, entry, _)| entry.contains("Stream.openForCurrentCall<String>"))
+            }
             Language::Swift => swift::render_swift_generated_for(app, &plans, target)
                 .map(|(_, entry, _)| entry.contains("ExactApp.Stream<String>._openForCurrentCall")),
             _ => unreachable!(),
