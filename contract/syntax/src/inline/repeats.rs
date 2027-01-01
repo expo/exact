@@ -176,8 +176,13 @@ impl Ctx<'_> {
     }
 
     fn work(&self) -> Work {
+        let writes = if self.mode.places() == Places::Sources {
+            self.extra_states.len() + self.extra_actions.len()
+        } else {
+            0
+        };
         Work([
-            self.lifted_work(),
+            self.lifted_work() + writes,
             self.requests.len(),
             self.framed_tasks.len(),
             self.framed_task_calls.len(),
@@ -329,6 +334,9 @@ const CHECKED_THUNKS: usize = 4_096;
 impl Ctx<'_> {
     /// Whether to record another thunk ([`Expanded::thunks_left_out`]).
     pub(super) fn records_thunks(&mut self) -> bool {
+        if self.mode.places() == Places::Sources {
+            return false;
+        }
         if self.mode.places() == Places::Checked && self.thunks.len() >= CHECKED_THUNKS {
             self.thunks = Vec::new();
             self.thunks_left_out = true;
@@ -341,6 +349,21 @@ impl Expanded {
     /// Whether lowering has to expand the page again: places share nodes, or thunks are missing.
     pub fn for_checks(&self) -> bool {
         self.repeats || self.thunks_left_out
+    }
+
+    /// Give each outlet of a settled layout its own nodes after the checks, as a full expansion
+    /// does. Lowering can then read this one. A page that [`Self::repeats`] is expanded again.
+    pub fn own_layouts(&mut self) {
+        fn own(nodes: &mut [Node]) {
+            for node in nodes {
+                for list in node.child_lists_mut() {
+                    own(list);
+                }
+            }
+        }
+        if std::mem::take(&mut self.settled_layouts) && !self.repeats {
+            own(&mut self.root.view);
+        }
     }
 
     /// At how many places instance `at` stands.

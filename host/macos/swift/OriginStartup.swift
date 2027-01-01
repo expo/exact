@@ -55,7 +55,7 @@ class MacOriginStartup {
   func begin(in hostView: SessionView) {
     self.hostView = hostView
     first = hostView.sessionId
-    guard let planPath = Bundle.main.path(forResource: "origin", ofType: "plan") else {
+    guard let planPath = macOriginPlanPath() else {
       return refuse("Missing Resources/origin.plan. Rebuild the app.")
     }
     let w = Float(max(1, hostView.bounds.width))
