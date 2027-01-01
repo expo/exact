@@ -15,7 +15,6 @@ use exact_diag::{ids, Diagnostic};
 use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
-use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use images::compact_pngs;
@@ -1088,23 +1087,12 @@ fn debian(
     }
     copy_fonts(dir, plan, &lib)?;
     copy_media(dir, plan, &lib).map_err(std::io::Error::other)?;
-    for file in fs::read_dir(dir)? {
-        let name = file?.file_name();
-        if name.to_string_lossy().starts_with(MODULE) {
-            fs::copy(dir.join(&name), lib.join(&name))?;
-        }
-    }
+    app_code::copy_libraries(dir, &lib, app.surfaces.is_some(), app.app_code.is_some())?;
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
     if api::live::receipt(app).is_some() && dir.join(api::live::FILE).is_file() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
-    }
-    if app.surfaces.is_some() {
-        fs::copy(dir.join(api::surfaces::FILE), lib.join(api::surfaces::FILE))?;
-    }
-    if app.app_code.is_some() {
-        fs::copy(dir.join(api::app_code::FILE), lib.join(api::app_code::FILE))?;
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
