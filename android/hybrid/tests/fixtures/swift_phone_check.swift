@@ -705,16 +705,23 @@ final class App {
       let k2 = try await Secrets.Keys.make("peer_key", options: opts)
       let sig = try await Secrets.Keys.sign(
         "enclave_key", data: Array("exact-swift".utf8), options: opts)
-      let s1 = try await Secrets.Keys.agree(
-        "enclave_key", peerPublicKey: k2.publicKey, options: opts)
-      let s2 = try await Secrets.Keys.agree("peer_key", peerPublicKey: k1.publicKey, options: opts)
+      // The system keystore agrees on keys from Android 12 on.
+      let agreed: String
+      do {
+        let s1 = try await Secrets.Keys.agree(
+          "enclave_key", peerPublicKey: k2.publicKey, options: opts)
+        let s2 = try await Secrets.Keys.agree(
+          "peer_key", peerPublicKey: k1.publicKey, options: opts)
+        agreed = "\(s1 == s2 && s1.count == 32)"
+      } catch let error as ExactError where error.message.contains("API 31") {
+        agreed = "needs_android_12"
+      }
       try await Secrets.Keys.delete("enclave_key", options: opts)
       try await Secrets.Keys.delete("peer_key", options: opts)
-      let ok = k1.publicKey.count == 65 && !sig.isEmpty && s1 == s2 && s1.count == 32
       return record(
         "enclave",
-        "hw=\(k1.hardwareBacked) pub=\(k1.publicKey.count)B sig=\(sig.count)B ecdh=\(s1 == s2)",
-        ok: ok
+        "hw=\(k1.hardwareBacked) pub=\(k1.publicKey.count)B sig=\(sig.count)B ecdh=\(agreed)",
+        ok: k1.publicKey.count == 65 && !sig.isEmpty && agreed != "false"
       )
     } catch {
       return record("enclave", "\(error)", ok: false)
