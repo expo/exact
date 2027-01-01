@@ -5,6 +5,15 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Whether a field's input handler takes a record after its bound arguments and value.
+pub fn takes_input_record(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.iter().any(|id| {
+        let handler = plan.handler(id);
+        handler.event == EventKind::Input
+            && plan.takes_record(core::iter::once(handler), 1, |_| true)
+    })
+}
+
 /// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
 pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
     plan.resources
@@ -449,44 +458,8 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
             && column == Some(crate::StyleColumn::Ios))
 }
 
-const HINT_SIZE_KEY: &str = "exact-placeholder-size";
-
-pub fn placeholder_size(data: &str) -> Option<u8> {
-    exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
-        .parse()
-        .ok()
-}
-
-#[cfg(not(exact_core_no_std))]
-pub fn hint_size(plan: &Plan) -> bool {
-    field_key(plan, HINT_SIZE_KEY)
-}
-
-#[cfg(any(
-    not(exact_core_no_std),
-    all(exact_native, any(not(exact_core_product), exact_apple_hint_choices))
-))]
-const CHOICES: &str = "exact-placeholder-choices";
-
-#[cfg(not(exact_core_no_std))]
-pub fn hint_choices(plan: &Plan) -> bool {
-    field_key(plan, CHOICES)
-}
-
-#[cfg(not(exact_core_no_std))]
-fn field_key(plan: &Plan, key: &str) -> bool {
-    plan.strings.iter().any(|s| s == key)
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::TextInput as u8
-                && crate::presentation::may_have_dataset_key(plan, &node, key)
-        })
-}
-
-/// A reserved dataset key selects the field reader even on a plain textarea.
-#[cfg(not(exact_core_no_std))]
-pub fn editor_find(plan: &Plan) -> bool {
-    field_key(plan, "exact-find")
-}
+mod field_keys;
+pub use field_keys::*;
 
 pub(crate) fn with_handlers(plan: &Plan, selection: bool, mask: u8) -> u8 {
     #[cfg(not(exact_core_no_std))]

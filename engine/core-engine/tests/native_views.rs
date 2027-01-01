@@ -1416,7 +1416,7 @@ fn placeholder_choices_reach_one_ios_field() {
     let (_, scene, nodes) = mount(plan, &["q"]);
     let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
     assert_eq!(words, "Search by title or author\nSearch");
-    assert_ne!(row.editor_events & (1 << 16), 0);
+    assert_ne!(row.editor_events & (1 << 17), 0);
     for host in [
         "macos", "android", "web", "linux", "windows", "tvos", "watchos",
     ] {

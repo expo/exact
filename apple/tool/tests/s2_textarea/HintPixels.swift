@@ -85,7 +85,7 @@ extension TextAreaProbeMain {
     host.views[1] = field
     scene.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: SceneFlag.editable)
     scene.placeholders[1] = "Search by title or author\nSearch\nFind"
-    scene.hints[1]!.editor_events = (16 << 9) | (1 << 16)
+    scene.hints[1]!.editor_events = (16 << 9) | (1 << 17)
     scene.fonts[1] = 33
     scene.insets[1] = ExactSceneFieldInsets(node: 1, top: 0, right: 10, bottom: 0, left: 10)
     host.fieldFace(1)

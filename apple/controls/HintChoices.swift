@@ -6,7 +6,7 @@ private let choicesKey = NSAttributedString.Key("ExactPlaceholderChoices")
 
 @MainActor func installHintChoices(_ field: UITextField, _ id: UInt32, _ scene: Snapshot) {
   guard let row: ExactSceneFieldHints = scene.row(id, .fieldhints),
-    row.editor_events & (1 << 16) != 0, let hint = field.attributedPlaceholder, hint.length > 0
+    row.editor_events & (1 << 17) != 0, let hint = field.attributedPlaceholder, hint.length > 0
   else { return }
   let choices = hint.string.components(separatedBy: "\n")
   var attributes = hint.attributes(at: 0, effectiveRange: nil)
