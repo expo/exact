@@ -923,3 +923,31 @@ fn toggles_follow_the_commands_that_did_something() {
         );
     }
 }
+
+/// The `press` of a button runs before its `command`, and each dialog hears of its own change.
+#[test]
+fn a_button_with_an_action_and_a_command_reports_both_in_order() {
+    let mut d = open(
+        r##"component App:
+  state said = ""
+  action tell(name: string, e: ToggleEvent):
+    said = said + name + ":" + e.newState + " "
+  action both:
+    showModal("two")
+    showModal("one")
+  action shut:
+    close("two")
+  view:
+    column:
+      button "Both" press=both testId="both"
+      text said testId="said"
+      dialog id="two" popover="auto" aria-label="Two" toggle=tell("two"):
+        text "Two"
+      dialog id="one" popover="auto" aria-label="One" toggle=tell("one"):
+        button "Shut" press=shut commandfor="one" command="close" testId="shut"
+"##,
+    );
+    click(&mut d, "both");
+    click(&mut d, "shut");
+    assert_eq!(said(&d), "two:open one:open two:closed one:closed ");
+}
