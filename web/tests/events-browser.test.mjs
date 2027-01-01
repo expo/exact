@@ -798,65 +798,75 @@ test('a focused grid cuts once, and selected text and the fields inside it stay 
   ], {grants: ['clipboard.write']});
 }, 60000);
 
+async function holdAt(page, from, ...via) {
+  await page.mouse.move(...await from);
+  await page.mouse.down();
+  for (const point of via) await page.mouse.move(...await point);
+}
+
+function listenTo(page) {
+  let before = '';
+  return async (words, message) => {
+    const wanted = before + words;
+    await page.waitForFunction(log => document.querySelector('[data-testid=log]').textContent.trimEnd() === log, wanted.trimEnd())
+      .catch(async () => expect((await page.getByTestId('log').textContent()).slice(before.length), message).toBe(words));
+    before = wanted;
+  };
+}
+
 test('a press is told to each element that hears it, and only a drag takes the pointer', async () => {
   await published(`component App:
   state log = ""
-  state left = 0
-  action pressed(name: string):
-    log = log + name + "+ "
+  state point = ""
   action lifted(name: string, e: PointerEvent):
-    log = log + name + (e.buttons == 0 ? "- " : "? ")
-    left = e.clientX - e.offsetX
+    note(name + (e.buttons == 0 ? "-" : "?"))
+    point = \`\${e.clientX} from \${e.clientX - e.offsetX}\`
   action note(name: string):
     log = log + name + " "
-  action stopped:
-    log = log + "stop "
-    stopPropagation()
-  action pressStopped:
-    log = log + "quiet "
+  action stop(name: string):
+    note(name)
     stopPropagation()
   action moved(name: string, e: PointerEvent):
     if e.buttons == 1:
-      log = log + name + "~ "
+      note(name + "~")
   action slid(dx: number, dy: number):
-    log = log + "pan "
+    note("pan")
   view:
     column width=600:
-      column width=400 height=520 margin-left=50 pointerdown=pressed("page") pointerup=lifted("page"):
-        text "Title" height=40
+      column width=400 height=520 margin-left=50 testId="page" pointerdown=note("page+") pointerup=lifted("page"):
+        button "Talk" height=40 pointerdown=note("talk+") pointerup=lifted("release") pointercancel=lifted("cancel") press=note("open")
         text "Some words to select" height=40 testId="words"
         button "Save" height=40 press=note("save")
         column width=200 height=40 pointerup=note("around") testId="around":
-          view width=100 height=40 pointerup=stopped testId="stop"
+          view width=100 height=40 pointerup=stop("stop") testId="stop"
         column height=40 pointerup=note("outside"):
-          column height=40 pointerdown=pressed("shut") pointerup=stopped:
+          column height=40 pointerdown=note("shut+") pointerup=stop("stop"):
             view height=40 pointerup=note("inside") testId="inside"
-        view height=40 margin-left=20 pointerdown=pressed("tip") pointerup=lifted("tip") testId="tip"
-        view height=40 pointerdown=pressStopped testId="quiet"
+        view height=40 margin-left=20 pointerdown=note("tip+") pointerup=lifted("tip") testId="tip"
+        view height=40 pointerdown=stop("quiet") testId="quiet"
         column height=80 pan=slid pointerup=note("group"):
-          view height=40 pointerdown=pressed("held") pointerup=lifted("held") testId="held"
-          button "Drag" height=40 pointerdown=pressed("drag") pointermove=moved("drag") pointerup=lifted("drag") press=note("click")
-        column pointerdown=pressed("wrap") pointermove=moved("wrap") pointerup=lifted("wrap"):
-          column height=40 pointerdown=pressed("grab") pointermove=moved("grab") pointerup=lifted("grab"):
+          view height=40 pointerdown=note("held+") pointerup=lifted("held") testId="held"
+          button "Drag" height=40 pointerdown=note("drag+") pointermove=moved("drag") pointerup=lifted("drag") press=note("click")
+        column pointerdown=note("wrap+") pointermove=moved("wrap") pointerup=lifted("wrap"):
+          column height=40 pointerdown=note("grab+") pointermove=moved("grab") pointerup=lifted("grab"):
             view width=100 height=40 pointermove=moved("inner") testId="inner"
         view height=40 pointermove=moved("over") pointerup=note("over") testId="over"
       text log testId="log"
-      text left.toString() testId="left"
+      text point testId="point"
 `, async page => {
     const at = async (target, dx = 0) => {
       const box = await target.boundingBox();
       return [box.x + 30 + dx, box.y + 20];
     };
-    let before = '';
-    const heard = async (words, message) => {
-      const wanted = before + words;
-      await page.waitForFunction(([log]) => document.querySelector('[data-testid=log]').textContent.trim() === log.trim(), [wanted])
-        .catch(async () => expect((await page.getByTestId('log').textContent()).slice(before.length), message).toBe(words));
-      before = wanted;
+    const heard = listenTo(page);
+    const press = async (label, words, ...path) => {
+      await holdAt(page, ...path);
+      await page.mouse.up();
+      await heard(words, label);
     };
-    const down = async (target, dx) => { await page.mouse.move(...await at(target, dx)); await page.mouse.down(); };
-    const move = async (target, dx) => page.mouse.move(...await at(target, dx));
-    const id = name => page.getByTestId(name), button = name => page.getByRole('button', {name});
+    const id = name => page.getByTestId(name);
+    const item = (name, dx) => at(id(name), dx);
+    const button = (name, dx) => at(page.getByRole('button', {name}), dx);
 
     const words = await id('words').evaluate(node => {
       const range = document.createRange(), text = node.firstChild;
@@ -867,92 +877,81 @@ test('a press is told to each element that hears it, and only a drag takes the p
     });
     // Firefox numbers the mouse 0, the others 1.
     await page.evaluate(() => addEventListener('pointerdown', event => { globalThis.pressed = event.pointerId; }, true));
-    await page.mouse.move(words.left, words.y);
-    await page.mouse.down();
-    for (const x of [10, 20, 30]) await page.mouse.move(words.left + x, words.y);
-    await page.mouse.move(words.right, words.y);
+
+    const talk = page.getByRole('button', {name: 'Talk'});
+    const origin = item => item.evaluate(node => node.getBoundingClientRect().x + node.clientLeft);
+    for (const type of ['blur', 'pagehide', 'visibilitychange', 'pointerdown', 'pointerout']) {
+      await holdAt(page, button('Talk'), [20, 20]); // Outside the column.
+      await page.evaluate(type => {
+        if (type === 'visibilitychange') {
+          Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+          document.dispatchEvent(new Event(type));
+          delete document.hidden;
+        } else if (type.startsWith('pointer')) {
+          document.body.dispatchEvent(new PointerEvent(type, {pointerId: pressed, bubbles: true}));
+        } else window.dispatchEvent(type === 'blur' ? new Event(type) : new PageTransitionEvent(type, {persisted: true}));
+      }, type);
+      await heard('talk+ page+ cancel- ', type);
+      expect(await id('point').textContent()).toBe(`20 from ${await origin(talk)}`);
+      await page.mouse.move(...await button('Talk'));
+      await page.mouse.up();
+      await heard('page- ', 'only the page that did not bind Cancel hears the late lift');
+    }
+    await talk.press('Space');
+    await heard('open ', 'a keyboard press after Cancel');
+    await holdAt(page, button('Talk'), button('Talk', 8));
+    await talk.evaluate(node => {
+      node.blur();
+      document.dispatchEvent(new Event('visibilitychange'));
+      for (const init of [{buttons: 1}, {relatedTarget: document.body}, {pointerId: pressed + 1}])
+        node.dispatchEvent(new PointerEvent('pointerout', {bubbles: true, pointerId: pressed, ...init}));
+    });
+    await page.mouse.up();
+    await heard('talk+ page+ release- page- open ', 'a fresh press in the same window');
+
+    const {left, right, y: baseline} = words;
+    await holdAt(page, ...[left, left + 10, left + 20, left + 30, right].map(x => [x, baseline]));
     expect(await id('words').evaluate(node => node.parentElement.hasPointerCapture(pressed))).toBe(false);
     await page.mouse.up();
     expect(await page.evaluate(() => getSelection().toString())).toBe('words');
     await heard('page+ page- ', 'a selection');
     await page.evaluate(() => getSelection().removeAllRanges());
 
-    await down(button('Save'));
-    await move(button('Save'), 5);
-    await page.mouse.up();
-    await heard('page+ page- save ', 'a press that moves');
+    await press('a tap that moves', 'page+ page- save ', button('Save'), button('Save', 5));
+    await press('a listener for the lift alone', 'page+ page- around ', item('around', 100));
+    await press('a pair in a pair', 'tip+ page+ tip- page- ', item('tip'));
+    expect(await id('point').textContent()).toBe(`${(await item('tip'))[0]} from ${await origin(id('page'))}`);
+    await press('another element stops the lift', 'page+ page- stop ', item('words'), item('stop'));
+    await press('the pair stops its lift', 'shut+ page+ stop page- inside ', item('inside'));
+    await press('a lift outside', 'page+ page- ', item('words'), item('words', 450));
+    await press('a stopped press', 'quiet ', item('quiet'));
 
-    await down(id('around'), 100);
-    await page.mouse.up();
-    await heard('page+ page- around ', 'a listener for the lift alone');
-
-    await down(id('tip'));
-    await page.mouse.up();
-    await heard('tip+ page+ tip- page- ', 'a pair in a pair');
-    expect(await id('left').textContent()).toBe(String(await id('words').evaluate(node => node.getBoundingClientRect().x)));
-
-    await down(id('words'));
-    await move(id('stop'));
-    await page.mouse.up();
-    await heard('page+ page- stop ', 'a lift that another element stops');
-
-    await down(id('inside'));
-    await page.mouse.up();
-    await heard('shut+ page+ stop page- inside ', 'a pair that stops its lift');
-
-    await down(id('words'));
-    await move(id('words'), 450);
-    await page.mouse.up();
-    await heard('page+ page- ', 'a lift outside');
-
-    await down(id('quiet'));
-    await page.mouse.up();
-    await heard('quiet ', 'a press that is stopped');
-
-    await down(id('words'));
+    await holdAt(page, item('words'));
     await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointercancel', {pointerId: pressed, bubbles: true})));
-    await heard('page+ page- ', 'a cancelled press');
+    await heard('page+ page- ', 'a browser cancel without a Cancel action');
     await page.mouse.up();
 
-    await down(id('held'));
-    await move(id('held'), 5);
-    await page.mouse.up();
-    await heard('held+ page+ pan held- page- group ', 'a pair in a pan');
+    await press('a pair in a pan', 'held+ page+ pan held- page- group ', item('held'), item('held', 5));
+    await press('short of a drag', 'drag+ page+ drag~ drag- page- group click ', button('Drag'), button('Drag', 3));
+    await press('a drag', 'drag+ page+ drag~ drag~ drag- page- ', button('Drag'), button('Drag', 5), item('over'));
+    await press('a drag over a move listener', 'grab+ wrap+ page+ inner~ grab~ grab- wrap- page- ',
+      item('inner'), item('inner', 3), item('inner', 10));
 
-    await down(button('Drag'));
-    await move(button('Drag'), 3);
-    await page.mouse.up();
-    await heard('drag+ page+ drag~ drag- page- group click ', 'a press that does not drag');
-
-    await down(button('Drag'));
-    await move(button('Drag'), 5);
-    await move(id('over'));
-    await page.mouse.up();
-    await heard('drag+ page+ drag~ drag~ drag- page- ', 'a drag');
-
-    await down(id('inner'));
-    await move(id('inner'), 3);
-    await move(id('inner'), 10);
-    await page.mouse.up();
-    await heard('grab+ wrap+ page+ inner~ grab~ grab- wrap- page- ', 'a drag over an element that hears moves');
-
-    const [x, y] = await at(id('over'), 100);
-    await page.mouse.move(x, y - 21);
-    await page.mouse.down();
-    await page.mouse.move(x, y - 19);
-    await page.mouse.up();
-    await heard('grab+ wrap+ page+ over~ grab- wrap- page- over ', 'a move to another element before the drag');
-
-    await down(id('inner'), -29);
-    await move(id('inner'), -32);
-    await page.mouse.up();
-    await heard('grab+ wrap+ page+ grab~ grab- wrap- page- ', 'a move outside before the drag');
-    await move(id('words'));
+    const [x, y] = await item('over', 100);
+    await press('another element hears the move before the drag', 'grab+ wrap+ page+ over~ grab- wrap- page- over ',
+      [x, y - 21], [x, y - 19]);
+    await press('outside before the drag', 'grab+ wrap+ page+ grab~ grab- wrap- page- ', item('inner', -29), item('inner', -32));
+    await page.mouse.move(...await item('words'));
   }, undefined, [
+    // Leaving a hold live, sending an unsolicited Up, or letting a late click through.
+    ['if(handlers.pointercancel){', 'if(false){'],
+    ['if(handlers.pointercancel){', '{'],
+    ["||type==='pointercancel')node.addEventListener('click'", ")node.addEventListener('click'"],
+    ['last=e;', ''],
     // A pair that takes the pointer as a drag does.
-    ['||!handlers.pointermove||', '||'],
+    ['handlers.press={id,retire};', 'handlers.press={id,retire};if(!handlers.pointermove)node.setPointerCapture(id);'],
     // A press that only the node's own lift ends.
-    ["window.addEventListener(type,lift,{capture:true,...options})", 'node.addEventListener(type,lift,options)'],
+    ['window.addEventListener(type,fn,capture)', 'node.addEventListener(type,fn,options)'],
     // A stop that takes effect at the window.
     ['e.stopPropagation=()=>{handlers.stopped=e;};', ''],
     // A drag that leaves the press to itself, and one that shares its lift.
@@ -1005,18 +1004,8 @@ test('a page preview ends once, and a cancelled drag returns to the saved page',
       const box = await slider.boundingBox();
       return [box.x + 8 + (page - 1) / 4 * (box.width - 16), box.y + box.height / 2];
     };
-    let before = '';
-    const heard = async words => {
-      const wanted = before + words;
-      await page.waitForFunction(log => document.querySelector('[data-testid=log]').textContent.trim() === log.trim(), wanted)
-        .catch(async () => expect((await id('log').textContent()).slice(before.length)).toBe(words));
-      before = wanted;
-    };
-    const drag = async (...pages) => {
-      await page.mouse.move(...await at(pages[0]));
-      await page.mouse.down();
-      for (const next of pages.slice(1)) await page.mouse.move(...await at(next));
-    };
+    const heard = listenTo(page);
+    const drag = (...pages) => holdAt(page, ...pages.map(at));
 
     await drag(2, 4, 2);
     await heard('begin down 4 2 ');
@@ -1029,9 +1018,7 @@ test('a page preview ends once, and a cancelled drag returns to the saved page',
     await heard('begin down 3 finish up saved 3 ');
 
     const pair = await id('pair').boundingBox();
-    await page.mouse.move(pair.x + 5, pair.y + 5);
-    await page.mouse.down();
-    await page.mouse.up();
+    await page.mouse.click(pair.x + 5, pair.y + 5);
     await heard('in down up ');
 
     if (engine !== 'chromium') return;

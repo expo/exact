@@ -3435,53 +3435,42 @@ On Linux, an element with one of the four events hears the main button of a mous
 
 On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them if it does not call `openWindow()`, and so can an app with a collection.
 
-This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
+### Try a tab switch
+
+Type a note such as “Your bike will be ready at six.”
 
 ```contract
-component Record:
-  state recording = false
-  state status = "Hold to talk"
-  action start(e: PointerEvent):
-    recording = true
-    status = "Recording"
-  action send(e: PointerEvent):
-    recording = false
-    status = "Sent"
-  action discard(e: PointerEvent):
-    recording = false
-    status = "Discarded"
-  action openChat:
-    status = "Chat open"
+component Note:
+  state draft = ""
+  state included = false
+  state preview = false
+  derive showSpot = preview ? !included : included
+  action edit(words: string):
+    draft = words
+  action peek:
+    preview = true
+  action endPeek:
+    preview = false
+  action toggle:
+    included = !included
   view:
-    column:
-      button "Talk" pointerdown=start pointerup=send pointercancel=discard press=openChat
-      text status
+    column max-width=320 padding=16 gap=8:
+      input aria-label="Draft" placeholder="Write a note" value=draft input=edit height=44
+      button "Include pickup spot" height=44 background-color="#eeeeee" aria-pressed=included pointerdown=peek pointerup=endPeek pointercancel=endPeek press=toggle
+      text (preview ? "Still previewing" : included ? "With pickup spot" : "Just my words") font-weight=600 aria-live="polite"
+      text draft
+      if showSpot:
+        text "Meet by the side gate."
 ```
 
-The next example follows a finger or mouse and uses the same cleanup for release and cancellation.
+1. Hold the mouse down on **Include pickup spot**. Under “Still previewing,” you should see your note and “Meet by the side gate.”
+2. Keep holding. Press Ctrl+T (⌘T on Mac). When you see the new tab, let go.
+3. Select the note’s tab. It should say “Just my words” and show what you wrote. “Still previewing” means your app missed the end of the hold. “With pickup spot” means a press took effect.
+4. Click in the input. Press Tab, then Space. Now the note should include the pickup spot.
 
-```contract
-component Talk:
-  state held: number? = none
-  state status = "Ready"
-  action start(e: PointerEvent):
-    if held == none:
-      held = some(e.pointerId)
-      status = "Holding"
-  action move(e: PointerEvent):
-    if held == some(e.pointerId):
-      status = `Holding at x = ${e.offsetX}`
-  action finish(e: PointerEvent):
-    if held == some(e.pointerId):
-      held = none
-      status = "Ready"
-  action openChat:
-    status = "Chat open"
-  view:
-    column:
-      button "Talk" pointerdown=start pointermove=move pointerup=finish press=openChat
-      text status
-```
+Bind Down and Cancel to the same element. If the browser reports that your window lost focus or your page hid, Exact cancels that primary hold. This can’t undo a slider value the browser has already saved. If the browser itself cancels a pointer, a Down and Up pair with no Cancel action still gets Up.
+
+For a voice note, stop recording on Cancel. If your build misses the end of the hold, use `press` to start and stop instead. Open the draft with a `press` on **Review**. Give **Send** its own spot. If Up opens the review, Send can appear under the second click of a double-click.
 
 ## Haptics
 

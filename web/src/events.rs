@@ -793,6 +793,7 @@ fn runtime_for(
         removal.push_str(&compact_script(include_str!("truncation.js")));
     }
     let intersect = kinds.contains(&EventKind::Intersect);
+    let cancel = kinds.contains(&EventKind::Pointercancel);
     if intersect {
         let intersect = include_str!("intersect.js");
         let intersect = select_template(intersect, "windows", hooks.window_rows);
@@ -806,6 +807,7 @@ fn runtime_for(
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
         let payload = payload.replace("/*optional*/", &hooks.pointer_fields);
+        let payload = select_template(&payload, "cancel", cancel);
         let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
@@ -814,6 +816,7 @@ fn runtime_for(
     }
     if pointers {
         let script = select_template(include_str!("pointer.js"), "every", hooks.every_pointer);
+        let script = select_template(&script, "cancel", cancel);
         removal.push_str(&compact_script(&script));
     }
     let ownership = retire && (routed || owned);
@@ -858,7 +861,7 @@ fn runtime_for(
                 format!("if(node._retireBlur&&document.activeElement===node){{const blur=node._retireBlur{owner};retiredBlur=()=>{guard}blur.call(node,{{target:node,stopPropagation(){{}}}});}}")
             }
         });
-        let release = if pointers { "retirePointer(node);" } else { "" };
+        let release = pick(pointers, "pointerHandlers.get(node)?.press?.retire();");
         let pointer = match (hover, ownership) {
             (true, true) => "retireHover(node,retireOwner);",
             (true, false) => "retireHover(node);",
