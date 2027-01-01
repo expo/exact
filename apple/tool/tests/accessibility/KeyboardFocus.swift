@@ -469,7 +469,12 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputRightArrow, "Folder")
       poll()
     case 26:
-      for name in ["Child", "Other"] {
+      if !host.views.values.contains(where: {
+        $0 is UITextField && $0.accessibilityLabel == "Fruit, suggestions, 1 result"
+      }) {
+        failures.append("Missing combobox result count")
+      }
+      for name in ["Apple", "Child", "Other"] {
         if !focus(name) || control(name)?.focusGroupIdentifier != nil || host.gridCommands != nil {
           failures.append("Grouped \(name)")
         }

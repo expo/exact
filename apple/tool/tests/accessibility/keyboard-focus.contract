@@ -216,6 +216,10 @@ component Deck(visitId: string):
           button "Child" role="treeitem" press=add
         column role="listbox" aria-activedescendant="other":
           button "Other" id="other" role="option" press=add
+      row:
+        input role="combobox" placeholder="Find fruit" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
+        column role="listbox" id="results" aria-label="Results":
+          button "Apple" role="option" id="apple" press=add
       list height=80:
         for title in ["One", "Two"] key=title:
           text title
