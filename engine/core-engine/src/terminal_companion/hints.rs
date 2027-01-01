@@ -3,9 +3,11 @@ use super::*;
 use exact_core::layout_seam::TextRequest;
 use exact_core_plan::native_tables::{placeholder_choices, placeholder_size};
 
-/// The widest room that a host leaves beside the text of a field without a padding: the editor of
-/// Windows leaves 10 pixels on each side, and a painted field 8.
-const MARGINS: f32 = 2. * 10.;
+/// The room beside the text of a field without a padding. A painted field leaves 8 pixels on each
+/// side, and the editor of Windows 10.
+const MARGINS: f32 = if cfg!(windows) { 2. * 10. } else { 2. * 8. };
+/// `white-space: pre`, in which a field of one line is painted.
+const PRE: u8 = 2;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -43,12 +45,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 weight: face.scene_weight(false),
                 direction: layout.direction(),
                 alignment: 0,
-                field: true,
+                // A field measures what a person types, in the language of the system.
+                field: false,
                 single_line_field: false,
                 bare_field: false,
                 markdown: false,
                 transform: 0,
-                white_space: 0,
+                white_space: PRE,
                 text_overflow: 0,
                 face: face.face,
                 typography: style.typography(),

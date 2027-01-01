@@ -53,7 +53,7 @@ fn press(host: &mut Host, button: &str) {
 
 #[test]
 fn a_field_chooses_its_hint_again_for_a_language_and_a_width() {
-    // The bitmap font gives "Find books" 60 of the 102 pixels inside the field's margins.
+    // The bitmap font gives "Find books" 63 of the 104 pixels inside the field's margins.
     let mut host = open(SEARCH, (120, 100));
     let field = host.find("query");
     assert_eq!(hint(&host), Some("Find books"));
@@ -87,5 +87,14 @@ fn a_hint_is_measured_in_its_own_size_inside_the_padding() {
         let source = SEARCH.replace(" testId=\"query\"", &format!(" testId=\"query\"{style}"));
         let host = open(&source, (120, 100));
         assert_eq!(hint(&host), Some(expected), "{style}");
+    }
+}
+
+/// A painted field without a padding keeps eight pixels free on each side of its text.
+#[test]
+fn a_hint_that_just_fits_the_painted_text_is_shown() {
+    for (width, expected) in [(79, "Find books"), (78, "Find")] {
+        let host = open(SEARCH, (width, 100));
+        assert_eq!(hint(&host), Some(expected), "{width}");
     }
 }

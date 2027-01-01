@@ -140,7 +140,7 @@ fn alike(a: &Face, b: &Face) -> bool {
 }
 
 /// Whether the control also says the same about them. It is made with these. An open one can
-/// change the words of its hint.
+/// change the words of its hint, and another is made when a hint comes or goes.
 fn worded(a: &Face, b: &Face) -> bool {
     let hint = |f: &Face| f.placeholder.as_ref().map(|hint| (hint.colour, hint.size));
     let words = |f: &Face| (f.keyboard, f.spellcheck, hint(f));

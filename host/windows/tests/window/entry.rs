@@ -166,7 +166,8 @@ fn a_resize_gives_an_open_editor_the_hint_that_fits() {
     let plan = contract::compile(&source).unwrap();
     let mut display = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
     display.dispatch(Expose, |f, _| Ok(f)).unwrap();
-    let field = display.input_face().unwrap().0.field;
+    let (face, mut version) = display.input_face().unwrap();
+    let (field, mut hint) = (face.field, face.placeholder);
     for (width, expected) in [
         (360, "Filter by name"),
         (80, "Filter"),
@@ -174,10 +175,18 @@ fn a_resize_gives_an_open_editor_the_hint_that_fits() {
     ] {
         let resize = Resize((width, 200), 96);
         display.dispatch(resize, |f, _| Ok(f)).unwrap();
-        let face = display.input_face().unwrap().0;
-        assert_eq!(face.placeholder.unwrap().text, expected, "{width}");
+        let (face, next) = display.input_face().unwrap();
+        // The window places the editor again for a new version.
+        assert!(next > version || face.placeholder == hint, "{width}");
+        (hint, version) = (face.placeholder, next);
+        assert_eq!(hint.as_ref().unwrap().text, expected, "{width}");
         assert_eq!(face.field, field);
     }
+    // No hint changes at one width, and none comes or goes.
+    let source = SOURCE.replace("\"Filter\" aria", "[query, \"Filter\"] aria");
+    let plan = contract::compile(&source).unwrap();
+    let refused = Display::with_calls(plan, App, (360, 200), 96, || {}).err();
+    assert_eq!(refused.as_deref(), Some("use a constant placeholder"));
 }
 
 #[test]

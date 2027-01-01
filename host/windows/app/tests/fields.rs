@@ -201,6 +201,7 @@ fn the_editor_gets_the_first_hint_that_fits() {
             "de",
             r#"{"long":"Nach Titel oder Autor in allen Regalen suchen","short":"Suchen"}"#,
         ),
+        ("it", r#"{"long":"","short":""}"#),
     ] {
         let path = folder.path().join(format!("strings/{language}.json"));
         std::fs::write(path, words).unwrap();
@@ -214,11 +215,14 @@ fn the_editor_gets_the_first_hint_that_fits() {
     setLocale("de")
   action english:
     setLocale("en")
+  action italian:
+    setLocale("it")
   view:
     column align-items="stretch":
       input type="search" value=query input=type aria-label="Catalog" placeholder=[t("long"), t("short")] testId="query"
       button "Deutsch" press=german testId="de"
       button "English" press=english testId="en"
+      button "Italiano" press=italian testId="it"
 "#;
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_ported_for_target(&path, "windows");
@@ -232,11 +236,14 @@ fn the_editor_gets_the_first_hint_that_fits() {
     let field = window.active().face.field;
     let shows = |window: &mut Window, expected: &str| {
         let face = window.active().face;
-        assert_eq!(face.placeholder.unwrap().text, expected);
+        assert_eq!(
+            face.placeholder.map_or(String::new(), |hint| hint.text),
+            expected
+        );
         assert_eq!(face.field, field);
     };
     shows(&mut window, "Find books");
-    for (language, expected) in [("de", "Suchen"), ("en", "Find books")] {
+    for (language, expected) in [("de", "Suchen"), ("it", ""), ("en", "Find books")] {
         let button = window.node(language);
         window.display.host.press(button).unwrap();
         window.send(Input::Expose);

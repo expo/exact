@@ -153,7 +153,20 @@ impl Access {
     }
 
     pub fn set_help(&self, help: &str) {
-        self.provider.help.replace(Some(help.into()));
+        let old = self.provider.help.replace(Some(help.into()));
+        if !unsafe { UiaClientsAreListening() }.as_bool() {
+            return;
+        }
+        let provider = self.provider.to_interface::<IRawElementProviderSimple>();
+        let old = old.as_deref().unwrap_or_default().into();
+        unsafe {
+            let _ = UiaRaiseAutomationPropertyChangedEvent(
+                &provider,
+                UIA_HelpTextPropertyId,
+                &old,
+                &help.into(),
+            );
+        }
     }
 
     pub fn message(&self, w: WPARAM, l: LPARAM) -> Option<LRESULT> {

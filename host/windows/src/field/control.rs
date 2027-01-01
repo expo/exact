@@ -311,7 +311,8 @@ impl Control {
         })
     }
 
-    /// Show another hint in the editor that is open. It keeps its text, selection and composition.
+    /// Show other words for the hint of the editor that is open. It keeps its text, selection and
+    /// composition. An editor whose hint comes or goes is opened again.
     pub fn set_hint(&self, hint: Option<&super::Hint>) -> Result<()> {
         let Some(hint) = hint.filter(|hint| self.line.set_placeholder(&hint.text)) else {
             return Ok(());
