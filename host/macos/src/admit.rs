@@ -78,6 +78,24 @@ pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), S
     collection_product(compiled).map(drop)
 }
 
+fn check_account_routes(plan: &Plan, manifest: &contract::Manifest) -> Result<(), String> {
+    use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
+
+    reject_if!(manifest.maps_spotlight() =>
+        "Remove app.spotlight from the macOS account app or use a local collection.");
+    if let Some(call) = plan
+        .modules
+        .iter()
+        .find(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
+    {
+        return Err(format!(
+            "Remove {} from the macOS account app or use a local collection. A reminder can outlive the signed-in account.",
+            plan.str(call.declared)
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
@@ -93,11 +111,8 @@ pub(crate) fn collection_product(
         "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
-        let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
-            || exact_core_link::plan_uses_open_window(plan)
-            || !plan.route_windows.is_empty();
-        reject_if!(windows && collection.declaration().authority == exact_plan::collection::SERVED =>
-            "A source serves the macOS collection `{name}` in one window. Remove window targets and openWindow or use a local origin collection.");
+        reject_if!(collection.declaration().authority == exact_plan::collection::SERVED =>
+            "macOS builds do not carry the collection `{name}`, whose rows a source serves. Read the source with a `resource` and list its rows, or declare the collection with `origin:` to keep them on the Mac.");
         reject_if!(exact_core_plan::native_tables::plan_uses_named_windows(plan) =>
             r#"The local macOS collection `{name}` supports unnamed windows. Use target="_blank" or openWindow without a name."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
@@ -123,6 +138,7 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    check_account_routes(plan, &manifest)?;
     reject_if!(!local::runs_beside_collection(plan) =>
         "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
@@ -715,14 +731,6 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
-    if manifest
-        .as_ref()
-        .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json))
-    {
-        if let Some(message) = exact_apple_tool::admit::uniform_stroke_refusal(plan) {
-            out.push(keyed("style.text_stroke", message));
-        }
-    }
     if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
@@ -755,9 +763,9 @@ pub(super) fn plan_refusals(
         } else {
             "copyText"
         };
-        let result = if is_origin {
+        let result = if account {
             Err(format!(
-                "{command} requires a standalone AppKit product with the clipboard writer linked"
+                "Use {command} in a Mac app with a local collection or without collections."
             ))
         } else {
             contract::Manifest::read(app_dir)
@@ -1044,8 +1052,12 @@ fn macos_checker<'a>(
                 }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
-                if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
-                    return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
+                if account {
+                    check_account_routes(
+                        plan,
+                        &contract::Manifest::read(app_dir).map_err(general)?,
+                    )
+                    .map_err(general)?;
                 }
                 let packages = local::check_macos(plan, app_dir, map).map_err(|errors| {
                     errors
@@ -1060,8 +1072,16 @@ fn macos_checker<'a>(
                         return Err(vec![refusal]);
                     }
                 }
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release, packages.declared_widgets())
-                    .map_err(|refusal| vec![refusal])?;
+                crate::calls::compile_mapped(
+                    plan,
+                    app_dir,
+                    map,
+                    config,
+                    crate::select::Session::product(is_origin, account),
+                    release,
+                    packages.declared_widgets(),
+                )
+                .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }
@@ -1191,23 +1211,4 @@ fn numeric_transition_requires_an_independent_label_on_both_hosts() {
         native.message.contains("-exact-content-transition") && native.message.contains("beside"),
         "{native}"
     );
-}
-
-#[test]
-fn the_uniform_renderer_refuses_a_caption_stroke() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"name":"Caption", "renderer":"uniform",
-            "app":{"id":"dev.exact.caption","name":"Caption"}}"#,
-    )
-    .unwrap();
-    let plan = contract::compile(
-        "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"2px black\"\n",
-    )
-    .unwrap();
-    let (errors, _) = plan_refusals(&plan, app.path(), None, false, false, true);
-    assert!(errors
-        .iter()
-        .any(|r| r.key.as_deref() == Some("style.text_stroke")));
 }

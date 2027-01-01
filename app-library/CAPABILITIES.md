@@ -31,7 +31,7 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
 | Background tasks and live activities | Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine. | `none` | **iOS BGTaskScheduler:** Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks. |
 | Modules and Rust query crates | Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources. | `none` | **Single owner per source:** Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused. |
-| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, and the web; Linux offers it without compiled app code beside it; Android, Windows, and watchOS do not offer it. |
+| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, Linux, the web, and standalone Android APKs built from source. On Android, app.ts cannot import exact:app or exact:table beside it. Windows and watchOS do not offer it. |
 | Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 | Device packages and package events | Call every shipped device package operation and receive package events, several at once, through generated typed bindings. | `package grants declared in app.json` | **Browser user activation on the web:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action. |
 | Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED. |
@@ -219,11 +219,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -235,11 +235,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
-- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 
 ### App life
 
@@ -248,11 +243,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -264,11 +259,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
-- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 
 ### Secrets and hardware keys
 
@@ -277,11 +267,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 
 **Gaps**
@@ -292,11 +282,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
 - `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
 - `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
-- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 
 ### App folders, picked files, assets, and watch
 
@@ -305,11 +290,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -321,11 +306,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
-- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 
 ### Background work
 
@@ -334,11 +314,11 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 
 **Gaps**
@@ -349,24 +329,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
-- `app.cpp` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): The Swift service program has not been verified on watchOS.
 
 ### HTTP replies in parts
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -378,26 +353,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts returns whole HTTP replies outside dataActor.
-- `app.rs` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.cpp` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
-- `app.swift` on watchOS (2026-12-30): watchOS tests for streaming HTTP replies are not wired yet.
 
 ### HTTP request bodies in parts and file transfers
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -409,26 +377,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers.
-- `app.rs` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.cpp` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
-- `app.swift` on watchOS (2026-12-30): watchOS tests for streaming uploads and file transfers are not wired yet.
 
 ### Background HTTP transfers
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 
 **Gaps**
@@ -439,26 +400,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not expose background HTTP transfers.
-- `app.rs` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.cpp` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
-- `app.swift` on watchOS (2026-12-30): watchOS tests for background HTTP transfers are not wired yet.
 
 ### WebSockets
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -470,26 +424,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages.
-- `app.rs` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.cpp` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
-- `app.swift` on watchOS (2026-12-30): watchOS tests for WebSockets are not wired yet.
 
 ### TCP and UDP sockets
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
 
 **Gaps**
@@ -500,13 +447,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts has no raw TCP or UDP socket API.
 - `app.ts` on Linux (2026-12-30): app.ts has no raw TCP or UDP socket API.
 - `app.ts` on Windows (2026-12-30): app.ts has no raw TCP or UDP socket API.
-- `app.rs` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.c` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.cpp` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.zig` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.lsr` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.blood` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
-- `app.swift` on watchOS (2026-12-30): watchOS tests for raw TCP and UDP sockets are not wired yet.
 
 ### Collections beside app code
 
@@ -605,7 +545,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works |
 | Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Works | Works |
 
 **Gaps**
@@ -613,7 +553,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates.
 - `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside modules and host.macos.store on macOS.
 - `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates on iOS.
-- `app.swift` on watchOS (2026-12-30): Swift lane verifies app.swift beside modules on watchOS.
 - `app.swift` on Android (2026-12-31): Swift lane verifies app.swift beside native modules and Rust query crates on Android.
 - `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside web modules app-sources.
 - `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test.
@@ -624,24 +563,38 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C (`app.c`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| C++ (`app.cpp`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Zig (`app.zig`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Laser S (`app.lsr`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
-| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Works | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| C++ (`app.cpp`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Zig (`app.zig`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Laser S (`app.lsr`) | Works | Works | Works | Refused | Gap (2027-01-01) | Works | Gap (2027-01-01) | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Gap (2027-01-01) | Refused |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2027-01-01) | Gap (2026-12-31) | Gap (2027-01-01) | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2027-01-01) | Gap (2026-12-30) | Gap (2027-01-01) | Refused |
 
 **Gaps**
 
+- `app.rs` on Android (2027-01-01): No test runs app.rs beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.c` on Android (2027-01-01): No test runs app.c beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.c` on Linux (2027-01-01): No test runs app.c beside dataActor on Linux.
+- `app.cpp` on Android (2027-01-01): No test runs app.cpp beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.cpp` on Linux (2027-01-01): No test runs app.cpp beside dataActor on Linux.
+- `app.zig` on Android (2027-01-01): No test runs app.zig beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.zig` on Linux (2027-01-01): No test runs app.zig beside dataActor on Linux.
+- `app.lsr` on Android (2027-01-01): No test runs app.lsr beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
+- `app.lsr` on Linux (2027-01-01): No test runs app.lsr beside dataActor on Linux.
+- `app.blood` on Linux (2027-01-01): No test runs app.blood beside dataActor on Linux.
 - `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts.
 - `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on macOS.
 - `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on iOS.
+- `app.swift` on Android (2027-01-01): No test runs app.swift beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
 - `app.swift` on Web (2026-12-31): Swift lane verifies app.swift beside dataActor in app.ts on the web.
+- `app.swift` on Linux (2027-01-01): No test runs app.swift beside dataActor on Linux.
 - `app.kt` on exact test (2026-12-31): Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test.
+- `app.kt` on Android (2027-01-01): No test runs app.kt beside dataActor on Android. app.ts cannot import exact:app or exact:table there.
 - `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside dataActor in app.ts on the web.
+- `app.kt` on Linux (2027-01-01): No test runs app.kt beside dataActor on Linux.
 
 ### Build-time web rendering
 
@@ -667,61 +620,41 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
-
-**Gaps**
-
-- `app.rs` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.c` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.cpp` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.zig` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.lsr` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.blood` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
-- `app.swift` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
 
 ### Platform handles on the main thread
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Works | Works |
-
-**Gaps**
-
-- `app.rs` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.c` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.cpp` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.zig` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.lsr` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.blood` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
-- `app.swift` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
 
 ### Streams to a screen
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -733,26 +666,19 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
 - `app.ts` on Linux (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
 - `app.ts` on Windows (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
-- `app.rs` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.c` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.cpp` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.zig` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.lsr` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.blood` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
-- `app.swift` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
 
 ### Wake and refresh owned resources
 
 | Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
-| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| C++ (`app.cpp`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Zig (`app.zig`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
-| Laser S (`app.lsr`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Refused |
-| Blood (`app.blood`) | Works | Works | Works | Gap (2026-12-31) | Refused | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Zig (`app.zig`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
+| Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Works | Works |
 | Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Works | Works |
 
 **Gaps**
@@ -764,13 +690,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
 - `app.ts` on Linux (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
 - `app.ts` on Windows (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
-- `app.rs` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.c` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.cpp` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.zig` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.lsr` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.blood` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
-- `app.swift` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
 
 ## Minimum OS requirements
 

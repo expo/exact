@@ -4,107 +4,13 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { webPublisher } from './support/browser.mjs';
+import { build, CONTRACT, published, source } from './support/app-client.mjs';
 import { withPublicationHost } from './route-loading/publication-host.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'exact-client-'));
 let browser, server, site;
 const sockets = [];
-
-const CONTRACT = `routes nav:
-  home "/" Home
-  detail "/detail/:id" Detail
-
-component App:
-  state ratio = 0
-  state asked = 0
-  resource items = list() as shape string else empty()
-  resource other = plain(asked) as shape string else empty()
-  mutation saved as shape string refreshes items
-  mutation held as shape string
-  action follow(url: string):
-    nav = go(nav, url)
-  action save(text: string):
-    send saved = add(text)
-  action wait:
-    send held = hold()
-  action leave:
-    nav = reset(nav, path("home"))
-    send saved = add("after")
-  action ask:
-    asked = asked + 1
-  action refuse:
-    nav = reset(nav, path("home"))
-    send saved = add("refused")
-    ratio = 1 / 0
-  view:
-    main navigationKey=\`\${top(nav).id}\` navigate=follow:
-      text items testId="items"
-      text other testId="other"
-      text (match saved { case some(s) => s, case none => "" }) testId="saved"
-      match failure(held):
-        some(f):
-          text f.message testId="held"
-        none:
-          text "waiting"
-      button "Save" press=save("milk")
-      button "Wait" press=wait
-      button "Later" press=save("later")
-      button "Every" press=save("every")
-      button "Connect" press=save("connect")
-      button "Elsewhere" press=save("elsewhere")
-      button "Leave" press=leave
-      button "Refuse" press=refuse
-      button "Ask" press=ask
-      outlet
-
-component Home:
-  view:
-    link "Open" href=path("detail", "7")
-
-component Detail:
-  props:
-    id: string
-  view:
-    text id testId="detail"
-`;
-
-const source = port => `export const grants = "net.websocket ws://127.0.0.1:${port}"
-type Row = { readonly text: string }
-const store: Row[] = []
-let socket: WebSocket | undefined
-let retry: ReturnType<typeof setTimeout> | undefined
-let drops = 0
-
-function connect(url: string) {
-  socket = new WebSocket(url, "v1")
-  socket.onopen = () => socket?.send("hello " + drops)
-  socket.onmessage = ({ data }) => { store.push({ text: String(data) }) }
-  socket.addEventListener("error", (event) => { store.push({ text: (event as unknown as { message: string }).message }) })
-  socket.onclose = ({ code }) => {
-    store.push({ text: "closed " + code })
-    if (drops++ < 5) retry = setTimeout(() => connect(url), 20)
-  }
-}
-
-export function add(text: string): string {
-  if (text === "later") retry = setTimeout((word: string) => { throw new Error(word) }, 300, "a retired timer ran")
-  else if (text === "every") setInterval(() => { store.push({ text: "tick" }) }, 20)
-  else if (text === "connect") connect("ws://127.0.0.1:${port}/feed")
-  else if (text === "elsewhere") { drops = 9; connect("ws://localhost:${port}/feed") }
-  else store.push({ text })
-  return text
-}
-export function list(): string { return store.map((row) => row.text).join(",") }
-export function hold(): Promise<string> { return new Promise(() => {}) }
-
-let calls = 0
-export function plain(asked: number): string {
-  calls++
-  try { setTimeout(() => {}, 0); return "a timer" } catch (error) { return asked + " " + calls + " " + (error as Error).name }
-}
-`;
 
 function app(name, manifest = {}, files = {}) {
   const dir = join(root, name);
@@ -121,17 +27,6 @@ function app(name, manifest = {}, files = {}) {
   };
   for (const [file, text] of Object.entries(written)) writeFileSync(join(dir, file), text);
   return dir;
-}
-
-function build(dir, ...flags) {
-  const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', dir, '--out', join(dir, 'site'), ...flags]);
-  return { ok: run.exitCode === 0, text: run.stdout.toString() + run.stderr.toString(), site: join(dir, 'site') };
-}
-
-function published(dir, ...flags) {
-  const out = build(dir, ...flags);
-  expect(out.ok, out.text).toBe(true);
-  return out.site;
 }
 
 beforeAll(async () => {
@@ -557,6 +452,19 @@ export function saveFile(path: string, name: string) { Object.assign(window, { s
   });
 }, 15000);
 
+test('the build names a source that the web module lacks', () => {
+  const trusted = { modules: ['app-sources'], dataActor: undefined }, file = 'modules/web/index.mjs';
+  const body = (name, text) => {
+    mkdirSync(join(root, name, 'modules/web'), { recursive: true });
+    return build(app(name, trusted, { [file]: text }));
+  };
+  const out = body('lacking', 'export function implementation() { return { add: t => t, list: () => "" }; }');
+  expect(out.ok).toBe(false);
+  expect(out.text).toContain('App source hold is missing from the object that implementation() returns');
+  // Another object may hold the rest.
+  expect(body('spread', 'const rest = {}; export const implementation = () => ({ ...rest });').ok).toBe(true);
+}, 15000);
+
 test('the build refuses what a client on the web cannot do', () => {
   const words = "export const grants = 'net.websocket local-network'\nexport function add(t: string) { return t }\nexport function list() { return '' }\nexport function hold() { return '' }\nexport function plain() { return '' }";
   const refused = (name, reason, manifest, files) => {
@@ -572,7 +480,7 @@ test('the build refuses what a client on the web cannot do', () => {
   refused('module', 'modules/web/index.mjs takes precedence', trusted, { 'modules/web/index.mjs': 'export const implementation = () => ({})' });
   mkdirSync(join(root, 'module-js/modules/web'), { recursive: true });
   refused('module-js', 'modules/web/index.js takes precedence', trusted, { 'modules/web/index.js': 'export const implementation = () => ({})' });
-  refused('baked', 'A session actor cannot run during render=build', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
+  refused('baked', 'Route `notfound` reaches session source `add`', {}, { 'app.contract': CONTRACT.replace('"/detail/:id" Detail', '"/detail/:id" Detail\n  notfound render=build') });
   refused('network', 'local network', {}, { 'app.ts': words });
   refused('empty-label', 'empty DNS label', {}, { 'app.ts': words.replace('local-network', 'wss://*..a.example') });
   refused('undeclared', 'WebSocket', { dataActor: undefined }, { 'app.ts': words.replace('net.websocket local-network', 'clock').replace("return ''", "return new WebSocket('wss://a.example').url") });
@@ -1486,3 +1394,60 @@ component App:
     await until('the page of the next client', async () => await page.getByTestId('pages').textContent() === 'page');
   });
 }, 15000);
+
+for (const modules of [[], ['app-sources']]) {
+  test(`a prerendered landing page leaves the session actor to the feed (${modules[0] ?? 'ESM'})`, async () => {
+    const manifest = { modules, dataActor: { scope: 'session-reset', sources: ['loadFeed'] } };
+    const result = build(app('static-landing-' + modules.length, manifest, {
+      'app.ts': 'let calls = 0; export async function loadFeed(n: number): Promise<string> { calls++; return "actor reply " + calls + "/" + n }',
+      'app.contract': `routes nav:
+  tab home "/" render=build Landing
+  tab feed "/feed" render=client Feed
+
+component App():
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main:
+      button "Home" press=pick("home")
+      button "Feed" press=pick("feed")
+      outlet
+
+component Landing():
+  view:
+    text "Static landing"
+
+component Feed():
+  resource feed = loadFeed(1 + 1) with 1 as shape string
+  view:
+    text (pending(feed) ? "loading" : current(feed) ? feed : "waiting")
+`,
+    }), '--json');
+    expect(result.ok, result.text).toBe(true);
+    writeFileSync(result.site + '.json', result.text);
+    await withPublicationHost(result.site, async url => {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const requests = [];
+      page.on('request', request => requests.push(request.url()));
+      try {
+        const home = await page.goto(url, { waitUntil: 'networkidle' });
+        expect(await home.text()).toContain('Static landing');
+        const actorRequests = () => requests.filter(path => path.startsWith(url + 'exact-app-modules/') || path.startsWith(url + 'assets/app.'));
+        expect(errors).toEqual([]);
+        expect(actorRequests()).toEqual([]);
+        const select = name => page.getByRole('button', { name }).dispatchEvent('click', {}, { timeout: 5000 });
+        await select('Feed');
+        await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
+        expect(actorRequests().length).toBeGreaterThan(0);
+        await select('Home');
+        await page.getByText('Static landing').waitFor({ timeout: 5000 });
+        await select('Feed');
+        await page.getByText('actor reply 1/2', { exact: true }).waitFor({ timeout: 5000 });
+      } finally {
+        await page.close();
+      }
+    });
+  }, 15000);
+}

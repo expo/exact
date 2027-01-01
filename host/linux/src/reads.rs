@@ -1,4 +1,6 @@
 //! Session-owned workers for declared HTTP reads (LLP 1231.000 D7).
+#[cfg(all(target_os = "linux", feature = "account"))]
+pub(crate) use crate::http_agent::allowed;
 pub(crate) use crate::http_agent::{agent, allow};
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 use crate::Http;
@@ -59,7 +61,7 @@ impl Reads {
 
     /// The same workers for one more window, which can have an account of its own.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub(crate) fn window(&self) -> Self {
+    pub fn window(&self) -> Self {
         Self {
             queue: self.queue.clone(),
             pictures: self.pictures.window(),

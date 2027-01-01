@@ -481,6 +481,17 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection that sends HTTP requests, as for a picture or a
+kept mutation, selects the `requests` feature of `exact-apple-origin`. It adds
+the carrier entries that an ordinary session exports. A collection without
+requests links none of them.
+
+A local collection drains committed clipboard writes from the engine of
+its window. Text and picture commands share their order. A picture
+identifies the mounted node and generation so the AppKit writer can
+discard a stale capture. The builder checks `clipboard.write` before
+linking the writer. Account windows refuse both commands.
+
 The Origin session has no field submit entry. Both `exact check macos` and
 `exact build macos` report each field's `submit` handler and suggest moving
 the action to a button's `press` handler.
@@ -652,7 +663,7 @@ release window and a virtualized list on the worker.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A posted `compositionend` keeps the mounted field unsettled through the worker turn. When the turn finishes, apply the current binding to a field with a held write even if the handler left the scene unchanged. An accepted candidate keeps its selection and undo history. Check both outcomes in the toolbar search window.
    - A click on a control that retains focus leaves marked text and the selection with the input method. The action can show a hint without publishing a change. Once conversion ends, the next click commits the draft as usual. Other app commands first finish marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
-   - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. An app with `app.spotlight` also waits until then. An earlier selection starts the first window at the mapped path. A later selection opens like a custom link and brings the receiving window forward, restoring it if minimized. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
+   - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. An app that receives Spotlight selections or reminder taps also waits until then. An earlier selection starts the first window at the mapped path. A later selection opens like a custom link and brings the receiving window forward, restoring it if minimized. For a local collection, the shared writer holds any routes received while the store opens. Once a session mounts, the app applies the window policy to each route in order. Only the receiving window comes forward after it accepts the route. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
    - Before AppKit creates the application object for a regular launch, schedule one background task to draw a glyph in each of the regular, medium and bold system fonts. This lets Core Text read the glyph metadata before several threads draw the menu and window. Launch never waits for the task. Skip it for accessory and background launches.
    - Keep a background window deferred and offscreen. Lay out its content at the requested size. Ordering it behind other windows can constrain it to the screen and wait for the desktop's text services. `cached_window_menus_follow_the_current_plan` checks the initial content size. `nested_buttons_survive_row_background_changes` checks a scripted resize, hit testing and a median below five seconds for five launches through report delivery and exit.
    - Declare temporary offscreen window fixtures background-only in their own bundle. Otherwise the first field editor can wait for the login session's text service even for a deferred window. Keep native responders, editors and key events in these exercises. Leave the shipped bundle, visible fixtures and reusable live fixtures unchanged. The packaged probe still runs the shipped executable.
@@ -684,7 +695,7 @@ release window and a virtualized list on the worker.
 
 4. **Layer-backed bitmap-free AppKit views + `Revision::replaces` recycling + responsive scrolling safety:**
    - **AppKit-safe layer model (Slice 1):** Every materialized node is a flipped (`isFlipped = true`), layer-backed `NSView` (`wantsLayer = true`, `layerContentsRedrawPolicy = .onSetNeedsDisplay`). Non-custom uniform boxes (`Paint` with uniform background/border/continuous corner radius/opacity) override `wantsUpdateLayer -> true` and configure `layer.backgroundColor`, `layer.borderWidth`, `layer.borderColor`, `layer.cornerRadius`, `layer.cornerCurve = .continuous` (`.circular` where two continuous corners with a border do not fit on an edge, because Core Animation then draws straight lines outside the curve in an image), and `layer.maskedCorners` inside `CATransaction.setDisableActions(true)` without implementing `draw(_:)` (avoiding `CGContext` backing bitmaps on ordinary boxes while keeping native `NSView` subviews, z-ordering, hit-testing, and `NSAccessibility` 100% AppKit-compliant!). Per-side borders / uneven radii use `CAShapeLayer` or a dedicated `draw(_:)` subclass.
-   - Plans with dashed or dotted edges link the shared Apple stroke painter. A change to the pattern alone invalidates the retained border, including when the last patterned edge becomes solid. Fit the strokes to the current bounds and raster widths. In `border_patterns_on_appkit`, count ink transitions on all four sides of a rounded box and on a divider before and after it widens. A solid control has no gaps.
+   - Plans with dashed or dotted edges link the shared Apple stroke painter. A change to the pattern alone invalidates the retained border, including when the last patterned edge becomes solid. Fit the strokes to the current bounds and raster widths. When the window changes screens, update the backing scale of every edge and its wedge mask, including on solid borders. In `border_patterns_on_appkit`, count ink transitions on all four sides of a rounded box and on a divider before and after it widens. A solid control has no gaps.
    - Labels, images, videos and fields share the box renderer's border geometry. Use the full box for paint. For a visible stroke narrower than one device pixel, draw one pixel or half the available span, whichever is smaller. Preserve wider strokes. Keep the authored width until layout supplies bounds. Refit edges and corners on resize, window attachment and backing scale changes, including for shaped labels. Lay out label text and selectable paragraphs inside the padding and border. Clip glyphs and inline link targets to this content box. Painted labels without insets keep their centered placement. Keep uniform paint on the backing layer. Draw separate edges above the content, including after an image moves between its own view and a backdrop. A painted label can reuse its glyph bitmap when only the border or background color changes. The scroll action tests recolor a one-point underline and check that the same edge layer shows the new color over the same glyphs. Widen the label from 72 to 96 points and check that the edge follows it. Recycling detaches the edge. Adding or removing the paint can change glyph placement and still requires a fresh draw. Clear stale edges and masks before displaying different content. The list video exercise checks the bottom two device pixels at 2× on a playing and paused clip, a symbol and a label. It checks an unmarked row after scrolling and the first visible clip after remount.
    - A box or text view with a background transition reads the destination in `updateLayer()` after AppKit coalesces pending display work. Use the backing layer or its separate fill, including the shape layer for per-corner radii. Keep the initial paint immediate and reverse from the displayed color. Reuse clears the previous generation’s timing and fill history. A transform row can enable or cancel a background transition without changing the paint. Reconfigure the box or label whenever either the old or new policy includes the background.
    - **Dynamic macOS environment updates:** Handle `viewDidChangeBackingProperties()` (updating `contentsScale` on every view/shape/text layer across Retina/non-Retina displays) and `viewDidChangeEffectiveAppearance()` (re-resolving `CGColor` light/dark pairs and accent colours on Dark Mode switches without an engine turn!).
@@ -2553,16 +2564,39 @@ Request a read-only mapping for bundled bytecode and image assets when
 Foundation can safely map the file.
 LLP 1258.002 covers signed updates.
 
-A local collection can use stateless TypeScript and app-owned Swift calls
+A local collection can use TypeScript and app-owned Swift calls
 in the same window. Pin the bytecode once at launch. Give the worker
 the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
-worker. Settle replies through the collection engine so an action that
-writes a row observes the same ordering as a press. A window without
-TypeScript needs no script carrier. In an account window the account
+worker. Settle each reply and its row writes through the collection engine
+before delivering the next reply. A cancelled turn discards only its own
+writes. A window without
+TypeScript needs no script carrier.
+
+When the manifest names actor sources, give each local collection window
+its own session actor. A row commit preserves the actor and its sockets.
+Retire its requests and subscriptions on navigation reset or window close.
+Check the issuing epoch before delivering a reply. The app manages its
+own credentials with `exact:secrets` and sends requests with `exact:http`.
+
+In an account window the account
 door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
+
+A local collection sends compiled calls to its window's worker once
+the initial read finishes. The first sample can then write a row.
+Settle each sample through the collection engine.
+An ordinary wake drains ordered samples. The display callback flushes
+the latest value through the same collection view (LLP 1279.000).
+
+An account collection shares its compiled libraries across windows.
+Number calls at the origin because window engines can issue the same
+ticket. Keep the original door capability for delivery under its login.
+An account view has no worker to receive a display callback. When
+a compiled source opens a stream, cancel it and answer the call once
+with a failure that names the source. A library can also export
+single-value sources, so decide on the open event for each call.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
@@ -2628,7 +2662,9 @@ object or a live session on the worker.
 
 Each standalone window can put one `beforeunload` listener on a
 permanent root view. Close consults only that window's session. Quit reviews
-live sessions in creation order, including hidden windows. Approval advances
+the sessions live at the start of review in creation order, including hidden
+windows. Skip retired sessions and leave windows opened during a deferred
+review out of that attempt. Approval advances
 to the next session without closing a window. Cancellation ends the review.
 A second Quit cannot restart a pending review. While a window decides,
 ignore Close and `close()` in other windows. Dismiss sheets on all windows

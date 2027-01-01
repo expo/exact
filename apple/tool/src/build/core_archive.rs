@@ -340,7 +340,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.hint_size, "exact_apple_hint_size"),
-            (plan.uikit.hint_choices, "exact_apple_hint_choices"),
+            (plan.hint_choices, "exact_apple_hint_choices"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -630,7 +630,6 @@ pub struct UIKitFeatures {
     pub(super) keyboard_context: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) inline_cancel: bool,
-    pub(super) hint_choices: bool,
     pub(super) number_field: bool,
     pub(super) orientationlock: bool,
     pub(super) brightness: bool,
@@ -777,6 +776,7 @@ pub struct CoreArchivePlan {
     pub field_graphemes: bool,
     pub editor_find: bool,
     pub hint_size: bool,
+    pub hint_choices: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
     pub platform_paint: bool,
@@ -849,6 +849,8 @@ pub struct CoreArchivePlan {
     pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
+    /// A local collection whose app sends HTTP requests: its archive carries them.
+    pub origin_requests: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.
     pub clipboard_html: bool,

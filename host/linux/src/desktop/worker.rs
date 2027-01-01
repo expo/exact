@@ -136,7 +136,7 @@ pub(super) struct Inner {
 
 pub(super) struct Modal {
     pub target: Target,
-    pub dark: bool,
+    pub palette: paint::Palette,
     pub opacity: f32,
     pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
@@ -265,8 +265,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut design = None;
         let mut last_positions = None;
-        let nests =
-            MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
+        // An account that is still opening has no plan to read, so the first screen reads it.
+        let mut nests = None;
         let mut watch = intersect::Watch::default();
         let mut sizes = sizes::Sizes::default();
         let mut around_exits = std::collections::HashSet::new();
@@ -657,7 +657,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     photos
                 };
                 let pictured = rows.iter().any(|row| row.kind != 2);
-                let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
+                let mut drawings = {
+                    let palettes = palette.each(scene, surface.view.companion);
+                    vector::resolve(scene, &catalogue, vectors, palettes)?
+                };
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
                         .view
@@ -705,6 +708,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     lines::Rows::None => None,
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
+                let nests = MOTION
+                    && *nests.get_or_insert_with(|| {
+                        exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
+                    });
                 let observed = watch.hears(surface.engine);
                 let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
                     let plan = surface.engine.plan();
@@ -888,6 +895,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
+                    pin: appearance::pinned(surface.engine.app_scheme()),
                     edit,
                     receipt,
                     blur: host.blur(),
@@ -1029,6 +1037,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                // A motion of an account that is leaving answers nobody.
+                #[cfg(feature = "account")]
+                Action::Moved(_) if screen.expired() => continue,
                 // It names the revision that it saw, so it need not wait for the next frame.
                 Action::Moved(_) => {
                     host.input(action)?;
@@ -1185,7 +1196,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if let Action::KeyUp(stroke) = action {
                 if let Some(release) = downs.release(stroke) {
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1194,7 +1205,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // This release can itself stage a frame that will never paint.
                     flushing = true;
                     queued.push_front(action);
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1338,7 +1349,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if let Some(release) = downs.press(*focus, dialog, key) {
                         // The release can change the page. Check the repeat again after it.
                         queued.push_front(action);
-                        host.input(release)?;
+                        host.input(Action::Release(release))?;
                         continue;
                     }
                 }
@@ -1383,7 +1394,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Contact(t, contact)
-                    if contact.edge.ends() && ends(*t)
+                    if contact.edge.reaches_all() && ends(*t)
                         || live(*t)
                             && (surface.view.snapshot.item(t.node))
                                 .is_some_and(|i| i.node.flags & flag::DISABLED == 0) => {}

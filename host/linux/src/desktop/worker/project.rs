@@ -88,9 +88,9 @@ impl Control {
         }
     }
 
-    /// A box that takes a press itself, such as an `option` that the app builds from texts.
-    pub fn pressed_box(&self) -> bool {
-        self.kind == Kind::Box && self.meta.has_press
+    /// A box or a text that takes a press itself, such as an `option` of the app.
+    pub fn presses_itself(&self) -> bool {
+        matches!(self.kind, Kind::Box | Kind::Text) && self.meta.has_press
     }
 }
 
@@ -274,7 +274,6 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
-    #[cfg(feature = "surfaces")]
     let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
@@ -306,7 +305,7 @@ pub(super) fn project<const MOTION: bool>(
             .cloned()
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         let button = matches!(kind, Kind::Button | Kind::Pressable);
-        if button || kind == Kind::Box && meta.has_press {
+        if button || matches!(kind, Kind::Box | Kind::Text) && meta.has_press {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
         if button {
@@ -321,12 +320,16 @@ pub(super) fn project<const MOTION: bool>(
                 });
             }
         }
-        let mut name = scene.name(node).unwrap_or_default();
         let role = if meta.href.is_some() {
             Role::Link
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
+        let named = match role {
+            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
+            _ => scene.name(node),
+        };
+        let mut name = named.unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }
@@ -352,7 +355,7 @@ pub(super) fn project<const MOTION: bool>(
                         node,
                         generation: item.node.generation,
                     },
-                    dark: palette.dark,
+                    palette,
                     opacity: meta.opacity,
                     motion: motion.transpose().unwrap_or_else(|why| {
                         unread.get_or_insert(why);
@@ -485,6 +488,10 @@ pub(super) fn project<const MOTION: bool>(
                     .then(|| nearest(layers::hears_pointer))
                     .flatten()
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "commands")]
+                captures: path
+                    .clone()
+                    .any(|id| companion.node(id).is_some_and(|m| m.pointer.captures)),
                 #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
                 hovers: path
@@ -612,7 +619,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     child,
                     &mut text,
                     target.visit,
@@ -651,7 +658,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     node,
                     &mut text,
                     target.visit,
@@ -835,6 +842,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !meta.has_press
                     && !layers::hears_pointer(&meta)
+                    && !layers::captures(&meta)
                     && !layers::asks_context(&meta)
                     && around.is_none()
                     && !bound
@@ -943,6 +951,7 @@ pub(super) fn project<const MOTION: bool>(
             if inside == Within::Button || inside == Within::Box && !own {
                 in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
+                meta.has_press = false;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
                 }

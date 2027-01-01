@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
+fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let field = r#"input aria-label="Catalog" placeholder=["Search by title", "Search"]"#;
@@ -670,7 +670,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
         let errors = contract::compile_path_ported_for_target(&path, host).err()?;
         Some(format!("{errors:?}"))
     };
-    for host in ["ios", "web"] {
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
         assert_eq!(refusal(field, host), None);
         for invalid in ["[]", "[1]", r#"[""]"#] {
             let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
@@ -685,10 +685,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_ios_or_web() {
             assert!(said.contains("fixed single-line input"), "{host}: {said}");
         }
     }
-    for host in ["android", "linux", "macos", "windows"] {
-        let said = refusal(field, host).expect(host);
-        assert!(said.contains("one placeholder string"), "{host}: {said}");
-    }
+    contract::compile_terminal(&app("", field)).unwrap();
     // UIKit makes the field of an alert, so nothing of ours lays out its hint.
     let prompt = |field: &str| {
         format!(
@@ -969,8 +966,14 @@ fn localized_placeholder_alternatives() {
         "strings/de.json",
         r#"{"long":"Nach\r\nTitel\noder\rAutor suchen","short":"Suchen"}"#,
     );
+    dir.write("strings/fr.json", r#"{"long":"Par\ntitre","short":""}"#);
+    dir.write("strings/it.json", r#"{"long":"","short":""}"#);
     let source = r#"fn replaceAll(value: string) -> string = value
 component App:
+  action french:
+    setLocale("fr")
+  action italian:
+    setLocale("it")
   action german:
     setLocale("de")
   action english:
@@ -979,6 +982,8 @@ component App:
     column:
       Search(name="Catalog", longHint=t("long"), shortHint=t("short"))
       input aria-label="Books" placeholder=[t("long"), t("short")] testId="direct"
+      button "French" press=french testId="fr"
+      button "Italian" press=italian testId="it"
       button "Deutsch" press=german testId="de"
       button "English" press=english testId="en"
 component Search(name: string, longHint: string, shortHint: string):
@@ -986,30 +991,36 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
 "#;
     let path = dir.write("app.contract", source);
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&path, "ios").unwrap()
-    else {
-        panic!()
-    };
-    let mut r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let field = id(&r, "query");
-    for (language, expected) in [
-        ("en", "Find books\nFind"),
-        ("de", "Nach Titel oder Autor suchen\nSuchen"),
-        ("en", "Find books\nFind"),
-    ] {
-        r.dispatch(id(&r, language), Event::Press).unwrap();
-        assert_eq!(field, id(&r, "query"));
-        for node in [field, id(&r, "direct")] {
-            let props = r.kernel().node(node).unwrap().props;
-            assert_eq!(props.str(PropId::Placeholder), Some(expected));
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, host).unwrap()
+        else {
+            panic!()
+        };
+        let mut r = Runner::boot(
+            plan,
+            NoData,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let fallback = matches!(host, "linux" | "windows");
+        let field = id(&r, "query");
+        for (language, fitted, last) in [
+            ("en", "Find books\nFind", "Find"),
+            ("de", "Nach Titel oder Autor suchen\nSuchen", "Suchen"),
+            ("fr", "Par titre\n", "Par titre"),
+            ("it", "\n", ""),
+            ("en", "Find books\nFind", "Find"),
+        ] {
+            let expected = if fallback { last } else { fitted };
+            r.dispatch(id(&r, language), Event::Press).unwrap();
+            assert_eq!(field, id(&r, "query"));
+            for node in [field, id(&r, "direct")] {
+                let props = r.kernel().node(node).unwrap().props;
+                assert_eq!(props.str(PropId::Placeholder), Some(expected));
+            }
         }
     }
 }

@@ -223,6 +223,33 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+For a mail app built with `--embed --history document`, serve the host page at
+both `/` and `/compose`. Mount it in the page's own DOM like this.
+
+```html
+<div id="mail"></div>
+<script type="module">
+  import { mount } from "/index.js";
+  mount(document.getElementById("mail"), { shadow: false });
+</script>
+```
+
+Use the ID from the view in a link, such as `link "Jump" href="/#mark"` for
+`text "End" id="mark"`. The app finds the target in the visible visit even
+when the pane repeats. Leave the mount prefix out of the address.
+
+In a split view, `compose "/compose" modal-on-compact` uses the width of the
+outlet. Below 600 CSS pixels the page underneath becomes visible and takes
+no input. For example, if Compose is a child of Inbox, narrowing the outlet
+from 1280 to 560 pixels shows the inbox list behind Compose without changing
+the address.
+
+With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
+The app saves and restores the window position only with `--embed --history document`
+and [`scroll document`](../docs/site/pages/navigation.md#going-back).
+A link to part of the page can still scroll its target into view. If a list grows
+with the page, a change in row height can move the window to keep the same row in view.
+
 An embedded app, or one built with `--fragment`, cannot call
 `openURL(url, target="_self")`, which would replace the page around it. Use
 `openURL(url)` or a link.
@@ -273,7 +300,7 @@ font "Brand" = "assets/fonts/Brand.ttf"
 
 component App:
   view:
-    text "Our shop" font-family="Brand, system-ui"
+    text "Our shop" font-family="Brand, system-ui" font-size=32 width="100%" line-clamp=1 text-fit="shrink 50%"
 ```
 
 `mount()` puts the `@font-face` rules into the `<head>` of the document that holds
@@ -285,11 +312,24 @@ with their own `Brand`, and so does a page that has a font of that name. The pag
 itself cannot use the app's font as `Brand`. The name of an installed font, such as
 `Georgia`, stays as it is.
 
-`host` can also stand in a frame of the page that has the same origin, such as
-`frame.contentDocument.body`. The app then uses the styles, fonts, focus, window
-size and scroll offsets of that frame. With `hash` or `document` history it follows
-the address of the page, not of the frame. Mount it after the frame has loaded, and
-do not move it to another document.
+To put the shop in a same-origin frame, mount it after the frame loads.
+The heading above fits the width of the frame. It fits again when the font
+loads or the frame changes width.
+
+```html
+<script type="module">
+  import { mount } from "./embed/index.js";
+
+  const frame = document.createElement("iframe");
+  frame.title = "Shop";
+  frame.addEventListener("load", () => mount(frame.contentDocument.body), { once: true });
+  document.body.append(frame);
+</script>
+```
+
+The app uses the frame's styles, fonts, focus, window size and scroll offsets.
+With `hash` or `document` history it follows the address of the page that imported
+the module. Keep the host in the same document for the life of the mount.
 
 If the page has a `Content-Security-Policy`, it has to admit the app. For the
 `index.js` above, these directives admit its script, styles, fonts and pictures:
@@ -384,20 +424,30 @@ setting in `app.json`, the first page waits for the build.
 
 ### Edit a translation while the page runs
 
-To try a translation edit, run `exact dev web` in the [texts
-example](../apps/web-fixture/texts) with German (`de`) first in the browser.
-Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
-`"add":"Weiter"` and save. The button changes to **Weiter** and the count
-stays at **2 Dinge**.
+Run `exact dev web` in the [texts example](../apps/web-fixture/texts) with
+English first in the browser. Press **Add** once. In `strings/en.json`,
+change `"{n} items"` to `"{n} results"` and save. The label changes from
+**2 items** to **2 results**. The page keeps its count and any text you
+typed.
 
-A page showing English skips the download. The development server can reuse
-the page for a wording change that keeps the same placeholders and needs no
-change to shared strings or generated code. Pages that keep separate copies of
-list rows or individual text nodes reload on save. Changing the base table,
-adding or removing a language, or changing a plural rule runs the full build.
-The same applies if a route selects its language with `lang=`, a module
-imports a translation table or a message could affect the generated code,
-styles or assets. Use `exact check web` to check the whole app.
+With German (`de`) first, press **Mehr** once. In `strings/de.json`, change
+`"add":"Mehr"` to `"add":"Weiter"` and save. The button changes to **Weiter**
+and the count stays at **2 Dinge**. A page showing English skips this
+download.
+
+For an app with translations, `exact dev web` serves one file per language,
+including the base language. A page also takes edits to its base language
+because it supplies missing translations. You can reword a plural form if
+you keep the same placeholders and rules for choosing the form.
+
+Adding or removing a key or language, changing a placeholder or changing
+a plural rule runs the full build. So does an edit that affects shared
+strings, generated code, styles or assets, or a table that a module imports.
+A wording change to an unused message leaves the open page alone.
+Pages that keep separate copies of list rows, text nodes or hidden views
+reload on save. So do pages that deliver field edits on leaving a route.
+Routes that select a language with `lang=` rebuild their documents. Use
+`exact check web` to check the whole app.
 
 ### Preview through a reverse proxy
 
@@ -409,8 +459,15 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on
@@ -428,7 +485,7 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
-An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+An app that uses [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
 has a second port, the next free one after `--port`. Forward another public
 origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
 
@@ -437,9 +494,15 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
-Give the two origins the same parent domain, as here. This port also accepts a
-frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
-`cross-site`.
+Give the two origins the same parent domain, as here. Use hostnames without
+underscores so the browser can match both origins in the Content Security
+Policy. If a save adds the first such preview and either hostname is invalid,
+the server reports the error and keeps serving the working page. Undo that
+edit and save to see `built` again without reloading the page. If the browser
+already shows a build error, the new error replaces it.
+
+The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
+but answers 403 if it is `cross-site`.
 
 ### Open without a connection
 
@@ -767,7 +830,7 @@ action, another route's view or a derive that stays. One that computes a
 number, such as `count * 2`, also stays, because every update checks that its
 result is finite. State always stays.
 
-With two or more languages and at least 4 KB of base texts, the
+In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
 start. An app that keeps one script, and a page that a server renders, keep the
@@ -796,18 +859,25 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, and its first page leaves out the same
-views. A save that changes only views with files of their own, none of which the
-open page has loaded, leaves the page alone: state, typed text and scroll
-position stay, and the next visit draws the saved view. For example, with
-`/scores` open, you can add the marked line to the help page before it and keep
-what you are doing, if each view has a file of its own:
+`exact dev web` splits the same shells. If a save changes only view files the
+open page hasn't loaded, the page keeps its state, typed text and scroll
+position. The next visit draws the saved view.
+
+For example, suppose Help and Scores each have a file and you've opened only
+`/scores`. The route `help "/help" ?keys: string = "" render=client` shows
+keyboard shortcuts at `/help?keys=yes`. Add the marked line and save. The score
+stays on screen.
 
 ```text
+derive page = top(nav).name
+derive showKeys = searchParam(top(nav), "keys") == "yes"
+// In the view
 if page == "help":
   column:
     text "Press Bump to count"
-    text "Press Reset to start again" padding=4   # the new line
+    if showKeys:
+      text "B adds a point"
+      text "R resets the score" padding=4   // Add this line.
 if page == "scores":
   column:
     text `Score ${score}`
@@ -818,10 +888,14 @@ first script, such as state, an action, the navigation around the views, a view
 too small for a file of its own or one in the `else` of a test for a route. To
 give that view a file, name its route in an `if` or `elif`. The page also reloads
 if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app. Elements are numbered through the whole
-app, and each view has free numbers for new ones. An edit that uses up the free
-numbers of a view gives it more and renumbers the views after it in the source, so
-a page that has loaded one of them reloads once. An app whose views were too small
+such as the first text field of the app.
+
+Elements are numbered through the whole app. In development each view has spare
+numbers for new elements. Edits before, inside and after `if showKeys` use the
+same numbers reserved for Help. This also works when a screen in an `outlet`
+reads the flag through `inject`. A child route keeps its own spare numbers.
+If a view outgrows its space, the views after it get new numbers and a page
+that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -950,6 +1024,63 @@ send the settled page with its scripts. The browser runs commands such as
 - Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses account data and reads from [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. A document without scripts also refuses package operations, `app.ts` reads, persisted state, timers, viewport and clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
+#### Deploy a request server without the app directory
+
+Run this in the [public read fixture](tests/request-public/app.contract) or in your app directory on the build machine.
+
+```sh
+exact build web --release --out dist --request-server --public-source lookup --json
+```
+
+Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
+any function you leave out. You can omit the flag even when the browser handles every read.
+
+Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
+`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
+`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
+private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+`result.request_server.sha256` from the build. Taking the digest from the deployed file would let
+someone who replaces it change the list of public sources too.
+
+Build your Rust host with the same version of Exact. Open the files once at startup.
+
+```rust
+use exact_static_web::request;
+use std::path::Path;
+
+let pin = std::env::var("REQUEST_SHA256")?;
+let server = request::load_public(Path::new("dist"), Path::new("server.json"), &pin, &["lookup"])?;
+```
+
+For a resource with `origin serving`, use `request::load_public_at` with the same four arguments
+and the deployment origin as the fifth, such as `"https://shop.example"`. The same release can
+serve several deployments. Read the origin from trusted host configuration. Never take it from
+request headers.
+
+Pass `&server` to `render_public` as below. The host needs no app sources, compiler or build cache.
+It can name fewer sources than the build. Loading refuses additional names, another version of Exact,
+a changed private file and any added, missing or changed file in `dist`. Empty folders are ignored.
+The loader checks each request document against the plan at startup, including the pattern page and
+each URL in `web_entries`. Keep the files intact while serving them.
+
+When the build records a policy for the published document, send it unchanged as the
+`Content-Security-Policy` header on the request page too. Look up the document's file name in
+`result.head_policies`, `result.regions.policies` or `result.reader_policies`. For a client shell,
+use the policy of `index.html`. Keep these headers in the host configuration alongside the digest.
+
+A publication can mix `render=request` with `render=cached` and `render=build`. Only a request route
+gets a server answer. For the other routes the renderer returns `None`, so serve the published page.
+A cached route gets no server cache from this API. Keep the `regions` directory with the publication
+when the build splits data or loads routes on demand, including in a client shell. A split of scalar
+controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
+one interactive `render=request` route whose published script can read answers from the document.
+
+The server preserves each document's keyboard controls, motion settings, media players, module
+views and viewport styles. The browser still runs the published scripts. If a request needs a
+browser-only package operation, the build names it. Export also refuses live Markdown, text fields
+with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
 
@@ -1418,17 +1549,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and the arguments of a mutation sent over HTTP. On the web, a mutation in
+`app.ts` can receive a non-finite argument, so check for one in the function. A
+non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
@@ -1537,6 +1670,10 @@ base value is such a choice. The first paint then uses the matching value,
 except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
+
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
 
 ## Lengths and paint
 

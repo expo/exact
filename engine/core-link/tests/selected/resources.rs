@@ -125,6 +125,13 @@ fn page_resources_and_scroll_actions_select_independent_links() {
             };
             assert_eq!(links.selection() & SCROLL_ACTIONS != 0, scroll);
             assert_eq!(links.selection() & PAGINATED != 0, pages);
+            let marker = exact_plan::code_links::RESOURCE_PAGES;
+            assert_eq!(
+                exact_core_link::emit(&plan).unwrap().contains(marker),
+                pages
+            );
+            let archive = exact_core_link::archive_code(&plan).to_string();
+            assert_eq!(archive.contains("+resource-pages"), pages);
             assert_eq!(
                 links.admitted_tables_mask() & exact_plan::table_id::PAGINATED_MASK != 0,
                 pages
@@ -615,6 +622,25 @@ fn request_writers_follow_the_body_encoding() {
     }
     exact_core_link::enable_plan_updates(&mut links);
     assert!(links.contains(marker));
+}
+
+#[test]
+fn a_server_that_an_argument_names_selects_the_address_rule() {
+    let [fixed, chosen] = ["https://one.example", "{server}"].map(|server| {
+        contract::compile(&format!(
+            "source load(server: string) -> string:\n  url \"{server}/item\"\n  header \"X-From\" \"{{server}}\"\n  live\ncomponent App:\n  resource item = load(\"https://one.example\") else empty()\n  view:\n    text item\n"
+        ))
+        .unwrap()
+    });
+    let rule = "exact_core_fetch::with_servers(exact_core_fetch::FETCHES)";
+    assert!(exact_core_link::emit(&chosen).unwrap().contains(rule));
+    let mut links = exact_core_link::emit(&fixed).unwrap();
+    assert!(!links.contains("with_servers"));
+    // A later plan can have such a source.
+    exact_core_link::enable_plan_updates(&mut links);
+    assert_eq!(links.matches(rule).count(), 1, "{links}");
+    let development = exact_core_link::emit_module_development(&fixed, false, false).unwrap();
+    assert!(development.contains(rule));
 }
 
 #[test]

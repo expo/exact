@@ -29,11 +29,13 @@ mod face;
 mod fields;
 mod fixed;
 mod inline;
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+mod lines;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use palette::LineLook;
+pub use lines::{Around, LineLook, Lined, Underline};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -77,7 +79,7 @@ use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
-pub use words::{button_symbol, label, single_caption};
+pub use words::{button_symbol, label, named_apart, read_apart, single_caption};
 use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
@@ -96,11 +98,8 @@ const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
-    let presses = || meta.is_some_and(|m| m.has_press);
-    kind == Kind::Box && presses()
-        || cfg!(feature = "text-links")
-            && matches!(kind, Kind::Text | Kind::Box)
-            && (presses() || meta.is_some_and(|m| m.href.is_some()))
+    matches!(kind, Kind::Text | Kind::Box)
+        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
 }
 
 #[cfg(feature = "app-surfaces")]
@@ -527,6 +526,9 @@ pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32
 struct Inherited {
     sampling: crate::frame::Sampling,
     palette: Palette,
+    /// The palette of the whole scene.
+    #[cfg(feature = "line-looks")]
+    page: Palette,
     surface: Option<Surface>,
     moving: bool,
     #[cfg(feature = "poses")]
@@ -1146,7 +1148,7 @@ fn node<'scene, const HARDWARE: bool>(
         let own = palette.window && flags & flag::FIELDBARE != 0;
         let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
+            view, out, id, kind, rect, &from, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
         let shapes = native.shapes();
@@ -1175,7 +1177,7 @@ fn node<'scene, const HARDWARE: bool>(
             composed = joined.is_some() || shapes && !item.children.is_empty();
             #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                let colours = (palette, faded(label_ink(), alpha));
+                let colours = (from.page, palette, faded(label_ink(), alpha), alpha);
                 joined = inline::inked(view, id, text, white_space, colours);
             }
             if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
@@ -1308,8 +1310,13 @@ fn node<'scene, const HARDWARE: bool>(
                 let barred = false;
                 #[cfg(feature = "pull-refresh")]
                 let barred = barred || view.pulls.is_some();
+                // Rows whose pixels are copied would have no places.
+                #[cfg(feature = "places")]
+                let whole = barred || view.places;
+                #[cfg(not(feature = "places"))]
+                let whole = barred;
                 if batch.is_none()
-                    && !barred
+                    && !whole
                     && rect == out.frame.bounds()
                     && below.clip == Clip::to(rect)
                     && widths == [0; 4]
@@ -1335,9 +1342,7 @@ fn node<'scene, const HARDWARE: bool>(
         let port =
             (flags & flag::SCROLLS != 0 && !delegated).then(|| *out.scrollers.last().unwrap());
         #[cfg(feature = "poses")]
-        let rounded =
-            (from.posed && below.clip.round.is_some() && below.clip.round != from.clip.round)
-                .then(|| posed::Targets::start(out));
+        let rounded = posed::Targets::clip(out, from, below.clip);
         for &child in &children[range] {
             let from = fixed::inherit(
                 view,
@@ -1373,8 +1378,8 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
         #[cfg(feature = "poses")]
-        if let Some(targets) = rounded {
-            targets.rounded(out, below.clip);
+        if let Some(record) = rounded {
+            record(out);
         }
         #[cfg(feature = "pointing")]
         if let Some(port) = port {

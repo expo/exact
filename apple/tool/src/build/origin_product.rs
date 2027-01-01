@@ -122,6 +122,14 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.app_direct && plan.app_code && plan.ibex_carrier,
             "exact_app_direct",
         ),
+        (
+            plan.piece != "account-origin" && plan.app_socket,
+            "exact_app_socket",
+        ),
+        (
+            plan.piece != "account-origin" && !plan.data_actor.is_empty(),
+            "exact_data_actor",
+        ),
         (plan.app_upload && plan.ibex_carrier, "exact_app_upload"),
         (plan.app_download && plan.ibex_carrier, "exact_app_download"),
         // An account app keeps secrets too, and its door owns the carrier.
@@ -131,7 +139,6 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
 }
 
 pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<String>) {
-    let sources = sources.join("\n");
     args.extend([
         "--features".into(),
         if sockets {
@@ -140,6 +147,13 @@ pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<St
             "account-actor"
         }
         .into(),
+    ]);
+    actor_sources(sources, args);
+}
+
+fn actor_sources(sources: &[String], args: &mut Vec<String>) {
+    let sources = sources.join("\n");
+    args.extend([
         "--config".into(),
         format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
         "--config".into(),
@@ -181,6 +195,7 @@ pub(super) fn target_directory(
             plan.debug_info,
             plan.app_module_views,
             plan.account_windows,
+            plan.origin_requests,
             plan.uniform,
         ];
         let set = format!("{flags:?}{choices:?}");
@@ -219,7 +234,10 @@ pub fn build_target_origin_archive_with_options(
     let mut args = rust_archive_in(&plan.target, dir_str, package);
     if !account {
         args.extend(strings(selected.collection.features()));
-        if plan.ibex_carrier {
+        if !plan.data_actor.is_empty() {
+            args.extend(strings(&["--features", "data-actor"]));
+            actor_sources(&plan.data_actor, &mut args);
+        } else if plan.ibex_carrier {
             args.extend(strings(&["--features", "script"]));
         }
         if timer {
@@ -227,6 +245,15 @@ pub fn build_target_origin_archive_with_options(
         }
         if plan.app_modules {
             args.extend(strings(&["--features", "app-modules"]));
+        }
+        if plan.origin_requests {
+            args.extend(strings(&["--features", "requests"]));
+        }
+        if plan.clipboard_writer {
+            args.extend(strings(&[
+                "--features",
+                "exact-apple-session/clipboard-writer",
+            ]));
         }
         if plan.app_module_views {
             args.extend(strings(&[
@@ -332,6 +359,7 @@ pub(super) fn account_archive<'a>(
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
         app_modules: hooks.app_modules,
+        native_measure: hooks.native_measure,
         uniform: hooks.uniform,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
@@ -448,6 +476,11 @@ pub(super) fn command(
         directory.as_mut_os_string().push("-gestures");
     }
     for (needed, suffix, flag) in [
+        (
+            hooks.native_measure,
+            "-native-measure",
+            "exact_native_measure",
+        ),
         (development, "-development", IOS_DEVELOPMENT),
         (development, "", "exact_preview_clock"),
         (selected.kept_mutations, "-kept", "exact_kept_mutations"),

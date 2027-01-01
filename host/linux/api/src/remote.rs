@@ -62,18 +62,21 @@ pub fn request_headers(plan: &Plan, request: &FetchesRow) -> bool {
     if plan.fetch_uses_operation(request) {
         return true;
     }
-    plan.fetch_parts(request.headers).all(|(name, value)| {
-        if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
-            loopback_client(plan.str(request.url), value)
-        } else if plan.str(request.method) == "GET" {
-            !value.contains("{secret:")
-                && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
-        } else {
-            name.eq_ignore_ascii_case("content-type")
-                && value == "application/json"
-                && !plan.str(request.body).is_empty()
-        }
-    })
+    plan.fetch_parts(request.headers)
+        .all(|(name, value)| request_header(plan, request, name, value))
+}
+
+pub(crate) fn request_header(plan: &Plan, request: &FetchesRow, name: &str, value: &str) -> bool {
+    if name.eq_ignore_ascii_case(LOOPBACK_CLIENT_HEADER) {
+        loopback_client(plan.str(request.url), value)
+    } else if plan.str(request.method) == "GET" {
+        !value.contains("{secret:")
+            && (!name.eq_ignore_ascii_case("accept") || plan.answers_picture(request))
+    } else {
+        name.eq_ignore_ascii_case("content-type")
+            && value == "application/json"
+            && !plan.str(request.body).is_empty()
+    }
 }
 
 /// An older presenter can read a picture with headers but refuse a page that uses them.
@@ -103,6 +106,32 @@ pub fn read_url(url: &str) -> bool {
         "https" => true,
         "http" => matches!(name, "127.0.0.1" | "[::1]"),
         _ => false,
+    }
+}
+
+/// Whether a desktop window can send `request` to the address that its plan declares. The engine
+/// checks a server that an argument names when it forms the request.
+pub fn request_url(plan: &Plan, request: &FetchesRow) -> bool {
+    let url = plan.str(request.url);
+    match plan.fetch_server(request) {
+        Some(server) => read_url(&format!("https://server{}", &url[server.len() + 2..])),
+        None => read_url(url),
+    }
+}
+
+/// The origin that `request` may leave for, or `https:` if an argument names its server.
+pub fn request_origin<'a>(plan: &'a Plan, request: &FetchesRow) -> Option<&'a str> {
+    match plan.fetch_server(request) {
+        Some(_) => Some(Plan::ANY_HTTPS_ORIGIN),
+        None => super::http_origin(plan.str(request.url)),
+    }
+}
+
+/// Whether the address `url` of a request goes to what [`request_origin`] gave for its source.
+pub fn leaves_for(origin: &str, url: &str) -> bool {
+    match origin {
+        Plan::ANY_HTTPS_ORIGIN => url.starts_with("https://") && read_url(url),
+        _ => super::http_origin(url) == Some(origin),
     }
 }
 
@@ -163,6 +192,30 @@ pub(crate) fn window_sources(
     Ok(ids)
 }
 
+/// Refuse a resource whose request can change something, by the name of its source.
+pub(crate) fn only_reads(plan: &Plan, request: &FetchesRow) -> Result<(), String> {
+    let source = plan.sources.get(request.source.0 as usize);
+    let source = source.ok_or("missing Linux source")?.name;
+    let method = plan.str(request.method);
+    if method == "GET" || !plan.resources.iter().any(|r| r.source == source) {
+        return Ok(());
+    }
+    let reads = plan.str(request.body) != "graphql"
+        || exact_plan::launch_set::is_readonly_graphql_document(plan.str(request.document));
+    if method == "POST" && reads {
+        return Ok(());
+    }
+    Err(format!(
+        "a Linux resource needs GET, or a POST that only reads. Change `{}`, or send it from an action",
+        plan.str(source)
+    ))
+}
+
+/// Whether the compile for Linux found that only the web page makes this request.
+pub(crate) fn web_only(plan: &Plan, request: &FetchesRow) -> bool {
+    plan.str(request.origin) == Plan::SERVING_ORIGIN && plan.page_platform() == Some("linux")
+}
+
 pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan).submits() && plan.app_id != app.id {
         return Err("use the declared app id for Linux submissions".into());
@@ -188,26 +241,8 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
         let method = plan.str(read.method);
         let body = plan.str(read.body);
-        let source = plan
-            .sources
-            .get(read.source.0 as usize)
-            .ok_or("missing Linux source")?
-            .name;
-        if method != "GET" && plan.resources.iter().any(|r| r.source == source) {
-            let reads = body != "graphql"
-                || exact_plan::launch_set::is_readonly_graphql_document(plan.str(read.document));
-            if method != "POST" || !reads {
-                return Err(format!(
-                    "a Linux resource needs GET, or a POST that only reads. Change `{}`, or send it from an action",
-                    plan.str(source)
-                ));
-            }
-        }
-        // A compile for Linux accepts this address only for a request that Linux never makes.
-        if plan.str(read.origin) == Plan::SERVING_ORIGIN
-            && plan.page_platform() == Some("linux")
-            && sources.insert(read.source.0 as usize)
-        {
+        only_reads(plan, &read)?;
+        if web_only(plan, &read) && sources.insert(read.source.0 as usize) {
             continue;
         }
         // The connection carries the message, so it has no address of its own.
@@ -311,6 +346,39 @@ component App:
         assert!(network(&app, &plan).is_err());
         plan.bind_page_target("linux").unwrap();
         assert_eq!(network(&app, &plan), Ok(()));
+    }
+
+    #[test]
+    fn an_argument_can_name_the_server_of_a_request() {
+        let app: App =
+            serde_json::from_str(r#"{"id":"dev.example.open","name":"Open","dev":true}"#).unwrap();
+        for lines in ["", "  method \"POST\"\n  body json\n"] {
+            let mut plan = contract::compile(&format!(
+                r#"source items(server: string) -> string:
+  url "{{server}}/items"
+{lines}component App:
+  resource list = items("https://one.example") else empty()
+  view:
+    text list
+"#
+            ))
+            .unwrap();
+            plan.app_id.clone_from(&app.id);
+            assert_eq!(network(&app, &plan), Ok(()), "{lines}");
+            let any = request_origin(&plan, plan.fetches.first().unwrap()).unwrap();
+            for (url, leaves) in [
+                ("https://two.example:8443/items", true),
+                ("http://two.example/items", false),
+                ("http://127.0.0.1/items", false),
+                ("https://me@two.example/items", false),
+            ] {
+                assert_eq!(leaves_for(any, url), leaves, "{url}");
+            }
+        }
+        assert!(!leaves_for(
+            "https://one.example",
+            "https://two.example/items"
+        ));
     }
 
     #[test]

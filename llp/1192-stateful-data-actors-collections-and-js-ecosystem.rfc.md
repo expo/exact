@@ -32,6 +32,8 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
+A session actor can coexist with prerendered routes. For each `render=build` route the compiler checks the app root, the selected screen and its ancestors, layout components and their transitive uses. Provider requests, fallback sources and page enumeration count. Any reachable app source may run the shared TypeScript module, so an uncertain call fails admission with the route and source. A static landing page loads no actor code (`bun test web/tests/app-client-browser.test.mjs -t "prerendered landing"`).
+
 #### Android session driver
 
 The Android Rust driver can supply the names of the retained sources and
@@ -46,9 +48,38 @@ app’s HTTP client. One fetch may serve several callers. A reset or a fault tha
 every outstanding exchange. The runtime checks the instance on each
 completion. An app with signed updates cannot bind this list.
 
-Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
-through the Android session and inspect the deltas sent to the view with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
+The window owner sends the module calls of the actor to Kotlin, through the
+queue that the other calls of `app.ts` use. A call belongs to the realm, because
+several sources can await the same promise. It therefore continues when its first
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the actor can call one. The TypeScript build
+bundles the exports of `dataActor.sources` alone and records in `actor_modules`
+whether a module binding is left. That bundle keeps module initialization, which the
+actor runs too. A build with a source map records nothing, and the actor then links this
+part if any source can call a module. Calls from Contract and from other sources need
+only the providers.
+
+Ibex marks the requests that a source makes from its invocation until it first
+waits or returns (`LocalRequest::before_wait`). On Android, Linux and Windows only
+these carry the press that started the mutation, in the actor and in every other
+source. Module initialization runs before that interval. Outside the actor, `fetch` of
+`exact:http` blocks the turn and can take as long as the network does, so calling it
+ends the interval, whether it returns or throws. iOS and macOS give no press to a request
+of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
+Android actor built with `exact_no_actor_modules` marks nothing.
+
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated bindings for `@exact/location` and `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 
@@ -61,8 +92,8 @@ cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
 In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
-The worker selects by source name and runs all of them in one realm, so a
+`sources` array naming 1 to 256 distinct Contract app sources exported by `app.ts`.
+The host indexes the names once and runs the listed sources in one realm, so a
 read sees what a write left in module state. Every other export keeps the
 fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
 A session has one actor. Separate lists would need a rule for the order of
@@ -73,8 +104,13 @@ session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
 generation. In a macOS account app or an iOS account development build, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
-window’s actor. Check with `account_readers_follow_their_window_and_login`. When the door queues a call, the engine’s
-ticket boundary identifies calls from before the last reset. Calls from the
+window’s actor. Check with `account_readers_follow_their_window_and_login`.
+A window records each mutation when the action sends it. Its send number
+identifies the login even if the mutation waits in a queue and receives a
+ticket after the reset. Reads use their ticket number. A guarded reset
+ends old sends in every window, and an unguarded reset ends them only in
+the window that reset. The engine issues each failure under the current
+reply authority, including for calls already dispatched. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after
 waiting for the store lease. A token refresh preserves the login and realm.
@@ -146,10 +182,16 @@ collection, `exact-linux-origin-script-actor`, so the other presenters link none
 this. Beside compiled app code or packages the build links the actor into the app's
 program. There the window hands each call to the part that owns its source. The
 packages answer both the actor and the other sources of `app.ts` through one gate,
-and a reset or the end of the window cancels what the actor asked of them. A live
+and a reset or the end of the window cancels what the actor asked of them.
+A document store answers its own sources on the window's worker, and the actor keeps
+its thread. The presenters of documents and of signed updates link the actor with the
+feature `script-actor` and end their protocol with `+client`, so a build can name what
+is missing. The actor's presenter names drags with `+transfers`. An update at the next
+launch opens the signed `app.ts` in the same windows as an unsigned app. Live updates
+replace the view in an open window, where the client of the earlier code would
+outlive it, so the build refuses them beside an actor. A live
 activity and a drawing presenter have windows that run no `app.ts`. The build refuses
-these by name, and signed updates, an account's collection, a Rust query worker, a
-document store and drags.
+these by name, and an account's collection and a Rust query worker.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

@@ -86,7 +86,8 @@ than the beta still needs that reason answered.
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
 - **Personal pages rendered for a request** (LLP 1153.004, LLP 1207 D8). The owner waiver of
   2026-12-23 covers anonymous request documents, without scripts or taken over by the browser
-  with their answers. Request pages that read an account remain deferred, and so do documents
+  with their answers. It also covers exporting a private server file for those pages.
+  Request pages that read an account remain deferred, and so do documents
   without scripts that read the viewport, the clock, persisted state or a timer.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
@@ -269,9 +270,12 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in standalone iOS development apps and standalone macOS apps. The owner
-  waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
+  waiver of 2026-12-23 lets 1 to 256 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
-  sources with grant-scoped HTTP in standalone Android APKs built from source.
+  sources with grant-scoped HTTP and awaited module calls in standalone
+  Android APKs built from source.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -421,8 +425,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The owner released `pointerdowncapture` on the web,
-  iOS, macOS and Android under the same waiver. It also covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The owner released `pointerdowncapture` on all
+  six hosts under the same waiver. It also covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -521,6 +525,8 @@ than the beta still needs that reason answered.
   with one window, including HTTP sends from reply handlers. Other hosts refuse it.
   Under the same waiver the owner released `app.spotlight` for one Swift
   provider to route selected items in standalone iOS and macOS apps.
+  The owner also released Spotlight routes and local reminders with
+  `tapUrl` for macOS apps with a local collection under the same waiver.
   The owner waiver of 2026-12-23 releases one unnamed `slot` for Contract
   children in app-owned views on iOS, macOS and Android (LLP 1172.008.003 D5).
   Under the same waiver the owner released child view controllers in
@@ -537,7 +543,8 @@ than the beta still needs that reason answered.
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
   stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
-  (LLP 1271.002 D9).
+  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app
+  (LLP 1271.005 D17).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
@@ -571,6 +578,8 @@ than the beta still needs that reason answered.
   content-addressed publication still govern every file it loads.
 - **Sandboxed web previews** (owner waiver, LLP 1241). Editors may embed separately hosted
   preview documents and receive readiness messages from the current document in each frame.
+  The owner waiver of 2026-12-23 covers the separate framing policy for a gallery's
+  preview origin.
 
 - **Runtime-directed Vulkan creation and borrowed presentation** (owner waiver,
   LLP 1187.003). Each operation is a separate opt-in for the external OpenXR

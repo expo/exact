@@ -40,6 +40,8 @@ pub mod choosing;
 mod cuts;
 #[cfg(feature = "dialogs")]
 mod dialogs;
+#[cfg(feature = "drop-targets")]
+mod drops;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod focus;
@@ -81,6 +83,10 @@ mod pictures;
 pub mod pointing;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
+#[cfg(feature = "field-ranges")]
+pub mod ranges;
+#[cfg(feature = "key-releases")]
+mod releases;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -102,6 +108,11 @@ pub mod shortcut;
 mod sidebar;
 #[cfg(feature = "share")]
 pub use share::{can_share, Share};
+#[cfg(any(
+    feature = "app-windows",
+    all(target_os = "linux", feature = "commands")
+))]
+pub mod siblings;
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -299,6 +310,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "popover-actions")]
     told: popovers::Told,
+    /// Where the fields draw their text, in an app that opens a popover at a range of it.
+    #[cfg(feature = "field-ranges")]
+    ranges: Option<Box<ranges::Ranges>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -314,6 +328,9 @@ pub struct Host<
     /// What the elements were told, in an app with a `resize` action.
     #[cfg(feature = "box-sizes")]
     sizes: Option<Box<exact_core_engine::Sizes>>,
+    /// The keys that are down, in an app with a `keyup` action.
+    #[cfg(feature = "key-releases")]
+    releases: Option<Box<releases::Releases>>,
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
@@ -649,8 +666,7 @@ impl<
             return Ok(());
         }
         let key = if open { "ArrowDown" } else { "Escape" };
-        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
-        Ok(())
+        self.tap_key(node, key)
     }
 
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
@@ -659,7 +675,7 @@ impl<
         let generation = self.live_generation(node);
         exact_core_engine::spin_to(to, |key| {
             if let Some(key) = key {
-                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+                self.tap_key(node, key)?;
             }
             // A frame can wait for the display, so `companion` may be behind.
             let live = self.engine.node_generation(node) == generation && self.usable(node);

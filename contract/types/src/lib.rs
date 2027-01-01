@@ -94,7 +94,7 @@ pub use payload::{
 };
 pub use selection::{
     alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
-    OPTIONAL_EVENT_FIELDS,
+    takes_image_load_size, OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
@@ -1040,10 +1040,19 @@ pub fn check_all_expanded(
     check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
+/// Check every written arm for the structural comparison with the Lean expander.
+pub fn check_written(
+    file: &File,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (false, true, Copies::Written), style_attr, strings).0
+}
+
 /// [`check_all`] for a compile. Places that draw the same fill can share its nodes, and so can
 /// equal calls, which lowering expands again where it needs each place
 /// ([`contract_syntax::Expanded::repeats`]). A finding on the result that
-/// [stands for others](contract_syntax::inline::Shared::stands_in) needs another check.
+/// [stands for others](contract_syntax::inline::Shared::standing) needs these calls apart.
 /// Also returns the typed [`HoleInfo`] map collected directly by the hole pass so callers
 /// (`contract check`, `exact check`) never re-parse diagnostic prose.
 pub fn check_all_with_holes(
@@ -1070,7 +1079,9 @@ pub fn check_all_for_verification(
 /// Which copies the checked expansion leaves out.
 #[derive(Clone, Copy, PartialEq)]
 enum Copies {
-    /// None: each call and each place has its own nodes.
+    /// Keep every arm, even when a slot wrapper has a known choice.
+    Written,
+    /// Give each call and each surviving place its own nodes.
     All,
     /// Those of closed components ([`closed::select_unexpanded`]).
     Calls,
@@ -1190,7 +1201,8 @@ fn check_with_sites(
     // Classify strictly closed-interface components that can stay unexpanded during frontend
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
-    let unexpanded = if copies != Copies::All && sink.errors.is_empty() {
+    let selective = matches!(copies, Copies::Calls | Copies::Places);
+    let unexpanded = if selective && sink.errors.is_empty() {
         closed::select_unexpanded(&called, &types)
     } else {
         std::collections::BTreeSet::new()
@@ -1210,7 +1222,9 @@ fn check_with_sites(
             ),
         ]
     });
-    let (mut expanded, refused) = if copies != Copies::All {
+    let (mut expanded, refused) = if copies == Copies::Written {
+        contract_syntax::inline::expand_written(&called)
+    } else if selective {
         // A collection tells apart the places that read it.
         let repeats = copies == Copies::Places && types.shapes.collections.is_none();
         contract_syntax::inline::expand_checked_selective(
@@ -1224,7 +1238,26 @@ fn check_with_sites(
     } else {
         contract_syntax::inline::expand_checked_for_verification(&called)
     };
+    if file.excess().is_some() {
+        return (Err(Vec::new()), sink.holes);
+    }
     for e in refused {
+        // Only the expanded view knows this is a row. Its refusal explains how
+        // to use a second source, so drop the earlier placeholder diagnosis.
+        if e.id == "syntax-child-request-place" {
+            sink.errors.retain(|error| {
+                error.id != "type-placeholder-reads"
+                    || !called
+                        .components
+                        .iter()
+                        .flat_map(|c| &c.resources)
+                        .filter(|r| r.span == e.span)
+                        .filter_map(|r| r.placeholder.as_ref())
+                        .flat_map(|p| &p.args)
+                        .flat_map(Expr::walk)
+                        .any(|arg| arg.span() == error.span)
+            });
+        }
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     // The checks would visit every copy.
@@ -1258,9 +1291,12 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
     let shared = expanded.shared_calls();
-    if (sink.errors.iter()).any(|e| shared.stands_in(e.span, &e.message)) {
+    let errors = sink.errors.iter();
+    let at = errors.flat_map(|e| shared.standing(e.span, &e.message));
+    let at = shared.alike(at.collect());
+    if !at.is_empty() {
         let mut apart = file.clone();
-        apart.names.vnext_mut().expand_all_calls = true;
+        contract_syntax::inline::keep_calls_apart(&mut apart, at);
         let kind = (capture_sites, capture_callers, copies);
         let strings = types.shapes.strings.clone();
         if let (Err(errors), holes) = check_with_sites(&apart, kind, style_attr, strings) {

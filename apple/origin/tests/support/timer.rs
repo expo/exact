@@ -51,7 +51,8 @@ pub(super) fn mounted_with_wakes(
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("timer");
     let (wake, wakes) = mpsc::channel();
-    let requests = !app.plan.plan().modules.is_empty();
+    let plan = app.plan.plan();
+    let requests = !plan.modules.is_empty() || plan.app_sources().next().is_some();
     let router = app.plan.plan().router.is_some();
     let mut starting = crate::start_with_registry(
         app.envelope.clone(),
@@ -1106,6 +1107,93 @@ fn back_follows_a_push_waiting_for_the_same_run() {
                 .url(),
             "/"
         );
+        exact_origin_view_free(raw);
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn collection_copy_names_the_mounted_picture_once() {
+    type Items = Vec<(bool, u32, u32)>;
+    extern "C" fn capture(
+        context: *mut c_void,
+        text: *const u8,
+        _: usize,
+        node: u32,
+        generation: u32,
+    ) {
+        unsafe { &mut *context.cast::<Items>() }.push((text.is_null(), node, generation));
+    }
+    let app = timed_view(
+        "  action copy:\n    copyText(\"Photo\")\n    copyImage(\"#photo\")\n",
+        "      button \"Copy\" press=copy testId=\"copy\"\n      column id=\"photo\" testId=\"photo\" width=40 height=40\n",
+    );
+    let (raw, _directory) = mounted(&app);
+    let mut items = Items::new();
+    let context = std::ptr::from_mut(&mut items).cast();
+    host_clock!(now, 0., 0.);
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let revision = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+        let photo = target(raw, &revision, "photo");
+        let copy = target(raw, &revision, "copy");
+        assert!(exact_origin_view_press(raw, &copy));
+        assert!(exact_origin_view_run(raw));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_take_clipboard(raw, context, Some(capture));
+        exact_origin_view_free(raw);
+        assert_eq!(items, [(false, 0, 0), (true, photo.node, photo.generation)]);
+    }
+}
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+#[test]
+fn the_first_worker_sample_can_write_to_the_opening_collection() {
+    let app = timed_view(
+        "  resource count = updates() as shape number else empty()\n  task record when count > 0 key=count:\n    change(write)\n",
+        "      text `${count}`\n",
+    );
+    let (raw, _directory, wakes) = mounted_with_wakes(&app);
+    host_clock!(now, 0., 0.);
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let view = &mut *raw.cast::<Presentation>();
+        assert!(view.started.engine.0.collection_opening());
+        loop {
+            #[cfg(feature = "app-modules")]
+            view.modules
+                .pending
+                .collect(view.started.engine.0.engine_mut(), false);
+            if let Some(call) = view.take_worker_calls().pop() {
+                assert_eq!(call.source, "updates");
+                let engine = &mut view.started.engine.0;
+                let cap = &call.capability;
+                assert_eq!(
+                    engine.engine_mut().open_stream_read(cap, true),
+                    Verdict::Accepted
+                );
+                let before = engine.next_turn_index();
+                let bytes = Value::Number(1.).to_bytes();
+                assert_eq!(
+                    engine
+                        .engine_mut()
+                        .publish_stream_value_bytes(cap, 1, &bytes),
+                    Verdict::Accepted
+                );
+                engine.settle(before);
+                assert_eq!(
+                    engine.unsaved(),
+                    1,
+                    "opening = {}",
+                    engine.collection_opening()
+                );
+                break;
+            }
+            wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            view.pump();
+        }
         exact_origin_view_free(raw);
     }
 }

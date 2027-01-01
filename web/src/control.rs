@@ -139,6 +139,39 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
 pub(crate) struct Picks {
     /// The start leaves each control the place in the source that it has in the document.
     pub still: bool,
+    /// The answer can mount a choice inside a condition.
+    pub request: bool,
+}
+
+/// Events and field values a document keeps while its route modules load.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct ModuleControls {
+    pub click: bool,
+    pub submit: bool,
+    pub input: bool,
+    pub select: bool,
+    pub textarea: bool,
+}
+
+impl ModuleControls {
+    pub fn observe(&mut self, plan: &Plan, node: &exact_plan::NodesRow) {
+        for event in plan.events(node) {
+            match event {
+                Press | Change | Input => self.click = true,
+                Submit => self.submit = true,
+                _ => {}
+            }
+        }
+    }
+
+    pub fn include(&mut self, tag: &[u8]) {
+        match tag {
+            b"input" => self.input = true,
+            b"select" => self.select = true,
+            b"textarea" => self.textarea = true,
+            _ => {}
+        }
+    }
 }
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
@@ -173,6 +206,7 @@ pub(crate) struct ColdControls {
     pub submit: bool,
     pub login: bool,
     pub mounted_reader: bool,
+    pub module_controls: ModuleControls,
     pub persisted_text: bool,
     /// The cold document mounts a managed control, which the reference writer's activation adopts.
     pub mounted: bool,

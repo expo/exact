@@ -310,7 +310,7 @@ fn convex_build(app: &Path, dts: &str, sources: &[&str]) -> Result<Vec<u8>, Buil
     let settings = [("CONVEX_URL".to_owned(), url)].into();
     let public = crate::PublicEnv::for_app(settings, []);
     let kept = Some(&Default::default());
-    let actor = crate::native::Publication::Actor;
+    let actor = crate::native::Publication::Actor(&[]);
     crate::native::product(&req, &public, actor, None, kept, None).map(|(_, _, bytes)| bytes)
 }
 
@@ -424,14 +424,25 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
     write("app.ts", &kept);
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
 
-    let page = entry("Sign in to Convex").replace(
-        "convexAuth(api.auth))",
-        "convexAuth(api.auth), keptInStorage(\"messages\"))",
+    write(
+        "cookie-auth.ts",
+        &block("Keep the Convex sign-in in a cookie", "cookie-auth.ts"),
     );
+    let page = entry("Sign in to Convex");
     let import = "import { keptInStorage } from \"@exact/convex/storage\"\n";
-    write("app.ts", &(import.to_owned() + &page));
-    let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
-    assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
+    let stores = [
+        import.to_owned()
+            + &page.replace(
+                "convexAuth(api.auth))",
+                "convexAuth(api.auth), keptInStorage(\"messages\"))",
+            ),
+        block("Keep the Convex sign-in in a cookie", "app.ts"),
+    ];
+    for store in stores {
+        write("app.ts", &store);
+        let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
+        assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
+    }
 
     write(
         "better-auth.ts",

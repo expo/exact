@@ -270,7 +270,7 @@ enum HostText {
 #[derive(Default, Clone)]
 pub struct TextSource {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
@@ -378,7 +378,7 @@ pub type ShaperAttachHook =
 /// Inputs consumed when booting a fresh layout session.
 pub struct SessionInputs {
     #[cfg(exact_native_measure)]
-    pub native_measure: Option<NativeMeasure>,
+    pub native_measure: Option<Rc<NativeMeasure>>,
     #[cfg(exact_markdown_runs)]
     pub markdown_runs: Option<MarkdownRuns>,
     /// Host dimensions before rounding the layout constraints.
@@ -635,17 +635,7 @@ impl CoreSession {
         let deco = self
             .layout
             .style(id)
-            .map(|s| {
-                #[cfg(exact_typography)]
-                {
-                    s.effective_decoration()
-                }
-                #[cfg(not(exact_typography))]
-                {
-                    s.text_decoration_line()
-                }
-            })
-            .unwrap_or(0);
+            .map_or(0, |s| s.effective_decoration());
         driver.glyph_lines_styled(id, deco)
     }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold

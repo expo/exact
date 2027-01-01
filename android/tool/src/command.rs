@@ -19,6 +19,23 @@ pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+/// The bundler tells the calls of the actor from those of other sources, except in a build with a
+/// source map. There the reply pump, which the bundle exports if any source calls, stands for both.
+/// Kotlin providers alone say nothing, because Contract can call them too.
+fn actor_calls_modules(plan: &Path) -> Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Bundle {
+        actor_modules: Option<bool>,
+        exports: Vec<String>,
+    }
+    let path = plan.with_file_name("app.bundle.json");
+    let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let bundle: Bundle =
+        serde_json::from_slice(&bytes).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let pump = || bundle.exports.iter().any(|name| name == "__exactLocalPump");
+    Ok(bundle.actor_modules.unwrap_or_else(pump))
+}
+
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
         [command] if command == "preflight" => {
@@ -273,7 +290,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
             let flag = |name: &str, value: bool| println!("{name}={}", u8::from(value));
-            if exact_core_plan::has_app_sources(&plan) {
+            let has_app_sources = exact_core_plan::has_app_sources(&plan);
+            if has_app_sources {
                 let app = Path::new(app_dir);
                 let manifest = host::hybrid_verify::app_manifest(app)?;
                 if let Some(query) = host::queries::select(app, &manifest, &plan, true, false)? {
@@ -323,6 +341,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
             flag("has_data_actor", !sources.is_empty());
             if !sources.is_empty() {
                 println!("actor_sources={}", sources.join(","));
+                flag(
+                    "actor_modules",
+                    has_app_sources && actor_calls_modules(Path::new(plan_file))?,
+                );
             }
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {

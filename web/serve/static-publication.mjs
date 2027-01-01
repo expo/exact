@@ -143,9 +143,28 @@ function viewPolicies(bytes) {
   return policies;
 }
 
+// Validate against the site's checked policies, including the exact script hashes.
+// Only a listener configured for the published frame origin can select this list.
+function previewPolicies(result, policies, previewOrigin) {
+  const {paths, editor} = result.web_previews ?? {};
+  const valid = value => typeof value === 'string' && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::[0-9]+)?$/.test(value)
+    && URL.canParse(value) && new URL(value).origin === value;
+  if (!valid(paths) || !valid(editor) || paths === editor || paths !== previewOrigin) {
+    throw Error('The preview origin must match web_previews.paths in the publication');
+  }
+  const previews = new Map(Object.entries(result.preview_policies ?? {}));
+  if (!policies.size || previews.size !== policies.size) throw Error('Invalid recorded preview policies');
+  for (const [file, policy] of policies) {
+    if (previews.get(file) !== policy.replace("; frame-ancestors 'self'", "; frame-ancestors " + editor)) {
+      throw Error('Invalid recorded preview policy for ' + file);
+    }
+  }
+  return previews;
+}
+
 /** The adjacent build envelope records the served files and the policy of each split document.
  *  The two can move together: the digests tie them, not the folder that the build wrote. */
-export function staticPublication(dist) {
+export function staticPublication(dist, {previewOrigin} = {}) {
   const record = dist + '.json';
   let envelope;
   try {
@@ -246,7 +265,8 @@ export function staticPublication(dist) {
   // A worker runs the module of a provider or of the app's sources, written in Rust.
   const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const stateless = [...files.keys()].some(file => /^assets\/call\.[0-9a-f]{12}\.mjs$/.test(file));
-  const shape = policyShape(!!result.head_policies, !!views);
+  const head = !!(result.head_policies || result.web_previews);
+  const shape = policyShape(head, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
     if (policies.has(file)) throw Error('Duplicate recorded policy for ' + file);
@@ -355,7 +375,7 @@ export function staticPublication(dist) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || head && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -386,7 +406,7 @@ export function staticPublication(dist) {
         }
         inventoried(app.slice(1), source);
       }
-      if (prefix !== '/regions/' || (maps[0].inHead && result.head_policies
+      if (prefix !== '/regions/' || (maps[0].inHead && head
           ? !validSiteMap({...other, imports: site})
           : Object.keys(other).length || Object.keys(site).length)) {
         throw Error(source + ' has unsupported entries');
@@ -479,6 +499,7 @@ export function staticPublication(dist) {
     }
   }
 
+  const headers = previewOrigin === undefined ? policies : previewPolicies(result, policies, previewOrigin);
   return async target => {
     if (!target?.startsWith('/') || target.startsWith('//')) return {status: 404};
     // A static redirect can retire a spelling that no route may capture.
@@ -531,6 +552,6 @@ export function staticPublication(dist) {
     if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
     const body = await readFile(localPath);
     if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file), permissions: HTML.test(file) ? permissions : undefined}};
+    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: headers.get(file), permissions: HTML.test(file) ? permissions : undefined}};
   };
 }

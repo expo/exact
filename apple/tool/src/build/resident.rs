@@ -208,8 +208,6 @@ impl Resident {
         let mut admission = Admission::default();
         let canvas = crate::selection::resident_canvas(plan, app, None)?;
         let (canvas, _) = inspect(plan, map, app, canvas, &mut admission, live);
-        reject_if!(!canvas.drawers.is_empty() && manifest.json["renderer"] == "uniform" =>
-            Failure::check("The uniform renderer draws no iOS app with a canvas yet. Remove `renderer` from app.json."));
         Ok((!canvas.drawers.is_empty(), admission))
     }
     pub fn launch(session: &str, out: &Path, app: &Path) -> Result<Publication> {
@@ -507,11 +505,6 @@ pub(super) fn check_swift(
     uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
-    if manifest.json["renderer"] == "uniform" {
-        if let Some(message) = crate::admit::uniform_stroke_refusal(plan) {
-            return Err(Failure::check(message));
-        }
-    }
     reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
         Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
     if uses_app_code {

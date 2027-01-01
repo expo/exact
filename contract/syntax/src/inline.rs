@@ -39,6 +39,8 @@ mod counts;
 mod derives;
 pub mod forget;
 mod owned;
+#[cfg(test)]
+mod random_tests;
 mod rename;
 mod repeats;
 #[cfg(test)]
@@ -57,7 +59,7 @@ mod use_node;
 pub mod visit_visible;
 mod vnext;
 
-pub use arms::settled;
+pub use arms::{expand_written, settled};
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
@@ -69,7 +71,7 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-pub use shared_calls::Shared;
+pub use shared_calls::{keep_calls_apart, Shared};
 pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -197,17 +199,6 @@ pub struct Expanded {
     shared: shared_calls::Shared,
 }
 
-impl Expanded {
-    /// The size of the root for a record of [`crate::progress`].
-    pub fn counts(&self) -> [(&'static str, usize); 3] {
-        [
-            ("nodes", Node::walk_once(&self.root.view).count()),
-            ("instances", self.instances.len()),
-            ("resources", self.root.resources.len()),
-        ]
-    }
-}
-
 /// A component-owned resource's row in the expanded root.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OwnedRow {
@@ -218,7 +209,7 @@ pub struct OwnedRow {
     /// The use that owns it.
     pub span: crate::Span,
     /// What shows that use, in the root's scope (the conjunction of the
-    /// `if` arms around it); `None` outside every region.
+    /// `if` arms around it, or the authored `when` on a row read).
     pub shown: Option<Expr>,
 }
 
@@ -450,6 +441,9 @@ pub fn expand_selective_sites_with_guards(
         sites,
         Root::Selection(&checked.root.view),
     );
+    if called.excess().is_some() {
+        return (expanded, called.components, root_errors);
+    }
     if !dead_empty_guards.is_empty() {
         for c in called.components.iter_mut().skip(1) {
             if compiled.contains(&c.name) {
@@ -751,6 +745,9 @@ fn expand_once<'a>(
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
         count_at: usize::MAX,
+        progress_at: usize::MAX,
+        branches: Default::default(),
+        sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -761,6 +758,7 @@ fn expand_once<'a>(
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
         missing_injects: HashMap::new(),
@@ -977,6 +975,10 @@ struct Ctx<'a> {
     sites: usize,
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
+    progress_at: usize,
+    branches: counts::Branches,
+    /// The sizes of the values that components received.
+    sizes: counts::Sizes,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
@@ -993,6 +995,7 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    wrapper_parent: vnext::WrapperParent,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -1021,8 +1024,8 @@ struct Fill {
     local_ids: bool,
     /// What each slot drew first, when its component can draw it again.
     draws: Option<repeats::Draws>,
-    nodes: Vec<Node>,
-    named: BTreeMap<String, Vec<Node>>,
+    nodes: Nodes,
+    named: BTreeMap<String, Nodes>,
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
     value_only: BTreeSet<String>,
@@ -1139,6 +1142,10 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         if let Some(view) = checked {
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
+        let (n, owned_arm) = match n {
+            Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
+            _ => (n, None),
+        };
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
@@ -1155,8 +1162,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        if ctx.sites >= ctx.count_at {
-            ctx.count();
+        if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
+            ctx.site_depth -= usize::from(is_site);
+            break;
         }
         match n {
             Node::Use {
@@ -1232,7 +1240,14 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 otherwise,
                 span,
                 ..
-            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
+            } => {
+                let arms: (&[Node], &[Node]) = match owned_arm {
+                    Some(true) => (then, &[]),
+                    Some(false) => (&[], otherwise),
+                    None => (then, otherwise),
+                };
+                inline_when(cond, arms.0, arms.1, *span, subst, ctx, &mut out)
+            }
             Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,

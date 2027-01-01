@@ -24,7 +24,7 @@ Choose a section by ID prefix.
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
-- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
+- [Previews, assertions and tools](#previews-assertions-and-tools): `preview-*`, `assert-*`, `compile-*`, `tool-*`, `fmt-*`, `lean-*`, `migrate-*`
 
 ## Syntax A to K
 
@@ -658,7 +658,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `call tool`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -3962,7 +3962,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start <= end <= text length. Equal offsets point at the caret on Windows, and iOS and macOS need start < end.
 ```
 
 ### `type-post-message`
@@ -8161,8 +8161,21 @@ Read the full message for this ID in the compiler output for your program.
 
 ### `lower-keep-gated-by-pending`
 
+```contract
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      if ready:
+        text product.title
+```
+
 ```text
-`…` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(…)` or `… is Ok` hides the kept first frame until the network replies. Render from `…`'s value directly (or check `current(…)` only for a refreshing indicator)
+9:10 warning [lower-keep-gated-by-pending] `product` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(product)` or `product is Ok` hides the kept first frame until the network replies. Render from `product`'s value directly (or check `current(product)` only for a refreshing indicator)
 ```
 
 ### `lower-keep-plan`
@@ -10429,7 +10442,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-build-usage`
 
 ```text
-usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
+usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--progress] [--costs <file>] [--max-sites <n>] [--max-memory <size>] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map, --costs or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]
 ```
 
 ### `contract-event-handler`
@@ -10572,8 +10585,8 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
 To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
+To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -10653,7 +10666,9 @@ Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support 
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
+Remove notificationshow from the macOS collection app or use a standalone app without collections.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -11332,11 +11347,10 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
-/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+This target cannot draw with the uniform renderer. Remove `renderer` from app.json.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -11514,6 +11528,7 @@ Remove `…`. `…` opens the system's picker, which gives the app only the cont
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
+Use a positive whole number of sites without a decimal point.
 Use a value allowed by the manifest schema.
 Use at most … array entries.
 Use ….
@@ -11611,7 +11626,8 @@ Read the full message for this ID in the compiler output for your program.
 ### `android-svg-image`
 
 ```text
-Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
+Android cannot draw `…` (…). Add a readable static SVG under assets/ or use a PNG.
+Android widgets and live activities cannot draw `…`. Use a PNG asset.
 ```
 
 ### `character-range-target`

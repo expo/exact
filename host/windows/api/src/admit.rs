@@ -10,6 +10,7 @@ use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, V
 use exact_schema::{NodeType, PropId, StyleId};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod drops;
 mod family;
 mod lists;
 mod menus;
@@ -355,13 +356,14 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
+        self.drops(kind, node, site);
         if hears(POINTER) {
             if let Some(why) = self.unheard(kind, node) {
                 self.refuse(why.into(), Some(site));
             }
         }
         self.pan(kind, node, site);
-        let keys = [EventKind::Key, EventKind::Keycapture];
+        let keys = [EventKind::Key, EventKind::Keycapture, EventKind::Keyup];
         if hears(&keys) && !self.hears_keys(kind, node) {
             self.refuse(UNFOCUSED.into(), Some(site));
         }
@@ -476,7 +478,7 @@ impl Report<'_> {
                 continue;
             }
             if binding.is_prop(PropId::Target) {
-                if !exact_core_plan::opens_browser(self.plan, node, &["https://", "http://"]) {
+                if !exact_core_plan::opens_apart(self.plan, node, &["https://", "http://"]) {
                     self.refuse(BLANK.into(), Some(site));
                 }
                 continue;
@@ -602,6 +604,7 @@ impl Report<'_> {
                         None if prop == PropId::SmartInsertDelete => {
                             "Only iOS and macOS turn off the spaces around a pasted word. Omit `-exact-smart-insert-delete` from the Windows entry.".into()
                         }
+                        None if prop == PropId::DropReject => drops::REJECT.into(),
                         None if prop == PropId::TransferType => {
                             "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
@@ -639,7 +642,7 @@ const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
 const UNFOCUSED: &str =
-    "Windows sends `keydown` and `keycapture` to the element that has the focus and to those around it. This element never has the focus. Put the action on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+    "Windows sends `keydown`, `keyup` and `keycapture` to the element that has the focus and to those around it. This element never has the focus. Put the action on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
 
 const FIELD_FOCUS: &str =
     "Windows sends `focus` and `blur` only from a text `input` or a `textarea`. Move them there.";
@@ -657,13 +660,16 @@ const INNER_FOCUS: &str =
     "Windows gives no focus of its own to a part of a button, a link or an element with `press`. A screen reader reads those as one. Put `tabindex` on the outer element, or put this element beside it.";
 
 const FIELD_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
+    "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
 
 const RUN_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+    "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
-    "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
+    "Windows opens a link with `target=\"_blank\"` to a page of the app in another window and one to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https://. Otherwise remove `target` or `window`.";
+
+const OVERLAY: &str =
+    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow` and `target=\"_blank\"`, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -813,8 +819,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     "On Windows put `capture` on a `canvas` with a Rust `surface` listed in app.json.".into()
                 } else if handler.event == EventKind::Refresh {
                     REFRESH.into()
-                } else if handler.event == EventKind::Keyup {
-                    "Windows does not deliver `keyup` yet. Use `keydown`.".into()
                 } else if matches!(handler.event, EventKind::Focus | EventKind::Blur) {
                     FIELD_FOCUS.into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
@@ -840,8 +844,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         PropId::Interestfor,
     ];
     let mut bindings = plan.bindings.iter();
-    // The plain program hears few of the characters that a person types, and no size.
-    let outer = [EventKind::Key, EventKind::Keycapture, EventKind::Resize];
+    // The plain program hears few typed characters and no window sizes or drops.
+    let outer = [
+        EventKind::Key,
+        EventKind::Keycapture,
+        EventKind::Keyup,
+        EventKind::Resize,
+        EventKind::Drop,
+    ];
     let mut outside = plan.handlers.iter().any(|h| outer.contains(&h.event));
     outside |= cfg!(feature = "pull-refresh") && exact_core_link::plan_uses_refresh(plan);
     outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
@@ -851,6 +861,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
+    // The plain program runs one window.
+    if exact_core_link::plan_opens_windows(plan, &["https://", "http://"]) {
+        outside = true;
+        if app.window.kind == crate::WindowKind::Overlay {
+            report.refuse(OVERLAY.into(), None);
+        }
+    }
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });
@@ -954,7 +971,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 _ if matches!(name, "canOpenURL" | "openURL") => format!("Windows cannot report a result for `{name}`. Use `openURL(url)` with the web link."),
-                true if name.ends_with("Popover") => menus::RANGE_OF_SOURCE.into(),
                 true => format!("Windows does not run `{name}` with these arguments yet."),
                 false if name == "captureScreenshot" => "Windows does not run the command `captureScreenshot` without a Rust surface. Give it the id of a `canvas` whose drawer is listed in `surfaces` in app.json.".into(),
                 false => {

@@ -437,6 +437,7 @@ fn main() {
     let mut format: Value = serde_json::from_slice(&fs::read(schema).unwrap()).unwrap();
     assert_eq!(format["formatVersion"], 7);
     let mut out = format!("pub const KERNEL_DIGEST: u64 = {SCHEMA_DIGEST};\n");
+    style_aliases(&mut out);
     // The native provider and the test clock both deliver the notification event slice.
     let notifications = "../../modules/registry/declarations/notifications.json";
     println!("cargo:rerun-if-changed={notifications}");
@@ -511,7 +512,16 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_before_unload)");
-    println!("cargo:rustc-check-cfg=cfg(exact_mac_reports)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mounted_reports)");
+    println!("cargo:rerun-if-env-changed=EXACT_DESKTOP_REPORTS");
+    // A shared runner has no plan at build time. An app link knows whether
+    // its close listener can read a mounted report.
+    if env::var_os("CARGO_CFG_EXACT_MAC_REPORTS").is_some()
+        || (env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+            && env::var("EXACT_DESKTOP_REPORTS").as_deref() != Ok("0"))
+    {
+        println!("cargo:rustc-cfg=exact_mounted_reports");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_mac_relaunch)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
@@ -828,6 +838,36 @@ fn unread(out: &mut String, web: &[StyleId], text: &[StyleId]) {
 
 fn rows(value: &Value) -> std::slice::Iter<'_, Value> {
     value.as_array().expect("schema array").iter()
+}
+
+/// Use the first Contract name for a single row. Only spellings that differ
+/// from the hyphenated field name need space in an update diagnostic.
+fn style_aliases(out: &mut String) {
+    enum AttrTarget {
+        Styles(&'static [StyleId]),
+        Shorthand,
+        Flex,
+    }
+    macro_rules! define_style_names {
+        ($(($name:literal, $prov:literal, $target:expr),)*) => {
+            &[$(($name, $target),)*]
+        };
+    }
+    println!("cargo:rerun-if-changed=../../contract/lower/src/style_rows.rs");
+    const ROWS: &[(&str, AttrTarget)] = include!("../../contract/lower/src/style_rows.rs");
+    let mut first = std::collections::BTreeMap::new();
+    for (name, target) in ROWS {
+        if let AttrTarget::Styles([id]) = target {
+            first.entry(*id).or_insert(*name);
+        }
+    }
+    names(
+        out,
+        "STYLE_ALIASES",
+        first.into_iter().filter_map(|(id, name)| {
+            (id.name().replace('_', "-") != name).then_some((id as u16, name))
+        }),
+    );
 }
 
 fn names(out: &mut String, group: &str, rows: impl IntoIterator<Item = (u16, &'static str)>) {

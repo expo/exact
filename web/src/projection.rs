@@ -93,6 +93,7 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     /// The page holds a script that needs nothing from the app (`run_fixed`).
     pub(crate) fixed_script: bool,
+    pub(crate) uniform_paint: bool,
     pub(crate) bound_scroll: bool,
     pub(crate) press_haptic: bool,
     pub(crate) file_symbol: Option<props::artwork::Retry>,
@@ -397,8 +398,7 @@ pub(crate) fn project_plan<'p>(
         head: runner.head(),
         active,
         root_mode: crate::window_mode::initial(plan, runner),
-        host_head: pick(census.prepare_requests.is_some(), crate::head::METADATA_END).to_owned()
-            + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
+        host_head: crate::commands::scheme_head(census.scheme_cookie.as_ref())
             + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
     };
@@ -498,6 +498,18 @@ pub(crate) fn project_plan<'p>(
         context.ids.check(runner, context.census);
         return Ok(page);
     }
+    if live
+        && crate::request_answers::enabled(plan, context.census)
+        && (plan.facts.route_options.client_shell
+            || crate::regions::route_name(runner).is_ok_and(|name| {
+                plan.routes.iter().any(|route| {
+                    route.render == exact_plan::RenderPolicy::Request
+                        && plan.str(route.name) == name
+                })
+            }))
+    {
+        element::request_inputs(plan, runner, &mut page, context.census);
+    }
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.keeps_early);
@@ -561,6 +573,17 @@ pub(crate) fn project_plan<'p>(
             crate::control::activate(plan, &mut page).map_err(unsupported)?;
             crate::markup::row::finish(context.census, &mut page);
             crate::mutation::listen_before_start(plan, &mut page);
+            if crate::texts::base_file(plan, context.census) {
+                // Hide stale view elements until the texts arrive. A route refusal replaces
+                // them with a text node directly under the body, which must remain visible.
+                page.host_head
+                    .push_str("<style data-exact-texts>body>*{visibility:hidden}</style>");
+                if !page.activation_module {
+                    // The split shell loads the table with its modules. An inline script awaits it.
+                    std::sync::Arc::make_mut(&mut page.activation)
+                        .insert_str("<script>(".len(), "async ");
+                }
+            }
         }
     } else if literal_mode.is_none() {
         page.activation = page

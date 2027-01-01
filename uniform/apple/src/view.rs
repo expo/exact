@@ -8,14 +8,14 @@ use crate::{
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
-use exact_painted::{Part, Read};
+use exact_painted::{Part, Read, shows, sources};
 use exact_scene::{
     ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
     Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
-    RasterKey, RowLine, Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered,
+    RasterKey, RowLine, Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, before, hovered,
     in_scene, link_bytes, lower_rest, outlined,
 };
 use exact_vector::shapes;
@@ -32,6 +32,7 @@ use std::{
 };
 
 mod ahead;
+mod caster;
 mod still;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -69,6 +70,10 @@ fn wanted_soon() {
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
 
+/// How many pixels are kept of pictures that the scene no longer names, for a list that is scrolled
+/// back. They would take 64 MB if the host had given each decoded.
+const SPARE: u64 = 1 << 24;
+
 /// How long a press takes to come and to go, in seconds. The host scales the pressed view as long.
 const PRESS: f64 = 0.12;
 
@@ -81,8 +86,9 @@ struct Surface {
     read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
-    /// The layer of the view that has the node.
+    /// The layer of the view that has the node, and whether it casts the node's shadow.
     whole: Retained<CALayer>,
+    casts: bool,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
@@ -179,6 +185,8 @@ pub struct View {
     apart: Vec<u32>,
     /// Those that scroll.
     scroll_nodes: Vec<u32>,
+    /// Those whose view casts the shadow of what scrolls in them.
+    casters: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
     /// The same, while the GPU still draws their last frames.
@@ -194,6 +202,8 @@ pub struct View {
     /// The elements that ended in a revision that the host does not have yet.
     gone: Vec<u32>,
     courses: Courses,
+    /// The images whose picture came over the one before, which is still here.
+    before: Vec<u32>,
     /// What the view has said that it does not draw.
     said: Said,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
@@ -212,6 +222,7 @@ impl Surface {
             tiles,
             layers: Layers::new(root),
             whole,
+            casts: false,
             corner: None,
             changed: true,
             lowered: None,
@@ -463,7 +474,7 @@ fn scroll_nodes(scene: &Snapshot) -> Vec<u32> {
 }
 
 /// The nodes that [`View::apart`] gives.
-fn apart(scene: &Snapshot) -> Vec<u32> {
+fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
     let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
     let moved = moved.filter(|row| !exact_painted::stays(row));
     let animated = scene.rows::<KeyframeAnim>().values();
@@ -478,6 +489,7 @@ fn apart(scene: &Snapshot) -> Vec<u32> {
             around.nth(row.target_depth as usize).filter(|_| moves)
         });
     let mut nodes: Vec<u32> = moved.map(|row| row.node).collect();
+    nodes.extend(casters);
     nodes.extend(animated.map(|(row, _)| row.node));
     nodes.extend(dragged);
     nodes.extend(scene.rows::<Material>().values().map(|(row, _)| row.node));
@@ -555,6 +567,7 @@ impl View {
             far: HashSet::new(),
             apart: vec![],
             scroll_nodes: vec![],
+            casters: vec![],
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -565,6 +578,7 @@ impl View {
             gone: vec![],
             kept: Lettering::default(),
             courses: Courses::default(),
+            before: vec![],
             said: Said::default(),
             moved: false,
             is_helped: false,
@@ -582,6 +596,7 @@ impl View {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             was_apart = true;
             closed.layers.clear();
+            closed.cast(&self.scene, None, Scheme::Light);
             self.closing.push((closed.layers, closed.tiles));
             self.end_closed();
         }
@@ -601,7 +616,8 @@ impl View {
     }
 
     /// The nodes to be drawn in their own views, in order: those that the platform moves, animates or
-    /// continues into the safe area, and those with a `backgroundMaterial`, which their view has.
+    /// continues into the safe area, those with a `backgroundMaterial`, which their view has, and those whose
+    /// view casts the shadow of what scrolls in them.
     pub fn apart(&self) -> &[u32] {
         &self.apart
     }
@@ -671,8 +687,9 @@ impl View {
         })?;
         self.looks = looks(&self.scene, &self.system);
         self.lines = lines(&self.scene, &self.system);
-        self.apart = apart(&self.scene);
         self.scroll_nodes = scroll_nodes(&self.scene);
+        self.casters = caster::casters(&self.scene, &self.scroll_nodes);
+        self.apart = apart(&self.scene, &self.casters);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -935,14 +952,59 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        if let Some(before) = self.pictures.remove(source) {
-            self.workers.remove(before);
+        // Until it is here, an image has its last one by this name, and that stays beneath while this one
+        // comes.
+        let comes = |look: &Look| {
+            matches!(look.other, Other::Arrival(_)) && shows(&self.scene, look.node, source)
+        };
+        let coming = { self.courses.played().find(comes) }.map(|look| look.node);
+        if let Some(node) = coming {
+            self.let_go_before(node);
+            self.before.push(node);
+        }
+        let last = match coming {
+            Some(node) => self.pictures.keep_before(source, node),
+            None => self.pictures.remove(source),
+        };
+        if let Some(last) = last {
+            if coming.is_none() {
+                self.workers.remove(last);
+            }
             // A part lowers its page again for one that it lacks.
             self.again();
         }
         self.surfaces.values_mut().for_each(|it| it.came = true);
         let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
+    }
+
+    /// Lets go of the pictures that others have come over.
+    fn end_arrivals(&mut self) {
+        let comes: HashSet<u32> = self.courses.played().map(|look| look.node).collect();
+        for node in std::mem::take(&mut self.before) {
+            if comes.contains(&node) {
+                self.before.push(node);
+            } else {
+                self.let_go_before(node);
+            }
+        }
+    }
+
+    fn let_go_before(&mut self, node: u32) {
+        if let Some(number) = self.pictures.remove(&before(node)) {
+            self.workers.remove(number);
+        }
+    }
+
+    /// Lets go of the pictures that the scene no longer names, but for those that came last, and tells
+    /// `gone` the source of each.
+    pub fn forget(&mut self, mut gone: impl FnMut(&str)) {
+        self.end_arrivals();
+        let named = sources(&self.scene);
+        for (number, source) in self.pictures.let_go(&named, SPARE) {
+            self.workers.remove(number);
+            gone(&source);
+        }
     }
 
     /// Says how far a scroller has scrolled. Whether that asks for a refresh: a view that moves its
@@ -1016,6 +1078,7 @@ impl View {
         }
         let waits = self.gpu.tidy(is_drawing) || moves || !self.closing.is_empty();
         if !waits {
+            self.end_arrivals();
             for surface in self.surfaces.values_mut() {
                 surface.tiles.trim();
             }
@@ -1170,6 +1233,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                casts: surface.layers.moves && self.casters.contains(&top),
                 pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
@@ -1210,6 +1274,8 @@ impl View {
                 refused.into_iter().for_each(|why| self.say(why));
                 page
             });
+            let caster = (surface.layers.moves && self.casters.contains(&top)).then_some(top);
+            surface.cast(&self.scene, caster, scheme);
             surface.lowered = Some((scheme, scale));
             surface.shown = Some(scheme);
             surface.moves = self.vectors.course.get_mut().moves();

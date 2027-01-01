@@ -323,13 +323,19 @@ fn publish(
                     ("assets", prepared.assets.len()),
                 ]
             });
-            let published = output::emit_plan(&options.out, &prepared.plan).and_then(|()| {
+            let server = prepared
+                .server
+                .map(|server| server.archive(census, &prepared.plan))
+                .transpose();
+            let published = server.and_then(|server| {
+                output::emit_plan(&options.out, &prepared.plan)?;
                 output::publish_recorded(
                     &options.out,
                     prepared.files,
                     prepared.receipt,
                     &mut prepared.assets,
                     measure,
+                    server,
                 )
             });
             match published {
@@ -410,6 +416,9 @@ fn publish(
                             outcome.result["reader_wasm"] = reader_wasm.into();
                         }
                         outcome.result["reader_policies"] = policies;
+                    }
+                    if let Some(previews) = prepared.previews {
+                        previews.record(&mut outcome.result);
                     }
                     if !prepared.statuses.is_empty() {
                         outcome.result["statuses"] = json!(prepared.statuses);

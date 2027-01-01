@@ -30,6 +30,8 @@ pub const FUNCTION_SUFFIX: &str = "+functions";
 /// The engine's build input for a plan with a `live` source. Without it a product holds
 /// none of the code that asks again.
 pub const LIVE_READS: &str = ".with_live_reads()";
+/// Forms the requests of sources whose server is an argument.
+pub const WITH_SERVERS: &str = "exact_core_fetch::with_servers";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
@@ -82,6 +84,8 @@ pub fn shares_derives(links: &str) -> bool {
 pub struct Archive {
     /// Store bytecode in pages for large or replaceable plans.
     pub paged: bool,
+    /// Admit cursor resources independently of bytecode storage.
+    pub resource_pages: bool,
     /// Include the field default table.
     pub defaults: bool,
     /// Decode shared function bodies.
@@ -151,8 +155,9 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 33] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 34] {
         [
+            (&mut self.resource_pages, "+resource-pages"),
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
             (&mut self.live, LIVE_SUFFIX),
@@ -232,6 +237,7 @@ impl Archive {
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
             SKIPPED_LISTS => self.skipped_lists,
+            RESOURCE_PAGES => self.resource_pages,
             CODE_SHAPES => self.code_shapes,
             _ => true,
         }
@@ -267,6 +273,9 @@ impl core::fmt::Display for Archive {
         Ok(())
     }
 }
+
+/// The collection body needs the cursor resource reader.
+pub const RESOURCE_PAGES: &str = "// resource pages\n";
 
 /// A fixed program can omit the URL binding. A replaceable program keeps it.
 pub const NO_URL: &str = "\n// Ibex prelude without URL\n";

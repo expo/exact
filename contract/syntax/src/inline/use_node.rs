@@ -204,7 +204,7 @@ pub(super) fn inline_use(
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = finish_use(name, node.span(), &prepared.resources, body, ctx);
+    let mut body = finish_use(body, ctx);
     if let Some(call) = prepared.call {
         ctx.end_call(call, &body);
     }
@@ -228,20 +228,7 @@ pub(super) fn inline_use(
 }
 
 #[inline(never)]
-fn finish_use(
-    name: &str,
-    span: crate::Span,
-    resources: &subst::Resources,
-    mut body: Vec<Node>,
-    ctx: &mut Ctx<'_>,
-) -> Vec<Node> {
-    if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
-        ctx.refuse(
-            "syntax-child-request-place",
-            format!("For outcome matching or refresh of `{resource}`, declare a list resource in the root. In `{name}`, read the row’s status with `pending`, `failed` or `failure`."),
-            span,
-        );
-    }
+fn finish_use(mut body: Vec<Node>, ctx: &mut Ctx<'_>) -> Vec<Node> {
     if let Some(visit) = ctx
         .route_entry
         .as_ref()
@@ -251,8 +238,12 @@ fn finish_use(
             ctx.file.components.first().and_then(|c| c.view.first()),
             Some(Node::Element { attrs, .. }) if attrs.iter().any(|a| a.name == "navigationKey")
         );
-        if root_has_nav_key && body.len() == 1 {
-            if let Some(Node::Element { attrs, span, .. }) = body.first_mut() {
+        if root_has_nav_key {
+            let mut page = body.as_mut_slice();
+            while let [Node::Let { body, .. } | Node::WithStyle { body, .. }] = page {
+                page = body.as_mut_slice();
+            }
+            if let [Node::Element { attrs, span, .. }] = page {
                 if !attrs.iter().any(|a| a.name == "navigationKey") {
                     let sp = *span;
                     attrs.insert(
@@ -328,9 +319,13 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
 }
 
 #[inline(never)]
-fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<Node>>) {
-    let mut default_nodes = Vec::new();
-    let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+fn split_slot_children(children: &Nodes) -> (Nodes, BTreeMap<String, Nodes>) {
+    let section = |node: &Node| matches!(node, Node::Section { .. });
+    if !children.iter().any(section) {
+        return (children.clone(), BTreeMap::new());
+    }
+    let mut default_nodes = Nodes::new();
+    let mut named: BTreeMap<String, Nodes> = BTreeMap::new();
     for ch in children {
         if let Node::Section {
             name,
@@ -471,14 +466,17 @@ fn prepare_use<'a>(
             child_subst.insert(name, value);
         },
     );
+    if ctx.refuse_large_input(c, &child_subst, *span) {
+        return None;
+    }
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
-    let call = (!grouped && !unknown && children.is_empty())
-        .then(|| ctx.call(index, args, &child_subst))
+    let call = (!grouped && !unknown)
+        .then(|| ctx.call(index, (args, children), &child_subst, subst))
         .flatten();
     if let Some(call) = &call {
-        if ctx.repeat_call(call, *span, out) {
+        if ctx.repeat_call(call, Some(*span), out) {
             return None;
         }
         ctx.begin_draw();
@@ -691,10 +689,13 @@ fn prepare_use<'a>(
         ctx.stack_read(*span)
     };
     let routed = route.is_some() || read.is_some();
-    let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
-    let visit_task = framed
-        && (screen || route.is_some_and(|(_, visit, _)| owned::page_element(ctx, visit, c, *span)));
+    // The visit can host a timer even when the component cannot keep its own frame.
+    let visit_mount = !c.tasks.is_empty()
+        && route.is_some_and(|(_, visit, _)| {
+            visit.parent_instance == ctx.instance || owned::page_element(ctx, visit, c, *span)
+        });
+    let visit_task = framed && visit_mount;
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -839,7 +840,6 @@ fn prepare_use<'a>(
                     span: r.span,
                 }),
                 gate: r_gate,
-                tests_idle: r.tests_idle,
                 shape: r.shape.clone(),
                 placeholder: r
                     .placeholder
@@ -894,7 +894,6 @@ fn prepare_use<'a>(
             action_bindings.push((r.name.clone(), action_lookup));
         }
     } else if let Some(row) = ctx.request_row(c).filter(|_| !data_resources.is_empty()) {
-        lifted_resources.row_operation = Some(Default::default());
         let capture = format!("@capture:{n}:row");
         captures.push((
             Param {
@@ -1117,6 +1116,7 @@ fn prepare_use<'a>(
             c,
             n,
             &owned,
+            lifted_resources.inputs.as_deref(),
             &child_subst,
             &value_names,
             *span,
@@ -1134,7 +1134,8 @@ fn prepare_use<'a>(
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, screen, ctx)
+        let Some(wrappers) =
+            super::owned::lift_tasks(c, n, &mut child, *span, routed, visit_mount, ctx)
         else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
@@ -1207,7 +1208,7 @@ fn prepare_use<'a>(
     let filled = c.slot && !ctx.discarded_slots.contains(name);
     let exposes = if filled {
         let origin = Origin::Slot(index);
-        providers::place(&c.exposes, origin, c, &mut child, &shared, ctx)
+        providers::place(&c.exposes, origin, c, &derives, &mut child, &shared, ctx)
     } else {
         Vec::new()
     };
@@ -1232,7 +1233,15 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    let provides = providers::place(&c.provides, Origin::View, c, &mut child, &shared, ctx);
+    let provides = providers::place(
+        &c.provides,
+        Origin::View,
+        c,
+        &derives,
+        &mut child,
+        &shared,
+        ctx,
+    );
     let reusable = !rename && !shared.is_empty();
     let cached = ctx.placed_views.get(&index).filter(|v| {
         reusable

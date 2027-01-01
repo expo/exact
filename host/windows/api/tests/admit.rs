@@ -6,6 +6,8 @@ use std::path::Path;
 
 #[path = "admit/cursor.rs"]
 mod cursor;
+#[path = "admit/drops.rs"]
+mod drops;
 #[path = "admit/effects.rs"]
 mod effects;
 #[path = "admit/events.rs"]
@@ -24,6 +26,8 @@ mod panes;
 mod pans;
 #[path = "admit/share.rs"]
 mod share;
+#[path = "admit/windows.rs"]
+mod windows;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
@@ -521,6 +525,7 @@ fn seeded_pointer_events_need_the_standard_program() {
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
     for event in [
+        "pointerdowncapture",
         "pointerdown",
         "pointermove",
         "pointerup",
@@ -883,7 +888,7 @@ fn seeded_keydown_needs_the_standard_program() {
             "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n    preventDefault()\n  view:\n    column {event}=hear:\n      text last\n"
         ))
     };
-    for event in ["keydown", "keycapture"] {
+    for event in ["keydown", "keyup", "keycapture"] {
         let runner = admit(&page(event), &App::default()).unwrap();
         assert_eq!(runner, Runner::Standard, "{event}");
     }
@@ -897,6 +902,7 @@ fn seeded_keydown_needs_the_standard_program() {
         "text keydown=hear:\n        text \"Link\" href=\"/link\"",
         "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
         "text \"A\" keycapture=hear",
+        "text \"A\" keyup=hear",
     ] {
         let message = on(element);
         assert!(message.contains("never has the focus"), "{message}");
@@ -959,8 +965,6 @@ fn seeded_keydown_needs_the_standard_program() {
         on("label:\n        text \"A\" tabindex=0\n        input"),
         ""
     );
-    let message = refused(&page("keyup"));
-    assert!(message.contains("deliver `keyup` yet"), "{message}");
 }
 
 /// The runner sends these with the rules of LLP 1271.004 D3, and no others.
@@ -1295,6 +1299,21 @@ fn seeded_only_a_get_or_a_post_loads_a_page() {
         admit(&source(patch, write), &app).unwrap(),
         Runner::Standard
     );
+}
+
+#[test]
+fn a_read_and_a_write_can_take_their_server_from_an_argument() {
+    let (app, _) = hello();
+    for lines in ["", "  method \"POST\"\n  body json\n"] {
+        let calls = match lines {
+            "" => "  resource found = search(\"https://one.example\") else empty()\n  view:\n    text found",
+            _ => "  mutation found as shape string\n  action go:\n    send found = search(\"https://one.example\")\n  view:\n    button press=go:\n      text \"Go\"",
+        };
+        let found = plan(&format!(
+            "source search(server: string) -> string:\n  url \"{{server}}/search\"\n{lines}component App:\n{calls}\n"
+        ));
+        assert_eq!(admit(&found, &app).unwrap(), Runner::Standard, "{lines}");
+    }
 }
 
 #[test]

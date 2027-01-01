@@ -544,6 +544,13 @@ impl<
         repeat: bool,
         locks: u8,
     ) -> Result<bool, String> {
+        #[cfg(feature = "key-releases")]
+        let focus = self.note_press(focus, name, held, repeat, locks)?;
+        // The release before a repeat can close the window.
+        #[cfg(feature = "key-releases")]
+        if self.closed {
+            return Ok(true);
+        }
         self.prevented = false;
         let dialog = self.top_dialog();
         self.engine.dispatch_display_key(
@@ -557,7 +564,20 @@ impl<
         Ok(self.prevented || self.closed)
     }
 
-    fn top_dialog(&self) -> Option<u32> {
+    /// Assistive technology asks for what this key does. The key goes down and comes up.
+    #[cfg(feature = "places")]
+    pub(super) fn tap_key(&mut self, node: u32, name: &str) -> Result<(), String> {
+        #[cfg(feature = "key-releases")]
+        let generation = self.engine.node_generation(node);
+        self.dispatch_key(Some(node), name, Held::NONE, false, 0)?;
+        #[cfg(feature = "key-releases")]
+        if let Some(generation) = generation {
+            self.release_tap((node, generation), name)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn top_dialog(&self) -> Option<u32> {
         let top = self.companion.open_modals.last();
         top.and_then(|id| self.companion.dialog(id))
     }
@@ -707,13 +727,14 @@ impl<
         } else if let Some(field) = field(self).filter(|_| held.types()) {
             self.edit(field, name);
         } else if matches!(name, "Enter" | " ") && held.types() {
-            // Space presses a link on Windows, whose host has `text-links`, and not on Linux.
-            let skips = |node| {
-                name == " "
-                    && !cfg!(feature = "text-links")
-                    && self.kind(node) == Some(Kind::Box)
-                    && self.snapshot.role(node) == Some(Role::Link)
+            // Space presses a link on Windows, whose host has `text-links`, and not on Linux. As in a
+            // browser, it presses a `button` with the role of a link.
+            let link = |node| {
+                self.companion.node(node).is_some_and(|m| m.href.is_some())
+                    || matches!(self.kind(node), Some(Kind::Box | Kind::Text))
+                        && self.snapshot.role(node) == Some(Role::Link)
             };
+            let skips = |node| name == " " && !cfg!(feature = "text-links") && link(node);
             let focus = self.live_focus();
             if let Some(focus) = focus.filter(|&node| !repeat && !skips(node)) {
                 self.press(focus)?;

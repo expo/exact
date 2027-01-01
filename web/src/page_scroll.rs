@@ -219,14 +219,69 @@ fn embedded(plan: &Plan) -> bool {
     plan.facts.route_options.embedded
 }
 
+/// A fragment shares the host's window, as does an embed without a document scroller.
+pub(crate) fn places_window(plan: &Plan) -> bool {
+    !plan.facts.route_options.hosted || selected(plan)
+}
+
+/// The pane still in view immediately below the top visit. A split marks its last column
+/// even on a direct visit, before any history entry has recorded a sheet.
+pub(crate) fn presenter_selector(plan: &Plan) -> Option<String> {
+    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+    if plan.scroll_sites().automatic.is_empty() {
+        return None;
+    }
+    // A declared split projects these routes even when the embed has no sheet runtime.
+    let columns = plan.facts.split_navigation && !plan.route_splits.is_empty();
+    let split_modal = columns
+        && plan
+            .routes
+            .iter()
+            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
+    if !split_modal && !crate::output::has_overlay(plan) {
+        return None;
+    }
+    if !plan.facts.split_navigation {
+        let selector = choose(
+            selected(plan),
+            "[data-route-presenter]",
+            crate::output::MODAL_PRESENTER,
+        );
+        return Some(selector.into());
+    }
+    let mut selectors = Vec::new();
+    if columns {
+        selectors.push(r#"[data-route-base=""]:has(+[data-route-top=true])"#.to_owned());
+    }
+    if let Some(sheet) = crate::routes::split::sheet_selector(plan).filter(|_| !embedded(plan)) {
+        selectors.push(format!(
+            "[data-route-top=false]:has(+[data-route-top=true]{sheet})"
+        ));
+    }
+    (!selectors.is_empty()).then(|| selectors.join(","))
+}
+
 /// Whether a page can open at an offset of its own. The session places it.
 pub(crate) fn offset(plan: &Plan) -> bool {
-    let placed = |node: &NodesRow| {
-        let mut ids = [PropId::ScrollTop, PropId::ScrollLeft].into_iter();
-        ids.any(|id| first_prop(plan, node, id).is_some())
-            && crate::regions::included(plan, node.parent, node.arm)
-    };
-    selected(plan) && sites(plan).any(|(_, node)| placed(&node))
+    offsets(plan).next().is_some()
+}
+
+pub(crate) fn offsets<'a>(
+    plan: &'a Plan,
+) -> impl Iterator<Item = (usize, PropId, BindingsRow)> + 'a {
+    selected(plan)
+        .then(|| sites(plan))
+        .into_iter()
+        .flatten()
+        .flat_map(move |(site, node)| {
+            [PropId::ScrollTop, PropId::ScrollLeft]
+                .into_iter()
+                .filter_map(move |id| {
+                    let binding = first_prop(plan, &node, id)?;
+                    crate::regions::included(plan, node.parent, node.arm)
+                        .then_some((site, id, binding))
+                })
+        })
 }
 
 pub(crate) fn css(plan: &Plan) -> String {

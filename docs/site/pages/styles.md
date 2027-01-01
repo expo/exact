@@ -199,7 +199,17 @@ component App:
 
 On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
 
-Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. A native track can take a percentage or a pixel length. Only the web accepts their sum in a track, as in `calc(33.33% + 1px)`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. After simplification, a native track calculation must give one length in `px` or `rem`, a percentage, or `min()` of two such values. A sum such as `calc(1rem + 2px)` needs the web, even inside `min()`. So do `max()` and `clamp()` when their result still depends on the available space. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+
+This grid caps the first column at 12rem and gives the rest of the width to the second column.
+
+```contract
+component App:
+  view:
+    box display="grid" grid-template-columns="min(50%, 12rem) 1fr":
+      text "Item"
+      text "Description"
+```
 
 ### Choose a style from state
 
@@ -533,7 +543,14 @@ The web and iOS draw both shadows. Android draws one `text-shadow` on a standalo
 
 If the Android label uses a colour role such as `AccentColor`, an omitted shadow colour gives black in the light scheme and white in the dark scheme. Set the shadow colour explicitly to choose another colour.
 
-macOS draws one `text-shadow` on a standalone label with visible overflow. Remove `-exact-content-transition` to keep the shadow when the digits change. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS draws one `text-shadow` on a standalone `text` with visible overflow. `exact check macos` refuses the shadow in these cases:
+
+- **On a container, a button or an image.** For a container or a custom button (`appearance="none"`), put `text-shadow` on the `text` inside it, or `box-shadow` on the box. A native button refuses `text-shadow` on its `text` too.
+- **On a `text` inside another `text`, or a `text` with elements inside it.** Use a separate `text` for the words with the shadow.
+- **On a `text` with any `overflow` other than `visible`.** Keep the overflow visible.
+- **On a `text` whose digits roll with `-exact-content-transition`.** Remove one of the two.
+
+macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). There, what scrolls inside the element is not in its `drop-shadow()`. In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 
@@ -542,7 +559,7 @@ iOS draws one of these shadows for each element:
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
-For a caption over video, give the letters a contrasting outline. On the web and on standalone iOS and macOS labels, `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
+For a caption over video, give the letters a contrasting outline. On the web, on standalone iOS and macOS labels, and on Linux and Windows with the [uniform renderer](platforms/windows.md#before-you-ship), `-webkit-text-stroke` draws the outlines before filling the letters. This keeps the fill visible even where letters touch. Half of the stroke extends outside the letters, so leave room around them. A width of `0` removes it.
 
 ```contract
 component App:
@@ -550,7 +567,7 @@ component App:
     text "On the air" font-size=36 color="light-dark(#ffffff, #101010)" -webkit-text-stroke="6px light-dark(#101010, #ffffff)" text-shadow="0 1px 3px #00000066"
 ```
 
-Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS and macOS, use a single horizontal `text` with the platform renderer. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, Linux and Windows, omit the stroke. The web also accepts an explicit `paint-order`.
+Use a width in pixels and a colour or a `light-dark()` pair. The two colours above swap roles in dark mode. On iOS, macOS, Linux and Windows, use a single horizontal `text`. Keep it outside buttons and other text, without selection, markup, an ellipsis or rolling digits. For Android, and for other Linux and Windows apps, omit the stroke. The web also accepts an explicit `paint-order`.
 
 ### Blur a picture
 
@@ -590,6 +607,7 @@ component App:
 - Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
 - A picture in memory shows at once. On iOS and macOS it skips the stand-in request. A picture that arrives within 50 ms skips the fade. So does any picture when the viewer prefers reduced motion.
 - `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
+- On iOS, macOS and Android, the address of an `image` or its `placeholder` can redirect up to five times, each time to an `https:` address. A sixth redirect, or one to an `http:` address, stops that picture from loading. Linux and Windows follow no redirect for a picture. There, or if the server redirects more often, use the final address.
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
@@ -1100,7 +1118,23 @@ component Price:
 
 `text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
-An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
+
+An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+
+```contract
+component Reply:
+  view:
+    column padding=16:
+      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+        text "Please read "
+        text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
+        text " again."
+```
+
+iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+
+A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
@@ -1117,7 +1151,7 @@ The offset is the distance from the baseline of the letters to the top of the li
 
 Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
-On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
+On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 

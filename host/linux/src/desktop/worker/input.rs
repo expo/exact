@@ -488,11 +488,11 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
     })
 }
 
-/// Whether the element that shows as `kind` is a button, or a box with a press of its own.
+/// Whether the element that shows as `kind` is a button, or a box or a text with a press of its own.
 pub(super) fn takes_press(surface: &Surface<'_>, t: Target, kind: Option<Kind>) -> bool {
     match kind {
         Some(Kind::Button | Kind::Pressable) => true,
-        Some(Kind::Box) => {
+        Some(Kind::Box | Kind::Text) => {
             let meta = surface.view.companion.node(t.node);
             meta.is_some_and(|m| m.has_press)
         }
@@ -535,6 +535,9 @@ pub(super) fn intercept_press(
 pub(in crate::desktop) struct Around {
     #[cfg(feature = "commands")]
     pub pointer: Option<(Target, exact_core_engine::PointerHandlers)>,
+    /// One of them has a `pointerdowncapture` action.
+    #[cfg(feature = "commands")]
+    pub captures: bool,
     #[cfg(feature = "context-menus")]
     pub context: Option<Target>,
     /// From the innermost outward, each with whether its `hover` action takes a `PointerEvent`.
@@ -546,7 +549,7 @@ pub(in crate::desktop) struct Around {
 impl Around {
     pub(super) fn hears(&self) -> bool {
         #[cfg(feature = "commands")]
-        if self.pointer.is_some() {
+        if self.pointer.is_some() || self.captures {
             return true;
         }
         #[cfg(feature = "context-menus")]

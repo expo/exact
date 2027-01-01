@@ -300,7 +300,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
     launch::launch_identity(root, checked.file, &mut out);
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
-    launch::keep_gated_by_pending(root, &repeats, &mut out);
+    launch::keep_gated_by_pending(checked, &repeats, &mut out);
     stale_answer::check(checked, &repeats, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
@@ -351,7 +351,12 @@ pub(crate) fn with_text_styles(
             ));
         }
     }
-    crate::warning_rank::keep_first(&mut out);
+    let left = crate::warning_rank::keep_first(&mut out);
+    // One that stands for others is not counted at each of them yet. Kept, it makes the caller
+    // read the view again with these calls apart.
+    let shared = checked.expanded.shared_calls();
+    let stands = |w: &LowerError| shared.standing(w.span, &w.message).next().is_some();
+    out.extend(left.into_iter().filter(stands));
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &repeats, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);

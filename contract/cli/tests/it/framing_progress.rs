@@ -151,6 +151,31 @@ fn progress_names_each_phase_and_changes_no_other_output() {
 }
 
 #[test]
+fn a_budget_stops_a_repeated_fill_without_replacing_the_copy_limit() {
+    let app = Folder::app(&[("app.contract", &page(8))]);
+    let run = |n| {
+        let args = [
+            "check",
+            "app.contract",
+            "--progress",
+            "--json",
+            "--max-sites",
+            n,
+        ];
+        let output = contract(app.parent().unwrap(), &args).output().unwrap();
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["diagnostics"][0].clone()
+    };
+    let refused = run("1200");
+    assert_eq!(refused["id"], "compile-budget");
+    let budget = &refused["budget"];
+    assert!(budget["observed"].as_u64().unwrap() > 1200);
+    assert_eq!(budget["components"][0]["name"], "Wrap");
+    assert_eq!(run("1000000")["id"], "syntax-inline-copies");
+}
+
+#[test]
 fn progress_names_what_multiplies_in_a_page_that_is_refused() {
     let source = page(8);
     let refused = check(&source, Some("progress"));
@@ -566,7 +591,8 @@ component App:
     text \"App\"
 component Card(value: string):
   view:
-    text value
+    column:
+      text value
 ",
         ),
         (
@@ -590,9 +616,141 @@ component Card(value: string):
         std::fs::metadata(plan).unwrap().len()
     );
 
+    let refused = contract(app.parent().unwrap(), &args)
+        .args(["--json", "-o", "other.plan", "--max-sites", "1"])
+        .output()
+        .unwrap();
+    let errors: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(errors[0]["id"], "compile-budget");
+    assert_eq!(errors[0]["budget"]["observed"], 2);
+    assert!(!app.parent().unwrap().join("other.plan").exists());
+
     let twice = contract(app.parent().unwrap(), &args)
         .args(["-o", "card.plan", "--progress", "--progress"])
         .output()
         .unwrap();
     assert_eq!(twice.status.code(), Some(2), "{twice:?}");
+}
+
+/// The slot holds a second call, so counting the controls alone would miss a copied fill.
+#[test]
+fn settled_controls_expand_like_two_single_site_components() {
+    let build = |split_controls: bool| {
+        let mut source = String::from(
+            "component App:\n  state n = 0\n  action tap:\n    n = n + 1\n  view:\n    column:\n      text n.toString()\n",
+        );
+        for i in 0..200 {
+            let call = match (split_controls, i % 2) {
+                (true, 0) => "Open(act=tap)",
+                (true, _) => "Pick(act=tap)",
+                (false, 0) => "Control(kind=\"link\", act=tap)",
+                (false, _) => "Control(kind=\"button\", act=tap)",
+            };
+            source += &format!("      {call}:\n        Caption(label=\"item {i}\")\n");
+        }
+        source += r#"component Caption(label: string):
+  view:
+    row role="group" aria-label=label:
+      text label
+"#;
+        source += if split_controls {
+            r#"component Open(act: action()):
+  slot
+  view:
+    link href="/help":
+      children
+component Pick(act: action()):
+  slot
+  view:
+    button press=act:
+      children
+"#
+        } else {
+            r#"component Control(kind: enum<"link", "button">, act: action()):
+  slot
+  view:
+    if kind == "link":
+      link href="/help":
+        children
+    else:
+      button press=act:
+        children
+"#
+        };
+        let app = Folder::app(&[("app.contract", &source)]);
+        let output = contract(
+            app.parent().unwrap(),
+            &["build", "app.contract", "--target", "web"],
+        )
+        .args(["--json", "-o", "app.plan", "--progress"])
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let sites: Vec<_> = records
+            .iter()
+            .filter(|r| r["expanded"] == "App")
+            .map(|r| r["sites"].as_u64().unwrap())
+            .collect();
+        let nodes = |phase: &str| {
+            records
+                .iter()
+                .filter(|r| r["ended"] == phase)
+                .filter_map(|r| r["nodes"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        (sites, nodes("check"), nodes("lower"))
+    };
+    let split = build(true);
+    assert_eq!(split, (vec![602, 402], vec![602], vec![404]));
+    assert_eq!(build(false), split);
+}
+
+#[test]
+fn progress_counts_who_decides_a_branch_that_still_copies_its_fill() {
+    let source = r#"component App:
+  state open = false
+  view:
+    column:
+      Outer(show=open):
+        Frame(wide=true):
+          text "one"
+        Frame(wide=false):
+          text "two"
+      Frame(wide=open):
+        text "three"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        text "wide"
+        children
+    else:
+      column:
+        children
+component Outer(show: bool):
+  slot
+  view:
+    if show:
+      row:
+        children
+    else:
+      column:
+        children
+"#;
+    let output = check(source, Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let first = records.iter().find(|r| r["expanded"] == "App").unwrap();
+    assert!(!first["fills"].as_array().unwrap().is_empty());
+    let branch = &first["branches"][0];
+    assert_eq!(branch["name"], "Frame");
+    assert!(first["held"].as_u64().unwrap() < first["sites"].as_u64().unwrap());
+    assert_eq!(branch["line"], 15);
+    assert_eq!(branch["callers"], 5);
+    assert_eq!(branch["settled"], 4);
+    assert_eq!(branch["kept"], 5);
+    assert!(branch["hint"].as_str().unwrap().contains("two components"));
+    assert_eq!(output.stdout, check(source, None).stdout);
 }

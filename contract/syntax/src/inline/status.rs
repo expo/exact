@@ -36,12 +36,13 @@ pub(super) type Inputs = BTreeMap<String, Request>;
 
 pub(super) fn root(file: &File, source: &Component) -> subst::Resources {
     let mut resources = subst::Resources::default();
-    if file
-        .components
-        .iter()
-        .flat_map(|c| &c.injects)
-        .any(|p| p.name.starts_with(PREFIX))
-    {
+    if file.components.iter().any(|c| {
+        c.injects.iter().any(|p| p.name.starts_with(PREFIX))
+            || c.mutations
+                .iter()
+                .flat_map(|m| &m.refreshes)
+                .any(|(target, _)| c.props.iter().chain(&c.injects).any(|p| &p.name == target))
+    }) {
         resources.inputs = Some(Box::default());
         owned(&mut resources, source, true);
     }
@@ -93,15 +94,7 @@ pub(super) fn read(
     let (input, _) = input.split_once(':')?;
     let request = inputs.and_then(|inputs| inputs.get(input));
     if let Some(Request::Read(name, key)) = request {
-        let mut args = vec![Expr::Ident(name.clone(), p.span)];
-        if let Some(key) = key {
-            args.push(Expr::Call(
-                crate::ast::VISIT.into(),
-                vec![key.clone()].into(),
-                p.span,
-            ));
-        }
-        return Some(Expr::Call(call.into(), args.into(), p.span));
+        return Some(status_call(call, name, key.as_ref(), p.span));
     }
     let (value, at) = match request {
         Some(Request::Value(value, at)) => (value.as_str(), *at),
@@ -122,4 +115,16 @@ pub(super) fn read(
         at,
     );
     Some(absent(span))
+}
+
+pub(super) fn status_call(call: &str, name: &str, key: Option<&Expr>, span: Span) -> Expr {
+    let mut args = vec![Expr::Ident(name.into(), span)];
+    if let Some(key) = key {
+        args.push(Expr::Call(
+            crate::ast::VISIT.into(),
+            vec![key.clone()].into(),
+            span,
+        ));
+    }
+    Expr::Call(call.into(), args.into(), span)
 }

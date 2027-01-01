@@ -6,10 +6,10 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
-use contract_syntax::{progress, ModuleKind};
+use contract_syntax::{progress, ModuleKind, Span};
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(crate) mod costs;
@@ -572,13 +572,21 @@ fn compile_file_lowered_with_holes<'a>(
             ))
         };
         // The design server keeps what one compile checked for the next, so its calls are apart.
-        let shares = (!designs).then(|| once(shared));
-        let result = shares.filter(|result| !needs_calls_apart(result));
-        let result = result.unwrap_or_else(|| {
-            let mut apart = shared.clone();
-            apart.names.vnext_mut().expand_all_calls = true;
-            once(&apart)
-        });
+        let mut apart = std::borrow::Cow::Borrowed(shared);
+        if designs {
+            apart.to_mut().names.vnext_mut().expand_all_calls = true;
+        }
+        let result = loop {
+            let result = once(&apart);
+            let at = needs_calls_apart(&result).filter(|_| shared.excess().is_none());
+            let Some(at) = at else {
+                break result;
+            };
+            contract_syntax::inline::keep_calls_apart(apart.to_mut(), at);
+        };
+        if let Some(excess) = shared.excess() {
+            return Err(vec![crate::budget::refusal(excess)]);
+        }
         // No errors means that the build stopped where the design server asked.
         match *result {
             Err(all) if !all.is_empty() => Err(all),
@@ -615,19 +623,14 @@ pub(crate) fn or_keyed<T>(
     contract_syntax::inline::or_shared(file, compile)
 }
 
-/// The refusal of a compile whose findings need each call expanded for the checks. It leaves no
-/// warning, and is never shown.
+/// The refusal of a compile whose findings need calls expanded apart for the checks, with the
+/// spans at which these differ. It leaves no warning, and is never shown.
 const CALLS_APART: &str = "check-calls-apart";
 
-fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> bool {
-    (result.as_ref().err().into_iter().flatten()).any(|e| e.id == CALLS_APART)
-}
-
-/// Whether `error` could be needed at other calls than the one it is at.
-fn stands_in(shared: &contract_syntax::inline::Shared, error: &CompileError) -> bool {
-    let related = error.related.iter().map(|r| (r.span, &*r.note));
-    (related.chain([(error.span, &*error.message)]))
-        .any(|(span, text)| shared.stands_in(span, text))
+fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> Option<BTreeSet<Span>> {
+    let errors = result.as_ref().err()?;
+    let apart = errors.iter().find(|e| e.id == CALLS_APART)?;
+    Some(apart.related.iter().map(|r| r.span).collect())
 }
 
 /// One compile of `file`, which is `authored` with the calls shared that it says.
@@ -676,6 +679,7 @@ fn compile_file_as_shared<'a>(
     // or finalize an account while lowering the collection port.
     let cache_key = (cx.cache.is_some()
         && costs.is_none()
+        && file.budget().is_none()
         && !verification
         && holes_out.is_none()
         && !port
@@ -743,6 +747,9 @@ fn compile_file_as_shared<'a>(
                 }
                 res
             };
+            if file.excess().is_some() {
+                return Err(Vec::new());
+            }
             let fresh = fresh_result.map_err(|all| {
                 // Reused types where checking again refuses: stale.
                 if reused.is_some() {
@@ -771,7 +778,8 @@ fn compile_file_as_shared<'a>(
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
             // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
-            if selected::fits_beside(&checked.expanded) {
+            // Under a budget the two would add their memory, and one could outlast a refusal.
+            if file.budget().is_none() && selected::fits_beside(&checked.expanded) {
                 let _ = ready.send(selected.clone());
             }
         }
@@ -892,18 +900,29 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
-    if (result.as_ref().err().into_iter().flatten()).any(|e| stands_in(&shared, e))
-        || lower_warnings
-            .iter()
-            .any(|e| shared.stands_in(e.span, &e.message))
-    {
-        let message = "Each call is checked apart.".into();
-        return Err(vec![contract_lower::LowerError {
+    // Each of these could be needed at other calls than the one it is at.
+    let shared = captured.shared.take().unwrap_or(shared);
+    let errors = result.as_ref().err().into_iter().flatten();
+    let errors = errors.flat_map(|e| {
+        let related = e.related.iter().map(|r| (r.span, &*r.note));
+        related.chain([(e.span, &*e.message)])
+    });
+    let warnings = lower_warnings.iter().map(|e| (e.span, &*e.message));
+    let at = (errors.chain(warnings)).flat_map(|(span, text)| shared.standing(span, text));
+    let at = shared.alike(at.collect());
+    if !at.is_empty() {
+        let mut error = CompileError::from(contract_lower::LowerError {
             id: CALLS_APART,
-            message,
+            message: "These calls are checked apart.".into(),
             span: file.components[0].span,
-        }
-        .into()]);
+        });
+        let call = |span| RelatedLocation {
+            span,
+            file: None,
+            note: String::new(),
+        };
+        error.related = at.into_iter().map(call).collect();
+        return Err(vec![error]);
     }
     let calls = std::mem::take(&mut captured.unnamed_calls);
     let included = |mut error: CompileError| {

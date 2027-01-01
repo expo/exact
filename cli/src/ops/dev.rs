@@ -162,10 +162,7 @@ fn run_with(
             eprintln!("exact dev: serving {}", server.url());
         }
         if lan {
-            eprintln!(
-                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
-                server.port()
-            );
+            server.print_lan()?;
         }
         report_build(inputs, first);
         if open && !warm {
@@ -256,6 +253,7 @@ fn run_with(
                 .min(Duration::from_millis(200))
         };
         let (input, now) = tick(&wait, delay);
+        ios.report_live();
         let due = input.scan_due(last_poll, interval);
         if input == Input::Timeout && !due {
             continue;
@@ -919,6 +917,8 @@ impl IosRunner {
         } else {
             bundle_digest(&bundle)
         };
+        // The app can have been started again from the Home Screen during the build.
+        self.report_live();
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()
@@ -1057,7 +1057,13 @@ impl IosRunner {
             (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-            let url = restart_url.unwrap_or(default_url);
+            let url = restart_url
+                .or_else(|| {
+                    self.listener
+                        .as_ref()
+                        .and_then(|dir| ios::saved_url(dir.path()))
+                })
+                .unwrap_or(default_url);
             let pid =
                 interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
@@ -1278,14 +1284,23 @@ fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
 
 /// For an app that the target cannot run, give the findings of `exact check ios`. They name the
 /// line and the repair. The host knows only that it cannot run the app.
-fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+fn ios_refusals(request: &Request, mut error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    use exact_apple_tool::Failure::{
+        Admission, DevelopmentHost, Environment, ResidentSwift, Usage,
+    };
     let app = &request.cwd;
+    // A second compile could miss a transient memory excess in the first.
+    if let Admission(found) | DevelopmentHost(found) = &mut error {
+        found.iter_mut().for_each(contract::budget::from_host);
+        if found.iter().any(|d| d.budget.is_some()) {
+            return std::mem::take(found);
+        }
+    }
     if let exact_apple_tool::Failure::Internal(log) = &error {
         if let Some(d) = crate::module_error(app, log, &request.argv) {
             return vec![d];
         }
     }
-    use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
     if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
     }

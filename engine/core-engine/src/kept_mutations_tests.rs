@@ -785,18 +785,72 @@ impl Records for LoadBlocked {
     }
 }
 #[test]
-fn kept_send_before_loading_finishes_fails_storage() {
+fn a_send_waits_until_the_records_are_read() {
+    let clock = || Arc::new(AtomicI64::new(1_800_000_000_000));
+    let loading = |memory: &Memory| {
+        let (release, ready) = mpsc::channel();
+        let shared = ExactApp::new(contract::compile(APP).unwrap());
+        let memory = memory.clone();
+        shared.set_kept_store(Box::new(LoadBlocked { memory, ready }));
+        (Window::loading(shared, 1, clock()), release)
+    };
+    let pending = |w: &Window| {
+        let session = w.engine.session.as_ref().unwrap();
+        session.mutation_snapshot("bought").unwrap().0 == exact_plan::Value::Bool(true)
+    };
+
+    // A second press and the time until the read change nothing: there is one order.
     let memory = Memory::new(101);
-    let (release, ready) = mpsc::channel();
-    let shared = ExactApp::new(contract::compile(APP).unwrap());
-    shared.set_kept_store(Box::new(LoadBlocked { memory, ready }));
-    let mut window = Window::loading(shared, 1, Arc::new(AtomicI64::new(1_800_000_000_000)));
+    let (mut window, release) = loading(&memory);
     window.action("buy");
-    window.until(|e| result(e) == "storage");
+    window.action("buy");
+    window.advance(1000);
+    assert!(pending(&window) && result(&window.engine).is_empty());
+    assert!(window.engine.released_http().is_empty() && memory.records().is_empty());
+    release.send(()).unwrap();
+    let work = window.work();
+    assert!(durable_start(&memory, &work));
+    assert_eq!(memory.records().len(), 1);
+    assert!(pending(&window));
+
+    // `none` takes the send back.
+    let memory = Memory::new(103);
+    let (mut window, release) = loading(&memory);
+    window.action("buy");
+    window.action("forget");
+    assert!(!pending(&window));
     release.send(()).unwrap();
     window.until(|e| !e.kept_storage_waits());
+    assert!(window.engine.released_http().is_empty() && memory.records().is_empty());
+
+    // Records that cannot be read refuse it.
+    let (mut window, release) = loading(&Memory::new(107));
+    window.action("buy");
+    drop(release);
+    window.until(|e| result(e) == "storage");
+    assert!(!pending(&window) && window.engine.released_http().is_empty());
+}
+#[test]
+fn an_invalid_server_fails_only_the_kept_write() {
+    let source = APP.replace("https://shop.example", "{item}").replace(
+        "  action buy:",
+        "  state note = \"\"\n  action buy:\n    note = \"ordered\"",
+    );
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&source, &memory), 1, clock);
+    window.action("buy");
+    window.until(|engine| !result(engine).is_empty());
+    assert_eq!(result(&window.engine), "error");
+    let session = window.engine.session.as_ref().unwrap();
+    assert_eq!(
+        session.slot_by_name("note"),
+        Some(&exact_plan::Value::str("ordered"))
+    );
+    assert!(memory.records().is_empty());
     assert!(window.engine.released_http().is_empty());
 }
+
 #[test]
 fn kept_an_oversized_request_tells_storage_without_a_record() {
     let source = APP

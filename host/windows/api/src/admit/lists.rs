@@ -73,6 +73,7 @@ pub(super) const PROPS: &[PropId] = {
         KeyboardDismissMode,
         // The web gives this scroller the page. A window scrolls the box.
         ScrollDocument,
+        DropAccept,
     ]
 };
 
@@ -166,6 +167,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Press,
         Key,
         Keycapture,
+        Keyup,
         Focusin,
         Focusout,
         Resize,
@@ -177,6 +179,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Scrollsnapchange,
         Hover,
         Pointerdown,
+        Pointerdowncapture,
         Pointermove,
         Pointerup,
         Pointercancel,
@@ -197,11 +200,16 @@ pub(super) const EVENTS: &[EventKind] = {
         Navigatesuccess,
         Navigateerror,
         Truncationchange,
+        Drop,
+        Dragenter,
+        Dragover,
+        Dragleave,
     ]
 };
 
 pub(super) const POINTER: &[EventKind] = &[
     EventKind::Pointerdown,
+    EventKind::Pointerdowncapture,
     EventKind::Pointermove,
     EventKind::Pointerup,
     EventKind::Pointercancel,
@@ -236,6 +244,7 @@ pub(super) const COMMANDS: &[(&str, u64)] = &[
     ("showPopover", 2),
     ("togglePopover", 2),
     ("showPopover", 3),
+    ("showPopover", 4),
     ("togglePopover", 3),
     ("hidePopover", 1),
     ("hideWindow", 0),
@@ -248,6 +257,8 @@ pub(super) const COMMANDS: &[(&str, u64)] = &[
     ("saveFile", 4),
     ("showFile", 2),
     ("showPicker", 1),
+    ("openWindow", 1),
+    ("openWindow", 2),
     ("setScheme", 1),
     // The engine runs it, so no host sees the command.
     ("setMode", 2),
@@ -293,6 +304,7 @@ pub(super) const STANDARD: &[&str] = &[
     "dialog backdrops with blur",
     "fitted frames",
     "links to the browser",
+    "several windows of an app",
     "search tabs",
     "a client header to loopback",
     "a page that asks with POST",
@@ -319,5 +331,6 @@ pub(super) const STANDARD: &[&str] = &[
     "the size of a hint",
     "toggle on a dialog with popover",
     "a rectangle in the source of a popover",
+    "files, text and links from another application",
     "a switch in a grouped row",
 ];

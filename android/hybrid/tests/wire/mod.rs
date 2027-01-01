@@ -101,6 +101,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub hint_size: u32,
+    pub hint_choices: bool,
     pub hint_line: f32,
     pub letter_spacing: f32,
     pub language: String,
@@ -108,6 +109,10 @@ pub struct Node {
     pub line_inks: Option<[u32; 2]>,
     /// How far the underline is below the baseline, where the font does not decide it.
     pub underline_offset: Option<f32>,
+    /// Whether the underline lies over that of a text around it.
+    pub underlines_again: bool,
+    /// Whether it is out of the flow of an underlined box and shows its own underline alone.
+    pub underlines_apart: bool,
     /// How far a scroller draws past its edges, sideways and up and down.
     pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
@@ -231,8 +236,9 @@ pub struct Mirror {
 }
 
 pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
-    let limit = matches!(bytes[0], 9 | 11 | 13 | 14);
-    let tag = if limit { bytes[0] - 8 } else { bytes[0] };
+    let tag = bytes[0] & 15;
+    let limit = matches!(tag, 9 | 11 | 13 | 14);
+    let tag = if limit { tag - 8 } else { tag };
     let words = &bytes[if limit { 5 } else { 1 }..];
     let len = match tag {
         0 => 0,
@@ -462,7 +468,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0xf;
+                node.text_align = alignment & 3;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -484,6 +490,8 @@ impl Mirror {
                 let look = (alignment & 0x10 != 0).then(|| ([r.u32(), r.u32()], r.f32()));
                 node.line_inks = look.map(|(inks, _)| inks);
                 node.underline_offset = look.map(|(_, at)| at).filter(|at| !at.is_nan());
+                node.underlines_again = alignment & 8 != 0;
+                node.underlines_apart = alignment & 4 != 0;
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();
@@ -620,6 +628,10 @@ impl Mirror {
                 if has_hints == 0x27 {
                     node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
                     has_hints = r.u8();
+                }
+                node.hint_choices = has_hints & 0xf0 == 0x50;
+                if node.hint_choices {
+                    has_hints &= 15;
                 }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
