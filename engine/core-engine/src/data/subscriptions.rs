@@ -468,11 +468,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// A sibling login revokes the worker's reply authority. Only this window
     /// may issue the replacement failure. Settle its writes before continuing.
     #[cfg(any(exact_data_actor, not(exact_core_product)))]
-    pub fn retire_actor_send(&mut self, row: &mut usize, sources: &str) -> Result<bool, Verdict> {
+    pub fn retire_actor_send(
+        &mut self,
+        row: &mut usize,
+        actor: &dyn Fn(&str) -> bool,
+    ) -> Result<bool, Verdict> {
         let Some((record, source)) = self
             .session
             .as_ref()
-            .and_then(|s| s.old_actor_send(row, sources))
+            .and_then(|s| s.old_actor_send(row, actor))
         else {
             return Ok(false);
         };

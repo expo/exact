@@ -52,7 +52,7 @@ export function ordinary(step) { return step * 10 + (++count); }
             module.bytes.clone(),
             String::new(),
             wake,
-            actor::Sources("countCalls"),
+            actor::Sources::new("countCalls"),
         )
         .unwrap();
         (Session::prepared::<true>(engine).unwrap(), worker, rx)
