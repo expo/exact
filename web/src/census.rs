@@ -738,6 +738,12 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(member) = d.message.strip_prefix("Invalid enum member ")
+                                .filter(|_| b.kind == exact_plan::BindingKind::Style)
+                            {
+                                d.message = format!("`{name}` cannot use enum member {member}");
+                                d.fixes[0].title = format!("Map this member to a valid `{name}` value or change its spelling in the enum");
+                            }
                         }
                         if b.kind == exact_plan::BindingKind::Style
                             && d.message
