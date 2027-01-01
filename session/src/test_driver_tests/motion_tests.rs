@@ -214,15 +214,12 @@ fn an_action_without_a_motion_to_await_runs_at_once() {
   expect state last == "still"
 test "no such element":
   tap "nobody"
-  clock settle
   expect state last == "nobody"
 test "no transition":
   tap "skip"
-  clock settle
   expect state last == "skip"
 test "an animation without an end":
   tap "spin"
-  clock settle
   expect state last == "spin"
 "#,
     );
@@ -285,6 +282,22 @@ test "an exit":
   expect state last == "leave"
 "#;
     passes_on(&NATIVE, CARD, at_once);
+    let midway = r#"test "a transition":
+  tap "fade"
+  clock +50
+  prefer prefers-reduced-motion reduce
+  clock settle
+  expect state last == "fade"
+  clock +1000
+  expect state ends == 1
+test "an exit":
+  tap "leave"
+  clock +50
+  prefer prefers-reduced-motion reduce
+  clock settle
+  expect state last == "leave"
+"#;
+    passes_on(&NATIVE, CARD, midway);
     let in_time = r#"prefer prefers-reduced-motion reduce
 test "a transition":
   tap "fade"
@@ -366,6 +379,14 @@ test "visibility, both ways":
   expect state ends == 1
   clock +1
   expect state ends == 2
+test "a new place after the screen has turned":
+  prefer safe-area "20 0 0 0"
+  rotate landscapeLeft
+  tap "widen"
+  clock +179
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
 "#,
     );
 }
@@ -607,6 +628,144 @@ fn a_second_animation_of_one_name_has_its_own_end() {
   clock +199
   expect state ends == 0
   clock +1
+  expect state ends == 1
+"#,
+    );
+}
+
+/// Paint that the player times by the places of its values, on a shape and on a box.
+const PAINT: &str = r##"component App:
+  state tone = 0
+  state soft = false
+  state ends = 0
+  action done:
+    ends = ends + 1
+  action paint(to: number):
+    tone = to
+    motion("dot", then=done)
+  action still:
+    motion("dot", then=done)
+  action blur:
+    soft = !soft
+    motion("dot", then=done)
+  action blurBox:
+    soft = !soft
+    motion("box", then=done)
+  view:
+    column:
+      svg width=10 height=10:
+        circle id="dot" r=4 fill=(tone == 0 ? "#ff0000" : tone == 1 ? "#00ff00" : "#0000ff")
+          filter=(soft ? "blur(2px)" : "none") transition="fill 250ms linear, filter 100ms"
+      box id="box" width=40 height=40 filter=(soft ? "blur(2px)" : "none")
+        transition="filter 100ms, box-shadow 300ms"
+      button "Red" testId="red" press=paint(0)
+      button "Green" testId="green" press=paint(1)
+      button "Blue" testId="blue" press=paint(2)
+      button "Still" testId="still" press=still
+      button "Blur" testId="blur" press=blur
+      button "Blur box" testId="blur-box" press=blurBox
+"##;
+
+#[test]
+fn an_action_awaits_a_fill_and_a_filter_apart() {
+    passes_on(
+        &["", "web"],
+        PAINT,
+        r#"test "neither changes":
+  tap "still"
+  expect state ends == 1
+test "the fill":
+  tap "green"
+  clock +249
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "the filter":
+  tap "blur"
+  clock +99
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "the filter of a box":
+  tap "blur-box"
+  clock +99
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "a color seen before, halfway between two others":
+  tap "green"
+  clock +250
+  tap "blue"
+  clock +250
+  tap "red"
+  clock +125
+  tap "green"
+  clock settle
+  expect state ends == 2
+  clock +250
+  expect state ends == 3
+"#,
+    );
+}
+
+/// Exits that take no time, and one that state can make endless.
+const EXITS: &str = r#"component App:
+  state second = false
+  state beats = 0
+  state kind = "1"
+  state gone = false
+  state ends = 0
+  action swap:
+    let was = second
+    second = !was
+    beats = beats + 1
+    motion(was ? "b" : "a", then=swap)
+  action endless(how: string):
+    kind = how
+  action leave:
+    gone = true
+    motion("card", then=done)
+  action done:
+    ends = ends + 1
+  view:
+    column:
+      if second:
+        box id="b" width=10 height=10 -exact-exit-animation="out 0ms"
+      else:
+        box id="a" width=10 height=10 -exact-exit-animation="out 0ms"
+      if !gone:
+        box id="card" width=10 height=10 -exact-exit-animation=`out 1s ${kind}`
+      button "Swap" testId="swap" press=swap
+      button "Infinite" testId="infinite" press=endless("infinite")
+      button "Paused" testId="paused" press=endless("paused")
+      button "Leave" testId="leave" press=leave
+keyframes out:
+  to opacity=0
+"#;
+
+#[test]
+fn an_exit_without_a_length_or_an_end_leaves_the_clock_moving() {
+    passes(
+        EXITS,
+        r#"test "no length":
+  tap "swap"
+  clock settle
+  expect state beats == 17
+  clock +100
+  expect state beats == 113
+test "an end":
+  tap "leave"
+  clock +999
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "infinite":
+  tap "infinite"
+  tap "leave"
+  expect state ends == 1
+test "paused":
+  tap "paused"
+  tap "leave"
   expect state ends == 1
 "#,
     );

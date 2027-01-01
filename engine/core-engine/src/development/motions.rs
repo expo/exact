@@ -167,9 +167,23 @@ impl Motions {
     }
 }
 
-/// The player's slot for a style whose change it times without knowing the distance. An HTML
-/// box has no `fill`, so that slot times its `filter`, which the player has no slot for.
-fn paint_slot(style: StyleId) -> Option<Property> {
+/// Whether an `svg` draws this element, which has no layout of its own.
+fn in_drawing(node_type: u8) -> bool {
+    let kind = NodeType::from_wire(node_type);
+    kind.is_some_and(|k| k == NodeType::SvgGroup || k.is_svg_shape())
+}
+
+/// The slot that times an element's `filter`, which the player has none for: one that the
+/// element has no style for.
+fn filter_slot(node_type: u8) -> Property {
+    match in_drawing(node_type) {
+        true => Property::TintColor,
+        false => Property::R,
+    }
+}
+
+/// The player's slot for a style whose change it times without knowing the distance.
+fn paint_slot(style: StyleId, filter: Property) -> Option<Property> {
     Some(match style {
         StyleId::TextColor => Property::Color,
         StyleId::BackgroundColor => Property::BackgroundColor,
@@ -182,7 +196,8 @@ fn paint_slot(style: StyleId) -> Option<Property> {
         StyleId::FontWeight => Property::FontWeight,
         StyleId::FontStretch => Property::FontStretch,
         StyleId::FontVariationSettings => Property::FontVariationSettings,
-        StyleId::Fill | StyleId::Filter => Property::Fill,
+        StyleId::Fill => Property::Fill,
+        StyleId::Filter => filter,
         StyleId::Stroke => Property::Stroke,
         StyleId::StrokeDashoffset => Property::StrokeDashoffset,
         StyleId::R => Property::R,
@@ -196,11 +211,11 @@ fn paint_slot(style: StyleId) -> Option<Property> {
     })
 }
 
-fn transitions(text: &str) -> Transitions {
+fn transitions(text: &str, filter: Property) -> Transitions {
     let mut list = Transitions::parse(text).unwrap_or(Transitions::NONE);
     for transition in &mut list.0 {
         if transition.property == TransitionProperty::Filter {
-            transition.property = TransitionProperty::Property(Property::Fill);
+            transition.property = TransitionProperty::Property(filter);
         }
     }
     list
@@ -261,11 +276,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         true
     }
 
-    /// Play what this turn changed on the named elements, and wait for the motions that its
-    /// actions await.
-    pub(super) fn play_motions(&mut self) {
-        let dev = self.inspect.dev.as_mut().expect("an authored test");
-        let Some(mut motions) = dev.motions.take() else {
+    /// Play what this turn or viewport sample changed on the named elements, and wait for the
+    /// motions that the turn's actions await.
+    pub(crate) fn play_motions(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        let dev = self.inspect.dev.as_mut();
+        let Some(mut motions) = dev.and_then(|dev| dev.motions.take()) else {
             return;
         };
         for ticket in self.follow_motions(&mut motions) {
@@ -411,7 +429,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     match exit {
                         Some((ms, parent)) => {
                             let id = id.to_owned();
-                            (now + ms, Left::Exit { id, parent })
+                            ((now + ms).max(at_once), Left::Exit { id, parent })
                         }
                         None => (at_once, Left::Tracks(0, Vec::new())),
                     }
@@ -426,15 +444,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         stopped
     }
 
-    /// The element that shows this one: the `svg` around a shape, which has no layout of its own.
+    /// The element that shows this one: the `svg` around a shape.
     fn drawn_by(&self, slot: SlotId) -> SlotId {
         let core = self.session.as_ref().expect("open test").core();
         let reader = core.reader();
         let mut at = slot;
         while let Some((_, site)) = self.view.sites.site(core, at) {
-            let kind = NodeType::from_wire(site.node_type);
-            let drawn = kind.is_some_and(|k| k == NodeType::SvgGroup || k.is_svg_shape());
-            let row = reader.get(at).filter(|_| drawn);
+            let row = reader.get(at).filter(|_| in_drawing(site.node_type));
             match row.and_then(|row| row.layout?.parent) {
                 Some(parent) => at = parent,
                 None => break,
@@ -483,11 +499,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let play = |style| exact_core_plan::named_animations(plan, &text(style)?);
         let key = named.key;
-        named.exit = play(StyleId::ExitAnimation).filter(|exit| !exit.0.is_empty());
+        let filter = filter_slot(site.node_type);
+        // As on a host, an element leaves at once with an exit that is empty or never ends.
+        named.exit = play(StyleId::ExitAnimation)
+            .filter(|exit| !exit.0.is_empty() && exit.validate_ending().is_ok());
 
         let list = match text(StyleId::Transition) {
             _ if skip => Transitions::initial(),
-            Some(text) => transitions(&text),
+            Some(text) => transitions(&text, filter),
             None => Transitions::initial(),
         };
         let _ = player.set_transitions(key, list);
@@ -534,7 +553,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             observe(Property::Visibility, Target::scalar(f64::from(!hidden)));
         }
         for &style in styles.values() {
-            let Some(slot) = paint_slot(style) else {
+            let Some(slot) = paint_slot(style, filter) else {
                 continue;
             };
             let now = (style, value(style));
@@ -543,7 +562,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 named.seen.push(now);
                 named.seen.len() - 1
             });
-            observe(slot, Target::scalar(place as f64));
+            // No place lies halfway between two others, where a transition would seem to have
+            // arrived. These sines are linearly independent.
+            observe(slot, Target::scalar((place as f64).sin()));
         }
         // As in CSS, a change to or from `auto` plays no transition.
         match value(StyleId::Height).and_then(|height| height.as_number()) {
