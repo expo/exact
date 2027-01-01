@@ -49,6 +49,7 @@ mod midi;
 mod request;
 pub(crate) mod screens;
 pub(crate) mod secrets;
+pub(crate) mod tools;
 pub(crate) mod unarranged;
 
 use calls::*;
@@ -259,7 +260,7 @@ impl<'a> TestApp<'a> {
         mode: CompileMode,
         read: impl FnOnce(&mut Client, TestResult) -> Result<T, String>,
     ) -> CaseResult<T> {
-        if let Some(reason) = host_requirement_at(test) {
+        if let Some(reason) = host_requirement_at(test, mode.platform()) {
             return Err(reason);
         }
         let faults = Faults::watching(test);
@@ -356,6 +357,16 @@ pub fn check_calls(
         Step::Burst { steps, .. } => steps,
         step => std::slice::from_ref(step),
     }) {
+        if let Step::CallTool {
+            name,
+            arguments,
+            span,
+            ..
+        } = step
+        {
+            tools::arguments(plan()?, name, arguments).map_err(|why| format!("{span}: {why}"))?;
+            continue;
+        }
         if let Step::Emit {
             target,
             event,
@@ -505,11 +516,19 @@ pub fn messages(found: Vec<(Span, String)>) -> Vec<String> {
 
 /// A hostless replay cannot substitute a press for a hit test or a transfer.
 pub fn host_requirement(test: &TestDecl) -> Option<String> {
-    host_requirement_at(test).map(|(_, reason)| reason)
+    host_requirement_at(test, None).map(|(_, reason)| reason)
 }
 
-pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
-    if !test.hosts.is_empty() {
+pub(crate) fn host_requirement_at(
+    test: &TestDecl,
+    platform: Option<&str>,
+) -> Option<(Span, String)> {
+    if !test.hosts.is_empty()
+        && !test
+            .hosts
+            .iter()
+            .any(|host| Some(host.as_str()) == platform)
+    {
         let hosts = test.hosts.join(", ");
         return test
             .steps
@@ -846,6 +865,15 @@ fn drive(
             Event::Pick { node, wire }
         }
         Step::At { location, .. } => return open(client, location, false),
+        Step::CallTool {
+            name,
+            arguments,
+            failed,
+            returns,
+            ..
+        } => {
+            return tools::run(client, name, arguments, *failed, returns.as_deref());
+        }
         Step::KeyboardHeight { points, .. } => Event::KeyboardHeight {
             points: points.map(|n| n as f32),
         },
@@ -927,7 +955,13 @@ fn drive(
             append,
             ..
         } => {
-            let node = require(target, "field")?;
+            let node = require(target, "field").map_err(|why| {
+                if target == "app" {
+                    format!(r#"{why}. `type` takes a field's testId. To set the launch address, put `at "/rooms"` at the start of the test."#)
+                } else {
+                    why
+                }
+            })?;
             let text = if *append {
                 let current = read_text(client, node, target)?;
                 format!("{current}{text}")

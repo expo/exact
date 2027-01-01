@@ -291,3 +291,27 @@ fn path_invalid_even_when_absent_fails_before_time_moves() {
         assert!(errors[0].contains(reason), "{path}: {errors:?}");
     }
 }
+
+#[test]
+fn a_list_wait_compares_every_element_and_inequality_needs_a_value() {
+    let out = run_fixture(
+        "component App:\n  state rooms = [\"Tea\", \"Bread\"]\n  state title = \"Tea\"\n  view:\n    text title\n",
+        r#"test "same list"
+  expect state rooms != ["Tea", "Bread"]
+test "same path"
+  expect state rooms.0 != state title
+test "absent"
+  expect state rooms.2 != "Tea"
+test "wait"
+  clock until state rooms == ["Tea", "Toast"] within 1
+test "different"
+  expect state rooms.1 != state title
+  expect state rooms != ["Tea", "Toast"]
+"#,
+    );
+    assert_eq!(out.text, "5 tests, 4 failed", "{:?}", out.findings);
+    let rows = failures(&out);
+    for (i, why) in ["!=", "!=", "outside list", "index 1"].iter().enumerate() {
+        assert!(rows[i].1[0].contains(why), "{rows:?}");
+    }
+}

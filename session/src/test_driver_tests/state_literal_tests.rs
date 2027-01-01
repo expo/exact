@@ -151,3 +151,39 @@ test "compare":
     let out = exact_test(&dir.0, "app.contract");
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
+
+#[test]
+fn a_tool_reads_its_result_and_failure_after_the_mutation_reply() {
+    let out = run_fixture(
+        r#"type Room = {name:string}
+api store:
+  url "https://api.example.com"
+  source join(name: string) -> Room:
+    post "/rooms"
+    body json
+component App:
+  state draft = ""
+  mutation joined as shape Room
+  tool joinRoom writes "Join a room" = join
+    returns joined?.name ?? ""
+    fails when failed(joined)
+  action join(name: string):
+    send joined = store.join(name)
+  action edit(value: string):
+    draft = value
+  view:
+    input value=draft input=edit aria-label="Name" testId="app"
+"#,
+        r#"test "receive a room":
+  answer fetch "https://api.example.com/rooms" method POST with 200 {"name":"Tea"}
+  type "app" "General"
+  expect state draft == "General"
+  call tool "joinRoom" with {"name":"Tea"} returns "Tea"
+  expect sent store__join times == 1
+test "refused":
+  answer fetch "https://api.example.com/rooms" method POST with 400 {}
+  call tool "joinRoom" with {"name":"Tea"} expect failure
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}

@@ -1004,6 +1004,7 @@ answer capture "ink" "app:/tmp/a.png" with 64x32
 fail capture "ink" "app:/tmp/a.png" with "UnknownError"
 emit "id" done with 1
 release emit first
+call tool "join" with {}
 request POST "/a" {}
 fresh
 seed 1
@@ -1137,6 +1138,10 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
     let suite = cases.concat();
     let app = br#"use Reading, handwriting-pad from "local/handwriting"
 component App:
+  tool joinRoom writes "Join" = join
+    returns draft
+  action join(name: string):
+    draft = name
   state draft = "" persist
   resource meals = loadMeals() as shape string else empty()
   action ink(count: number):

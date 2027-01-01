@@ -360,6 +360,10 @@ fn state_comparison(comparison: StateComparison, value: &Expr) -> Result<TestCom
     Ok(match (comparison, value) {
         (StateComparison::Equal, Expr::Ident(other, _)) => TestComparison::SameAs(other.clone()),
         (StateComparison::Equal, _) => TestComparison::Equal(literal(value)?),
+        (StateComparison::NotEqual, Expr::Ident(other, _)) => {
+            TestComparison::DifferentFrom(other.clone())
+        }
+        (StateComparison::NotEqual, _) => TestComparison::NotEqual(literal(value)?),
         (StateComparison::In, Expr::List(items, _)) => {
             TestComparison::In(items.iter().map(literal).collect::<Result<_, _>>()?)
         }
@@ -400,23 +404,20 @@ pub(super) fn stream_argument(
     }
 }
 
-pub(super) fn compare(
+pub(super) fn wait_list(
     engine: &impl Committed,
     path: &str,
-    comparison: &TestComparison,
+    expected: &TestValue,
 ) -> Result<(), String> {
-    let sent = matches!(comparison, TestComparison::Sent(_));
-    let observed = match resolve(engine, path, sent)? {
-        Observed::Found(v) => v,
-        Observed::Missing(why) => return Err(why),
-    };
-    let value = unwrapped(&observed);
-    let equal = |expected| equals(&observed, expected);
-    if let (
-        Value::List(items),
-        TestComparison::Equal(TestValue::List(want)) | TestComparison::Sent(TestValue::List(want)),
-    ) = (value, comparison)
-    {
+    match resolve(engine, path, false)? {
+        Observed::Found(value) => check_equal(&value, expected),
+        Observed::Missing(why) => Err(why),
+    }
+}
+
+fn check_equal(actual: &Value, expected: &TestValue) -> Result<(), String> {
+    let value = unwrapped(actual);
+    if let (Value::List(items), TestValue::List(want)) = (value, expected) {
         if items.len() != want.len() {
             let length = want.len();
             return Err(format!(
@@ -429,10 +430,30 @@ pub(super) fn compare(
             let got = describe_actual(&items[i])?;
             return Err(format!("index {i}: expected {expected}, got {got}"));
         }
-        return Ok(());
+    } else if !equals(actual, expected) {
+        return Err(format!(
+            "expected == {}, got {}",
+            describe(expected),
+            describe_actual(actual)?
+        ));
     }
+    Ok(())
+}
+
+pub(super) fn compare(
+    engine: &impl Committed,
+    path: &str,
+    comparison: &TestComparison,
+) -> Result<(), String> {
+    let sent = matches!(comparison, TestComparison::Sent(_));
+    let observed = match resolve(engine, path, sent)? {
+        Observed::Found(v) => v,
+        Observed::Missing(why) => return Err(why),
+    };
+    let value = unwrapped(&observed);
+    let equal = |expected| equals(&observed, expected);
     let expected = match comparison {
-        TestComparison::SameAs(other) => {
+        TestComparison::SameAs(other) | TestComparison::DifferentFrom(other) => {
             let scalar = |v: TestValue| match v {
                 TestValue::Unavailable(why) => Err(why),
                 TestValue::EmptyList | TestValue::NonemptyList => {
@@ -444,18 +465,26 @@ pub(super) fn compare(
             let right = read(engine, other)
                 .and_then(scalar)
                 .map_err(|why| format!("{other}: {why}"))?;
-            if left == right {
+            let same = matches!(comparison, TestComparison::SameAs(_));
+            if (left == right) == same {
                 return Ok(());
             }
+            let op = if same { "==" } else { "!=" };
             return Err(format!(
-                "expected {path} ({}) == state {other} ({})",
+                "expected {path} ({}) {op} state {other} ({})",
                 describe(&left),
                 describe(&right)
             ));
         }
-        TestComparison::Equal(v) | TestComparison::Sent(v) if equal(v) => return Ok(()),
+        TestComparison::Equal(v) | TestComparison::Sent(v) => return check_equal(&observed, v),
+        TestComparison::NotEqual(v) => {
+            leaf(value)?;
+            if !equal(v) {
+                return Ok(());
+            }
+            format!("!= {}", describe(v))
+        }
         TestComparison::In(items) if items.iter().any(equal) => return Ok(()),
-        TestComparison::Equal(v) | TestComparison::Sent(v) => format!("== {}", describe(v)),
         TestComparison::In(items) => format!(
             "one of {}",
             items.iter().map(describe).collect::<Vec<_>>().join(", ")

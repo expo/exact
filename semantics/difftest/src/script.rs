@@ -454,14 +454,17 @@ pub(crate) fn state_holds(
         plain = inner;
     }
     match comparison {
-        C::Equal | C::In => values.iter().any(|value| {
-            let actual = if some_value(value).is_some() {
-                got
-            } else {
-                plain
-            };
-            crate::state_path::matches_literal(actual, value)
-        }),
+        C::Equal | C::In | C::NotEqual => {
+            let matches = values.iter().any(|value| {
+                let actual = if some_value(value).is_some() {
+                    got
+                } else {
+                    plain
+                };
+                crate::state_path::matches_literal(actual, value)
+            });
+            matches != (comparison == C::NotEqual)
+        }
         C::AtLeast | C::AtMost => number(plain)
             .zip(values.first().and_then(|value| number(value)))
             .is_some_and(|(got, bound)| {
@@ -643,10 +646,11 @@ mod tests {
     }
 
     #[test]
-    fn until_reads_scalar_literals_in_the_observations_format() {
+    fn until_reads_literals_in_the_observations_format() {
         for (initial, literal) in [
             ("0", "0"),
             ("-1.5", "-1.5"),
+            ("[1, -2]", "[1, -2]"),
             ("true", "true"),
             ("false", "false"),
             ("none", "null"),
