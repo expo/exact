@@ -1997,6 +1997,8 @@ For a fixed distance, replace the percentage padding with `scroll-padding-left=2
 
 Press **Restore** to return to a saved position. An `offset` counts from the start of the item's space in the list, before its ordinary margin. Scroll padding and scroll margin don't change this position. With `offset=0`, card 40 starts 6 points from the left edge. With `offset=7`, the list clips 1 point off the left side of the card.
 
+On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
+
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 
 On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view. On macOS, use `overflow-y="hidden"` to keep scrolling horizontal. A scrollbar that takes up space below the cards reduces their available height and leaves their width unchanged.

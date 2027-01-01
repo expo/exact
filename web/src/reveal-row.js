@@ -6,34 +6,38 @@ function seek([id,item,block,inline,behavior,,offset],key){
       return raw&&raw.slice(0,raw.lastIndexOf(':'))===expected;
     };
     const state=/*windows{*/windowLists.get(node)/*}else{*/null/*}windows*/;
+    /*offset{*/if(offset)behavior='instant';/*}else{*//*}offset*/
+    const asked={block:block??'start',inline:inline??'nearest',behavior:behavior??'auto'};
     if(!state){
-      const row=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
-      if(!row)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;/*offset{*/
+      let target=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
+      if(!target)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;/*offset{*/
       let saved;
       if(offset!=null){
-        if(offset)behavior='instant';
-        // With every row mounted there is no index. Measure from the outer margin.
-        const style=getComputedStyle(node),own=getComputedStyle(row);
+        const style=getComputedStyle(node);
         const across=style.display==='flex'&&style.flexDirection==='row',rtl=across&&style.direction==='rtl';
-        const port=node.getBoundingClientRect(),box=row.getBoundingClientRect();
-        const from=across?box.left-port.left-node.clientLeft:box.top-port.top-node.clientTop;
-        const margin=parseFloat(across?rtl?own.marginRight:own.marginLeft:own.marginTop)||0;
-        const by=rtl?from+box.width-node.clientWidth+margin-offset:from-margin+offset;
-        saved=across?{left:node.scrollLeft+by}:{top:node.scrollTop+by};
+        const max=across?node.scrollWidth-node.clientWidth:node.scrollHeight-node.clientHeight;
+        if(max>0){
+          // With every row mounted there is no index. Measure from the outer margin.
+          const own=getComputedStyle(target),port=node.getBoundingClientRect(),box=target.getBoundingClientRect();
+          const from=across?node.scrollLeft+box.left-port.left-node.clientLeft:node.scrollTop+box.top-port.top-node.clientTop;
+          const margin=parseFloat(across?rtl?own.marginRight:own.marginLeft:own.marginTop)||0;
+          const to=Math.max(0,Math.min(max,(rtl?node.clientWidth-from-box.width:from)-margin+offset));
+          saved=across?{left:rtl?-to:to}:{top:to};
+          // Reveal the list to its ancestors without first scrolling it to the row's alignment.
+          target=node;
+        }
       }
       /*}else{*//*}offset*//*results{*/
-      beginReveal(()=>revealAims(row,block??'start',inline??'nearest'/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
-      row.scrollIntoView({block:block??'start',inline:inline??'nearest',behavior:behavior??'auto'});
-      /*offset{*/if(saved)node.scrollTo({...saved,behavior:behavior??'auto'});/*}else{*//*}offset*/
+      beginReveal(()=>revealAims(target,asked.block,asked.inline/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
+      target.scrollIntoView(asked);
+      /*offset{*/if(saved)node.scrollTo({...saved,behavior:asked.behavior});/*}else{*//*}offset*/
       return;
     }
     const i=state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     // Build the item before the jump, even when its wrapper has a known size.
     const goal=state.goal=state.next[i].key;
-    /*offset{*/if(offset)behavior='instant';/*}else{*//*}offset*/
     /*across{*/
-    const asked={block:block??'start',inline:inline??'nearest',behavior:behavior??'auto'};
     if(state.across){block=asked.inline;behavior=asked.behavior;}
     /*}else{*//*}across*/
     /*offset{*/if(offset!=null)block='start';/*}else{*//*}offset*/
@@ -58,9 +62,9 @@ function seek([id,item,block,inline,behavior,,offset],key){
       }/*}else{*//*}results*/
       return [start-px(outer.scrollPaddingTop),end+px(outer.scrollPaddingBottom)-port.clientHeight];
     };
-/*across{*/    const built=()=>state.across&&state.slots.get(state.keys.get(goal))?.firstElementChild;
+/*across{*/    const target=()=>state.across&&(/*offset{*/offset!=null?node:/*}else{*//*}offset*/state.slots.get(state.keys.get(goal))?.firstElementChild);
     const sides=at=>{
-      const shown=built();
+      const shown=target();
       if(!shown)return state.across?[offsetAt(at),offsetAt(at+1)-port.clientHeight]:edges(at);
       const box=shown.getBoundingClientRect(),own=getComputedStyle(shown),outer=getComputedStyle(port);
       const x=port.scrollLeft-(state.inset??0)-port.getBoundingClientRect().left-port.clientLeft;
@@ -84,14 +88,14 @@ function seek([id,item,block,inline,behavior,,offset],key){
       if(at<0||!revealShown(node))return null;
       /*across{*/
       if(state.across/*offset{*/&&offset==null/*}else{*//*}offset*/){
-        const shown=built(),aims=shown?revealAims(shown,asked.block,asked.inline):[[port,offsetAt(at),0]];
+        const shown=target(),aims=shown?revealAims(shown,asked.block,asked.inline):[[port,offsetAt(at),0]];
         if(aims)aims.glides=!!state.glide;
         return aims;
       }/*}else{*//*}across*/
       const y=here(),top=destination(at,y);
       const to=Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-y));
-      const aims=/*across{*//*offset{*/state.across?[[port,(state.turn??1)*to,0]]:/*}else{*//*}offset*//*}else{*//*}across*/[[port,port.scrollLeft,to]];
-      aims.glides=!!state.glide;
+      const aims=/*across{*//*offset{*/state.across?revealAims(node,asked.block,asked.inline,{left:(state.turn??1)*to}):/*}else{*//*}offset*//*}else{*//*}across*/[[port,port.scrollLeft,to]];
+      if(aims)aims.glides=!!state.glide;
       return aims;
     });/*}else{*//*}results*/
     /*glides{*/
@@ -120,7 +124,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
           const y=port.scrollTop,left=Math.abs(y-to);
           /*across{*/
           // The scrollers around a strip can move first.
-          const top=state.across&&built()?.getBoundingClientRect().top;
+          const top=state.across&&target()?.getBoundingClientRect().top;
           still=y===last&&(!state.across||top===lastTop)?still+1:0;
           lastTop=top;
           /*}else{*/still=y===last?still+1:0;/*}across*/
@@ -148,7 +152,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
           else if((seen||Math.min(left,ahead)<port.clientHeight)&&Math.abs(aim()-to)>=1)go();
           state.queue();
         };
-        go(/*across{*/undefined,built()/*}else{*//*}across*/);
+        go(/*across{*/undefined,target()/*}else{*//*}across*/);
         /*holds-end{*/if(state.hold)windowReveal(state,to);/*}else{*//*}holds-end*/
         state.queue();
         return;
@@ -172,10 +176,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
         rows=[...state.slots.values()].filter(slot=>!state.measured(slot.firstElementChild?.dataset.k));
       }
     }/*across{*/
-    if(state.across){
-      built()?.scrollIntoView(asked);
-      /*offset{*/if(offset!=null)place();/*}else{*//*}offset*/
-    }/*}else{*//*}across*/
+    if(state.across)target()?.scrollIntoView(asked);/*}else{*//*}across*/
     state.goal=undefined;
     windowBand(node,state);
   });

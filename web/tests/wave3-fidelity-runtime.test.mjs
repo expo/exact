@@ -89,7 +89,8 @@ test('a reveal reuses one style for CSS math and clears an earlier result', () =
 function instantiateReveal(scrollBehavior = 'auto', margin = 0, clearance = 0) {
   let pending;
   const node = {
-    scrollTop: 0, clientTop: 0, dataset: { exactList: 'true' },
+    scrollTop: 0, clientTop: 0, clientHeight: 200, scrollHeight: 5000, dataset: { exactList: 'true' },
+    scrollIntoView() {},
     getBoundingClientRect: () => ({top: 0}),
   };
   function scroll(top, behavior = 'auto') {

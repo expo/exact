@@ -69,6 +69,7 @@ function revealShown(node){
 function revealAims(target,block,inline/*offset{*/,saved/*}else{*//*}offset*/){
   if(!revealShown(target))return null;
   const aims=[],box=target.getBoundingClientRect(),own=getComputedStyle(target);
+  /*offset{*/if(saved)aims.push([target,saved.left??target.scrollLeft,saved.top??target.scrollTop]);/*}else{*//*}offset*/
   // A script can set a percentage on an ancestor after the page loads.
   const px=(value,size)=>/*percent{*/value.includes('%')?revealPercent(value,size):parseFloat(value)||0/*}else{*/(parseFloat(value)||0)*(value.endsWith('%')?size/100:1)/*}percent*/;
   const aligned=(now,size,low,high,align)=>{
@@ -87,10 +88,9 @@ function revealAims(target,block,inline/*offset{*/,saved/*}else{*//*}offset*/){
     const edge=page?{left:0,top:0}:port.getBoundingClientRect(),rtl=style.direction==='rtl';
     const {clientWidth:width,clientHeight:height,scrollLeft:x,scrollTop:y}=port;
     const left=x-edge.left-port.clientLeft*!page,top=y-edge.top-port.clientTop*!page;
-    /*offset{*/const restore=port===target.parentElement&&saved;/*}else{*//*}offset*/
-    const across=/*offset{*/restore?.left??/*}else{*//*}offset*/aligned(x,width,left+box.left-px(own.scrollMarginLeft)-px(style.scrollPaddingLeft,width),
+    const across=aligned(x,width,left+box.left-px(own.scrollMarginLeft)-px(style.scrollPaddingLeft,width),
       left+box.right+px(own.scrollMarginRight)+px(style.scrollPaddingRight,width),rtl&&{start:'end',end:'start'}[inline]||inline);
-    const down=/*offset{*/restore?.top??/*}else{*//*}offset*/aligned(y,height,top+box.top-px(own.scrollMarginTop)-px(style.scrollPaddingTop,height),
+    const down=aligned(y,height,top+box.top-px(own.scrollMarginTop)-px(style.scrollPaddingTop,height),
       top+box.bottom+px(own.scrollMarginBottom)+px(style.scrollPaddingBottom,height),block);
     const spare=port.scrollWidth-width;
     aims.push([port,Math.max(rtl?-spare:0,Math.min(rtl?0:spare,across)),Math.max(0,Math.min(port.scrollHeight-height,down))]);

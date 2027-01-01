@@ -411,3 +411,24 @@ published('a start reveal and a saved position on a strip that widens', 'saved-s
       }
     }
   });
+
+for (const [dir, edge, sign] of [['ltr', 'left', 1], ['rtl', 'right', -1]]) {
+  published(`a saved position counts from the outer margin with all cards mounted (${dir})`, `saved-all-${dir}`,
+    `component App:
+  action restore(by: number):
+    scrollIntoView("shelf", 40, inline="start", offset=by)
+  view:
+    column width=390:
+      list id="shelf" testId="shelf" direction="${dir}" virtualized=true display="flex" height=100 gap=14 scroll-padding-${edge}=20 estimated-item-width=106:
+        for i in range(80) key=i:
+          view width=100 margin-${edge}=6 scroll-margin-${edge}=5 flex-shrink=0 flex-grow=0 testId=\`card-\${i}\`
+      button "Zero" press=restore(0)
+      button "Within" press=restore(7)
+`, '/', async page => {
+      expect(await page.getByTestId(/^card-/).count()).toBe(80);
+      for (const [name, offset] of [['Zero', 0], ['Within', 7]]) {
+        await press(page, name);
+        expect(await page.getByTestId('shelf').evaluate(list => list.scrollLeft)).toBe(sign * (4800 + offset));
+      }
+    });
+}
