@@ -1,0 +1,464 @@
+//! `motion("id", then=action)` on the clock of a hostless test (LLP 1172.012 E13).
+use super::*;
+use crate::api::TestValue;
+
+const TARGETS: [&str; 6] = ["web", "ios", "macos", "android", "linux", "windows"];
+const NATIVE: [&str; 5] = ["ios", "macos", "android", "linux", "windows"];
+
+/// Run the tests on each target, or without one for "".
+fn passes_on(targets: &[&str], app: &str, tests: &str) {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    for target in targets {
+        let mut request = request(&dir.0, "app.test.contract");
+        if !target.is_empty() {
+            let names = exact_op::Arg::Strings(vec![target.to_string()]);
+            request.args = [("target", Some(names))].into();
+        }
+        let out = crate::cli::authored_test(&request);
+        // An unknown case has not failed, but it has a finding.
+        let passed = out.findings.is_empty() && out.text.contains(", 0 failed");
+        assert!(passed, "{target:?}: {}\n{:?}", out.text, out.findings);
+    }
+}
+
+fn passes(app: &str, tests: &str) {
+    passes_on(&[""], app, tests);
+    passes_on(&TARGETS, app, tests);
+}
+
+/// A panel that mounts with a fade, and whose button is inert until the fade ends.
+const PANEL: &str = r#"component App:
+  state open = false
+  state entering = false
+  state order = ""
+  action show:
+    open = true
+    entering = true
+    order = `${order}show `
+    motion("panel", then=ready)
+  action ready:
+    entering = false
+    order = `${order}ready `
+  action close:
+    open = false
+  action beat:
+    order = `${order}beat `
+  task beats when open:
+    after(220, beat)
+  view:
+    column:
+      if open:
+        column id="panel" animation="fade 220ms ease-in-out" inert=entering:
+          button "Continue" testId="continue" press=close
+      else:
+        button "Show" testId="show" press=show
+keyframes fade:
+  from opacity=0
+  to opacity=1
+"#;
+
+#[test]
+fn a_mounted_element_is_ready_when_its_animation_has_ended() {
+    passes(
+        PANEL,
+        r#"test "in one step":
+  tap "show"
+  clock +221
+  tap "continue"
+  expect tree has "show"
+test "at the end and not before":
+  tap "show"
+  clock +219
+  expect state entering == true
+  clock +1
+  expect state entering == false
+  expect state order == "show beat ready "
+test "again":
+  tap "show"
+  clock +100
+  clock +5000
+  tap "continue"
+  tap "show"
+  clock +219
+  expect state entering == true
+  clock +1
+  expect state entering == false
+"#,
+    );
+}
+
+/// `go` starts what `count` selects on the card, and `ends` counts the answers.
+const CARD: &str = r##"component App:
+  state moved = false
+  state faded = false
+  state tall = false
+  state spun = false
+  state tint = false
+  state gone = false
+  state ends = 0
+  state last = ""
+  action done(name: string):
+    ends = ends + 1
+    last = name
+  action both:
+    moved = true
+    faded = true
+    motion("card", then=done("both"))
+  action fade:
+    faded = !faded
+    motion("card", then=done("fade"))
+  action paint:
+    tint = !tint
+    motion("card", then=done("paint"))
+  action grow:
+    tall = true
+    motion("card", then=done("grow"))
+  action spin:
+    spun = true
+    motion("card", then=done("spin"))
+  action still:
+    motion("card", then=done("still"))
+  action nobody:
+    faded = !faded
+    motion("nobody", then=done("nobody"))
+  action skip:
+    faded = !faded
+    motion(transition="none")
+    motion("card", then=done("skip"))
+  action leave:
+    gone = true
+    motion("card", then=done("leave"))
+  action remove:
+    gone = true
+  action back:
+    gone = false
+  view:
+    column:
+      if !gone:
+        box id="card" width=100 height=(tall ? 80 : 40)
+          background-color=(tint ? "#ff0000" : "#0000ff")
+          translate=(moved ? "40px 0px" : "0px 0px") opacity=(faded ? 0.5 : 1)
+          animation=(spun ? "pulse 1s infinite" : "none")
+          transition="opacity 200ms linear, translate 300ms ease 50ms, background-color 120ms, height 90ms"
+          -exact-exit-animation="out 150ms"
+      button "Both" testId="both" press=both
+      button "Fade" testId="fade" press=fade
+      button "Paint" testId="paint" press=paint
+      button "Grow" testId="grow" press=grow
+      button "Spin" testId="spin" press=spin
+      button "Still" testId="still" press=still
+      button "Nobody" testId="nobody" press=nobody
+      button "Skip" testId="skip" press=skip
+      button "Leave" testId="leave" press=leave
+      button "Remove" testId="remove" press=remove
+      button "Back" testId="back" press=back
+keyframes pulse:
+  from scale=1
+  to scale=1.1
+keyframes out:
+  to opacity=0
+"##;
+
+#[test]
+fn an_action_awaits_the_longest_motion_that_its_update_starts() {
+    passes(
+        CARD,
+        r#"test "the longest of two, with its delay":
+  tap "both"
+  clock +349
+  expect state ends == 0
+  clock +1
+  expect state last == "both"
+test "a color":
+  tap "paint"
+  clock +119
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "a height":
+  tap "grow"
+  clock +89
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "not a motion from before":
+  tap "both"
+  clock +300
+  tap "paint"
+  clock +119
+  expect state ends == 1
+  expect state last == "both"
+  clock +1
+  expect state last == "paint"
+test "each of two actions":
+  tap "paint"
+  clock +10
+  tap "fade"
+  clock +110
+  expect state last == "paint"
+  clock +90
+  expect state last == "fade"
+  expect state ends == 2
+"#,
+    );
+}
+
+#[test]
+fn an_action_without_a_motion_to_await_runs_at_once() {
+    passes(
+        CARD,
+        r#"test "nothing changes":
+  tap "still"
+  expect state last == "still"
+test "no such element":
+  tap "nobody"
+  clock settle
+  expect state last == "nobody"
+test "no transition":
+  tap "skip"
+  clock settle
+  expect state last == "skip"
+test "an animation without an end":
+  tap "spin"
+  clock settle
+  expect state last == "spin"
+"#,
+    );
+}
+
+#[test]
+fn a_motion_that_a_later_action_takes_over_has_no_answer() {
+    passes(
+        CARD,
+        r#"test "turned around":
+  tap "fade"
+  clock +150
+  tap "fade"
+  clock +149
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+  clock +1000
+  expect state ends == 1
+test "removed":
+  tap "fade"
+  clock +100
+  tap "remove"
+  clock +1000
+  expect state ends == 0
+"#,
+    );
+}
+
+#[test]
+fn an_action_awaits_the_exit_of_the_element_it_removes() {
+    passes(
+        CARD,
+        r#"test "leaves":
+  tap "leave"
+  clock +149
+  expect state ends == 0
+  clock +1
+  expect state last == "leave"
+test "comes back first":
+  tap "leave"
+  clock +100
+  tap "back"
+  clock +1000
+  expect state ends == 0
+"#,
+    );
+}
+
+#[test]
+fn reduced_motion_ends_a_motion_at_once_except_in_a_browser() {
+    let at_once = r#"prefer prefers-reduced-motion reduce
+test "a transition":
+  tap "fade"
+  clock settle
+  expect state last == "fade"
+test "an exit":
+  tap "leave"
+  clock settle
+  expect state last == "leave"
+"#;
+    passes_on(&NATIVE, CARD, at_once);
+    let in_time = r#"prefer prefers-reduced-motion reduce
+test "a transition":
+  tap "fade"
+  clock +199
+  expect state ends == 0
+  clock +1
+  expect state last == "fade"
+"#;
+    passes_on(&["", "web"], CARD, in_time);
+}
+
+/// Styles that the player times in ways of their own.
+const STYLES: &str = r#"component App:
+  state on = false
+  state wide = false
+  state sprung = false
+  state turned = false
+  state hidden = false
+  state ends = 0
+  action done:
+    ends = ends + 1
+  action widen:
+    wide = true
+    motion("next", then=done)
+  action spring:
+    sprung = true
+    motion("card", then=done)
+  action turn:
+    turned = true
+    motion("card", then=done)
+  action hide:
+    hidden = !hidden
+    motion("card", then=done)
+  view:
+    column:
+      row:
+        box width=(wide ? 100 : 40) height=20
+        box id="next" width=20 height=20 -exact-layout-transition="180ms linear"
+      box id="card" width=100 height=40 visibility=(hidden ? "hidden" : "visible")
+        translate=(sprung ? "40px 0px" : "0px 0px")
+        transform=(turned ? "translateX(20px)" : "translateX(0px)")
+        transition="translate -exact-spring(200, 20, 1), transform 140ms, visibility 70ms"
+      button "Widen" testId="widen" press=widen
+      button "Spring" testId="spring" press=spring
+      button "Turn" testId="turn" press=turn
+      button "Hide" testId="hide" press=hide
+"#;
+
+#[test]
+fn an_action_awaits_layout_springs_transform_lists_and_visibility() {
+    passes(
+        STYLES,
+        r#"test "a new place":
+  tap "widen"
+  clock +179
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "a spring at rest":
+  tap "spring"
+  clock +300
+  expect state ends == 0
+  clock +2000
+  expect state ends == 1
+test "a transform list":
+  tap "turn"
+  clock +139
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+test "visibility, both ways":
+  tap "hide"
+  clock +69
+  expect state ends == 0
+  clock +1
+  expect state ends == 1
+  tap "hide"
+  clock +69
+  expect state ends == 1
+  clock +1
+  expect state ends == 2
+"#,
+    );
+}
+
+/// Each action awaits the motion that the other one starts.
+const PULSE: &str = r#"component App:
+  state big = false
+  state beats = 0
+  action grow:
+    big = true
+    beats = beats + 1
+    motion("dot", then=shrink)
+  action shrink:
+    big = false
+    beats = beats + 1
+    motion("dot", then=grow)
+  view:
+    column:
+      box id="dot" width=40 height=40 scale=(big ? 1.2 : 1) transition="scale 100ms linear"
+      button "Start" testId="start" press=grow
+"#;
+
+#[test]
+fn a_long_step_runs_each_motion_that_an_answer_starts() {
+    passes(
+        PULSE,
+        r#"test "in one step":
+  tap "start"
+  clock +1050
+  expect state beats == 11
+test "after a reload":
+  tap "start"
+  clock +50
+  reload
+  clock +1000
+  expect state beats == 0
+  tap "start"
+  clock +100
+  expect state beats == 2
+"#,
+    );
+}
+
+#[test]
+fn answers_without_a_motion_leave_the_clock_moving() {
+    passes_on(
+        &NATIVE,
+        PULSE,
+        r#"prefer prefers-reduced-motion reduce
+test "each other":
+  tap "start"
+  clock settle
+  expect state beats == 17
+  clock +100
+  expect state beats == 113
+"#,
+    );
+}
+
+fn entering(client: &Client) -> bool {
+    match call(client, Op::TestValue("entering".into())).unwrap() {
+        Answer::TestValue(Ok(TestValue::Bool(value))) => value,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_reopened_session_still_awaits_the_motion() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), PANEL).unwrap();
+    let steps = "test \"halfway\":\n  tap \"show\"\n  clock +100\n";
+    let test = parse(&dir.0, steps, CompileMode::Authored);
+    let test = test.unwrap().remove(0);
+    let finish = |client: &Client| {
+        advance(client, TestClock::Advance(119.))?;
+        assert!(entering(client));
+        advance(client, TestClock::Advance(1.))?;
+        assert!(!entering(client));
+        Ok(())
+    };
+    let carrier = crate::built_carrier();
+    run(
+        &dir.0,
+        carrier,
+        &test,
+        CompileMode::Authored,
+        |client, _| {
+            let halfway = client.checkpoint();
+            finish(client)?;
+            let reopened = call(client, Op::Reopen(halfway))?;
+            assert!(matches!(reopened, Answer::Url(_)));
+            finish(client)
+        },
+    )
+    .unwrap();
+}
