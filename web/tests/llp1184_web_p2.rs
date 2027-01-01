@@ -1315,12 +1315,13 @@ component Far:
         "node.scrollTo({left,top,",
         "n.scrollTo({top:",
         "(port===node?node:{scrollTo:__noop}).scrollTo(",
-        "__noop(left,top)",
     ] {
         assert!(bundle.contains(own), "missing {own}");
     }
     for host in [
         ".__noop(",
+        "__noop(left,top)",
+        "window:[window.scrollX,window.scrollY]",
         "place(window",
         "window).scrollTo(",
         "scrollX-left",

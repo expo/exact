@@ -223,6 +223,10 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
+The host page keeps control of the window unless an app built with
+`--embed --history document` uses [`scroll document`](../docs/site/pages/navigation.md#going-back).
+
 An embedded app, or one built with `--fragment`, cannot call
 `openURL(url, target="_self")`, which would replace the page around it. Use
 `openURL(url)` or a link.

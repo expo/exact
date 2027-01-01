@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, optional, select};
+use crate::control_emission::{choose, optional, pick, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_core_engine::{DevStyleSnapshot, SsrCollection};
@@ -1192,6 +1192,14 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
         ports = (true, ports.1 || window.document);
     }
     Some(ports)
+}
+
+/// A measured list can follow the host window without owning its scroll position.
+pub(crate) fn route_capture(node: &str, boxes_only: bool) -> String {
+    let own = pick(boxes_only, "&&s.port===n");
+    format!(
+        "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0{own})s.heights.leading=a&&[key,...a];return {node};}}"
+    )
 }
 
 pub(crate) fn route_restore(
