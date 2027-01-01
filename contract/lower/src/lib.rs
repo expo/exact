@@ -77,7 +77,7 @@ pub use entry::{
     lower, lower_admitted, lower_admitted_with_options, lower_all, lower_all_inline,
     lower_all_with_options, lower_at_tier, lower_inline, lower_with_collection_port,
     lower_with_collection_port_captured, lower_with_collection_port_finalizing_account,
-    lower_with_collection_port_mapped, ComponentTier, LoweredPlan,
+    lower_with_collection_port_mapped, ComponentTier, LoweredPlan, Program,
 };
 mod error;
 pub mod expr;
@@ -163,6 +163,7 @@ mod system_spacing;
 mod tables;
 mod tagged_enums;
 pub mod tags;
+mod task_frames;
 pub mod termination;
 mod text_children;
 mod theme;
@@ -491,22 +492,7 @@ fn lower_with_sites(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let ex = selective.map_or(full_ex, |p| &p.expanded);
     if !ex.task_frames.is_empty() {
-        return Err(file.components.iter().filter_map(|c| {
-            let &span = ex.task_frames.get(&c.name)?;
-            let role = if components_frames::placed_role(c) {
-                " Move `role` from the component to an element around this use, or move"
-            } else {
-                " Move"
-            };
-            Some(LowerError {
-                id: "syntax-child-request-place",
-                message: format!(
-                    "`{}` owns task `{}`. This use cannot keep a component frame.{role} the task to the parent and pass the value as a prop.",
-                    c.declared_name(), c.tasks[0].name
-                ),
-                span,
-            })
-        }).collect());
+        return Err(task_frames::refused(file, &ex.task_frames));
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
