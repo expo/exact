@@ -189,8 +189,9 @@ fn an_unchanged_language_sends_no_body_on_reload() {
         .find_map(|s| s.strip_prefix("ETag: "))
         .unwrap();
     let header = format!("If-None-Match: {tag}\r\n");
-    let (code, _, text) = read(&header);
+    let (code, headers, text) = read(&header);
     assert_eq!((code, text.as_str()), (304, ""));
+    assert!(!headers.contains("Content-Length:"));
     fs::write(path, "other").unwrap();
     let (code, _, text) = read(&header);
     assert_eq!((code, text.as_str()), (200, "other"));

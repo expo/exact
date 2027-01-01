@@ -72,8 +72,19 @@ impl Request {
                     .map(str::trim)
                     .any(|s| s == "*" || s.trim_start_matches("W/") == tag)
             });
-            let status = if same { "304 Not Modified" } else { "200 OK" };
-            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n", words.len())?;
+            if same {
+                stream.write_all(b"HTTP/1.1 304 Not Modified\r\n")?;
+            } else {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n",
+                    words.len()
+                )?;
+            }
+            write!(
+                stream,
+                "Cache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n"
+            )?;
             if !self.head && !same {
                 stream.write_all(&words)?;
             }

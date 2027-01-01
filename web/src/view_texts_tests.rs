@@ -249,3 +249,12 @@ fn a_single_script_leaves_a_large_base_table_in_its_file() {
         table.get_mut("shared").unwrap().push('x');
     }
 }
+
+#[test]
+fn deferred_request_regions_keep_their_base_in_the_script_only() {
+    let source = source("build").replace("/v2\" render=build", "/v2/:id\" render=request");
+    let files = publish(&source, &english(" and some more words"));
+    assert!(files.keys().any(|path| path.starts_with("regions/")));
+    assert_eq!(names(&files), BTreeSet::from(["de.json"]));
+    assert!(!files["exact-texts/de.json"].contains("EN v2 1 "));
+}

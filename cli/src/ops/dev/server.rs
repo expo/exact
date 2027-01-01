@@ -379,16 +379,14 @@ impl DevServer {
             })
             .and_then(|path| {
                 let old = active.retained.last()?;
-                let (tag, paths) = self.session.publish_translation(old, &out, path)?;
-                let file = format!("exact-texts/{tag}.json");
-                let same =
-                    same_file::is_same_file(old.join(&file), out.join(&file)).unwrap_or(false);
-                let (translation, summary) = if same {
+                let (tags, paths) = self.session.publish_translation_files(old, &out, path)?;
+                let (translation, summary) = if tags.is_empty() {
                     // Keep the previous notification for a page that has yet to take it.
                     revision.clone_from(&active.revision);
                     (active.translation.clone(), "Updated provenance.json".into())
                 } else {
-                    let change = Some(Box::new((active.revision.clone(), tag)));
+                    let change = Some(Box::new((active.revision.clone(), tags.join(","))));
+                    let file = format!("exact-texts/{}.json", path.file_stem()?.to_str()?);
                     (change, format!("Updated {file}"))
                 };
                 Some((paths, translation, summary))

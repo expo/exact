@@ -375,6 +375,7 @@ fn boot(
     markup: &[u8],
     guarded: bool,
     texts: Option<&str>,
+    versioned: bool,
 ) -> (String, String) {
     let imports: String = routes
         .iter()
@@ -391,7 +392,7 @@ fn boot(
     let open = format!(
         "{start}Promise.all([import({runtime}){imports}{load}]).then(([m])=>m.default(s,{names},d))"
     );
-    capture(&setup, &open, mouse, drawings, cold, markup)
+    capture(&setup, &open, mouse, drawings, cold, markup, versioned)
 }
 
 /// The boot asks for the texts beside the modules. The session finds the object on the root.
@@ -414,6 +415,7 @@ fn capture(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    versioned: bool,
 ) -> (String, String) {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
@@ -488,7 +490,7 @@ fn capture(
         concat!(
             "<script>{{{setup}let s=document.currentScript,r=s.parentNode,d={door},w,o,t,",
             "go={wake}e=>{{if(e)w=250;o||={open}.catch(e=>{{{refuse}console.error(e);",
-            "if(s.isConnected)o=0,{retry}['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}};",
+            "{gone}if(s.isConnected)o=0,{retry}['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}};",
             "{clear}{defer}go(1)}}</script>"
         ),
         setup = setup,
@@ -498,6 +500,7 @@ fn capture(
         clear = pick(capture, "delete r._door;"),
         defer = pick(!capture && cold.deferred, "d.defer=r._boot={};"),
         refuse = pick(capture, choose(media, "d.held&&=d.held.filter(x=>x[2]?.call);", "d.held=[];")),
+        gone = pick(versioned, "if(e.gone){document.querySelector('style[data-exact-texts]')?.remove();r.removeEventListener('click',d,1);r.removeEventListener('submit',d,1);return}"),
         retry = RETRY,
     );
     (recorder, boot)
@@ -609,6 +612,7 @@ fn shell_boot(
         drawings,
         cold,
         markup,
+        texts.is_some() && crate::texts::requested(plan),
     )
 }
 
@@ -1139,6 +1143,7 @@ pub(crate) fn split(
                 markup,
                 guarded,
                 object.as_deref(),
+                texts.is_some() && crate::texts::requested(plan),
             )
         };
         map.attach(import_map, &file, range.start + recorder.len());

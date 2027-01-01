@@ -279,6 +279,13 @@ component App:
           dispatchEvent(new Event('languagechange'));
         });
         await shows(page, 'Ab 3');
+        // This base edit leaves the German file unchanged.
+        await page.evaluate(() => {
+          window.notice = new Promise(done => addEventListener('exact-texts', () => done(), {once: true}));
+        });
+        en.title = 'Limit {n}';
+        save();
+        await page.evaluate(() => window.notice);
         en.rows = en.rows.replace('rows', 'results');
         save();
         await shows(page, '3 results');

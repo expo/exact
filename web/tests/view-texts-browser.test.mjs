@@ -354,3 +354,13 @@ test('a shell with one script draws only after its chosen language arrives', () 
     await shows('de', 1);
     expect(files()).toEqual([table, '/exact-texts/ar.json', table]);
   }), 60000);
+
+test('a shell keeps its published label when the opening file is gone', () =>
+  each('whole', 'de', async ({page, origin, shows}) => {
+    await page.route('**/exact-texts/de.json', route => route.fulfill({status: 404}));
+    const failed = page.waitForEvent('console', message => message.text().includes('Exact texts did not load'));
+    await page.goto(origin);
+    await failed;
+    expect(await page.getByTestId('view').isVisible()).toBe(true);
+    await shows('en', 1);
+  }), 60000);

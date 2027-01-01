@@ -8,6 +8,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "request-adoption/languages.rs"]
+mod languages;
+
 const FIXTURE: &str = include_str!("request-adoption/app.contract");
 const LIMITS: request::Limits = request::Limits {
     requests: 8,
@@ -525,6 +528,7 @@ fn publish_request_adoption() {
         ("component", FIXTURE.to_owned()),
         ("words", FIXTURE.to_owned()),
         ("shell-words", client(&split())),
+        ("linked-words", languages::linked()),
         (
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
@@ -581,27 +585,7 @@ fn publish_request_adoption() {
         let source = source.replace("https://shop.example", &origin);
         let words = name.ends_with("words");
         let source = if words {
-            let strings = app.join("strings");
-            fs::create_dir(&strings).unwrap();
-            for (tag, label) in [("en", "English label"), ("de", "Deutscher Text")] {
-                fs::write(
-                    strings.join(format!("{tag}.json")),
-                    json!({"label":label}).to_string(),
-                )
-                .unwrap();
-            }
-            source
-                .replace(
-                    "  action follow",
-                    "  action choose(tag: string):\n    setLocale(tag)\n  action follow",
-                )
-                .replace(
-                    "        text item.name testId=",
-                    r#"        text t("label") testId="label"
-        button "English" press=choose("en")
-        button "Deutsch" press=choose("de")
-        text item.name testId="#,
-                )
+            languages::translate(&app, &source)
         } else {
             source
         };
@@ -636,6 +620,7 @@ fn publish_request_adoption() {
                 | "shell-split"
                 | "shell-forms"
                 | "shell-words"
+                | "linked-words"
                 | "shell-guarded-split"
         );
         let built = if files || words {
@@ -644,6 +629,9 @@ fn publish_request_adoption() {
             build(&options)
         };
         assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        if name == "linked-words" {
+            assert_eq!(built.result["regions"]["single_session"], true);
+        }
         write_policies(&out, name, &built.result);
         let server = if files || words {
             let archive = &built.result["request_server"];
@@ -676,17 +664,20 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if (words || matches!(name, "scroll" | "shell-forms")) && page != "answered" {
+            if words && !matches!(page, "answered" | "bare")
+                || matches!(name, "scroll" | "shell-forms") && page != "answered"
+            {
                 continue;
             }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
-                "bare" => "/products/7?",
+                "bare" if !words => "/products/7?",
                 _ => "/products/7",
             };
+            let localized = words && page == "answered";
             let target = request::Target {
                 url,
-                languages: if words { &["de-AT"] } else { &[] },
+                languages: if localized { &["de-AT"] } else { &[] },
             };
             let answer = request::render_interactive(&server, target, LIMITS, |get| {
                 let (status, body) = match page {
@@ -720,7 +711,7 @@ fn publish_request_adoption() {
                 answer.left_out.len(),
                 left_out + 3 * usize::from(name == "platform")
             );
-            if words {
+            if localized {
                 assert!(answer.html.contains("Deutscher Text"));
                 assert!(!answer.html.contains("English label"));
             }

@@ -1000,6 +1000,8 @@ The server tries `de-AT`, then `de`, then `en`, and falls back to the base table
 A path alone uses the base table on the server and leaves the choice to the browser.
 Publish the server and its static files together. The browser starts with the
 language the server selected and accepts only the translations of that build.
+If the opening translation file is missing or belongs to a different build,
+the page keeps its server-rendered text visible. Reload to try the current build.
 
 For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
 instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.

@@ -79,7 +79,7 @@ impl Edit {
         out: &Path,
         path: &Path,
         assets: &assets::Cache,
-    ) -> Option<String> {
+    ) -> Option<Vec<String>> {
         if path.parent()? != self.root
             || path.extension()? != "json"
             || !path.symlink_metadata().ok()?.is_file()
@@ -131,6 +131,7 @@ impl Edit {
         }
         // The caller drops this cache on any failure, including a failed link.
         let mut changed = BTreeMap::new();
+        let mut tags = Vec::new();
         // Only a base edit can also change another file. Search its sorted
         // keys before reading a file that may have all its own translations.
         let base = locale.name == self.plan.locales[0].name;
@@ -160,6 +161,7 @@ impl Edit {
                 *table.get_mut(key)? = (*text).into();
             }
             changed.insert(file, serde_json::to_vec(&table).ok()?);
+            tags.push(self.plan.str(row.name).to_owned());
         }
         for (id, text) in replacements.into_values() {
             self.plan.strings.set(id, text);
@@ -183,7 +185,7 @@ impl Edit {
         .ok()?;
         fs::rename(stage.path(), out).ok()?;
         stage.disable_cleanup(true);
-        Some(tag.into())
+        Some(tags)
     }
 }
 

@@ -212,7 +212,7 @@ pub(crate) fn separate(plan: &Plan, census: &Census) -> bool {
         && if census.development {
             census.dev_previews
         } else {
-            crate::view_texts::heavy(plan) && !plan.facts.tx_split
+            crate::view_texts::heavy(plan) && (!plan.facts.tx_split || requested(plan))
         }
 }
 
@@ -244,29 +244,35 @@ pub(crate) fn fetch_opening(plan: &Plan, census: &Census) -> Result<String, Stri
 fn reader(plan: &Plan) -> String {
     let check = if requested(plan) {
         format!(
-            r#"if(table['\x1fplan']!=="{}")throw Object.assign(Error("The page and its translations are from different builds"),{{stale:true}});"#,
+            r#"if(table['\x1fplan']!=="{}")throw Object.assign(Error("The page and its translations are from different builds"),{{gone:true}});"#,
             crate::web_keep::plan_digest12(plan)
         )
     } else {
         String::new()
     };
-    format!("async l=>{{const res=await {}+l+'.json');if(!res.ok)throw Error(res.status);const table=await res.json();{check}return table}}",ask_whole("/"))
+    format!("async l=>{{const res=await {}+l+'.json');if(!res.ok)throw Object.assign(Error(res.status),{{gone:res.status===404||res.status===410}});const table=await res.json();{check}return table}}",ask_whole("/"))
 }
 
 /// Wait before claiming the opening requests. The retry script looks at its preceding element.
 /// Keep the style there so it cannot mistake an earlier request script for a failed load.
 pub(crate) fn open(plan: &Plan, census: &Census) -> Result<String, String> {
+    let read = if plan.facts.tx_split {
+        "$T.open([])".into()
+    } else {
+        fetch_opening(plan, census)?
+    };
     Ok(format!(
         concat!(
             "document.currentScript.replaceWith(document.querySelector('style[data-exact-texts]')??'');",
-            "{cold}for(let wait=250;;wait=Math.min(5000,wait*2)){{",
+            "{cold}{page}for(let wait=250;;wait=Math.min(5000,wait*2)){{",
             "try{{await {read};break}}",
             "catch(error){{console.error('Exact texts did not load',error);",
-            "{stale}await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
+            "if(error.gone||error.name==='SyntaxError'){{document.querySelector('style[data-exact-texts]')?.remove();return}}",
+            "await new Promise(resolve=>setTimeout(resolve,wait));if(!r.isConnected)return;}}}}"
         ),
         cold = pick(census.development,COLD_PREVIEW),
-        stale = pick(requested(plan),"if(error.stale)return;"),
-        read = fetch_opening(plan,census)?
+        page = pick(plan.facts.tx_split,"const $T=$openingTexts(),$texts=$T.tables;"),
+        read = read
     ))
 }
 
@@ -285,12 +291,8 @@ pub(crate) fn assets(plan: &Plan, census: &Census, assets: &mut BTreeMap<String,
         let name = format!("{DIR}/{}.json", plan.str(row.name));
         let rows = table(plan, row).into_iter();
         let mut table: BTreeMap<_, Value> = rows.map(|(key, text)| (key, text.into())).collect();
-        let own = table.len();
         for (&key, &text) in &fallback {
             table.entry(key).or_insert_with(|| text.into());
-        }
-        if census.development && table.len() != own {
-            table.insert("\u{1f}base", true.into());
         }
         if let Some(digest) = &edition {
             table.insert("\u{1f}plan", digest.as_str().into());
@@ -456,7 +458,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     let mut js = String::new();
     let form = form(plan, census.data_regions);
-    let opened = form == Form::Boot || form == Form::Whole && separate(plan, census);
+    let opened = form == Form::Boot || separate(plan, census);
     if picker {
         let key = quote(&choice_key(census)?);
         js.push_str(&format!("const $textsKey={key};"));
@@ -591,16 +593,11 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
             active.push("$textsReady===l".into());
         }
         let active = active.join("||");
-        let base = quote(plan.str(plan.locales[0].name));
         js.push_str(&format!(r#"
 const refreshing=new Map();
 function refreshTexts(event){{
   event.preventDefault();
-  const tag=event.detail;
-  for(const l of Object.keys($texts)){{
-    const table=$texts[l];
-    if(l===tag||tag==={base}&&(table?.['\x1fbase']||table instanceof Promise))refreshTable(l);
-  }}
+  for(const l of event.detail.split(','))if(Object.hasOwn($texts,l))refreshTable(l);
 }}
 async function refreshTable(l){{
   refreshing.delete(l);
@@ -671,10 +668,10 @@ pub(crate) fn choice_key(census: &Census) -> Result<String, String> {
 
 /// The language of the first turn. A boot that loads the texts has already found the reader's.
 pub(crate) fn first(plan: &Plan, census: &Census, base: String) -> String {
-    match form(plan, census.data_regions) {
-        Form::Boot => "$T.l".into(),
-        Form::Whole if separate(plan, census) => "$T.l".into(),
-        _ => base,
+    if form(plan, census.data_regions) == Form::Boot || separate(plan, census) {
+        "$T.l".into()
+    } else {
+        base
     }
 }
 
@@ -685,7 +682,7 @@ pub(crate) fn redrawn(plan: &Plan, census: &Census) -> String {
             let base = quote(plan.str(plan.locales[0].name));
             format!("$T.l!=={base}||")
         }
-        Form::Whole if separate(plan, census) => "true||".into(),
+        _ if separate(plan, census) => "true||".into(),
         _ => String::new(),
     }
 }
