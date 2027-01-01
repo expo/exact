@@ -7,6 +7,7 @@
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::{Frame, Kernel, Offer};
 use crate::folder::Folder;
+use contract_syntax::{Attr, Expr, Node};
 use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
@@ -449,28 +450,30 @@ fn a_cards_swipe_hides_orders_and_shades_with_the_card() {
     assert_eq!(shadow(&chosen, "note-1")[1], shadow(&chosen, "note-2")[0]);
 }
 
+/// The attributes of the element with the literal `testId` `id`.
+fn attrs_for<'a>(nodes: &'a [Node], id: &str) -> Option<&'a [Attr]> {
+    nodes.iter().find_map(|node| match node {
+        Node::Element {
+            attrs, children, ..
+        } => {
+            if attrs
+                .iter()
+                .any(|a| a.name == "testId" && matches!(&a.value, Expr::Str(v, _) if v == id))
+            {
+                Some(attrs.as_slice())
+            } else {
+                attrs_for(children, id)
+            }
+        }
+        _ => node
+            .child_lists()
+            .flatten()
+            .find_map(|n| attrs_for(std::slice::from_ref(n), id)),
+    })
+}
+
 #[test]
 fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
-    use contract_syntax::{Attr, Expr, Node};
-
-    fn attrs_for<'a>(nodes: &'a [Node], id: &str) -> Option<&'a [Attr]> {
-        nodes.iter().find_map(|node| match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                if attrs
-                    .iter()
-                    .any(|a| a.name == "testId" && matches!(&a.value, Expr::Str(v, _) if v == id))
-                {
-                    Some(attrs.as_slice())
-                } else {
-                    attrs_for(children, id)
-                }
-            }
-            _ => None,
-        })
-    }
-
     for list in ["list", "list listStyle=\"inset-grouped\"\n  section"] {
         let row = "button press=open(\"1\") delete=remove(\"1\") disabled=true testId=\"locked\"\n  text \"Locked\"";
         let indent = if list.contains("section") {
@@ -500,6 +503,29 @@ fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
             a.name == "aria-label" && matches!(&a.value, Expr::Str(v, _) if v == "Delete")
         }));
     }
+}
+
+/// The content of a written swipe is expanded as the grouped row, whether the scroll's background
+/// is its class's or its own.
+#[test]
+fn a_classed_swipes_content_is_expanded_as_the_grouped_row() {
+    let content = |scroll: &str| {
+        let list = WRITTEN.replacen("scroll ", &format!("scroll {scroll} "), 1);
+        let list = list.replacen("testId=`note-${n.id}`", "testId=\"note\"", 1);
+        let source = format!(
+            "style Surface\n  background-color=\"transparent\"\nstyle Padded\n  padding-left=8\n\n{}",
+            app(&list)
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let expanded = contract_syntax::expand(&file).unwrap();
+        let view = contract_lower::expand_row_deletes(&expanded.root.view, &file.styles);
+        let attrs = attrs_for(&view, "note").unwrap();
+        attrs.iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+    };
+    let row = content("background-color=\"transparent\"");
+    assert_eq!(content("class=Surface"), row);
+    assert_eq!(content("class=Padded"), content("padding-left=8"));
+    assert_ne!(content("class=Padded"), row);
 }
 
 #[test]

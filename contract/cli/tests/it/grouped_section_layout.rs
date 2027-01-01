@@ -64,37 +64,90 @@ fn a_sections_layout_is_the_platforms() {
 
 #[test]
 fn a_section_without_its_card_takes_a_class_that_paints_no_background() {
-    let compiled = |class: &str| {
-        contract::compile(&app(
-            "style Apart\n  margin-top=20\nstyle Filled\n  background-color=\"red\"\n",
-            &format!("list listStyle=\"inset-grouped\" flex=1\n  section background-color=\"transparent\" class={class}\n    row\n      text \"Mon\""),
-        ))
+    let styles = "style Apart
+  margin-top=20
+style Clear
+  background-color=\"transparent\"
+style Imageless
+  background-image=\"none\"
+style Immaterial
+  backgroundMaterial=\"none\"
+style Filled
+  background-color=\"red\"
+style Faded
+  background-image=\"linear-gradient(red, blue)\"
+style Glass
+  backgroundMaterial=\"glass\"
+style Hovered
+  :hover
+    background-color=\"red\"
+";
+    let section = |class: &str| format!("section background-color=\"transparent\" class={class}");
+    let source = |class: &str| {
+        let section = section(class);
+        app(
+            styles,
+            &format!(
+                "list listStyle=\"inset-grouped\" flex=1\n  {section}\n    row\n      text \"Mon\""
+            ),
+        )
     };
-    assert!(compiled("Apart").is_ok());
-    for class in ["Filled", "(on ? Apart : Filled)"] {
-        let error = compiled(class).unwrap_err();
+    for class in [
+        "Apart",
+        "Clear",
+        "(on ? Clear : none)",
+        "(on ? Apart : Clear)",
+        "(on ? Imageless : none)",
+        "Immaterial",
+    ] {
+        let compiled = contract::compile(&source(class));
+        assert!(compiled.is_ok(), "{class}: {:?}", compiled.err());
+    }
+    for (class, row) in [
+        ("Filled", "background-color"),
+        ("(on ? Clear : Filled)", "background-color"),
+        ("(on ? Apart : Faded)", "background-image"),
+        ("Glass", "backgroundMaterial"),
+        ("(on ? Immaterial : Glass)", "backgroundMaterial"),
+        ("Hovered", ":hover background-color"),
+    ] {
+        let source = source(class);
+        let error = contract::compile(&source).unwrap_err();
         assert_eq!(error.id, "lower-grouped-list", "{class}");
-        assert!(error.message.contains("`background-color`"), "{class}");
+        assert!(
+            error.message.contains(&format!("`{row}`")),
+            "{class}: {}",
+            error.message
+        );
+        // It points at the `class`, not at a row of an arm that paints nothing.
+        let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+        assert!(
+            line[error.span.col as usize - 1..].starts_with("class="),
+            "{class}"
+        );
     }
 }
 
 /// The lines of a stack are a title and a subtitle unless its class says their size or colour.
 #[test]
 fn a_stacks_class_keeps_the_subtitle_unless_it_styles_the_text() {
+    use exact_kernel_style::StyleId;
     let subtitles = |attrs: &str, body: &str| {
         let plan = contract::compile(&app(
-            "style Clear\n  background-color=\"transparent\"\nstyle Small\n  font-size=9\n",
+            "style Clear\n  background-color=\"transparent\"\nstyle Small\n  font-size=9\nstyle Tinted\n  color=\"red\"\n",
             &format!(
                 "list listStyle=\"inset-grouped\" flex=1\n  section\n    {}",
                 body.replace("column", &format!("column {attrs}"))
             ),
         ))
         .unwrap();
-        let sizes = plan.bindings.iter().filter(|b| {
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_kernel_style::StyleId::FontSize as u16
-        });
-        sizes.count()
+        [StyleId::FontSize, StyleId::TextColor].map(|row| {
+            let of_row = plan
+                .bindings
+                .iter()
+                .filter(|b| b.kind == exact_plan::BindingKind::Style && b.id == row as u16);
+            of_row.count()
+        })
     };
     for body in [
         // The row itself, its subtitle cell, and a stack beside a value.
@@ -102,13 +155,17 @@ fn a_stacks_class_keeps_the_subtitle_unless_it_styles_the_text() {
         "row\n      column\n        text \"Title\"\n        text \"Line\"",
         "row\n      column\n        text \"Title\"\n        text \"Line\"\n        text \"More\"\n      text \"Value\"",
     ] {
-        let own = subtitles("background-color=\"transparent\"", body);
-        assert_eq!(subtitles("class=Clear", body), own, "{body}");
-        assert_eq!(
-            subtitles("class=Small", body),
-            subtitles("font-size=9", body),
-            "{body}"
-        );
+        for (class, own) in [
+            ("Clear", "background-color=\"transparent\""),
+            ("Small", "font-size=9"),
+            ("Tinted", "color=\"red\""),
+        ] {
+            assert_eq!(
+                subtitles(&format!("class={class}"), body),
+                subtitles(own, body),
+                "{class}: {body}"
+            );
+        }
     }
 }
 

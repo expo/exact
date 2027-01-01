@@ -233,17 +233,27 @@ pub(super) fn section(
         let rest: Vec<_> = rest.cloned().collect();
         let paints = |a: &Attr| {
             let rows = crate::anatomy::rows_of(a);
-            (rows.contains(&StyleId::BackgroundColor) || rows.contains(&StyleId::BackgroundImage))
-                && !matches!(&a.value, Expr::Str(v, _) if v == "transparent")
+            let background = a.name == "backgroundMaterial"
+                || rows.contains(&StyleId::BackgroundColor)
+                || rows.contains(&StyleId::BackgroundImage);
+            let mut values = Vec::new();
+            crate::theme::leaves(&a.value, &mut Vec::new(), &mut values);
+            background
+                && !values.iter().all(|v| match v {
+                    Expr::None(_) => true,
+                    Expr::Str(v, _) => v == "transparent" || v == "none",
+                    _ => false,
+                })
         };
-        if let Some(a) = class.classed(&rest).iter().find(|a| paints(a)) {
+        let painted = class.classed(&rest).into_iter().find(paints);
+        if let (Some(a), Some(c)) = (painted, own.iter().find(|a| a.name == "class")) {
             return err(
                 "lower-grouped-list",
                 format!(
                     "a section without its card takes no `{}` from its `class`: the background would show through",
                     a.name
                 ),
-                a.span,
+                c.span,
             );
         }
     }
