@@ -112,7 +112,7 @@ Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-
 - **App badges.** The iOS, macOS and Linux apps that can call `scheduleLocal` can also [show a number on the app's icon](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon) with `setAppBadge` and `clearAppBadge`. Windows apps can too. On Linux and Windows, call both only from a Contract action. Installed web apps can do both where the browser has the Badging API. `exact check` refuses both calls on Android.
 - **Record audio.** Use `@exact/media` on the web or in standalone iOS, macOS and Android apps without collections.
 
-For a Mac app with rooms, list `"@exact/notifications"` in `packages` and `"notifications.deliver"` in `grants` in `app.json`. Import `scheduleLocal` from that package. From a button in the [room list](../../@main/host/macos/tests/package/rooms.contract), pass the row key in the route. The first press can ask for permission.
+For a Mac app with rooms, list `"@exact/notifications"` in `packages` and `"notifications.deliver"` in `grants` in `app.json`. Import `scheduleLocal` from that package. From a button in the [room list](../../@main/modules/packages/notifications/tests/rooms/app.contract), pass the row key in the route. The first press can ask for permission.
 
 ```text
 action remind(r: Room):

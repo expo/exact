@@ -82,6 +82,7 @@
 
   override func refuse(_ message: String) {
     opening = false
+    routes = MacOriginRoutes()
     for view in live { showRefusal(message, in: view) }
   }
 

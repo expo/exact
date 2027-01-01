@@ -21,6 +21,7 @@ enum DoubleLaunch: ExactLaunchPart {
       let data = try Data(contentsOf: ReminderDouble.file)
       let request = try NSKeyedUnarchiver.unarchivedObject(
         ofClass: UNNotificationRequest.self, from: data)!
+      precondition(app.started && app.sessionView == nil)
       ReminderDouble.deliver(request)
     }
     return {}

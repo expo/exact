@@ -1,9 +1,20 @@
 //! A saved notification can arrive while the collection is still opening.
 use super::*;
+use exact_module_schema::local::NOTIFICATIONS;
+
+const ROOMS: &str =
+    include_str!("../../../../modules/packages/notifications/tests/rooms/app.contract");
+
+fn room_manifest() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../../modules/packages/notifications/tests/rooms/app.json"
+    ))
+    .unwrap()
+}
 
 #[test]
 #[ignore = "builds and launches a collection app with a notification center double"]
-fn a_room_reminder_opens_its_route_during_use_and_on_relaunch() {
+fn a_saved_room_reminder_opens_after_the_mac_host_starts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let launch = app.join("modules/double/apple/launch");
@@ -13,14 +24,9 @@ fn a_room_reminder_opens_its_route_during_use_and_on_relaunch() {
         include_str!("ReminderDouble.swift"),
     )
     .unwrap();
-    fs::write(app.join("app.contract"), include_str!("rooms.contract")).unwrap();
-    let manifest = serde_json::json!({
-        "app": {"id": "org.example.roomreminder", "name": "Rooms"},
-        "packages": ["@exact/notifications"],
-        "grants": ["notifications.deliver"],
-        "host": {"macos": {"window": {"keepRunning": true}}},
-        "launch": ["double"]
-    });
+    fs::write(app.join("app.contract"), ROOMS).unwrap();
+    let mut manifest = room_manifest();
+    manifest["launch"] = serde_json::json!(["double"]);
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
 
     let built = build_app(&app, &release_in(dir.path().join("out"))).unwrap();
@@ -44,21 +50,13 @@ fn a_room_reminder_opens_its_route_during_use_and_on_relaunch() {
 fn a_room_reminder_needs_its_grant_and_the_mac_provider() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
-    fs::write(&entry, include_str!("rooms.contract")).unwrap();
-    let manifest = |grants: &[&str]| {
-        let config = serde_json::json!({
-            "app": {"id": "org.example.roomreminder", "name": "Rooms"},
-            "packages": ["@exact/notifications"],
-            "grants": grants
-        });
-        fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
-    };
-    manifest(&["notifications.deliver"]);
+    fs::write(&entry, ROOMS).unwrap();
+    let mut manifest = room_manifest();
+    let config = dir.path().join("app.json");
+    fs::write(&config, manifest.to_string()).unwrap();
     let (plan, _) = exact_macos::build::compile_app_plan(dir.path()).unwrap();
-    assert!(plan
-        .modules
-        .iter()
-        .any(|m| plan.str(m.package) == "local/@exact/notifications"));
+    let local = format!("local/{NOTIFICATIONS}");
+    assert!(plan.modules.iter().any(|m| plan.str(m.package) == local));
     let errors =
         exact_macos::admit::check_macos_product(&plan, dir.path(), None, true, true, false, false)
             .unwrap_err();
@@ -76,7 +74,7 @@ fn a_room_reminder_needs_its_grant_and_the_mac_provider() {
             .any(|e| e.message.contains("scheduleLocal") && e.message.contains("collections")),
         "{ios:?}"
     );
-    let listener = include_str!("rooms.contract")
+    let listener = ROOMS
         .replace("use scheduleLocal", "use scheduleLocal, notificationclick, NotificationEvent")
         .replace("component App:", "component App:\n  state selected = \"\"\n  action receive(e: NotificationEvent):\n    selected = e.id")
         .replace("main width=", "main notificationclick=receive width=");
@@ -94,8 +92,9 @@ fn a_room_reminder_needs_its_grant_and_the_mac_provider() {
             "{error}"
         );
     }
-    fs::write(&entry, include_str!("rooms.contract")).unwrap();
-    manifest(&[]);
+    fs::write(&entry, ROOMS).unwrap();
+    manifest["grants"] = serde_json::json!([]);
+    fs::write(config, manifest.to_string()).unwrap();
     let error = exact_macos::build::compile_app_plan(dir.path())
         .err()
         .unwrap();
@@ -109,7 +108,7 @@ fn account_collection_refuses_reminders_and_spotlight_at_build() {
     let mut manifest: serde_json::Value =
         serde_json::from_str(include_str!("../../../../apps/notes/release/app.json")).unwrap();
     let notes = include_str!("../../../../apps/notes/release/app.contract");
-    let reminder = format!("use scheduleLocal from \"@exact/notifications\"\n{notes}").replace(
+    let reminder = format!("use scheduleLocal from \"{NOTIFICATIONS}\"\n{notes}").replace(
         "  action signOut:",
         "  action signOut:\n    scheduleLocal(id=\"review\", title=\"Review\", daily=\"08:30\")",
     );
@@ -117,7 +116,7 @@ fn account_collection_refuses_reminders_and_spotlight_at_build() {
         (notes, None, "app.spotlight", "app.spotlight"),
         (
             reminder.as_str(),
-            Some("@exact/notifications"),
+            Some(NOTIFICATIONS),
             "notifications.deliver",
             "scheduleLocal",
         ),
